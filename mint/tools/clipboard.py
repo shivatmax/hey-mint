@@ -404,6 +404,12 @@ def _screenshots_saved() -> None:
     _folder_seen["checked"] = now
     try:
         folder = _save_folder()
+        # Listed only when it changed: a new file changes the folder's own time (a Desktop full of files was read
+        # every 3 s all day; Dec 2026, battery).
+        stamp = (str(folder), folder.stat().st_mtime_ns)
+        if stamp == _folder_seen.get("stamp"):
+            return
+        _folder_seen["stamp"] = stamp
         for path in folder.iterdir():
             name = path.name
             if name in _folder_seen["names"] or not name.lower().endswith((".png", ".jpg", ".jpeg", ".heic")):
@@ -1033,16 +1039,24 @@ def _secret_action(action: str, label: str) -> str:
 # --- screenshots ------------------------------------------------------------------------------
 
 def _save_folder() -> Path:
+    """Where macOS saves screenshots. Read in-process (CFPreferences): a `defaults` process every 3 s from the
+    clipboard watcher cost battery all day (Dec 2026)."""
+    where = ""
     try:
-        done = subprocess.run(["defaults", "read", "com.apple.screencapture", "location"], capture_output=True,
-                              text=True, timeout=3, check=False)
-        where = done.stdout.strip()
-        if done.returncode == 0 and where:
-            folder = Path(os.path.expanduser(where))
-            if folder.is_dir():
-                return folder
+        import Foundation
+        Foundation.CFPreferencesAppSynchronize("com.apple.screencapture")
+        where = str(Foundation.CFPreferencesCopyAppValue("location", "com.apple.screencapture") or "").strip()
     except Exception:
-        pass
+        try:
+            done = subprocess.run(["defaults", "read", "com.apple.screencapture", "location"], capture_output=True,
+                                  text=True, timeout=3, check=False)
+            where = done.stdout.strip() if done.returncode == 0 else ""
+        except Exception:
+            where = ""
+    if where:
+        folder = Path(os.path.expanduser(where))
+        if folder.is_dir():
+            return folder
     return Path.home() / "Desktop"
 
 

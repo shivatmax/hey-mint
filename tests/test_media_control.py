@@ -32,8 +32,9 @@ def test_nothing_open_nothing_is_started(monkeypatch):
     for action in ("pause", "playpause", "next", "previous", "stop"):
         assert fastinput.media_key(action).startswith("Nothing is playing")
     assert calls == [] and sent == []                 # no media key: it would have launched Spotify again
-    fastinput.media_key("play")
-    assert calls == [("resume", "")]                  # asked to play: the usual player starts
+    said = fastinput.media_key("play")
+    assert calls == [] and sent == []                 # a bare "play" never opens a quit player (Dec 2026)
+    assert "closed" in said
 
 
 def test_spotify_open_is_told_directly(monkeypatch):

@@ -78,10 +78,75 @@ def run(seconds: float = SECONDS, path: str | None = None) -> str:
     out += ["", "Hottest call chains:"]
     for (thread, chain), n in chains.most_common(25):
         out.append(f"  {100 * n / max(1, total[thread]):5.1f}%  [{thread[:24]}] {chain}")
+    out += ["", "On screen at the end (windows, timers, endless animations):"] + _screen_report()
     path = path or str(config.PROJECT_ROOT / f"profile-{time.strftime('%Y%m%d-%H%M%S')}.txt")
     with open(path, "w") as f:
         f.write("\n".join(out) + "\n")
     return path
+
+
+def _layers(layer, path: str, out: list, depth: int = 0) -> None:
+    """Every layer under `layer` that is animating, with its animations' keys and repeat counts."""
+    if layer is None or depth > 40:
+        return
+    keys = list(layer.animationKeys() or [])
+    if keys and not layer.isHidden() and layer.opacity() > 0.01:
+        parts = []
+        for key in keys:
+            anim = layer.animationForKey_(key)
+            repeat = anim.repeatCount() if anim is not None else 0
+            parts.append(f"{key}{' (endless)' if repeat > 1e6 else ''}")
+        out.append(f"    {path or 'root'}: {', '.join(parts)}")
+    for i, sub in enumerate(layer.sublayers() or []):
+        _layers(sub, f"{path}/{sub.name() or type(sub).__name__}[{i}]", out, depth + 1)
+
+
+def _screen_report(wait: float = 3.0) -> list:
+    """Main thread (asked from here): Mint's visible windows, what animates in them, and the paced tickers'
+    intervals - calm means no endless animation and every ticker at gfx.CALM or slower."""
+    out: list = []
+    done = threading.Event()
+
+    def look() -> None:
+        try:
+            import AppKit
+
+            from mint.ui import gfx
+            for window in AppKit.NSApp.windows():
+                if not window.isVisible():
+                    continue
+                frame = window.frame()
+                out.append(f"  window {type(window).__name__} {frame.size.width:.0f}x{frame.size.height:.0f} "
+                           f"level {window.level()} ignores-mouse {bool(window.ignoresMouseEvents())}")
+                view = window.contentView()
+                _layers(view.layer() if view is not None else None, "", out)
+            import re as _re
+            loop = str(AppKit.NSRunLoop.mainRunLoop().getCFRunLoop())
+            seen, timers = collections.Counter(), set()
+            for m in _re.finditer(r"<CFRunLoopTimer (0x[0-9a-f]+)[^>]*>\{valid = Yes[^}]*?interval = ([0-9.]+),"
+                                  r"[^}]*?callout = (?:\(NSTimer\) \[([^\]]+)\]|([^ ]+))", loop):
+                if m.group(1) in timers:
+                    continue                     # the same timer in several modes
+                timers.add(m.group(1))
+                seen[(round(float(m.group(2)), 3), m.group(3) or m.group(4))] += 1
+            for (interval, callout), n in sorted(seen.items()):
+                out.append(f"  run-loop timer every {interval} s x{n}: {callout}")
+            for entry in list(gfx._paced.values()):
+                owner = entry[0]()
+                timer = getattr(owner, entry[1], None) if owner is not None else None
+                if timer is not None and timer.isValid():
+                    out.append(f"  ticker {type(owner).__name__}.{entry[1]} every {timer.timeInterval():.3f} s")
+        except Exception as error:
+            out.append(f"  (screen report failed: {error})")
+        finally:
+            done.set()
+    try:
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(look)
+        done.wait(wait)
+    except Exception as error:
+        out.append(f"  (screen report failed: {error})")
+    return out
 
 
 def _on_signal(signum, frame) -> None:

@@ -32,6 +32,7 @@ import datetime as dt
 import logging
 import threading
 import time
+import types
 import urllib.parse
 
 import AppKit
@@ -590,9 +591,12 @@ class CalendarView:
 
 _views: list = []
 _timer: list = []
+_pace = types.SimpleNamespace(timer=None)   # the ticker: 1 s while a view shows, IDLE_EVERY while none does
+IDLE_EVERY = 5.0
 
 
 def _tick() -> None:
+    shown = False
     for item in list(_views):
         window = item.view.window()
         if window is None:
@@ -600,7 +604,14 @@ def _tick() -> None:
                 _views.remove(item)
             continue
         item.in_window = True
-        item.tick(bool(window.isVisible()) and not item.view.isHiddenOrHasHiddenAncestor())
+        visible = bool(window.isVisible()) and not item.view.isHiddenOrHasHiddenAncestor()
+        shown = shown or visible
+        item.tick(visible)
+
+    # Nothing of it on screen (the notch closed - nearly always): a look every IDLE_EVERY s is plenty (Dec 2026,
+    # battery); gfx.kick() (the notch opening) brings it back to 1.0 s when the notch opens.
+    if _timer:
+        gfx.pace(_pace, "timer", _timer[0], "tick:", 1.0 if shown or gfx.lively() else IDLE_EVERY, common=True)
 
 
 def _attach() -> None:
@@ -608,8 +619,7 @@ def _attach() -> None:
     if _timer:
         return
     target = _NotchCalTarget.alloc().init()
-    timer = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-        1.0, target, "tick:", None, True)
+    timer = gfx.pace(_pace, "timer", target, "tick:", 1.0, common=True)
     try:
         import EventKit
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(

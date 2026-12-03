@@ -261,7 +261,11 @@ def _player(action: str) -> str | None:
         return None
     if not running:
         if action == "play":
-            return music.resume()                 # asked to play: start the usual player
+            # A bare "play" never opens a closed player: half-heard words ("I want you to play...") and the
+            # model's media key started a Spotify the user had quit (Dec 2026). Naming a song or a playlist
+            # (the music tool) still opens it.
+            return ("Spotify and Music are both closed, so nothing was started. To start music, name a song, artist "
+                    "or playlist (the music tool opens the player), or open the app.")
         return "Nothing is playing in Spotify or Music (neither is open), so there's nothing to " + {
             "pause": "pause", "playpause": "pause", "next": "skip", "previous": "go back in"}[action] + "."
     app = music.pick_app()

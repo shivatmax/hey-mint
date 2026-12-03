@@ -492,9 +492,7 @@ class Mint:
                      reason="voice lock: the microphone it was trained on" if on else "voice lock off")
         if on and self._gate is None:
             self._gate = voicelock.Gate(lock)
-            # Load the model now, off the audio path (~0.1 s, +90 MB).
-            threading.Thread(target=lambda: lock.score(np.zeros(8000, np.float32) + 1e-4),
-                             daemon=True).start()
+            self._warm_voice_lock()
         elif not on:
             self._gate = None
         if self._wake is not None and hasattr(self._wake, "load"):
@@ -564,6 +562,7 @@ class Mint:
         if down:
             dictation.talk.begin()              # (already on since the keys went down: keeps what it has)
             self._ptt = True
+            self.stir()                         # resting: connect while the user is still talking
             if self.audio.playing or not self.audio_in.empty():
                 self._flush_playback()          # talking over Mint: the user has the floor
             self._print("[listening while the keys are held]")
@@ -589,6 +588,10 @@ class Mint:
         self._window.woke(time.monotonic())      # time for the words' verdict; a request keeps it open
         self._server_at = time.monotonic()       # (the stale-request clock starts now, not at the last reply)
         session = self.session
+        waited = time.monotonic()
+        while session is None and time.monotonic() - waited < 10:
+            await asyncio.sleep(0.05)            # a resting connection being made again: the words wait for it
+            session = self.session
         if session is None:
             return
         step = 3200                              # 0.1 s chunks
@@ -633,6 +636,22 @@ class Mint:
         self._print(f"[asleep: {reason}]")
         self._state(self._idle_state())
 
+    def _warm_voice_lock(self) -> None:
+        """Load the voiceprint model off the audio path (~0.1 s, +90 MB) - only while the microphone is on: paused
+        (as Mint starts for many) nothing can be heard, so it waits until the mic goes on (Dec 2026, memory)."""
+        if self._gate is None or getattr(self, "paused", False):
+            return
+        from mint.voice import voicelock
+        if getattr(voicelock.lock, "_session", None) is not None:
+            return
+
+        def warm() -> None:
+            time.sleep(3.0)                      # at start-up the pause comes a moment after the lock
+            if getattr(self, "paused", False) or self._gate is None:
+                return
+            voicelock.lock.score(np.zeros(8000, np.float32) + 1e-4)
+        threading.Thread(target=warm, daemon=True, name="voiceprint-warm").start()
+
     def set_paused(self, paused: bool) -> None:
         """Microphone fully off (wake word included) while paused."""
         self.paused = paused
@@ -644,6 +663,9 @@ class Mint:
             self._audio_rest_later()
         elif getattr(self.audio, "resting", False):
             threading.Thread(target=self.audio.wake, name="audio-wake", daemon=True).start()
+        if not paused:
+            self.stir()                          # a resting connection comes back while the mic starts
+            self._warm_voice_lock()
         self._print("[paused]" if paused else "[resumed]")
         self.ui.set_paused(paused)
         if paused and self.loop is not None and self.session is not None:
@@ -694,6 +716,17 @@ class Mint:
             input_uid=str(prefs.get("input_device") or ""),
             output_uid=str(prefs.get("output_device") or "")), daemon=True).start()
 
+    async def _share_forever(self) -> None:
+        while True:
+            try:
+                await self._mic_share_watch()
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("the call watcher failed; starting it again", exc_info=True)
+                await asyncio.sleep(5.0)
+
     async def _mic_share_watch(self) -> None:
         """A call or meeting app has the microphone.
 
@@ -712,7 +745,8 @@ class Mint:
             return
         free_since = 0.0
         while True:
-            await asyncio.sleep(1.5)
+            # Paused (mic off): a call is still noticed for the meeting offer, at half the pace (battery).
+            await asyncio.sleep(3.0 if self.paused and not (self._mic_lent_to or self._in_call) else 1.5)
             if self.meet is not None:
                 continue                          # Mint's own Google Meet call: its audio is Mint's already
             if not prefs.get("share_mic"):
@@ -1498,6 +1532,98 @@ class Mint:
                 log.debug("closing a stale session", exc_info=True)
         self.loop.create_task(close())
 
+    _resting_link = False                   # the Gemini connection is closed on purpose while paused (_rest_watch)
+    REST_AFTER = 180.0                      # paused and nothing happening this long: let the connection go
+    REST_LOOK = 10.0                        # how often _rest_watch looks
+
+    def _link_needed(self) -> str:
+        """Why the Gemini connection is needed now ('' = it isn't): Mint listening, words waiting to be sent, an
+        agent's report, a call, work in progress."""
+        if not self.paused:
+            return "listening"
+        if self._pending_text:
+            return "a request"
+        if getattr(self, "_ptt", False):
+            return "hold to talk"
+        if self.meet is not None:
+            return "a call"
+        try:
+            from mint.agents.runtime import hub as _hub
+            if _hub._outbox:
+                return "an agent's report"
+        except Exception:
+            pass
+        return ""
+
+    def _link_busy(self) -> bool:
+        """Something still under way that the open connection serves (so it is not let go)."""
+        if self._link_needed() or self._busy or getattr(self.audio, "playing", False) or not self.audio_in.empty():
+            return True
+        if self._tool_task is not None and not self._tool_task.done():
+            return True
+        try:
+            from mint.app import background
+            if background.running_note():
+                return True
+        except Exception:
+            pass
+        return False
+
+    def stir(self) -> None:
+        """Any thread: something may need the connection (a typed request, the hold-to-talk keys, the mic on) -
+        a resting connection is made again now rather than at the next look (_until_needed)."""
+        event, loop = getattr(self, "_stir_event", None), getattr(self, "loop", None)
+        if event is not None and loop is not None:
+            loop.call_soon_threadsafe(event.set)
+
+    async def _until_needed(self) -> None:
+        """Resting: wait until the connection is needed (_link_needed), then let run() connect. Looks once a
+        second (stir() makes it at once); no socket, no keep-alive, no hourly reconnect in the meantime."""
+        self._stir_event = asyncio.Event()
+        while True:
+            why = self._link_needed()
+            if why:
+                break
+            try:
+                await asyncio.wait_for(self._stir_event.wait(), 1.0)
+            except asyncio.TimeoutError:
+                pass
+            self._stir_event.clear()
+        self._resting_link = False
+        self._quiet_since = time.monotonic()      # a fresh quiet clock for the new connection
+        if time.monotonic() - getattr(self, "_rested_at", 0.0) > 600:
+            self._resume_handle = None            # after a long rest Google may have let it go: a fresh session
+        self._print(f"[connecting again: {why}]")
+
+    async def _rest_watch(self) -> None:
+        """Paused (the microphone off) with nothing happening for REST_AFTER: close the Gemini connection until
+        something needs it. Kept open, it pinged and was replaced by Google about every 10 minutes, all day, for
+        a Mint nobody was talking to (365 reconnects in the log; Dec 2026, battery). Typing, the shortcuts, the
+        mic going on or an agent's report connect again in about a second."""
+        # The quiet clock outlives a connection: Google replaces one every few minutes (sometimes 2), and a clock
+        # starting over with each never reached REST_AFTER.
+        if not getattr(self, "_quiet_since", 0.0):
+            self._quiet_since = time.monotonic()
+        while True:
+            await asyncio.sleep(self.REST_LOOK)
+            if self._link_busy():
+                self._quiet_since = time.monotonic()
+                continue
+            if time.monotonic() - max(self._quiet_since, self._last_active) < self.REST_AFTER:
+                continue
+            session = self.session
+            if session is None:
+                continue
+            self._resting_link = True
+            self._rested_at = time.monotonic()
+            self.session = None                  # from now on a typed request waits for the next connection
+            self._print("[paused and quiet - the connection rests until you need Mint]")
+            try:
+                await session.close()
+            except Exception:
+                log.debug("closing the resting connection", exc_info=True)
+            raise ConnectionResetError("resting")     # ends this connection's tasks; run() waits in _until_needed
+
     async def _idle_watch(self) -> None:
         """Fall asleep once the listening window has passed (listening.Window): a few seconds after
         Mint is done, unless work is in progress, Mint is speaking, or the user's words are still
@@ -1562,10 +1688,12 @@ class Mint:
         self._hush = False
         self._farewell_bytes = -1
         if self.session is None:
-            # Reconnecting (a voice change, a network drop): in testing a
+            # Reconnecting (a voice change, a network drop) or resting while paused: in testing a
             # request typed then was silently lost. Keep it for the new session.
             self._pending_text.append(text)
-            self._print(f"[typed while reconnecting - sending once connected: {text[:80]}]")
+            self.stir()
+            self._print(f"[typed while {'connecting' if self._resting_link else 'reconnecting'} - "
+                        f"sending once connected: {text[:80]}]")
             return
         from mint.app import control
         from mint.core import prefs
@@ -3403,6 +3531,10 @@ class Mint:
         else:
             self._own_mic.set()
         self._unload_task = asyncio.create_task(self._unload_watch())
+        if not self.text_mode:
+            # One watcher for the whole run, not one per connection: a call is noticed (and the meeting offer made)
+            # while the connection rests too.
+            self._share_task = asyncio.create_task(self._share_forever())
         self._date_task = asyncio.create_task(self._date_watch())
         if not os.environ.get(config.API_KEY_ENV):
             # A first run: the key is added in the welcome window (onboarding's Connect page) or Settings.
@@ -3412,6 +3544,9 @@ class Mint:
                 await asyncio.sleep(1.0)
             self._print("[Gemini key added - connecting]")
         while True:
+            if self._resting_link:
+                await self._until_needed()      # paused and idle: no connection until something needs Mint
+                attempt = 0                     # a rest is not a failure: the next blip is a routine one
             try:
                 from mint.voice import live_models
                 chosen = live_models.choose(config.MODEL)
@@ -3465,9 +3600,8 @@ class Mint:
                             group.create_task(self._listen())
                         if self.hands_free:
                             group.create_task(self._idle_watch())
+                            group.create_task(self._rest_watch())
                         group.create_task(self._prefer_watch())
-                        if not self.text_mode:
-                            group.create_task(self._mic_share_watch())
                         group.create_task(self._read_terminal())
                         group.create_task(self._meet_feed())
             except asyncio.CancelledError:
@@ -3483,6 +3617,9 @@ class Mint:
 
     async def _backoff(self, error: BaseException, attempt: int) -> None:
         self.session = None
+        if self._resting_link:
+            self._restarting = False
+            return                              # closed on purpose (_rest_watch): no outage, no retry clock
         if self._restarting:
             # new_session() closed it on purpose: reconnect at once, fresh.
             self._restarting = False

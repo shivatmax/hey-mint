@@ -43,6 +43,7 @@ D = 44             # orb diameter
 EDGE = 46          # orb centre distance from the screen edges
 BUBBLE_MAX = 290
 IDLE_HIDE = 6.0    # the bubble fades after this long with nothing new
+SETTLE = 1.0       # calm for this long (eyes and glow back at rest) before the face is left still
 REHIDE_AFTER = 3.0  # a hidden Mint that came out for "Hey Mint" goes back this long after it falls asleep
 WORD_IN = 0.34     # a caption word takes this long to rise into place
 STAGGER = 0.055
@@ -176,6 +177,17 @@ class _Ticker(AppKit.NSObject):
 # every 10 s). Off otherwise.
 _PROFILE = os.path.exists(os.path.expanduser("~/Library/Application Support/Mint/profile-ticks"))
 _prof: dict = {}
+
+
+def gaze(state: str, look_at, over: bool, center, mouse):
+    """Where the orb's eyes look, as (dx, dy) from its centre, or None (ahead): at the work while working, at the
+    pointer only while it is on the orb. Following the pointer everywhere redrew the face whenever the mouse moved
+    (Dec 2026, battery - "it doesn't need to track my pointer")."""
+    if state == "working" and look_at is not None:
+        return (look_at[0] - center[0], look_at[1] - center[1])
+    if over and state not in ("working", "thinking"):
+        return (mouse[0] - center[0], mouse[1] - center[1])
+    return None
 
 
 def _profiled(name: str, took: float) -> None:
@@ -469,6 +481,7 @@ class HUD:
         (the notch still opens on hover or a tap); the orb fades away. It comes back by itself when it has something to
         say or do ("Hey Mint", a reply, news) - peek=True: only for that, it hides again when it goes back to sleep -
         or for good with the Show button / ⌃⌥H."""
+        gfx.kick()                               # shown or hidden: redrawn now, not at the next calm look
         on = bool(on)
         self._peeking = bool(peek and not on)
         if on == self.hidden:
@@ -694,6 +707,23 @@ class HUD:
 
     def _touch(self) -> None:
         self._last_activity = time.monotonic()
+        gfx.kick()                               # something to show: every calm ticker runs at full speed again
+
+    def _place_hot_zone(self, center) -> None:
+        """The floating orb's hover zone (gfx.HotZone): a little inside the orb, under its window. None while
+        the orb is hidden or Mint lives in the notch (the notch has its own)."""
+        zone = getattr(self, "_hot", None)
+        window = getattr(self, "_orb_window", None)
+        shown = (window is not None and window.isVisible() and not self.hidden and not prefs.get("notch_mode")
+                 and not getattr(self, "island_active", False))
+        if not shown:
+            if zone is not None:
+                zone.hide()
+            return
+        if zone is None:
+            zone = self._hot = gfx.HotZone(window.level() - 1, effects.SHARING)
+        r = D * 0.75
+        zone.place(center[0] - r, center[1] - r, 2 * r, 2 * r)
 
     def _update_chat_status(self) -> None:
         if not self._built:
@@ -844,30 +874,29 @@ class HUD:
             self._interactive = want
             self._orb_window.setIgnoresMouseEvents_(not want)
 
-        # Eyes: on the work while working or thinking, on the pointer otherwise.
-        look = None
-        if self._state == "working" and self._look_at is not None:
-            look = (self._look_at[0] - center[0], self._look_at[1] - center[1])
-        elif self._state not in ("working", "thinking"):
-            look = (mouse.x - center[0], mouse.y - center[1])
+        # Eyes: on the work while working, on the pointer only while it is on Mint (hovering) - following it all
+        # over the screen redrew the face 30 times a second whenever the mouse moved (Dec 2026, battery).
+        look = gaze(self._state, self._look_at, over, center, (mouse.x, mouse.y))
         busy = self._activity is not None or self._state in ("working", "thinking", "speaking")
         self.orb.primary = True                  # the orb Mint drives (floating or in the notch) wears the status badge
-        # Calm: asleep, nothing near, nothing showing. The face then changes twice a second, doesn't breathe and
-        # doesn't follow the room's sound - every change redraws the screen (WindowServer), 30 times a second,
-        # for hours (12 Oct, battery). The pointer is still checked every tick, so coming near wakes it at once.
+        # The orb's hover zone follows it (floating; in the notch the notch has its own): the pointer arriving
+        # wakes the tickers at once, so calm ones need not look for it.
+        self._place_hot_zone(center)
+        # Calm: asleep, nothing near, nothing showing - the face stays as it is: no breathing, no Zzz, no
+        # following the room's sound, no redraws at all (every change redraws the screen - WindowServer - for
+        # hours: 12 Oct, Dec 2026, battery). The ticker looks once a second; hovering, clicking, words or any
+        # change of state wake it at once (gfx.kick).
         calm = (self._state in ("sleeping", "paused", "offline") and not over and not dragging and not busy
                 and not self._bubble_visible and not self._bubble_dirty and not getattr(self, "island_active", False)
                 and not getattr(self.chat, "is_open", False))
+        if not calm:
+            self._lively_at = now
+        # A second at full speed first, so the eyes and the glow settle back before the face is left still.
+        settled = calm and now - getattr(self, "_lively_at", 0.0) > SETTLE
         self.orb.calm = calm
-        # Calm: the ticker itself slows to 10 a second (the pointer is still checked every tick, so coming near
-        # brings it back at once) and the face is updated every 5th (twice a second).
-        gfx.pace(self, "_timer", self._ticker, "tick:", 0.1 if calm else 1 / 30)
-        if calm:
-            self._calm_n = (getattr(self, "_calm_n", 0) + 1) % 5
-            if self._calm_n:
-                return
-        else:
-            self._calm_n = 0
+        gfx.pace(self, "_timer", self._ticker, "tick:", gfx.CALM if settled else gfx.FAST)
+        if settled:
+            return
         self.orb.tick(now, 0.0 if calm else self._level, look, over, busy)
 
         if self._bubble_dirty or (self._activity and int(now * 3) != int((now - 1 / 30) * 3)):

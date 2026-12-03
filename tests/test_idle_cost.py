@@ -68,14 +68,23 @@ def test_a_calm_notch_looks_less_often_and_wakes_at_once():
         from mint import notch
     n = notch.Notch.__new__(notch.Notch)
     n.cx, n.nw, n.top, n.nh = 700.0, 200.0, 900.0, 32.0
+    n.size, n.ear = (264, 32), 6.0                  # compact: the notch and its wings
     n.battery_peek_until = n.search_until = n.agent_until = n.drag_until = n.music_peek_until = 0.0
     hud = types.SimpleNamespace(_state="sleeping", _activity=None, _said=types.SimpleNamespace(words=None),
                                 _you=types.SimpleNamespace(words=None))
     far = types.SimpleNamespace(x=100.0, y=100.0)
-    near = types.SimpleNamespace(x=720.0, y=880.0)
+    under = types.SimpleNamespace(x=720.0, y=800.0)  # a browser's tabs, just under the notch
+    on = types.SimpleNamespace(x=720.0, y=890.0)
     now = time.monotonic()
     assert not n._stirring(hud, far, now)
-    assert n._stirring(hud, near, now)              # the pointer coming: full speed (hover feels instant)
+    assert not n._stirring(hud, under, now)         # near is not on: the hover zone (gfx.HotZone) says when it is
+    pressed = notch._mouse_down
+    try:
+        notch._mouse_down = lambda: True
+        assert n._stirring(hud, under, now)         # ...unless dragging something to it (no hover during a drag)
+    finally:
+        notch._mouse_down = pressed
+    assert n._stirring(hud, on, now)
     hud._state = "speaking"
     assert n._stirring(hud, far, now)
     hud._state, n.music_peek_until = "sleeping", now + 3

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import functools
+import time
+import weakref
 
 import AppKit
+import objc
 
 from mint.core import prefs
 
@@ -218,10 +221,32 @@ def track_close(button, on_card: bool, mouse) -> None:
     button.setHot_(on_card and AppKit.NSPointInRect(local, button.bounds()))
 
 
+FAST = 1 / 30              # a ticker while something moves
+CALM = 1.0                 # a ticker while nothing moves and nothing is near: one look a second (Dec 2026, battery:
+                           # 10 looks a second on four tickers was ~5% of a core all day). Hover zones (HotZone) and
+                           # kick() bring every ticker back to full speed at once, so nothing feels slower.
+_paced: dict = {}          # (id(owner), attr) -> [owner ref, attr, target, selector, common, fastest interval]
+
+
+def _ref(owner):
+    try:
+        return weakref.ref(owner)
+    except TypeError:
+        return lambda: owner
+
+
 def pace(owner, attr: str, target, selector: str, interval: float, common: bool = False):
     """Keep `owner.<attr>` a repeating NSTimer firing every `interval` s, made again only when the interval
     changes: a ticker can run at 30 a second while something moves and slow down when calm (an NSTimer that
-    fires and does nothing still wakes the Mac - battery, 14 Oct). A little tolerance lets macOS group wake-ups."""
+    fires and does nothing still wakes the Mac - battery, 14 Oct). A little tolerance lets macOS group wake-ups.
+    Every paced ticker is remembered, so kick() can bring it back to its fastest pace at once."""
+    key = (id(owner), attr)
+    entry = _paced.get(key)
+    if entry is None or entry[0]() is not owner:
+        _paced[key] = [_ref(owner), attr, target, selector, common, interval]
+    else:
+        entry[2], entry[3], entry[4] = target, selector, common
+        entry[5] = min(entry[5], interval)
     timer = getattr(owner, attr, None)
     if timer is not None and timer.isValid() and abs(timer.timeInterval() - interval) < 1e-6:
         return timer
@@ -229,11 +254,170 @@ def pace(owner, attr: str, target, selector: str, interval: float, common: bool 
         timer.invalidate()
     timer = AppKit.NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(interval, target, selector,
                                                                                     None, True)
-    timer.setTolerance_(interval * 0.2)
+    timer.setTolerance_(min(interval * 0.2, 0.5) if interval < CALM else interval * 0.5)
     AppKit.NSRunLoop.currentRunLoop().addTimer_forMode_(
         timer, AppKit.NSRunLoopCommonModes if common else AppKit.NSDefaultRunLoopMode)
     setattr(owner, attr, timer)
     return timer
+
+
+_kick = {"pending": False, "at": -1e9}
+LIVELY = 10.0              # s after a kick in which slow tickers keep their full pace (the notch opening after a hover)
+
+
+def lively() -> bool:
+    """Was there a kick (the pointer on Mint, a click, words, a change) in the last LIVELY seconds?"""
+    return time.monotonic() - _kick["at"] < LIVELY
+
+
+def kick() -> None:
+    """Main thread: something happened (the pointer reached Mint, a click, words, a state change) - every paced
+    ticker that slowed down for calm runs again now, at its full pace. Each slows itself down again once calm."""
+    _kick["pending"] = False
+    _kick["at"] = time.monotonic()
+    for key, entry in list(_paced.items()):
+        ref, attr, target, selector, common, fastest = entry
+        owner = ref()
+        if owner is None:
+            _paced.pop(key, None)
+            continue
+        timer = getattr(owner, attr, None)
+        if timer is None or not timer.isValid():
+            continue                             # stopped on purpose (closed, torn down): not ours to start
+        if timer.timeInterval() > fastest + 1e-6:
+            timer = pace(owner, attr, target, selector, fastest, common)
+            timer.setFireDate_(AppKit.NSDate.date())     # on the next pass of the run loop, not inside the caller
+
+
+def kick_soon() -> None:
+    """Any thread: kick() on the main thread (once, however many ask before it runs)."""
+    if _kick["pending"]:
+        return
+    _kick["pending"] = True
+    try:
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(kick)
+    except Exception:
+        _kick["pending"] = False
+
+
+class _HotView(AppKit.NSView):
+    """The pointer arriving on Mint (the notch, the orb) is noticed by macOS itself: a tracking area costs nothing
+    until it fires, where looking for the pointer 10 times a second cost battery all day."""
+
+    def updateTrackingAreas(self):
+        for area in list(self.trackingAreas()):
+            self.removeTrackingArea_(area)
+        options = (AppKit.NSTrackingMouseEnteredAndExited | AppKit.NSTrackingActiveAlways
+                   | AppKit.NSTrackingInVisibleRect | AppKit.NSTrackingEnabledDuringMouseDrag)
+        self.addTrackingArea_(AppKit.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+            AppKit.NSZeroRect, options, self, None))
+        objc.super(_HotView, self).updateTrackingAreas()
+
+    def _arrived(self):
+        kick()
+        zone = getattr(self, "mint_zone", None)       # (not "zone": every NSObject has a -zone method)
+        if isinstance(zone, HotZone):
+            zone.disarm()                        # the clicks that follow go through, as before the zone existed
+
+    def mouseEntered_(self, event):
+        self._arrived()
+
+    def mouseMoved_(self, event):
+        self._arrived()
+
+    def mouseDown_(self, event):
+        self._arrived()                          # (only if the pointer appeared without moving: a warp)
+
+    def rightMouseDown_(self, event):
+        self._arrived()
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+
+class HotZone:
+    """An invisible patch of screen just under one of Mint's windows: the pointer entering it wakes Mint's tickers
+    (kick). Its window sits one level below the window it guards. It takes the mouse only until the pointer
+    arrives: then it lets the mouse through (disarm), so a click lands where it always did - Mint's window once
+    that takes the mouse, else the app or menu bar item underneath - and it is armed again once the pointer has
+    left (place, every tick of its owner)."""
+
+    def __init__(self, level: int, sharing=None) -> None:
+        self.rect = None
+        self.level = level
+        self.panel = None
+        self.sharing = sharing
+        self.armed = True
+
+    def disarm(self) -> None:
+        if self.armed and self.panel is not None:
+            self.armed = False
+            self.panel.setIgnoresMouseEvents_(True)
+
+    def _rearm(self) -> None:
+        """Armed only while the pointer is off the zone: placed (or shown again) under a resting pointer - no
+        entering will come - it stays disarmed, so the first click there isn't kept."""
+        if self.panel is None or self.rect is None:
+            return
+        mouse = AppKit.NSEvent.mouseLocation()
+        x, y, w, h = self.rect
+        if x <= mouse.x <= x + w and y <= mouse.y <= y + h:
+            if self.armed:
+                kick()
+            self.disarm()
+        elif not self.armed:
+            self.armed = True
+            self.panel.setIgnoresMouseEvents_(False)
+
+    def _build(self, rect) -> None:
+        style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
+        panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            rect, style, AppKit.NSBackingStoreBuffered, False)
+        panel.setOpaque_(False)
+        # Not quite clear: macOS lets clicks and tracking through fully transparent pixels. Under the notch's black
+        # or the orb this 1% is never seen.
+        panel.setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.0, 0.01))
+        panel.setHasShadow_(False)
+        panel.setIgnoresMouseEvents_(False)
+        panel.setHidesOnDeactivate_(False)
+        panel.setFloatingPanel_(True)
+        panel.setLevel_(self.level)                # after setFloatingPanel, which resets the level
+        panel.setMovable_(False)
+        panel.setCollectionBehavior_(
+            AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces | AppKit.NSWindowCollectionBehaviorStationary
+            | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary | AppKit.NSWindowCollectionBehaviorIgnoresCycle)
+        if self.sharing is not None:
+            panel.setSharingType_(self.sharing)
+        view = _HotView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, rect.size.width, rect.size.height))
+        view.mint_zone = self
+        view.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+        panel.setContentView_(view)
+        panel.setAcceptsMouseMovedEvents_(True)
+        self.panel = panel
+
+    def place(self, x: float, y: float, w: float, h: float) -> None:
+        """Main thread: cover this screen rectangle (points, origin bottom-left); w or h <= 0 takes it away."""
+        rect = (round(x), round(y), round(w), round(h))
+        if rect == self.rect:
+            self._rearm()
+            return
+        self.rect = rect
+        if rect[2] <= 0 or rect[3] <= 0:
+            if self.panel is not None:
+                self.panel.orderOut_(None)
+            return
+        frame = AppKit.NSMakeRect(*rect)
+        if self.panel is None:
+            self._build(frame)
+        else:
+            self.panel.setFrame_display_(frame, False)
+        if not self.panel.isVisible():
+            self.panel.orderFrontRegardless()
+        self._rearm()
+
+    def hide(self) -> None:
+        self.place(0, 0, 0, 0)
 
 
 def stow(window) -> None:

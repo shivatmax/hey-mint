@@ -809,12 +809,12 @@ class _Driver:
 
     def start(self) -> None:
         if self.timer is None:
-            self.timer = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-                0.5, self.target, "tick:", None, True)
+            gfx.pace(self, "timer", self.target, "tick:", 0.5)
 
     def tick(self) -> None:
         self.ticks += 1
         info = None
+        shown = False
         for player in list(_views):
             window = player.view.window()
             if window is None:
@@ -823,12 +823,16 @@ class _Driver:
                 continue
             player.in_window = True
             if window.isVisible() and not player.view.isHiddenOrHasHiddenAncestor():
+                shown = True
                 info = info or _music().cached()
                 _music().want_fast(1.5)
                 player.update(info)
         if _compact:
             info = info or _music().cached()
             _paint_compact(info)
+        # No player on screen: a look every 5 s (it was twice a second all day; Dec 2026, battery). A song
+        # changing kicks it at once (notch: music.on_change -> gfx.kick_soon), as does the notch opening.
+        gfx.pace(self, "timer", self.target, "tick:", 0.5 if shown or gfx.lively() else 5.0)
 
 
 _driver_instance: list = []

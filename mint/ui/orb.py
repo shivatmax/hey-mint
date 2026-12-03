@@ -65,10 +65,10 @@ def _circle(layer, diameter, center):
     return layer
 
 
-def _spin(layer, seconds, clockwise=True, key="spin"):
+def _spin(layer, seconds, clockwise=True, key="spin", start=0.0):
     turn = Quartz.CABasicAnimation.animationWithKeyPath_("transform.rotation.z")
-    turn.setFromValue_(0.0)
-    turn.setToValue_((-2 if clockwise else 2) * math.pi)
+    turn.setFromValue_(start)
+    turn.setToValue_(start + (-2 if clockwise else 2) * math.pi)
     turn.setDuration_(seconds)
     turn.setRepeatCount_(float("inf"))
     layer.addAnimation_forKey_(turn, key)
@@ -175,8 +175,9 @@ class Orb:
             self.swirl_b.setCompositingFilter_("screenBlendMode")
         except Exception:
             pass
-        _spin(self.swirl_a, 7.0, clockwise=True)
-        _spin(self.swirl_b, 4.6, clockwise=False)
+        self._swirling = False              # the swirl turns only while there is life to show (swirl())
+        self._parked = False                # its owner isn't showing it (park())
+        self._speed = 0.0
         # A soft darker centre keeps the face readable over the colours.
         self.shade = _circle(Quartz.CAGradientLayer.layer(), d, mid)
         self.shade.setType_(Quartz.kCAGradientLayerRadial)
@@ -387,6 +388,32 @@ class Orb:
         self._star_image = gfx.cg_image(gfx.symbol("sparkle", 14, white=True))
         self.apply_state("starting")
 
+    def swirl(self, on: bool) -> None:
+        """The colours turning inside the ball: only while there is life to show (awake, busy, the pointer on it).
+        An endless turn redraws the screen 60 times a second for as long as it runs - for every orb, all day, even
+        asleep and even in a window nobody saw (Dec 2026, battery). Stopped where it is, so it never jumps."""
+        on = bool(on) and not self._parked
+        if on == self._swirling:
+            return
+        self._swirling = on
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        for layer, seconds, clockwise in ((self.swirl_a, 7.0, True), (self.swirl_b, 4.6, False)):
+            if on:
+                angle = float(layer.valueForKeyPath_("transform.rotation.z") or 0.0)
+                _spin(layer, seconds, clockwise=clockwise, start=angle)
+            else:
+                shown = layer.presentationLayer() or layer
+                angle = float(shown.valueForKeyPath_("transform.rotation.z") or 0.0)
+                layer.removeAnimationForKey_("spin")
+                layer.setValue_forKeyPath_(angle, "transform.rotation.z")
+        Quartz.CATransaction.commit()
+
+    def park(self, on: bool) -> None:
+        """Its owner isn't showing it (a closed island, a hidden card): nothing turns until it shows again."""
+        self._parked = bool(on)
+        self.swirl(not on and (self._speed > 0 or getattr(self, "_hover", 0.0) > 0.3))
+
     def _snooze(self) -> None:
         """A small 'z' drifts up while asleep."""
         d = self.d
@@ -454,11 +481,14 @@ class Orb:
         self.badge.setBorderColor_(bright)
         self.badge_icon.setBackgroundColor_(gfx.cg(gfx.light(rgb)))
 
-        # Faster swirl when busy, lazy when asleep.
-        speed = {"sleeping": 0.25, "paused": 0.0, "starting": 0.5, "offline": 0.0,
+        # Faster swirl when busy, still when asleep (hovering stirs it: tick).
+        speed = {"sleeping": 0.0, "paused": 0.0, "starting": 0.5, "offline": 0.0,
                  "awake": 1.0, "thinking": 2.4, "working": 2.8, "speaking": 1.8}.get(state, 1.0)
-        for layer in (self.swirl_a, self.swirl_b):
-            _set_speed(layer, speed)
+        self._speed = speed
+        if speed > 0:
+            for layer in (self.swirl_a, self.swirl_b):
+                _set_speed(layer, speed)
+        self.swirl(speed > 0 or getattr(self, "_hover", 0.0) > 0.3)
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setAnimationDuration_(0.4)
         self.core.setOpacity_(0.62 if dim else 1.0)
@@ -1144,6 +1174,12 @@ class Orb:
         state = self.state
         self._busy = bool(visible_work) or state in ("thinking", "working")
         self._hover += ((1.0 if hovering else 0.0) - self._hover) * 0.25
+        stir = self._speed > 0 or self._hover > 0.3            # asleep, the pointer on it stirs the swirl
+        if stir != self._swirling:
+            if stir and self._speed == 0:
+                for layer in (self.swirl_a, self.swirl_b):
+                    _set_speed(layer, 0.6)
+            self.swirl(stir)
         asleep = state in ("sleeping", "paused", "offline")
         calm = getattr(self, "calm", False)          # hud: asleep and nothing near - a still face, no redraws
         if asleep and not getattr(self, "_asleep_since", 0.0):

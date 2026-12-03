@@ -1083,7 +1083,7 @@ class Stage:
             1 / 30, self._actions, "tick:", None, True)
         try:
             from mint.ui import sharing
-            sharing.apply()
+            sharing.apply(force=True)
         except Exception:
             pass
 

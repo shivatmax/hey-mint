@@ -61,6 +61,7 @@ def installed() -> dict:
             "codex": os.path.isdir(os.path.dirname(CODEX_DIR)) or bool(shutil.which("codex"))
             or any(os.path.isdir(p) for p in CODEX_APPS)}
     return dict(_installed["apps"])
+ALIVE_EVERY = 10.0       # with no Claude Code / Codex process: how often to look for one (nothing else is read)
 POLL = 0.6               # seconds between looks at the files already followed
 SCAN = 4.0               # seconds between looks for new session files
 FRESH = 20 * 60          # a file written within this long is followed
@@ -158,6 +159,15 @@ class _File:
         self.offset, self.inode, self.carry, self.key, self.mtime = -1, 0, b"", "", 0.0
 
 
+
+def _agent_processes() -> bool:
+    """A Claude Code (`claude`) or Codex (`codex`) process is running. True when it can't be told (no pgrep)."""
+    import subprocess
+    try:
+        return subprocess.run(["pgrep", "-xq", "claude|codex"], timeout=3).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
 class Watcher:
     def __init__(self) -> None:
         self._gen = 0                   # bumped by every change (_dirty = True): sessions() is cached against it
@@ -248,6 +258,16 @@ class Watcher:
 
     # --- the thread -------------------------------------------------------------------------------
 
+    def _agents_alive(self) -> bool:
+        """Is a Claude Code or Codex process running? Asked of the system (pgrep, a few ms) at most every
+        ALIVE_EVERY seconds. With none, the watcher reads no files at all (Dec 2026, battery: it scanned the
+        session folders every 4 s, and every 0.6 s for a minute after any write, all day)."""
+        now = time.monotonic()
+        if now - getattr(self, "_alive_at", -1e9) >= ALIVE_EVERY:
+            self._alive_at = now
+            self._alive = _agent_processes()
+        return getattr(self, "_alive", True)
+
     def _run(self) -> None:
         while True:
             try:
@@ -263,10 +283,18 @@ class Watcher:
         for that often anyway) while nothing is followed or nothing was written for a minute - a Mac left on
         with idle sessions otherwise wakes for this ~100 times a minute (battery, 12 Oct)."""
         newest = max((f.mtime or 0.0 for f in self._files.values()), default=0.0)
-        return POLL if time.time() - newest < 60 else SCAN
+        if time.time() - newest < 60:
+            return POLL
+        return SCAN if getattr(self, "_alive", True) else ALIVE_EVERY
 
     def _pass(self) -> None:
         now = time.time()
+        alive = self._agents_alive()
+        if not alive and not getattr(self, "_was_alive", True):
+            self._expire(now)                    # no agent running: only let finished sessions age out
+            self._flush()
+            return
+        self._was_alive = alive                  # (the pass after the last one quits still reads its last lines)
         if now - self._last_scan > SCAN:
             self._last_scan = now
             self._scan(now)

@@ -50,9 +50,21 @@ def _desired():
     return AppKit.NSWindowSharingReadOnly if visible() else AppKit.NSWindowSharingNone
 
 
-def apply() -> None:
-    """Main thread: give every Mint window the sharing type it should have."""
+_applied = {"key": None}
+
+
+def apply(force: bool = False) -> None:
+    """Main thread: give every Mint window the sharing type it should have. Once a second (_SharingKeeper) it
+    looks only whether the windows or the wish changed - the full pass over every window was 1 ms each time."""
     want = _desired()
+    if not force:
+        try:
+            key = (want, tuple(w.windowNumber() for w in AppKit.NSApplication.sharedApplication().windows()))
+        except Exception:
+            key = None
+        if key is not None and key == _applied["key"]:
+            return
+        _applied["key"] = key
     chat = None
     try:
         from mint.screen import ground
@@ -155,11 +167,8 @@ def _indicator(on: bool) -> None:
         dot.setBorderColor_(AppKit.NSColor.whiteColor().CGColor())
         dot.setPosition_(Quartz.CGPointMake(bx + orb.d * 0.38, by + orb.d * 0.38))
         orb.body.addSublayer_(dot)
-        pulse = Quartz.CAKeyframeAnimation.animationWithKeyPath_("opacity")
-        pulse.setValues_([1.0, 0.45, 1.0])
-        pulse.setDuration_(1.8)
-        pulse.setRepeatCount_(float("inf"))
-        dot.addAnimation_forKey_(pulse, "pulse")
+        # Still, not pulsing: an endless animation redraws the screen 60 times a second for as long as Mint is
+        # visible to screen sharing - all day for some (Dec 2026, battery).
         _dot = dot
     elif not on and _dot is not None:
         _dot.removeFromSuperlayer()
@@ -181,7 +190,11 @@ def _refresh_chat() -> None:
 class _SharingKeeper(AppKit.NSObject):
     def tick_(self, timer):
         if not _private:
+            from mint.ui.hud import _PROFILE, _profiled
+            started = time.perf_counter() if _PROFILE else 0.0
             apply()
+            if _PROFILE:
+                _profiled("sharing", time.perf_counter() - started)
 
 
 _keeper = None
@@ -205,7 +218,7 @@ def install() -> None:
         log.warning("could not wrap screen capture; Mint may see itself while visible", exc_info=True)
     _keeper = _SharingKeeper.alloc().init()
     AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-        1.0, _keeper, "tick:", None, True)
+        1.0, _keeper, "tick:", None, True).setTolerance_(0.5)    # macOS may group it with other wake-ups
     def changed(key, value):
         if key == PREF:
             AppHelper.callAfter(apply)

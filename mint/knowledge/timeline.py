@@ -72,12 +72,17 @@ def _window_name(pid: int) -> str:
     return ""
 
 
-def _incognito(browser: str) -> bool:
+def _incognito(browser: str, bundle: str = "") -> bool:
     """Chrome, Brave, Edge and Arc say "incognito" as the front window's mode. When that
-    cannot be read, count it as private: better a gap than a private page recorded."""
+    cannot be read, count it as private: better a gap than a private page recorded. Asked only while the browser
+    runs (compiled inside `run script`, so a browser that just quit isn't started again)."""
     import subprocess
+    script = f'tell application "{browser}" to return mode of front window'
+    if bundle:
+        from mint.tools.harness import _if_running
+        script = _if_running(bundle, script)
     try:
-        done = subprocess.run(["osascript", "-e", f'tell application "{browser}" to return mode of front window'],
+        done = subprocess.run(["osascript", "-e", script],
                               capture_output=True, text=True, timeout=3)
         return done.returncode != 0 or done.stdout.strip().lower() != "normal"
     except Exception:
@@ -107,24 +112,48 @@ def sample() -> dict | None:
     if bundle == "com.apple.Safari":
         # Safari does not say whether a window is private, so no page is recorded from it at all.
         return {"app": entry["app"], "title": "(a Safari page)"}
+    if bundle != _tab_seen["bundle"]:
+        _tab_seen.update(bundle="", title="", entry=None)   # another app in between: the page may have changed
     if bundle in harness_tools._BROWSERS:
-        name, family = harness_tools._BROWSERS[bundle]
-        if family == "chrome" and _incognito(name):
-            return {"app": entry["app"], "title": "(a private window)"}
-        if title and title == _last["title"] and _last["url"]:
-            entry["url"] = _last["url"]
-        else:
-            try:
-                url, tab = harness_tools._tab_info(app)
-                if not title and tab:
-                    # Chromium browsers often give no window title over AX; the tab has one.
-                    if any(p in tab.lower() for p in PRIVATE):
-                        return {"app": entry["app"], "title": "(a private window)"}
-                    entry["title"] = tab[:200]
-                if url and not url.startswith(("chrome://", "about:", "file://")):
-                    entry["url"] = url[:300]
-            except Exception:
-                pass
+        # The same window title as the last look: the same page - no Apple Events to the browser. Asking it every
+        # 15 s woke it all day, and an ask while it was quitting started it again (Dec 2026).
+        return _browser_cached(app, bundle, title, entry)
+    return entry
+
+
+_tab_seen = {"bundle": "", "title": "", "entry": None}
+
+
+def _browser_cached(app, bundle: str, title: str, entry: dict) -> dict:
+    """The private-window check every time (a private window can carry the same title as a normal one: better a
+    gap than a private page recorded); only the page lookup is skipped for a title already seen with its URL."""
+    from mint.tools import harness as harness_tools
+    name, family = harness_tools._BROWSERS[bundle]
+    if family == "chrome" and _incognito(name, bundle):
+        return {"app": entry["app"], "title": "(a private window)"}
+    seen = _tab_seen["entry"]
+    if title and _tab_seen["bundle"] == bundle and _tab_seen["title"] == title and seen and seen.get("url") \
+            and time.time() - _tab_seen.get("at", 0.0) < HEARTBEAT:
+        return dict(seen)
+    result = _browser_entry(app, bundle, title, entry)
+    if result.get("url"):                        # a failed lookup is tried again next time
+        _tab_seen.update(bundle=bundle, title=title, entry=dict(result), at=time.time())
+    return result
+
+
+def _browser_entry(app, bundle: str, title: str, entry: dict) -> dict:
+    from mint.tools import harness as harness_tools
+    try:
+        url, tab = harness_tools._tab_info(app)
+        if not title and tab:
+            # Chromium browsers often give no window title over AX; the tab has one.
+            if any(p in tab.lower() for p in PRIVATE):
+                return {"app": entry["app"], "title": "(a private window)"}
+            entry["title"] = tab[:200]
+        if url and not url.startswith(("chrome://", "about:", "file://")):
+            entry["url"] = url[:300]
+    except Exception:
+        pass
     return entry
 
 

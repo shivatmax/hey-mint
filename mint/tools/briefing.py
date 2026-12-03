@@ -57,7 +57,10 @@ def _reminders() -> str:
 
 
 def _mail() -> str:
+    from mint.app import email_remote
     from mint.tools import everyday as skills
+    if not email_remote.mail_running():
+        return ""                     # a briefing never opens Mail (Dec 2026): read only when it is open already
     out = skills.list_emails(10)
     return "" if out.startswith("Could not") else out
 

@@ -225,7 +225,7 @@ class Emotes:
             if sharing._dot is not None:
                 sharing._dot.removeFromSuperlayer()
                 sharing._dot = None
-            sharing.apply()                       # the "on air" dot follows onto the new orb
+            sharing.apply(force=True)             # the "on air" dot follows onto the new orb
         except Exception:
             log.debug("sharing dot did not move", exc_info=True)
 

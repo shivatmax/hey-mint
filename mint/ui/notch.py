@@ -303,6 +303,15 @@ def _white(alpha=1.0):
 
 # --- the island at the notch --------------------------------------------------------------------
 
+
+
+def _mouse_down() -> bool:
+    return bool(AppKit.NSEvent.pressedMouseButtons() & 1)
+
+
+def _music_kick(*_) -> None:
+    gfx.kick_soon()
+
 class Notch:
     def __init__(self) -> None:
         self.hud = None
@@ -504,7 +513,12 @@ class Notch:
         self._build_rim(box.layer())
         self._resize(self.nw + 2 * WING, self.nh, animate=False)
         self.ticker = MintNotchTicker.alloc().initWithOwner_(self)
-        gfx.pace(self, "_timer", self.ticker, "tick:", 1 / 30, common=True)     # 10 a second when calm (tick)
+        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.FAST, common=True)   # once a second when calm (tick)
+        try:
+            from mint.tools import music as _music
+            _music.on_change(_music_kick)       # a song starting or changing shows at once (once: same function)
+        except Exception:
+            log.debug("music changes not followed", exc_info=True)
         center = AppKit.NSNotificationCenter.defaultCenter()
         self._menus = 0
 
@@ -685,6 +699,20 @@ class Notch:
     def _inside(self, point) -> bool:
         x, y, w, h = self._rect_screen()
         return x <= point.x <= x + w and y <= point.y <= y + h
+
+    def _place_hot_zone(self) -> None:
+        """The notch's hover zone (gfx.HotZone), just under the panel over the shape as it is: the pointer arriving
+        on the notch wakes the calm tickers at once - before, they looked for it 10 times a second all day, and at
+        30 whenever it was anywhere near the top of the screen (a browser's tabs; Dec 2026, battery)."""
+        zone = getattr(self, "_hot", None)
+        if zone is None:
+            from mint.ui import effects
+            zone = self._hot = gfx.HotZone(LEVEL - 1, effects.SHARING)
+        if self.phase != "on" or self.panel is None or not self.panel.isVisible():
+            zone.hide()
+            return
+        x, y, w, h = self._rect_screen()
+        zone.place(x, y - 4, w, h + 4)          # (and the few points under it that count as on it)
 
     def _resize(self, w, h, animate=True, lead=False) -> None:
         w, h = round(w), round(h)
@@ -926,14 +954,20 @@ class Notch:
     def tick(self) -> None:
         hud = self.hud
         if hud is None or not getattr(hud, "_built", False) or self.phase != "on":
+            if getattr(self, "_hot", None) is not None:
+                self._hot.hide()                # no notch, no hover zone over the menu bar
             return                              # off, or a transition is steering the shape
         now = time.monotonic()
         mouse = AppKit.NSEvent.mouseLocation()
         # Nothing on the notch is moving and nothing is near: a look 10 times a second is plenty - the ticker
         # itself slows (a timer firing to do nothing still wakes the Mac). Anything happening (the pointer coming
         # close, Mint waking, words, a song) is back at 30.
-        gfx.pace(self, "_timer", self.ticker, "tick:",
-                 0.1 if self._calm and not self._stirring(hud, mouse, now) else 1 / 30, common=True)
+        stirring = self._stirring(hud, mouse, now)
+        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM if self._calm and not stirring else gfx.FAST,
+                 common=True)
+        self._place_hot_zone()
+        if self._calm and not stirring and self._unchanged(hud, mouse, now):
+            return                              # calm and nothing it shows changed: no full look (~5 ms)
         island = self._island()
         inside = self._inside(mouse)
         near_notch = (abs(mouse.x - self.cx) < self.nw / 2 + WING and mouse.y > self.top - self.nh - 4)
@@ -1135,7 +1169,27 @@ class Notch:
         if self._mouse_through != (not inside):
             self._mouse_through = not inside
             self.panel.setIgnoresMouseEvents_(not inside)
+        if mode != self.mode and mode not in ("compact", "plain"):
+            gfx.kick()                          # opening: its battery, calendar, shelf and search views look again
         self.mode = mode
+
+    FULL_EVERY = 5.0                            # calm: a full look at least this often, whatever the signs say
+
+    def _unchanged(self, hud, mouse, now: float) -> bool:
+        """Calm: has anything the notch shows changed since the last full look? Cheap signs only (a full look
+        is ~5 ms of AppKit calls: 0.5% of a core once a second, all day - Dec 2026, battery). Anything else
+        is caught by the full look every FULL_EVERY seconds, or at once by a kick (words, the pointer, a song,
+        an agent's news)."""
+        island = self._island()
+        sign = (getattr(hud, "_state", ""), getattr(hud, "_activity", None) is not None, getattr(hud, "hidden", False),
+                bool(getattr(getattr(hud, "chat", None), "is_open", False)), self._inside(mouse), self.progress,
+                self.battery_peek_until, self.search_until, self.drag_until, self.music_peek_until,
+                bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"))
+        if gfx.lively() or sign != getattr(self, "_calm_sign", None) or now - getattr(self, "_full_at", 0.0) > \
+                self.FULL_EVERY:
+            self._calm_sign, self._full_at = sign, now
+            return False
+        return True
 
     def _stirring(self, hud, mouse, now: float) -> bool:
         """Cheap: is anything starting that the notch must follow at full speed?"""
@@ -1143,8 +1197,12 @@ class Notch:
             return True
         if getattr(getattr(hud, "_said", None), "words", None) or getattr(getattr(hud, "_you", None), "words", None):
             return True
-        if abs(mouse.x - self.cx) < self.nw / 2 + WING + 160 and mouse.y > self.top - self.nh - 160:
-            return True                         # the pointer is coming (hover must feel instant)
+        if self._inside(mouse):
+            return True                         # on the shape (arriving there is noticed by the hover zone at once)
+        if _mouse_down() and abs(mouse.x - self.cx) < self.nw / 2 + WING + 160 \
+                and mouse.y > self.top - self.nh - 160:
+            return True                         # dragging something towards the notch (the shelf): no hover
+                                                # events reach Mint during another app's drag
         if now < max(self.battery_peek_until, self.search_until, self.drag_until, self.music_peek_until):
             return True
         st = getattr(self, "st", None)
@@ -1438,6 +1496,7 @@ class Notch:
         def event(kind, session):
             # The agents' moments become alerts, shown one at a time (notch_state): needs-you first, held until
             # answered; then "done" (5 s) and "failed" (8 s), each timed from when it shows. The wing tells the rest.
+            gfx.kick_soon()                     # shown now, not at the next calm look
             now = time.monotonic()
             key = getattr(session, "key", None)
             if not key:

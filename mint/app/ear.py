@@ -141,7 +141,7 @@ def connect() -> Link | None:
 
 # --- the heartbeat: the Ear's watchdog -----------------------------------------------
 
-BEAT_EVERY = 2.0          # seconds between beats (a main-thread timer)
+BEAT_EVERY = 3.0          # seconds between beats (a main-thread timer; the Ear counts 6 s quiet as hung)
 ALLOW = 30                # no beat for this long: the Ear calls Mint hung (the default it is told)
 STUCK_LOG = 10.0          # the in-process watcher logs the main thread's stack after this long
 

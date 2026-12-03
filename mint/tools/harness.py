@@ -2471,15 +2471,23 @@ def _js_off_note(app) -> str:
             "Don't turn it on yourself.")
 
 
+def _if_running(bundle: str, script: str) -> str:
+    """`script` run only while the app with this bundle id runs. Compiled inside `run script`: compiling a
+    `tell application` by itself can start a closed app, even inside an `if ... is running` (music._tell)."""
+    literal = '"' + script.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    return f'if application id "{bundle}" is running then\nreturn run script {literal}\nend if\nreturn ""'
+
+
 def _tab_info(app) -> tuple[str, str]:
-    name, family = _BROWSERS[app.bundleIdentifier()]
+    bundle = str(app.bundleIdentifier())
+    name, family = _BROWSERS[bundle]
     if family == "chrome":
         script = (f'tell application "{name}" to return (URL of active tab of front window) & linefeed & '
                   f'(title of active tab of front window)')
     else:
         script = (f'tell application "{name}" to return (URL of current tab of front window) & linefeed & '
                   f'(name of current tab of front window)')
-    ok, output = _osascript(script, timeout=6)
+    ok, output = _osascript(_if_running(bundle, script), timeout=6)
     if not ok:
         log.info("tab info from %s failed: %s", name, output[:200])
         return "", ""

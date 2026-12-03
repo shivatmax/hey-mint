@@ -23,6 +23,7 @@ import time
 import AppKit
 import objc
 import Quartz
+from PyObjCTools import AppHelper
 
 from mint.ui import gfx
 
@@ -86,8 +87,19 @@ class TeachFX:
         self.ring = ring
 
         self.ticker = _FxTicker.alloc().initWithOwner_(self)
-        AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            1 / 60, self.ticker, "tick:", None, True)
+        self.timer = None
+        # Ticks only while Mint is watching the user (a lesson): it ran at 60 a second all day to check whether a
+        # lesson had started (Dec 2026, battery). The lesson's start and end tell it now.
+        from mint.knowledge import teach
+        teach.on_change(lambda state, detail="": AppHelper.callAfter(self._wake))
+        self._wake()
+
+    def _wake(self) -> None:
+        """Main thread: a lesson may have started or ended - tick (60 a second) while one runs."""
+        if self.timer is None:
+            self.timer = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                1 / 60, self.ticker, "tick:", None, True)
+        self.last_check = 0.0
 
     # --- state ---------------------------------------------------------------------------------
 
@@ -113,6 +125,9 @@ class TeachFX:
                 self.ring.setShadowOpacity_(0.0 if paused else 0.9)
                 Quartz.CATransaction.commit()
         if not self.active:
+            if self.timer is not None:
+                self.timer.invalidate()         # no lesson: no ticking until the next one starts (_wake)
+                self.timer = None
             return
         mouse = AppKit.NSEvent.mouseLocation()
         target = (mouse.x - self.origin[0], mouse.y - self.origin[1])

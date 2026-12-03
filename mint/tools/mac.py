@@ -392,17 +392,14 @@ def set_fullscreen(app_name: str, on: bool) -> str:
 # --- Music, Night Shift, Wi-Fi, views, Settings --------------------------------------------
 
 def music(action: str = "resume") -> str:
-    """Resume whichever music app was used (Spotify or Music)."""
-    import AppKit
-    running = {str(a.localizedName()) for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications()}
-    player = "Spotify" if "Spotify" in running else "Music"
-    verb = {"resume": "play", "play": "play", "pause": "pause", "next": "next track",
-            "previous": "previous track", "last": "play"}.get(str(action).lower(), "play")
-    ok, out = _osa(f'tell application "{player}" to {verb}', timeout=15)
-    if not ok:
-        return f"FAILED: {player} did not respond: {out[:120]}"
-    ok, now = _osa(f'tell application "{player}" to if player state is playing then return (name of current track) & " - " & (artist of current track)', timeout=8)
-    return f"{player}: {verb}." + (f" Now playing {now}." if ok and now else "")
+    """Play, pause, next or previous in whichever player is open (Spotify or Music) - through fastinput's player
+    control, which never opens a closed player: a plain `tell application "Music"` here started Apple Music
+    whenever Spotify wasn't open, even to pause (Dec 2026)."""
+    from mint.tools import fastinput
+    verb = {"resume": "play", "play": "play", "pause": "pause", "next": "next", "previous": "previous",
+            "last": "play"}.get(str(action).lower(), "play")
+    said = fastinput._player(verb)
+    return said if said is not None else "FAILED: couldn't reach Spotify or Music."
 
 
 def _night_status(client) -> dict:

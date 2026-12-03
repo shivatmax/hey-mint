@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.27 (2026-12-04)
+
+- **Much lighter at rest (battery):** an idle, paused Mint used about 5% of a core all day. Now it's about 1%, and
+  its energy impact dropped by about two thirds. Mint's animations stop when nothing is happening, and nothing
+  polls your pointer any more. Moving onto the notch or the orb wakes Mint at once (macOS reports it), and so do
+  a click, words or a new song.
+  - The eyes follow the pointer only while it is on Mint.
+  - The colour swirl inside every orb turns only while Mint is awake or you hover it.
+  - The red "visible to screen sharing" dot no longer pulses.
+  - The "watch me" lesson overlay no longer ticks 60 times a second when there's no lesson.
+  - The notch's battery, calendar, shelf, search and music views refresh slowly while the notch is closed.
+- **The connection rests while paused:** paused (microphone off) and quiet for 3 minutes, Mint closes its Gemini
+  connection. Before, it stayed open and was replaced about every 10 minutes, all day. Typing, the shortcuts,
+  turning the mic on or an agent's report bring it back in about a second.
+- **About 90 MB less memory while paused:** the voice-lock model loads only when the microphone is on.
+- **No apps you didn't ask for:**
+  - A bare "play" (including half-heard words) no longer opens a closed Spotify or Music. Naming a song or playlist
+    still does.
+  - Mac controls for music no longer open Apple Music.
+  - The activity timeline asks the browser only when the page changes, and never a browser that has quit.
+  - A briefing no longer opens Mail.
+- **The coding-agent watcher sleeps without Claude Code:** with no `claude` or `codex` process running, it reads no
+  session files at all. Before, it scanned them every 4 s, and every 0.6 s for a minute after any write. Now it
+  checks for a running process every 10 s.
+- **Mail stays quit:** Mail is checked every 15 minutes instead of every 30 s, and only while it is open. If Mail
+  was quit during a check and the check reopened it, Mint closes it again.
+- **Clipboard history is cheaper:** the screenshot folder is read only when it changes, without starting a process
+  every 3 seconds.
+
 ## 0.6.26 (2026-10-14)
 
 - **No more black notch during meetings:** a card under the notch (the meeting recorder offer, a list Mint shows)

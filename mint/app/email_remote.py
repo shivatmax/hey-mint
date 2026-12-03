@@ -87,8 +87,9 @@ POLL = 15                   # seconds between checks of the inbox (IMAP without 
 IDLE_POLL = 120             # ... while IDLE is watching: only a safety net
 IDLE_RENEW = 25 * 60        # IDLE is ended and started again this often (Gmail drops it at ~29 min)
 FAST_POLL = 5               # ... while a guard question waits for an emailed answer
-MAIL_POLL = 30              # the same through Apple Mail: each AppleScript call takes 1-2 s on a big inbox
-MAIL_CLOSED_POLL = 60       # Mail closed: how often to see (pgrep only) whether the user opened it again
+MAIL_POLL = 900             # the same through Apple Mail: every 15 minutes (each check is 1-2 s of AppleScript to
+                            # Mail - every 30 s woke Mail all day, and a quit mid-check could reopen it; Dec 2026)
+MAIL_CLOSED_POLL = 300      # Mail closed: how often to see (pgrep only) whether the user opened it again
 _CLOSED = "__mint_mail_closed__"
 MAIL_FAST_POLL = 8
 MAIL_WINDOW = 20 * 60       # Apple Mail: read messages this recent are listed too (mail sent to oneself may
@@ -1010,10 +1011,40 @@ def mail_osascript(script: str, timeout: float = 60) -> tuple[bool, str]:
     itself can launch it (tested 12 Oct). -> (False, _CLOSED) when it isn't running."""
     guarded = (f'if application "Mail" is running then\nreturn run script {as_applescript(script)}\n'
                f'else\nreturn "{_CLOSED}"\nend if')
+    started = time.time()
     ok, out = osascript(guarded, timeout)
     if ok and out == _CLOSED:
         return False, _CLOSED
+    _undo_relaunch(started)
     return ok, out
+
+
+def _mail_age() -> float | None:
+    """Seconds since Mail started, or None when it isn't running. Asks the system (pgrep, ps), never Mail."""
+    try:
+        pid = subprocess.run(["pgrep", "-x", "Mail"], capture_output=True, text=True, timeout=5).stdout.split()
+        if not pid:
+            return None
+        etime = subprocess.run(["ps", "-o", "etime=", "-p", pid[0]], capture_output=True, text=True,
+                               timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    days, _, clock = etime.rpartition("-")
+    seconds = 0.0
+    for part in clock.split(":"):
+        seconds = seconds * 60 + float(part or 0)
+    return seconds + (int(days) * 86400 if days else 0)
+
+
+def _undo_relaunch(started: float) -> None:
+    """Mail quit while a check was running, and the check's next step started it again (AppleScript reopens the app
+    it talks to): it is closed again, so a quit Mail stays quit. A Mail that started before the check is left alone."""
+    age = _mail_age()
+    if age is None or age > time.time() - started + 1.0:
+        return
+    print("  [email: Mail was quit during a check and came back - closing it again]", flush=True)
+    osascript('if application id "com.apple.mail" is running then\n'
+              'return run script "tell application id \\"com.apple.mail\\" to quit"\nend if', 15)
 
 
 def mail_running() -> bool:

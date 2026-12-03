@@ -263,8 +263,12 @@ class MintAgentTicker(AppKit.NSObject):
         return self
 
     def tick_(self, timer):
+        from mint.ui.hud import _PROFILE, _profiled
+        started = time.perf_counter() if _PROFILE else 0.0
         try:
             self.fn()
+            if _PROFILE:
+                _profiled(f"ticker {getattr(self.fn, '__qualname__', '?')}", time.perf_counter() - started)
         except Exception:
             log.exception("agents tick failed")
 
@@ -2476,8 +2480,10 @@ class AgentPane:
 
     def _tick(self) -> None:
         if not self._visible():
-            gfx.pace(self, "_timer", self.ticker, "tick:", 0.5, common=True)    # hidden: no need for 30 a second
+            gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM, common=True)    # hidden: once a second
+            self.orb.park(True)                 # and its face still (an endless swirl nobody sees)
             return
+        self.orb.park(False)
         gfx.pace(self, "_timer", self.ticker, "tick:", 1 / 30, common=True)
         now = time.monotonic()
         mouse = AppKit.NSEvent.mouseLocation()

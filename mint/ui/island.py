@@ -158,6 +158,12 @@ class _IslandTicker(AppKit.NSObject):
         return self
 
     def tick_(self, timer):
+        from mint.ui.hud import _PROFILE, _profiled
+        if _PROFILE:
+            started = time.perf_counter()
+            self.owner.tick()
+            _profiled("island", time.perf_counter() - started)
+            return
         self.owner.tick()
 
 
@@ -1604,6 +1610,7 @@ class Island:
         root.layer().addSublayer_(self.face_host)
         self.face = Orb(self.face_host, (ROW / 2, ROW / 2), FACE)
         self.face.apply_state("awake", True)
+        self.face.park(True)                       # nothing turns in it until a card shows (_open)
         self._quiet_face()
 
         # A click on the little face opens the chat, like a click on the orb.
@@ -1723,6 +1730,7 @@ class Island:
     def _push(self, scene: Scene, seconds: float) -> None:
         self.pushed = [(s, until) for s, until in self.pushed if s.key != scene.key]
         self.pushed.append((scene, time.time() + seconds))
+        gfx.kick_soon()                         # shown now, not at the next calm look
 
     # --- choosing ---------------------------------------------------------------------------------
 
@@ -1763,9 +1771,10 @@ class Island:
     def _tick(self) -> None:
         now = time.time()
         self.frame += 1
-        # Nothing showing and no drag: the ticker runs at 10 a second and looks every tick (as every 3rd at 30).
+        # Nothing showing and no drag: the ticker looks once a second (gfx.CALM); a pushed card, a click or the pointer
+        # on Mint wakes it at once (gfx.kick). Showing: 30 a second, looking every 3rd tick.
         idle = not self.shown and not self.dragging and not self.closing
-        gfx.pace(self, "_timer", self.ticker, "tick:", 0.1 if idle else 1 / 30)
+        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM if idle else gfx.FAST)
         look = idle or self.frame % 3 == 0
         if look:
             self._watch_drag()
@@ -1997,6 +2006,7 @@ class Island:
         if self.anchor is None:
             return
         self.scene, self.shown = scene, True
+        self.face.park(False)
         self.hud.island_active = True
         try:
             self.hud._hide_bubble()              # the caption bubble would peek out above the capsule
@@ -2050,6 +2060,7 @@ class Island:
         if not self.shown or self.closing:
             return
         self.closing = True
+        self.face.park(True)
         if self.content is not None:
             AppKit.NSAnimationContext.beginGrouping()
             AppKit.NSAnimationContext.currentContext().setDuration_(0.12)

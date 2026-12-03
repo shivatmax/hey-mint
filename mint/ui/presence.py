@@ -188,7 +188,7 @@ class Presence:
         self.register_shortcuts()
         # Hand edits to settings.json apply within two seconds.
         AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            2.0, self._handler, "poll:", None, True)
+            2.0, self._handler, "poll:", None, True).setTolerance_(1.0)
 
     def register_shortcuts(self) -> None:
         """(Re)register the global shortcuts from settings.json."""
