@@ -58,7 +58,11 @@ class Enroller:
     """Collects the recordings from the live microphone. Audio thread safe:
     feed() only appends and counts; the heavy work runs on its own thread."""
 
-    def __init__(self, on_update, on_done, on_level=None, test_seconds: float = 25.0) -> None:
+    def __init__(self, on_update, on_done, on_level=None, test_seconds: float = 25.0, plain: bool = False) -> None:
+        # plain: the low-power voiceprint, recorded through the plain microphone (voicelock.plain). Mint then
+        # waits for "Hey Mint" without voice processing; the usual voiceprint stays for conversations.
+        self.plain = plain
+        self.target = voicelock.plain if plain else voicelock.lock
         self.on_update = on_update          # (step, index, total, prompt, hint, level)
         self.on_level = on_level            # (level), about ten times a second
         self.on_done = on_done              # (ok, message)
@@ -169,7 +173,7 @@ class Enroller:
             else:
                 self._update("Read the whole sentence, please.")
         elif self.step == "test":
-            lock = voicelock.lock
+            lock = self.target
             score = lock.score(audio)
             passed = score >= lock.threshold(min(voiced, 2.4))
             self.results.append((score, passed))
@@ -179,9 +183,20 @@ class Enroller:
 
     def _train(self) -> None:
         try:
-            voicelock.save_recordings(self.sentences, self.wakes)
-            report = voicelock.lock.enroll(self.sentences, self.wakes)
-            report["hey_mint"] = train_personal_wake(self.wakes, self.sentences)
+            if self.plain:
+                voicelock.save_recordings(self.sentences, self.wakes, voicelock.RECORDINGS_PLAIN)
+                report = voicelock.plain.enroll(self.sentences, self.wakes)
+                # "Hey Mint" from both microphones: it is listened for on the plain one now, and heard through
+                # voice processing in a conversation.
+                wakes, sentences = list(self.wakes), list(self.sentences)
+                before = voicelock.load_recordings()
+                if before:
+                    sentences, wakes = sentences + before[0], wakes + before[1]
+                report["hey_mint"] = train_personal_wake(wakes, sentences)
+            else:
+                voicelock.save_recordings(self.sentences, self.wakes)
+                report = voicelock.lock.enroll(self.sentences, self.wakes)
+                report["hey_mint"] = train_personal_wake(self.wakes, self.sentences)
             log.info("enrolled: %s", report)
             print(f"  [voice lock: enrolled {report['seconds']} s of speech, consistency "
                   f"{report['consistency']}, thresholds {report['thresholds']}, "
@@ -192,7 +207,7 @@ class Enroller:
                 return
             self.step = "test"
             self._test_until = time.monotonic() + self.test_seconds
-            self._update("Voice lock is on.")
+            self._update("Saved - now listening on the plain microphone." if self.plain else "Voice lock is on.")
         except Exception as error:
             log.exception("enrolment failed")
             self.step = "done"
@@ -200,8 +215,10 @@ class Enroller:
 
     def _summary(self) -> str:
         mine = sum(1 for _, passed in self.results if passed)
-        return (f"Voice lock is on. In the test, {mine} of {len(self.results)} things said "
-                "were let through." if self.results else "Voice lock is on.")
+        done = ("Low-power listening is on: Mint waits for your voice without echo cancellation."
+                if self.plain else "Voice lock is on.")
+        return (f"{done} In the test, {mine} of {len(self.results)} things said "
+                "were let through." if self.results else done)
 
 
 def train_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray]) -> dict:

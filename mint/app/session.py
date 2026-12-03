@@ -574,14 +574,17 @@ class Mint:
         pcm = dictation.talk.end()
         seconds = len(pcm) / 2 / dictation.RATE
         if not dictation._spoken(pcm):
-            self._print(f"[hold to talk: nothing heard in {seconds:.1f}s]")
+            self._print(f"[hold to talk: nothing heard in {seconds:.1f}s ({dictation.talk.describe(pcm)})]")
             self._state(self._idle_state())
             return
         self._print(f"[keys let go: {seconds:.1f}s of words - working on it]")
         if self.paused:
-            self._ptt_repause = True
-            self.set_paused(False)
-        if self.asleep:
+            # The microphone stays off: the words held are the whole request, as with a typed one. Unpausing here
+            # restarted the audio engine with echo cancellation and streamed the room after the words, so the
+            # model kept waiting for the end of speech and never answered (4 Dec, three voice models benched).
+            self._ptt_turn = True
+            self._awake_for_turn("shortcut hold (the microphone stays off)")
+        elif self.asleep:
             await self.wake_up("shortcut hold")
         else:
             self._next_kind = "asked"
@@ -607,14 +610,38 @@ class Mint:
         """Echo cancellation (voice processing) only while talking with the user: asleep it ducked every other
         app's sound - a video, music - and changed what the mic hears (7 Oct). audio_vp.VoiceAudio.converse."""
         converse = getattr(getattr(self, "audio", None), "converse", None)
+        if on and getattr(self, "paused", False):
+            return                              # paused (a hold-to-talk request): no microphone to cancel echo on
         if converse is not None and (on or getattr(self, "hands_free", True)):
             try:
                 converse(on)
             except Exception:
                 log.debug("switching the audio mode failed", exc_info=True)
 
+    def _awake_for_turn(self, reason: str) -> None:
+        """Awake for one request while paused (hold-to-talk): what wake_up does, without the microphone."""
+        from mint.voice import listening
+        now = time.monotonic()
+        self.asleep = False
+        self._last_voice = self._last_active = now
+        self._ever_awake, self._hush, self._farewell_bytes, self._woke_at = True, False, -1, 0.0
+        self._next_kind = "asked"
+        self._suppress_turn = False
+        self._window.follow_up = listening.follow_up_seconds()
+        self.ui.new_exchange()
+        log.info("awake (%s)", reason)
+        self._print(f"[awake: {reason}]")
+        self._state("awake")
+
     def go_to_sleep(self, reason: str = "quiet") -> None:
         if self.asleep or not self.hands_free or self.meet is not None:
+            return
+        if getattr(self, "_ptt_turn", False):
+            self._ptt_turn = False              # the hold-to-talk request is done: paused as before, nothing to stop
+            self.asleep = True
+            self._next_kind = "follow"
+            self._print(f"[done: {reason} - the microphone stays off]")
+            self._state(self._idle_state())
             return
         if getattr(self, "_ptt_repause", False):
             self._ptt_repause = False           # woken by the hold-to-talk keys while paused: paused again
@@ -692,7 +719,10 @@ class Mint:
         """The voice lock's allowance for the plain mic (voicelock.PLAIN_MIC): asleep on speakers Mint no longer
         uses voice processing, through which the voiceprint was recorded."""
         from mint.voice import voicelock
-        voicelock.capture_shift = voicelock.PLAIN_MIC if getattr(audio, "plain_on_speakers", False) else 0.0
+        plain_mic = not getattr(audio, "echo_cancelled", False)
+        voicelock.listening_plain = plain_mic       # voicelock.current(): the plain-mic voiceprint while listening plain
+        voicelock.capture_shift = voicelock.PLAIN_MIC if getattr(audio, "plain_on_speakers", False) \
+            and not voicelock.plain.enrolled else 0.0
 
     def _audio_reconfigured(self, audio) -> None:
         """The engine was rebuilt (devices, echo mode, or it had stopped)."""
@@ -1287,12 +1317,14 @@ class Mint:
     @staticmethod
     def _quiet_asleep_wanted(lock_on: bool | None = None) -> bool:
         """The plain microphone while waiting for the wake word: the user's choice (quiet_while_waiting),
-        unless the voice lock is on - it needs the echo-cancelled microphone its voiceprint was recorded with."""
+        unless the voice lock is on with only the voiceprint recorded through voice processing - that one needs
+        the echo-cancelled microphone. With a plain-mic voiceprint too ("Train for low-power listening"), the lock
+        listens on the plain mic: voice processing all day cost ~33% of a core + ~8% in coreaudiod (Dec 2026)."""
         from mint.core import prefs
         from mint.voice import voicelock
         if lock_on is None:
             lock_on = bool(prefs.get("voice_lock")) and voicelock.lock.enrolled
-        return prefs.get("quiet_while_waiting") is not False and not lock_on
+        return prefs.get("quiet_while_waiting") is not False and (not lock_on or voicelock.plain.enrolled)
 
     def _wake_is_user(self) -> bool:
         """With the voice lock on, only the user's "Hey Mint" wakes Mint.
@@ -1310,7 +1342,7 @@ class Mint:
         from mint.voice import voicelock
         audio = voicelock.voiced(voicelock.to_float(self._preroll.peek()),
                                  floor=self._gate.speech_threshold())
-        verdict, phrase, voice = voicelock.lock.wake_verdict(audio)
+        verdict, phrase, voice = voicelock.current().wake_verdict(audio)
         mic = ", plain mic" if voicelock.capture_shift else ""       # to tune voicelock.PLAIN_MIC from real wakes
         if verdict == "yes":
             log.info("wake word voice check: phrase %.2f voice %.2f%s", phrase, voice, mic)
@@ -1543,7 +1575,7 @@ class Mint:
             return "listening"
         if self._pending_text:
             return "a request"
-        if getattr(self, "_ptt", False):
+        if getattr(self, "_ptt", False) or getattr(self, "_ptt_turn", False):
             return "hold to talk"
         if self.meet is not None:
             return "a call"
@@ -1644,7 +1676,7 @@ class Mint:
                 muted_since = 0.0
             if self.asleep and not self.paused:
                 self._renew_if_stale()
-            if self.asleep or self.paused or not self.hands_free:
+            if self.asleep or (self.paused and not getattr(self, "_ptt_turn", False)) or not self.hands_free:
                 continue
             now = time.monotonic()
             playing = self.audio.playing or not self.audio_in.empty()
@@ -2796,7 +2828,7 @@ class Mint:
         from mint.voice import voicelock
         text = " ".join(heard.split())
         voice = "normal"
-        usual = voicelock.lock.level
+        usual = voicelock.current().level
         if usual and levels:
             ratio = float(np.median(levels)) / usual
             if ratio < 0.45:

@@ -455,8 +455,10 @@ def main() -> int:
     if not prefs.get("mic"):
         mint.set_paused(True)
 
-    def train_voice():
-        """Guided enrolment: the window on the main thread, the audio from the session."""
+    def train_voice(plain: bool = False):
+        """Guided enrolment: the window on the main thread, the audio from the session. plain: the low-power
+        voiceprint, recorded through the plain microphone (no echo cancellation) - Mint then waits for "Hey Mint"
+        on the plain mic with the voice lock still on (voicelock.plain)."""
         from PyObjCTools import AppHelper
         from mint.voice import enroll
 
@@ -470,11 +472,12 @@ def main() -> int:
             return
         if not prefs.get("mic"):
             prefs.set("mic", True)              # enrolment needs the microphone
-        # Record through the microphone the voice lock will listen with (echo cancellation on speakers):
-        # a voiceprint recorded on the plain mic and checked through the other one turned the user away.
+        # Record through the microphone this voiceprint will be checked on: echo cancellation (on speakers) for the
+        # usual one, the plain mic for the low-power one - a voiceprint checked through the other mic turned the
+        # user away (7-8 Oct).
         set_mode = getattr(mint.audio, "set_mode", None)
         if set_mode is not None:
-            set_mode(quiet_asleep=False, reason="voice training: the microphone the voice lock uses")
+            set_mode(quiet_asleep=plain, reason="voice training: the microphone this voiceprint is for")
 
         def start():
             enroller = None
@@ -497,7 +500,8 @@ def main() -> int:
             enroller = enroll.Enroller(
                 on_update=lambda *a: AppHelper.callAfter(window.update, *a),
                 on_done=done,
-                on_level=lambda level: AppHelper.callAfter(window.level, level))
+                on_level=lambda level: AppHelper.callAfter(window.level, level),
+                plain=plain)
             mint.enroller = enroller
             enroller.start()
             print("  [voice training started]", flush=True)
@@ -508,6 +512,7 @@ def main() -> int:
     def forget_voice():
         from mint.voice import voicelock
         voicelock.lock.forget()
+        voicelock.plain.forget()
         mint.refresh_voice_lock()
         print("  [voiceprint deleted]", flush=True)
 
@@ -522,6 +527,7 @@ def main() -> int:
             if settings_window[0] is None:
                 settings_window[0] = SettingsWindow({
                     "train_voice": lambda: presence.fire("train_voice"),
+                    "train_voice_plain": lambda: presence.fire("train_voice_plain"),
                     "forget_voice": lambda: presence.fire("forget_voice"),
                     "audio_status": lambda: ((f"{mint._mic_lent_to} has the microphone - "
                                               if mint._mic_lent_to else "")
@@ -559,6 +565,7 @@ def main() -> int:
     presence.on("meeting_video", lambda *_: meeting("video"))
     presence.on("meeting_folder", lambda *_: meeting("folder"))
     presence.on("train_voice", train_voice)
+    presence.on("train_voice_plain", lambda: train_voice(plain=True))
     presence.on("forget_voice", forget_voice)
 
     def customise():

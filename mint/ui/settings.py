@@ -912,6 +912,7 @@ class SettingsWindow:
         status = self.actions.get("audio_status")
         return {"active": wake.active_phrases(), "stale": bool(lock.stale), "enrolled": bool(lock.enrolled),
                 "enrolled_at": str(lock.enrolled_at or ""),
+                "plain_enrolled": bool(voicelock.plain.enrolled), "plain_at": str(voicelock.plain.enrolled_at or ""),
                 "inputs": self._devices(False), "outputs": self._devices(True), "mic_users": audio_devices.mic_users(),
                 "status": status() if status else ""}
 
@@ -938,6 +939,14 @@ class SettingsWindow:
                                "you.")
         self._row_switch(page, "voice_lock", "Voice lock",
                          f"Only your voice reaches {name}." + ("" if trained else " Train your voice first."))
+        if facts["enrolled"]:
+            plain = facts.get("plain_enrolled")
+            self._row_buttons(page, f"Low-power listening: on (trained {facts.get('plain_at', '')})".rstrip()
+                              if plain else "Low-power listening: off",
+                              [("Retrain…" if plain else "Set up…", 110, lambda: self._act("train_voice_plain"))],
+                              hint=f"With the voice lock on, {name} waits for “{active[0]}” using echo cancellation "
+                                   "all the time - about a third of a CPU core, a real battery cost. One more short "
+                                   "recording (the same two minutes) lets it wait on the plain microphone instead.")
         if advanced:
             self._row_popup(page, "lock_strictness", "Voice lock strictness", STRICTNESS, w=220,
                             hint="Misses you often: train again where you sit, or choose Relaxed. Someone else gets "

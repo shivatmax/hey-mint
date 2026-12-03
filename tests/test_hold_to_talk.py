@@ -1,6 +1,7 @@
 """Hold to talk (10 Oct): hold fn+⌃, talk - no "Hey Mint" - let go and Mint works on it. Hold fn alone to dictate.
 The two share fn: fn held, then ⌃ joins = talking to Mint, so the dictation that began is cancelled, not typed."""
 import asyncio
+import types
 
 try:
     from mint.core import hotkeys, prefs
@@ -161,12 +162,16 @@ def test_holding_records_and_letting_go_wakes_mint_and_sends_the_words(monkeypat
     asyncio.run(m.hold_to_talk(True))
     assert m.paused and "paused=False" not in log                       # nothing restarts while the keys are down
     d.talk.feed(_voice())                                                 # the user talks
+    m.ui = types.SimpleNamespace(new_exchange=lambda: None)
     asyncio.run(m.hold_to_talk(False))
-    assert "paused=False" in log and "wake:shortcut hold" in log
+    # Paused, the microphone stays off (4 Dec): unpausing restarted the audio engine and streamed the room after
+    # the words, so the model waited for the end of speech and never answered. The held words are the request.
+    assert "paused=False" not in log and m.paused and not m.asleep and m._next_kind == "asked"
+    assert any("the microphone stays off" in line for line in log if isinstance(line, str))
     assert m.session.chunks == 15 and log[-1] == "end of words"           # 1.5 s in 0.1 s chunks, then the end
     m._wake, m.meet, m.loop, m.session = None, None, None, None
-    m.go_to_sleep("done")                                                 # it was paused: paused again
-    assert m.paused
+    m.go_to_sleep("done")                                                 # the request is over: still paused
+    assert m.paused and m.asleep and "paused=True" not in log
 
 
 def test_holding_without_words_does_nothing(monkeypatch):
@@ -222,3 +227,37 @@ def test_dictation_tells_a_silent_mic_from_a_quiet_room(capsys):
     hiss = (np.random.default_rng(1).normal(0, 30, 16000 * 3)).astype(np.int16).tobytes()
     dictation._write(hiss)                                               # a quiet room: nothing said
     assert "too quiet" in capsys.readouterr().out and dictation._state["error"] == "Didn't hear anything"
+
+
+def test_the_raw_built_in_mic_is_mixed_and_brought_to_a_speaking_level():
+    """4 Dec: with the mic off, hold-to-talk opened a MacBook's 3-capsule built-in mic as 1 channel at 16 kHz -
+    one raw capsule, so quiet that real speech was "nothing heard" four times in a row."""
+    import numpy as np
+    d = _dictation()
+
+    class Stream:
+        def read(self, frames, exception_on_overflow=False):
+            t = np.arange(frames) / 48000
+            capsule = 0.004 * np.sin(2 * np.pi * 220 * t)                     # quiet, as the raw capsules are
+            return np.stack([capsule, capsule, capsule], axis=1).astype(np.float32).tobytes()
+
+    class Audio:
+        def get_default_input_device_info(self):
+            return {"index": 1, "maxInputChannels": 3, "defaultSampleRate": 48000.0}
+
+        def open(self, **kwargs):
+            assert kwargs["channels"] == 3 and kwargs["rate"] == 48000          # the device as it is
+            return Stream()
+
+    pyaudio = type("P", (), {"paFloat32": 1, "paInt16": 8})
+    stream, read = d._open_plain(Audio(), pyaudio)
+    block = np.frombuffer(read(), dtype=np.int16)
+    assert block.size == 800                                                   # 0.05 s at 16 kHz, mono
+    quiet = (np.frombuffer(_voice(), np.int16).astype(np.float32) * 0.03).astype(np.int16).tobytes()  # raw level
+    assert not d._spoken(quiet)                                                # (what happened)
+    loud = d.level_up(quiet)
+    assert d._spoken(loud)                                                     # brought up, it is speech
+    level = np.sqrt(np.mean((np.frombuffer(loud, np.int16) / 32768.0) ** 2))
+    assert 0.02 < level < 0.2 and np.abs(np.frombuffer(loud, np.int16)).max() < 32767
+    room = (np.random.default_rng(1).normal(0, 30, 16000 * 2)).astype(np.int16).tobytes()
+    assert not d._spoken(d.level_up(room))                                     # a quiet room stays nothing

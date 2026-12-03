@@ -63,6 +63,7 @@ class Capture:
             if self.on:
                 return False
             self.on, self.stream, self.real_at = True, None, 0.0
+            self.used_plain, self.mic_error = False, ""
             self.began = time.monotonic()
             self.chunks = list(_ring)
         threading.Thread(target=self._plain_mic_if_needed, daemon=True, name=f"{self.name}-mic").start()
@@ -82,7 +83,17 @@ class Capture:
         with self.lock:
             self.on = False
             pcm, self.chunks = b"".join(self.chunks), []
+        if getattr(self, "used_plain", False):
+            pcm = level_up(pcm)            # the raw mic is quiet: a normal speaking level for the check and the model
         return pcm
+
+    def describe(self, pcm: bytes) -> str:
+        """For the log: where the sound came from and how loud it was (a silent capture is otherwise a mystery)."""
+        import numpy as np
+        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768 if pcm else np.zeros(1, np.float32)
+        source = "plain mic" if getattr(self, "used_plain", False) else ("Mint's engine" if self.real_at else "none")
+        return (f"source {source}, peak {float(np.abs(samples).max()):.3f}, "
+                f"rms {float(np.sqrt(np.mean(samples * samples))):.4f}{getattr(self, 'mic_error', '')}")
 
     def seconds(self) -> float:
         with self.lock:
@@ -96,9 +107,10 @@ class Capture:
         try:
             import pyaudio
             audio = pyaudio.PyAudio()
-            stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, frames_per_buffer=800)
+            stream, read = _open_plain(audio, pyaudio)
         except Exception as error:
             log.info("%s microphone: %s", self.name, error)
+            self.mic_error = f", the plain mic failed: {error}"
             return
         with self.lock:
             if not self.on or self.real_at:
@@ -106,11 +118,12 @@ class Capture:
                 audio.terminate()
                 return
             self.stream = stream
+            self.used_plain = True
             self.chunks = [c for c in self.chunks if any(c)]
         log.info("%s: plain microphone (Mint's audio engine is off or starting)", self.name)
         try:
             while self.on:
-                pcm = stream.read(800, exception_on_overflow=False)
+                pcm = read()
                 self.feed(pcm, plain=True)
                 if self is _rec:
                     _level(pcm)
@@ -118,6 +131,57 @@ class Capture:
             stream.stop_stream()
             stream.close()
             audio.terminate()
+
+
+def _open_plain(audio, pyaudio):
+    """The default input as it is: all its channels at its own rate, mixed to 16 kHz mono here. A MacBook's
+    built-in mic is three raw capsules at 48 kHz; opened as 1 channel at 16 kHz it gave one capsule, so quiet that
+    real speech counted as "nothing heard" (4 Dec: four tries in a row). -> (stream, read() -> 0.05 s of PCM)."""
+    import numpy as np
+    try:
+        info = audio.get_default_input_device_info()
+        channels = max(1, min(int(info.get("maxInputChannels") or 1), 8))
+        rate = int(info.get("defaultSampleRate") or 48000)
+        stream = audio.open(format=pyaudio.paFloat32, channels=channels, rate=rate, input=True,
+                            frames_per_buffer=rate // 20, input_device_index=int(info["index"]))
+    except Exception:
+        stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, frames_per_buffer=800)
+        return stream, lambda: stream.read(800, exception_on_overflow=False)
+
+    def read() -> bytes:
+        block = np.frombuffer(stream.read(rate // 20, exception_on_overflow=False), dtype=np.float32)
+        mono = block[: block.size - block.size % channels].reshape(-1, channels).mean(axis=1)
+        if rate % RATE == 0:
+            step = rate // RATE
+            mono = mono[: mono.size - mono.size % step].reshape(-1, step).mean(axis=1)
+        else:
+            mono = np.interp(np.arange(0, mono.size, rate / RATE), np.arange(mono.size), mono)
+        return (np.clip(mono, -1, 1) * 32767).astype(np.int16).tobytes()
+    return stream, read
+
+
+TARGET_LEVEL = 0.08                       # the loudness speech is brought to (rms of its loud tenths of a second)
+MAX_GAIN = 30.0
+
+
+def level_up(pcm: bytes) -> bytes:
+    """A clip from the raw microphone at a normal speaking level: its speech (the loudest tenths of a second) is
+    brought to TARGET_LEVEL, never more than MAX_GAIN, and never clipped. Silence stays silence (the relative
+    check in _spoken still tells the room from words)."""
+    import numpy as np
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+    if samples.size < 1600:
+        return pcm
+    frames = samples[: samples.size // 1600 * 1600].reshape(-1, 1600)
+    loud = np.sqrt(np.mean(frames * frames, axis=1))
+    speech = float(np.percentile(loud, 90))
+    peak = float(np.abs(samples).max())
+    if speech <= 1e-5 or peak <= 1e-5:
+        return pcm
+    gain = min(MAX_GAIN, TARGET_LEVEL / speech, 0.95 / peak)
+    if gain <= 1.0:
+        return pcm
+    return (np.clip(samples * gain, -1, 1) * 32767).astype(np.int16).tobytes()
 
 
 _ring: list[bytes] = []

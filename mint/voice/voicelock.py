@@ -40,6 +40,7 @@ RATE = 16000
 FEATURES = "knf-80-nyquist-v1"
 MODEL = config.PROJECT_ROOT / "models" / "campplus.onnx"
 PROFILE = config.PROJECT_ROOT / "voiceprint.json"
+PROFILE_PLAIN = config.PROJECT_ROOT / "voiceprint-plain.json"
 
 # Thresholds by length of speech, set from real speakers (8 enrolled users,
 # 48 impostor clips, bench/voicelock_bench.py): the highest impostor scored
@@ -136,21 +137,23 @@ def impostor_wakes() -> list[np.ndarray]:
 
 
 RECORDINGS = config.PROJECT_ROOT / "voice" / "enrolment.npz"
+RECORDINGS_PLAIN = config.PROJECT_ROOT / "voice" / "enrolment-plain.npz"
 
 
-def save_recordings(sentences: list[np.ndarray], wakes: list[np.ndarray]) -> None:
+def save_recordings(sentences: list[np.ndarray], wakes: list[np.ndarray], path=None) -> None:
     """Keep the enrolment audio on this Mac (mode 600), so a better calibration
     later does not need the user to train again."""
-    RECORDINGS.parent.mkdir(exist_ok=True)
-    os.chmod(RECORDINGS.parent, 0o700)
-    np.savez_compressed(RECORDINGS, **{f"s{i}": s.astype(np.float16) for i, s in enumerate(sentences)},
+    path = path or RECORDINGS
+    path.parent.mkdir(exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    np.savez_compressed(path, **{f"s{i}": s.astype(np.float16) for i, s in enumerate(sentences)},
                         **{f"w{i}": w.astype(np.float16) for i, w in enumerate(wakes)})
-    os.chmod(RECORDINGS, 0o600)
+    os.chmod(path, 0o600)
 
 
-def load_recordings() -> tuple[list[np.ndarray], list[np.ndarray]] | None:
+def load_recordings(path=None) -> tuple[list[np.ndarray], list[np.ndarray]] | None:
     try:
-        data = np.load(RECORDINGS)
+        data = np.load(path or RECORDINGS)
     except OSError:
         return None
     sentences = [data[k].astype(np.float32) for k in sorted(data.files, key=lambda k: int(k[1:])) if k[0] == "s"]
@@ -159,7 +162,9 @@ def load_recordings() -> tuple[list[np.ndarray], list[np.ndarray]] | None:
 
 
 class VoiceLock:
-    def __init__(self) -> None:
+    def __init__(self, path=None, capture: str = "processed") -> None:
+        self.path = path or PROFILE          # voiceprint.json (echo-cancelled mic) / voiceprint-plain.json
+        self.capture = capture               # "processed": recorded through voice processing; "plain": the plain mic
         self._session = None
         self._lock = threading.Lock()
         self.centroid: np.ndarray | None = None
@@ -181,6 +186,8 @@ class VoiceLock:
         (+48 MB) and its feature settings did not match the model's training:
         on the same 26 speakers it let 1.9% of impostors through at 0.8 s of
         speech, against 0.4% for the Kaldi-standard features below."""
+        if self is not lock and globals().get("lock") is not None:
+            return lock._model()              # one speaker model for both voiceprints (+90 MB each otherwise)
         if self._session is None:
             import onnxruntime as ort
             started = time.monotonic()
@@ -222,7 +229,7 @@ class VoiceLock:
 
     def _load_profile(self) -> None:
         try:
-            data = json.loads(PROFILE.read_text())
+            data = json.loads(self.path.read_text())
             if data.get("features") != FEATURES:
                 # Made with sherpa-onnx's features: its numbers mean nothing to
                 # this model setup. Kept on disk; the user is asked to retrain.
@@ -248,8 +255,9 @@ class VoiceLock:
     def forget(self) -> None:
         self.centroid = None
         self.thresholds = dict(BASE)
+        self.templates = None
         try:
-            PROFILE.unlink()
+            self.path.unlink()
         except OSError:
             pass
 
@@ -383,7 +391,7 @@ class VoiceLock:
         self.centroid, self.thresholds, self.level = centroid, thresholds, level
         self.enrolled_at = time.strftime("%Y-%m-%d %H:%M")
         self.stale = False
-        PROFILE.write_text(json.dumps({
+        self.path.write_text(json.dumps({
             "centroid": [round(float(x), 6) for x in centroid],
             "thresholds": {str(k): v for k, v in thresholds.items()},
             "wake_threshold": round(self.wake_threshold, 3),
@@ -391,15 +399,22 @@ class VoiceLock:
             "template_threshold": round(self.template_threshold, 3),
             "level": round(level, 5),
             "enrolled_at": self.enrolled_at, "seconds": round(speech.size / RATE, 1),
-            "features": FEATURES,
+            "features": FEATURES, "capture": self.capture,
         }))
-        os.chmod(PROFILE, 0o600)
+        os.chmod(self.path, 0o600)
         spread = float(np.mean([v @ centroid for v in vectors]))
         return {"seconds": round(speech.size / RATE, 1), "consistency": round(spread, 3),
                 "thresholds": thresholds, "nearest_system_voice": self.nearest_voice, **wake}
 
 
 class Gate:
+    @property
+    def lock(self) -> VoiceLock:
+        """The voiceprint to check against: for the module's own lock, the one for the microphone in use
+        (current()); any other lock as given."""
+        given = self._lock_given
+        return current() if given is globals().get("lock") else given
+
     """Decides, as audio streams in, which of it is the user's.
 
     feed() takes 16 kHz 16-bit mono PCM with its loudness and returns what to
@@ -416,7 +431,7 @@ class Gate:
     TRUST = 1.5           # a pause shorter than this keeps the speaker verified
 
     def __init__(self, lock: VoiceLock) -> None:
-        self.lock = lock
+        self._lock_given = lock
         self.noise = 0.004
         self._reset()
         self.last_score = 0.0
@@ -584,3 +599,15 @@ class Gate:
 
 
 lock = VoiceLock()
+# The same voice through the plain microphone (no voice processing), recorded on purpose ("Train for low-power
+# listening"): with it, Mint waits for "Hey Mint" on the plain mic - voice processing all day was ~33% of a core
+# plus ~8% in coreaudiod (Dec 2026, battery) - and still knows the user's voice. `lock` stays the voiceprint for
+# conversations, which run through voice processing (echo cancellation).
+plain = VoiceLock(PROFILE_PLAIN, capture="plain")
+listening_plain = False       # the microphone is the plain one right now (session._voice_allowance)
+
+
+def current() -> VoiceLock:
+    """The voiceprint for the microphone as it is now: the plain one while listening plain (if trained), else the
+    usual one (with the PLAIN_MIC allowance when that is heard through the plain mic)."""
+    return plain if listening_plain and plain.enrolled else lock
