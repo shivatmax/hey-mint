@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.28 (2026-12-04)
+
+- The coding-agent watcher, with no Claude Code or Codex process running, still follows the sessions it already
+  shows (a quick check of each file). In 0.6.27 an agent started under another name stopped updating there.
+
 ## 0.6.27 (2026-12-04)
 
 - **Much lighter at rest (battery):** an idle, paused Mint used about 5% of a core all day. Now it's about 1%, and

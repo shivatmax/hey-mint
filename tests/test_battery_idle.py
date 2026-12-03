@@ -261,7 +261,7 @@ def test_with_no_claude_code_running_the_agent_watcher_reads_nothing(monkeypatch
     read.clear()
     w._pass()
     w._pass()
-    assert read == []                                          # none running: no folders scanned, no files read
+    assert "scan" not in read                                  # none running: no folders scanned
     assert w._poll_wait() == agent_watch.ALIVE_EVERY
 
 

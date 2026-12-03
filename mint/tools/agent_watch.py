@@ -291,7 +291,12 @@ class Watcher:
         now = time.time()
         alive = self._agents_alive()
         if not alive and not getattr(self, "_was_alive", True):
-            self._expire(now)                    # no agent running: only let finished sessions age out
+            # No agent process: no folder scans for new sessions. The files already followed are still looked at
+            # (a stat each, read only if one grew): an agent under another name (a wrapper, a remote mount)
+            # still shows, and finished sessions age out.
+            for f in list(self._files.values()):
+                self._read(f)
+            self._expire(now)
             self._flush()
             return
         self._was_alive = alive                  # (the pass after the last one quits still reads its last lines)
