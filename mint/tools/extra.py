@@ -659,6 +659,7 @@ def prompt_text() -> str:
     from mint.tools import apple_apps
     from mint.tools import app_map
     from mint.tools import calc
+    from mint.tools import connector_agent
     from mint.tools import connector_maker
     from mint.tools import handoff
     from mint.tools import hub
@@ -692,7 +693,7 @@ def prompt_text() -> str:
              PROMPT, harness_tools.PROMPT, tasks.PROMPT, video.PROMPT, automations.PROMPT, journal.PROMPT,
              rewrite.PROMPT, sheets.PROMPT, tidy.PROMPT, teach.PROMPT, tutor.PROMPT,
              meetings.PROMPT, briefing.PROMPT, apple_shortcuts.PROMPT, screenshots.PROMPT,
-             translate.PROMPT, mailtriage.PROMPT, macctl.PROMPT, screenrec.PROMPT, trackers.PROMPT, notifications.PROMPT, undo.PROMPT, calc.PROMPT, merge.PROMPT, imagegen.PROMPT, shortcut_maker.PROMPT, apple_apps.PROMPT, hub.PROMPT, app_map.PROMPT, handoff.PROMPT, music.PROMPT, agentapps.PROMPT, notch_agents.PROMPT, meet_call.PROMPT, cards.PROMPT, dictation.PROMPT, video_edit.PROMPT, video_download.PROMPT, convert.PROMPT, FILE_CARE, EXPRESSIVE, SHOWING]
+             translate.PROMPT, mailtriage.PROMPT, macctl.PROMPT, screenrec.PROMPT, trackers.PROMPT, notifications.PROMPT, undo.PROMPT, calc.PROMPT, merge.PROMPT, imagegen.PROMPT, shortcut_maker.PROMPT, apple_apps.PROMPT, connector_agent.PROMPT, hub.PROMPT, app_map.PROMPT, handoff.PROMPT, music.PROMPT, agentapps.PROMPT, notch_agents.PROMPT, meet_call.PROMPT, cards.PROMPT, dictation.PROMPT, video_edit.PROMPT, video_download.PROMPT, convert.PROMPT, FILE_CARE, EXPRESSIVE, SHOWING]
     from mint.tools import setup_guide
     parts.append(setup_guide.PROMPT)          # "what can you do?", "connect Telegram": always, and short
     from mint.tools import diet as tool_diet

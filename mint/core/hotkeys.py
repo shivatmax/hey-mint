@@ -273,7 +273,8 @@ class ModifierHold:
     is down cancels. Needs Accessibility, like any app watching keys (Mint has it)."""
 
     HOLD = 0.28           # held this long with nothing else pressed: it is a hold
-    SHARED_WAIT = 0.27    # the key also starts a chord (fn of fn+⌃): on_hold waits this much more for the other key
+    SHARED_WAIT = 0.1     # the key also starts a chord (fn of fn+⌃): on_hold waits this much more for the other key
+    FN_HOLD = 0.2         # fn alone (never typed with, unlike Right ⌥): a hold sooner
     DOUBLE = 0.42         # two taps within this: a double tap
 
     def __init__(self, name: str, on_hold, on_release, on_double_tap=None, on_cancel=None, on_down=None,

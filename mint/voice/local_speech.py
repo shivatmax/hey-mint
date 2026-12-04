@@ -420,14 +420,18 @@ class _Engine:
             self.model_id = ""
 
 
-_engine = _Engine()
+_local = _Engine()             # the engine itself - only ever used inside the helper process (_serve)
 
 
 def _at_exit() -> None:
     # A model still loaded when Python exits aborts the process in ggml's Metal teardown
     # (GGML_ASSERT rsets->data count == 0): a crash report on every quit. Freed first, it exits cleanly.
     try:
-        _engine.unload()
+        _local.unload()
+    except Exception:
+        pass
+    try:
+        _engine.stop()
     except Exception:
         pass
 
@@ -491,12 +495,18 @@ def transcribe(pcm, language: str | None = None, vocabulary: list[str] | None = 
     "segments" [(start, end, text)] when timestamps}. Raises if the engine or the model is missing."""
     model_id = model_id or selected()
     samples = _floats(pcm)
-    with _engine.lock:          # held from loading to the last run: another model can't be swapped in between
-        return _transcribe_locked(samples, language, vocabulary, model_id, timestamps)
+    return _engine.call("transcribe", samples, language=language, vocabulary=list(vocabulary or []),
+                        model_id=model_id, timestamps=bool(timestamps))
 
 
-def _transcribe_locked(samples, language, vocabulary, model_id, timestamps) -> dict:
-    model, session = _engine.get(model_id)
+def _transcribe_here(engine, samples, language, vocabulary, model_id, timestamps) -> dict:
+    """Inside the helper: one model held from loading to the last run (another can't be swapped in between)."""
+    with engine.lock:
+        return _transcribe_locked(engine, samples, language, vocabulary, model_id, timestamps)
+
+
+def _transcribe_locked(engine, samples, language, vocabulary, model_id, timestamps) -> dict:
+    model, session = engine.get(model_id)
     caps = model.capabilities
     lang = None
     if language and language != "auto":
@@ -506,7 +516,7 @@ def _transcribe_locked(samples, language, vocabulary, model_id, timestamps) -> d
     words = [w for w in (vocabulary or []) if w.strip()][:100]
     started = time.monotonic()
     texts, segments, heard = [], [], ""
-    with _engine.lock:
+    with engine.lock:
         for begin, end in pieces(samples):
             chunk = samples[begin:end]
             if len(chunk) < RATE // 4:
@@ -538,7 +548,7 @@ def _transcribe_locked(samples, language, vocabulary, model_id, timestamps) -> d
                 segments.extend(f for f in found if f[2])
                 if not found and text:
                     segments.append((offset, end / RATE, text))
-        _engine.used_at = time.monotonic()
+        engine.used_at = time.monotonic()
     out = {"text": " ".join(texts).strip(), "language": heard, "model": model_id,
            "seconds": round(time.monotonic() - started, 3)}
     if timestamps:
@@ -554,7 +564,7 @@ def warm(model_id: str | None = None) -> None:
 
     def load():
         try:
-            _engine.get(model_id)
+            _engine.call("load", None, model_id=model_id)
         except Exception:
             log.info("warming the speech model failed", exc_info=True)
     threading.Thread(target=load, daemon=True, name="speech-warm").start()
@@ -564,10 +574,21 @@ def diarize(pcm) -> list[tuple[float, float, int]]:
     """Who spoke when, with the Sortformer helper (up to 4 voices): [(start, end, speaker)] sorted by start, or []
     when the helper isn't downloaded or fails. Loaded for the call and freed after (it is only for meetings)."""
     helper = next(h for h in HELPERS if h["role"] == "diarize")
-    found = path(helper["id"])
-    if found is None or not engine_available():
+    if path(helper["id"]) is None or not engine_available():
         return []
-    samples = _floats(pcm)
+    try:
+        return [tuple(t) for t in _engine.call("diarize", _floats(pcm))]
+    except Exception:
+        log.info("speaker labels failed", exc_info=True)
+        return []
+
+
+def _diarize_here(samples) -> list[tuple[float, float, int]]:
+    """Inside the helper: Sortformer loaded for the call and freed after (it is only for meetings)."""
+    helper = next(h for h in HELPERS if h["role"] == "diarize")
+    found = path(helper["id"])
+    if found is None:
+        return []
     try:
         import transcribe_cpp
         _quiet(transcribe_cpp)
@@ -592,3 +613,152 @@ def speaker_at(turns: list[tuple[float, float, int]], start: float, end: float) 
         if shared_time > 0:
             overlap[who] = overlap.get(who, 0.0) + shared_time
     return max(overlap, key=overlap.get) if overlap else None
+
+
+
+# --- the helper process -------------------------------------------------------------------------------------------
+#
+# The engine runs in a child process, as Handy runs its own (engine_supervisor): importing transcribe.cpp alone costs
+# ~83 MB (Metal), a loaded model ~185 MB more, and ~50 MB of it stayed in Mint for good after an unload (measured
+# Dec 2026). A helper that exits after UNLOAD_AFTER idle seconds gives all of it back - and a crash in the engine
+# can't take Mint down. Requests are one JSON line, then the float32 audio; the answer is one JSON line.
+
+class _Worker:
+    """Mint's side: starts the helper on demand, one request at a time, stops it when idle."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.proc = None
+        self.model_id = ""
+        self.used_at = 0.0
+        self.timer: threading.Timer | None = None
+
+    def _start(self):
+        import subprocess
+        import sys
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p), PYTHONUNBUFFERED="1")
+        self.proc = subprocess.Popen([sys.executable, "-m", __name__, "--worker"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        self.model_id = ""
+        log.info("speech helper started (pid %s)", self.proc.pid)
+
+    def call(self, op: str, samples=None, timeout: float = 600.0, **args):
+        import json
+        import select
+        with self.lock:
+            for attempt in (1, 2):
+                if self.proc is None or self.proc.poll() is not None:
+                    self._start()
+                data = b"" if samples is None else samples.astype("float32").tobytes()
+                try:
+                    self.proc.stdin.write((json.dumps({"op": op, "args": args, "n": len(data)}) + "\n").encode())
+                    self.proc.stdin.write(data)
+                    self.proc.stdin.flush()
+                    ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
+                    line = self.proc.stdout.readline() if ready else b""
+                except (BrokenPipeError, OSError):
+                    line = b""
+                if line:
+                    break
+                self.stop()                     # died or hung: a fresh one, once
+                if attempt == 2 or not ready:
+                    raise RuntimeError("the speech engine stopped" if ready else "the speech engine took too long")
+            answer = json.loads(line)
+            self.used_at = time.monotonic()
+            self._arm()
+            if "error" in answer:
+                kind = {"FileNotFoundError": FileNotFoundError, "ValueError": ValueError}.get(answer.get("kind"),
+                                                                                           RuntimeError)
+                raise kind(answer["error"])
+            if op in ("transcribe", "load"):
+                self.model_id = args.get("model_id") or self.model_id
+            return answer.get("result")
+
+    def _arm(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+        self.timer = threading.Timer(UNLOAD_AFTER, self._idle)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _idle(self) -> None:
+        with self.lock:
+            if self.proc is None:
+                return
+            if time.monotonic() - self.used_at < UNLOAD_AFTER - 1:
+                self._arm()
+                return
+            log.info("speech helper stopped (unused %ds): its memory is given back", int(UNLOAD_AFTER))
+            self.stop()
+
+    def unload(self) -> None:
+        """(The model goes with the helper.)"""
+        self.stop()
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.timer is not None:
+                self.timer.cancel()
+                self.timer = None
+            proc, self.proc = self.proc, None
+            self.model_id = ""
+            if proc is None:
+                return
+            try:
+                proc.stdin.close()              # EOF: the helper frees the model and exits by itself
+                proc.wait(timeout=3)
+            except Exception:
+                proc.kill()
+
+
+_engine = _Worker()
+
+
+def _serve() -> None:
+    """The helper: answer requests on stdin until it closes."""
+    import json
+    import sys
+
+    import numpy as np
+    stdin = sys.stdin.buffer
+    # Answers go to a private copy of stdout; fd 1 itself now points at stderr, so nothing the native engine (or
+    # anything else) prints can land in the middle of an answer.
+    stdout = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    while True:
+        line = stdin.readline()
+        if not line:
+            break
+        try:
+            request = json.loads(line)
+            n = int(request.get("n") or 0)
+            data = stdin.read(n) if n else b""
+            samples = np.frombuffer(data, dtype=np.float32) if n else None
+            op, args = request.get("op"), request.get("args") or {}
+            if op == "transcribe":
+                result = _transcribe_here(_local, samples, args.get("language"), args.get("vocabulary"),
+                                          args.get("model_id") or selected(), args.get("timestamps"))
+            elif op == "load":
+                _local.get(args.get("model_id") or selected())
+                result = True
+            elif op == "diarize":
+                result = _diarize_here(samples)
+            elif op == "echo":
+                result = {"samples": 0 if samples is None else int(samples.size)}
+            else:
+                raise ValueError(f"unknown request {op!r}")
+            answer = {"result": result}
+        except Exception as error:
+            answer = {"error": str(error)[:500], "kind": type(error).__name__}
+        stdout.write((json.dumps(answer) + "\n").encode())
+        stdout.flush()
+    _local.unload()
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    if _sys.argv[1:] == ["--worker"]:
+        _local.used_at = time.monotonic()
+        UNLOAD_AFTER = 10 ** 9                  # the helper itself never unloads: Mint stops the helper
+        _serve()

@@ -332,6 +332,9 @@ def phrase(name: str, args: dict) -> str:
                     "setup": f"Setting up {who}", "test": f"Testing {who}", "disconnect": f"Disconnecting {who}",
                     "build": f"Researching a connector · {who}", "save_built": "Saving the connector"}.get(
                 str(a.get("action") or "list"), "Connectors").rstrip(" ·")
+        case "ask_apps":
+            return {"show_again": "Showing the last view", "relearn": f"Relearning {_quote(a.get('apps') or '', 24)}"}.get(
+                str(a.get("action") or "ask"), f"Reading your apps · {_quote(a.get('question') or '', 30)}").rstrip(" ·")
         case "app_data":
             app, _, what = str(a.get("tool") or "").partition(".")
             return f"{_quote(app.title(), 16)} · {_quote(what.replace('_', ' '), 26)}".rstrip(" ·")

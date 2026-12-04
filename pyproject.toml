@@ -1,6 +1,6 @@
 [project]
 name = "hey-mint"
-version = "0.7.1"
+version = "0.8.0"
 description = "Hey Mint: an open-source, Jarvis-style voice assistant for macOS"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -19,6 +19,7 @@ classifiers = [
 ]
 dependencies = [
   "google-genai>=1.20.0",
+  "httpx>=0.28,<1",
   "pyaudio>=0.2.14",
   "pillow>=10.0.0",
   "mss>=9.0.1",

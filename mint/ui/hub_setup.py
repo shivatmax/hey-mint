@@ -55,6 +55,16 @@ def _copy(text: str) -> None:
         pass
 
 
+def first_wrong(s: hub.Service, values: dict) -> tuple[str, str] | None:
+    """(field, plain words) for the first pasted value that can't be that field, else None."""
+    for name in s.fields:
+        value = hub.clean_paste(values.get(name))
+        words = value and hub.wrong_paste(s.id, name, value)
+        if words:
+            return name, words
+    return None
+
+
 def show(s: hub.Service, after=None) -> None:
     """Main thread: the steps and a field per value. Connect saves them and starts the sign-in (a thread)."""
     import AppKit
@@ -90,6 +100,14 @@ def show(s: hub.Service, after=None) -> None:
             from mint.tools.connectors import open_url
             open_url(s.setup_url)
             continue
+        if code == AppKit.NSAlertFirstButtonReturn:
+            wrong = first_wrong(s, {name: str(field.stringValue() or "") for name, field in fields.items()})
+            if wrong:                               # a look-alike value (a secret as the ID): say so, ask again
+                name, words = wrong
+                fields[name].setStringValue_("")
+                alert.setInformativeText_(f"{LABELS.get(name, name)}: {words}.\n\n" + steps_text(s))
+                alert.window().setInitialFirstResponder_(fields[name])
+                continue
         break
     if code != AppKit.NSAlertFirstButtonReturn:
         if after:

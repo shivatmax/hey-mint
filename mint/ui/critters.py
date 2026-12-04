@@ -1202,6 +1202,12 @@ class Stage:
             log.exception("critter event failed: %s", event.get("kind"))
 
     def _handle(self, event: dict) -> None:
+        if in_notch():
+            # Notch mode: the agents live as small faces in the notch's wing (background.notch_event), not as
+            # creatures on the desktop that cover what's under them and can't be moved.
+            if self.window is not None and self.window.isVisible():
+                self.window.orderOut_(None)
+            return
         self._build()
         run, kind = event["run"], event["kind"]
         text = str(event.get("text", "") or "")
@@ -2115,6 +2121,17 @@ stage = Stage()
 
 def enabled() -> bool:
     return prefs.get("cute_agents") is not False
+
+
+def in_notch() -> bool:
+    """Mint lives in the notch and the notch shows agents (its wing): the critters stay off the desktop."""
+    if not prefs.get("notch_mode") or prefs.get("agent_mode") == "off":
+        return False
+    try:
+        from mint.ui import notch_agents
+        return notch_agents.mode() != "off"
+    except Exception:
+        return False
 
 
 def attach(hub) -> None:

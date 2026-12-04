@@ -309,3 +309,18 @@ def test_groups_from_this_mac_are_fast_when_warm():
     for _ in range(5):
         app_library.groups()
     assert (time.monotonic() - started) / 5 < 0.3
+
+
+def test_the_test_button_on_a_really_connected_app_checks_its_connector(monkeypatch):
+    """4 Dec: the row said "Connected (its data)" and its Test said "Linear isn't connected yet"."""
+    try:
+        from mint.tools import hub
+    except ImportError:
+        from mint import hub
+    _fake(installed={"com.linear"})
+    monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
+    monkeypatch.setattr(hub, "test", lambda cid: (cid == "linear", "90 things it can do. Checked: get_workspace"))
+    app_library.invalidate()
+    row = app_library.get("linear", app_library.all_rows(fresh=True))
+    assert row["detail"] == "Connected (its data)"
+    assert app_library.check("linear").startswith("✓ Linear works: 90 things")

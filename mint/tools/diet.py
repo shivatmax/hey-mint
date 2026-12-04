@@ -204,10 +204,11 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("dictation",)},
     "connectors to apps' data (Linear, Notion, Google, Slack...)": {
         "label": "connectors",
-        "tools": ("connector", "app_data"),
+        "tools": ("ask_apps", "connector", "app_data"),
         "words": ("connector connect integration integrate service account sign in linear notion jira confluence "
-                  "todoist airtable sentry canva google gmail drive docs sheets calendar slack github build"),
-        "prompts": ("hub",)},
+                  "todoist airtable sentry canva google gmail drive docs sheets calendar slack github build "
+                  "issues tickets progress blocked backlog sprint project status workspace relearn"),
+        "prompts": ("connector_agent", "hub")},
     "apps on this Mac (the app map)": {
         "label": "apps",
         "tools": ("apps",),
@@ -502,6 +503,7 @@ def _sources() -> dict:
     from mint.tools import calc
     from mint.tools import cards
     from mint.tools import clipboard as clip_tools
+    from mint.tools import connector_agent
     from mint.tools import connector_maker
     from mint.tools import convert
     from mint.tools import hub

@@ -51,6 +51,7 @@ OUTSIDE: dict[str, frozenset | None] = {
     "connector": frozenset({"test"}),
     "apps": frozenset({"run", "test"}),
     "app_data": None,
+    "ask_apps": None,
     "meeting": frozenset({"so_far", "list"}),
     "safari": frozenset({"current", "bookmarks"}),
 }

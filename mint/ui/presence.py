@@ -249,6 +249,9 @@ class Presence:
                 # moment longer for ⌃ (ModifierHold.wait); the recording runs from the key-down, a short hold still
                 # dictates.
                 self._dictation_hold.wait = hotkeys.ModifierHold.SHARED_WAIT
+            if key == "fn":
+                # fn is never typed with: a shorter hold makes dictation show at once (0.55 s -> 0.3 s, Dec 2026).
+                self._dictation_hold.HOLD = hotkeys.ModifierHold.FN_HOLD
             self._dictation_hold.start()
             print(f"  [shortcut: hold {hotkeys.display(key)} to dictate, tap it twice for hands-free]", flush=True)
         elif key and self._hotkeys.register(key, dictation.start, on_release=dictation.finish):

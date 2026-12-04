@@ -541,3 +541,18 @@ def test_switching_hidden_off_during_a_peek_sticks(monkeypatch):
     hud_mod._follow_hidden_pref(h)("stay_hidden", False)
     h._hide_again()
     assert not h.hidden and values["stay_hidden"] is False
+
+
+def test_with_mints_stream_off_the_plain_mic_opens_at_once(monkeypatch):
+    """Dec 2026, dictation speed: with the mic setting off it waited 0.1 s for frames that never come."""
+    d = _dictation()
+    slept = []
+    monkeypatch.setattr(d.time, "sleep", lambda s: slept.append(s))
+    cap = d.Capture("t")
+    cap.on, cap.real_at, cap.chunks, cap.stream, cap.gen = False, 0.0, [], None, 1   # (stops right after the wait)
+    d._ring_at[0] = 0.0                                                     # Mint's stream silent for ages
+    cap._plain_mic_if_needed(1)
+    assert slept == []
+    d._ring_at[0] = d.time.monotonic()                                      # it is running: wait for its frames
+    cap._plain_mic_if_needed(1)
+    assert slept == [0.1]

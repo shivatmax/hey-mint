@@ -59,6 +59,24 @@ ANSWER_RESEND = 5.0     # and still nothing: send their words (said right after 
 PTT_FOLLOW_UP = 1.0     # a hold-to-talk answer with the mic off: back to rest this soon after it is done
 
 
+def _warm_claude() -> None:
+    """Think with Claude: have a session ready (never in the way of the wake word or the talk keys)."""
+    try:
+        from mint.agents import claude_plan
+        claude_plan.warm()
+    except Exception:
+        log.debug("Claude warm-up failed", exc_info=True)
+
+
+def _claude_note() -> str:
+    try:
+        from mint.agents import claude_plan
+        return claude_plan.voice_note()
+    except Exception:
+        log.debug("no Claude note", exc_info=True)
+        return ""
+
+
 def _permissions_note() -> str:
     """Which permissions Mint has, so it knows what it can't do before it tries (permit.py)."""
     try:
@@ -177,6 +195,7 @@ def _live_config() -> types.LiveConnectConfig:
                    + (f"\n\nWhat you remember from earlier conversations with this user "
                       f"(your own notes; use them, do not recite them):\n{remembered}" if remembered else "")
                    + (f"\n\n{jobs}" if (jobs := _jobs_note()) else "")
+                   + (f"\n\n{brain}" if (brain := _claude_note()) else "")
                    + (f"\n\n{compaction.framed(clip(_carry_over, 2000))}" if _carry_over else ""))
     from mint.tools import diet as tool_diet
     return types.LiveConnectConfig(
@@ -529,6 +548,7 @@ class Mint:
         self._hush = False
         self._farewell_bytes = -1
         self._woke_at = time.monotonic() if reason.startswith("wake word") else 0.0
+        _warm_claude()                   # Think with Claude: a session is ready before the request ends
         # The first thing said after the wake word is for Mint unless it is a stray scrap; after
         # Mint woke itself (an agent's news) it is a follow-up; a shortcut or the menu is on purpose.
         self._next_kind = "wake" if reason.startswith("wake word") else "follow" if reason == "agent" else "asked"
@@ -563,6 +583,7 @@ class Mint:
         if down:
             dictation.talk.on_level = self.ui.set_level     # the bars move with the voice, the mic off or not
             self._ptt_sent_at = 0.0
+            _warm_claude()               # Think with Claude: warm while the keys are held
             dictation.talk.begin()              # (already on since the keys went down: keeps what it has)
             self._ptt = True
             self.stir()                         # resting: connect while the user is still talking
@@ -3139,7 +3160,7 @@ class Mint:
                 if work.done():
                     break
                 interrupted = self._detach_now.is_set()
-                slow = time.monotonic() - started > background.DETACH_AFTER
+                slow = time.monotonic() - started > background.detach_after(name)
                 if (interrupted or slow) and not stays and guard.current() is None:
                     why = "interrupted" if interrupted else "it is taking a while"
                     note = background.detach(work, name, args, why)
@@ -4118,10 +4139,24 @@ def _foreign(text: str) -> bool:
     return other / len(letters) > 0.3
 
 
+# Notes Mint adds after a tool's own result (the request's how-to, what is in front, the user's words): their
+# text says things like "never repeat a call that failed", which made a working open_url show as an error (4 Dec).
+_ADDED_NOTES = ("\n[Context for this request]", "\n[Now in front:", "\n[The user's words", "\n[Saved skills for",
+                "\n<untrusted_content")
+
+
+def own_result(result: str) -> str:
+    """A tool's own words, without the notes Mint appended to them."""
+    text = str(result or "")
+    cut = min([i for i in (text.find(n) for n in _ADDED_NOTES) if i >= 0], default=len(text))
+    return text[:cut]
+
+
 def _looks_failed(result: str) -> bool:
-    lowered = result.lower()
-    return any(mark in lowered for mark in ("could not", "cannot", "failed", "not allowed",
-                                            "timed out", "nothing was done", "refused"))
+    lowered = own_result(result).lower()
+    return lowered.startswith(("not done", "not run", "failed")) or any(
+        mark in lowered for mark in ("could not", "cannot", "failed", "not allowed", "timed out",
+                                     "nothing was done", "refused"))
 
 
 def _duration(seconds: float) -> str:

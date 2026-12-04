@@ -30,6 +30,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 
 from mint.tools import mcp_client
@@ -69,6 +70,7 @@ class Service:
     test: tuple = ()                        # (tool, args): a small read that proves the connection
     verified: str = ""                      # what was checked, and when
     manifest: str = ""                      # own_client: a ready app manifest (Slack)
+    redirect_port: int = 0                  # a fixed sign-in return port (0: any free one)
 
 
 G = "https://www.googleapis.com/auth/"
@@ -81,9 +83,14 @@ SLACK_SCOPES = ("search:read.public search:read.private search:read.mpim search:
                 "channels:read groups:read im:read mpim:read users:read users:read.email chat:write "
                 "reactions:read reactions:write canvases:read")
 
+# Slack matches the sign-in return address exactly, port included (Dec 2026: a random port gave "redirect_uri did
+# not match any configured URIs"), so Mint always uses this one, and the manifest lists it.
+SLACK_PORT = 47651
+SLACK_REDIRECT = f"http://localhost:{SLACK_PORT}/callback"
+
 SLACK_MANIFEST = json.dumps({
     "display_information": {"name": "Hey Mint", "description": "Lets Hey Mint on my Mac read and search my Slack."},
-    "oauth_config": {"redirect_urls": ["http://localhost/callback"], "pkce_enabled": True,
+    "oauth_config": {"redirect_urls": [SLACK_REDIRECT], "pkce_enabled": True,
                      "scopes": {"user": SLACK_SCOPES.split()}},
     "settings": {"org_deploy_enabled": False, "socket_mode_enabled": False, "token_rotation_enabled": False},
 }, indent=2)
@@ -152,10 +159,12 @@ SERVICES: tuple[Service, ...] = (
             setup=("Open Slack's app page (Mint opens it) and choose Create New App, then From a manifest.",
                    "Pick your workspace, paste the manifest Mint copied for you, and press Create.",
                    "Press Install to Workspace (your admin may have to approve it).",
-                   "Open Basic Information, copy the Client ID into Mint's form, then press Connect and allow "
-                   "access in the browser."),
+                   f"Made the app another way? Open OAuth & Permissions, add the Redirect URL {SLACK_REDIRECT} "
+                   "exactly, and press Save URLs.",
+                   "Open Basic Information, copy the Client ID (digits with a dot) into Mint's form, then press "
+                   "Connect and allow access in the browser."),
             setup_url="https://api.slack.com/apps?new_app=1", fields=("client_id",), scopes=SLACK_SCOPES,
-            send_resource=False, redirect_host="localhost", manifest=SLACK_MANIFEST,
+            send_resource=False, redirect_host="localhost", manifest=SLACK_MANIFEST, redirect_port=SLACK_PORT,
             verified="server needs an internal or directory app (Slack docs, 2026-12-04)"),
     Service("github", "GitHub", "Issues, pull requests, code search and repositories.", "token",
             (("github", "https://api.githubcopilot.com/mcp/"),), "github",
@@ -298,7 +307,33 @@ def _pasted_ok(s: Service) -> bool:
         have = vault.secrets(s.id) if s.fields else {}
     except vault.VaultError:
         return False
-    return all(have.get(f) for f in s.fields)
+    return all(have.get(f) and not wrong_paste(s.id, f, have[f]) for f in s.fields)
+
+
+# What a pasted value must look like, where the app's pages show several look-alike values side by side.
+# Slack's Basic Information page shows the Client ID (digits.digits) next to the Client secret and Signing
+# secret (32 hex letters each): a secret pasted as the Client ID reaches Slack as "Invalid client_id parameter".
+SHAPES = {
+    ("slack", "client_id"): (r"\d+\.\d+", "that isn't Slack's Client ID - it is all digits with one dot in the "
+                             "middle, like 1234567890123.1234567890123. A 32-letter value is the Client secret or "
+                             "the Signing secret: Mint doesn't need those"),
+    ("google", "client_id"): (r"[\w-]+\.apps\.googleusercontent\.com", "that isn't Google's Client ID - it ends in "
+                              ".apps.googleusercontent.com. The other value, starting GOCSPX-, is the Client secret"),
+}
+
+
+def clean_paste(value) -> str:
+    """A pasted value without spaces, line breaks or the invisible characters web pages carry (zero-width
+    spaces, a byte-order mark): those are never part of an ID, a secret or a token."""
+    return "".join(c for c in str(value or "") if not c.isspace() and unicodedata.category(c) != "Cf")
+
+
+def wrong_paste(cid: str, field: str, value: str) -> str:
+    """Plain words when `value` can't be this field (a secret pasted as the ID); "" when it can."""
+    shape = SHAPES.get((cid, field))
+    if shape and not re.fullmatch(shape[0], str(value or ""), re.ASCII):
+        return shape[1]
+    return ""
 
 
 KEYCHAIN_WORDS = "the Keychain is locked or didn't answer - unlock the Mac and try again"
@@ -318,6 +353,7 @@ def _auth(s: Service, opener=None):
                             scopes=s.scopes, **({"opener": opener} if opener else {}))
     auth.send_resource = s.send_resource
     auth.redirect_host = s.redirect_host
+    auth.redirect_port = s.redirect_port
     return auth
 
 
@@ -377,7 +413,12 @@ def connect(name: str, say=None, opener=None) -> str:
         return f"DONE: Connected to {s.name}. {words}"
     except mcp_client.McpError as error:
         _update(s.id, last_error=str(error)[:300])
-        return f"FAILED: {s.name} isn't connected: {error}"
+        hint = ""
+        if s.redirect_port and "timed out" in str(error):    # the app's page showed the refusal, not Mint
+            hint = (f". If {s.name}'s page said the redirect_uri didn't match, add "
+                    f"http://{s.redirect_host}:{s.redirect_port}/callback to the app's Redirect URLs "
+                    "(OAuth & Permissions), save, and connect again.")
+        return f"FAILED: {s.name} isn't connected: {error}{hint}"
     except vault.VaultError:
         return f"FAILED: {s.name} isn't connected: {KEYCHAIN_WORDS}."
     finally:
@@ -433,6 +474,11 @@ def test(name: str) -> tuple[bool, str]:
         total = sum(len(v) for v in found.values())
         _update(s.id, connected=True, signed_out=False, tested_at=time.time(), last_error="",
                 tools={sub: [{k: v for k, v in t.items() if k != "raw"} for t in ts] for sub, ts in found.items()})
+        try:                                     # its guide (connector_guide.py): made once, in the background
+            from mint.tools import connector_guide
+            connector_guide.ensure_later(s.id)
+        except Exception:
+            log.debug("guide", exc_info=True)
         return True, f"{total} things it can do. " + " ".join(notes)
     except mcp_client.AuthNeeded as error:
         _update(s.id, signed_out=True, last_error=str(error)[:300])
@@ -461,6 +507,11 @@ def disconnect(name: str) -> str:
         return f"NOT DONE: {s.name} is still connected: {KEYCHAIN_WORDS}."
     _forget_clients(s.id)
     _drop_state(s.id)
+    try:
+        from mint.tools import connector_guide
+        connector_guide.forget(s.id)
+    except Exception:
+        log.debug("guide", exc_info=True)
     return f"DONE: {s.name} is disconnected and its sign-in is deleted from this Mac."
 
 
@@ -476,15 +527,24 @@ def save_pasted(name: str, values: dict) -> str:
 
 
 def _save_pasted(s: Service, values: dict) -> str:
+    clean = {}
     for f in s.fields:
-        value = "".join(str(values.get(f) or "").split())
+        value = clean_paste(values.get(f))
         if f == "account":
             value = value.lower().split("://")[-1].split(".")[0]
+        clean[f] = value
+    for f, value in clean.items():
+        if value and wrong_paste(s.id, f, value):   # (an earlier right value stays; a wrong one counts as unset)
+            return f"not saved: {wrong_paste(s.id, f, value)}"
+    for f, value in clean.items():
         if value:
             vault.set_secret(s.id, f, value)
     vault.Slot(s.id, "auth").drop()            # a new client: the old sign-in doesn't belong to it
     _forget_clients(s.id)
-    return "saved" if _pasted_ok(s) else "missing: " + ", ".join(f for f in s.fields if not vault.secrets(s.id).get(f))
+    if _pasted_ok(s):
+        return "saved"
+    have = vault.secrets(s.id)
+    return "missing: " + ", ".join(f for f in s.fields if not have.get(f) or wrong_paste(s.id, f, have[f]))
 
 
 # --- tools of connected apps ----------------------------------------------------------------------------------
@@ -697,8 +757,10 @@ def prompt_line() -> str:
     if not on:
         return ""
     return ("Connected apps (real data, no window needed): " + ", ".join(s.name for s in on)
-            + ". For their data: find_tools with the app and the job ('linear my issues', 'sheets add row'), then "
-              "use_tool. Prefer these over opening the app.")
+            + ". Questions about their data (what's in progress, a project's state, summaries): use_tool "
+              "name=ask_apps args={\"question\": <their words>} - it reads deeply and shows the details on screen. "
+              "One exact read or a change: find_tools with the app and the job, then use_tool. Prefer these over "
+              "opening the app.")
 
 
 def list_text() -> str:

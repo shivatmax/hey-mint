@@ -10,7 +10,8 @@ Esc, the × or a click on the face closes it.
   show their order (1, 2, 3) - the order they are pasted in.
 * Double-click or Return: paste into the app you were in (the clip stays). Copy puts the
   selection on the clipboard for you to paste (several pictures or files as files, several
-  texts joined). Pin keeps it. Delete removes it. Drag a clip out into any app.
+  texts joined). Pin keeps it. Save (⌘S) makes files in Downloads: text as a .txt named from its first
+  words, a picture as .png, copied files as copies. Delete removes it. Drag a clip out into any app.
 * Each clip has its own Copy button (⧉): it goes on the clipboard and to the top of the list, for you to paste
   wherever and whenever you like (nothing is pasted).
 * Rest the pointer on a clip and its preview opens beside the card: the picture large, or the whole text
@@ -198,6 +199,9 @@ class _ClipboardTarget(AppKit.NSObject):
     def pin_(self, sender):
         self.owner.pin_selection()
 
+    def save_(self, sender):
+        self.owner.save_selection()
+
     def delete_(self, sender):
         self.owner.delete_selection()
 
@@ -340,8 +344,9 @@ class ClipboardWindow:
         card.addSubview_(self.hint)
         self.actions = []
         specs = (("Paste", "paste:", "arrow.down.doc.fill", True), ("Copy", "copy:", "doc.on.doc", False),
-                 ("Pin", "pin:", "pin.fill", False), ("Delete", "delete:", "trash", False))
-        button_w, gap = 78, 8
+                 ("Pin", "pin:", "pin.fill", False), ("Save", "save:", "square.and.arrow.down", False),
+                 ("Delete", "delete:", "trash", False))
+        button_w, gap = 64, 6
         x = (W - (len(specs) * button_w + (len(specs) - 1) * gap)) / 2
         for words, action, symbol, primary in specs:
             color = AppKit.NSColor.blackColor() if primary else AppKit.NSColor.whiteColor()
@@ -663,6 +668,9 @@ class ClipboardWindow:
         if chars == "c" and flags & AppKit.NSEventModifierFlagCommand:
             self.copy_selection()
             return True
+        if chars == "s" and flags & AppKit.NSEventModifierFlagCommand:
+            self.save_selection()
+            return True
         if int(event.keyCode()) in (51, 117) and self.selected:          # delete
             self.delete_selection()
             return True
@@ -757,6 +765,30 @@ class ClipboardWindow:
             self._flash(f"Pins are full ({MAX_PINS}) - unpin one first")
         elif added:
             self._flash(f"Pinned {added} · {len(pins)} of {MAX_PINS}")
+
+    def save_selection(self) -> None:
+        """Save: the selected clips become files in Downloads (text .txt, pictures .png, files copied)."""
+        clips = [c for c in (self._find(i) for i in self.selected) if c]
+        if not clips:
+            return
+        self._flash("Saving…")
+
+        def run():
+            try:
+                saved, problems = clip_tools.save_clips(clips)
+            except Exception as error:                      # the note always replaces "Saving…"
+                log.info("clipboard save: %s", error)
+                saved, problems = [], ["something went wrong"]
+            if len(saved) == 1:
+                note = f"Saved to Downloads · {saved[0].name}"
+            elif saved:
+                note = f"Saved {len(saved)} files to Downloads"
+            else:
+                note = "Not saved - " + (problems[0] if problems else "nothing to save")
+            if saved and problems:
+                note += f" · {problems[0]}"
+            AppHelper.callAfter(self._flash, note[:70])
+        threading.Thread(target=run, daemon=True, name="clipboard-save").start()
 
     def delete_selection(self) -> None:
         ids = list(self.selected)

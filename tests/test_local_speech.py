@@ -284,21 +284,41 @@ def test_a_failed_or_removed_download_never_stays_stuck(monkeypatch, tmp_path):
     assert next(r for r in local_speech.status() if r["id"] == "fake2")["job"]["state"] == "failed"
 
 
-def test_transcribe_holds_the_engine_from_loading_to_the_last_run(monkeypatch):
+def test_transcribe_holds_the_engine_from_loading_to_the_last_run():
     seen = []
+    engine = local_speech._Engine()
 
     class Session:
         def run(self, chunk, **kwargs):
-            seen.append(local_speech._engine.lock._is_owned())
+            seen.append(engine.lock._is_owned())
             return types.SimpleNamespace(text="hi", language="", segments=())
     model = types.SimpleNamespace(capabilities=types.SimpleNamespace(languages=("en",)))
 
     def get(model_id):
-        seen.append(local_speech._engine.lock._is_owned())
+        seen.append(engine.lock._is_owned())
         return model, Session()
-    monkeypatch.setattr(local_speech._engine, "get", get)
-    local_speech.transcribe(np.zeros(16000, np.float32), model_id=local_speech.DEFAULT)
-    assert seen == [True, True]
+    engine.get = get
+    out = local_speech._transcribe_here(engine, np.zeros(16000, np.float32), None, [], local_speech.DEFAULT, False)
+    assert out["text"] == "hi" and seen == [True, True]
+
+
+def test_the_engine_runs_in_a_helper_that_gives_its_memory_back():
+    """Dec 2026: in Mint's own process, transcribe.cpp left ~50 MB behind after every unload. The engine runs in a
+    helper process now (as Handy's does): answers come back over the pipe, and stopping it frees everything."""
+    worker = local_speech._Worker()
+    try:
+        assert worker.call("echo", np.zeros(1234, np.float32)) == {"samples": 1234}       # the audio got there
+        try:
+            worker.call("transcribe", np.zeros(16000, np.float32), model_id="no-such-model", language=None,
+                        vocabulary=[], timestamps=False)
+            raise AssertionError("expected an error")
+        except FileNotFoundError:
+            pass                                                                            # its error, re-raised
+        proc = worker.proc
+        assert proc is not None and proc.poll() is None
+    finally:
+        worker.stop()
+    assert proc.wait(timeout=5) is not None and worker.proc is None
 
 
 def test_fillers_keep_the_sentence_hyphens_lines_and_apostrophes():

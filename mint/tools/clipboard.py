@@ -93,7 +93,9 @@ def declarations() -> list[types.FunctionDeclaration]:
             "copies, shown as a card; kind filters: text, image, screenshot, files); restore (put history item "
             "`index` back - 1 is the newest copy, so 'the one before the last two' is 3; call history first "
             "unless you already have the numbered list); to_file (write copied texts into a text file exactly as copied - `path`, the newest `count` or `indexes`, oldest first, "
-            "added below what is there; use it instead of retyping them); paste_many (paste several history items into the front "
+            "added below what is there; use it instead of retyping them); save (save history item `index` or `indexes` "
+            "(1 = newest) as files - text as a .txt named from its first words, a picture as .png, copied files as "
+            "copies - in Downloads, or the folder `path` if the user named one); paste_many (paste several history items into the front "
             "app one after another: the last `count` of `kind`, e.g. the last 5 screenshots, or `indexes`); "
             "pin (keep what is on the clipboard, or history item `index`, under `label`); pins; paste_pin / "
             "copy_pin (`label`); unpin; "
@@ -101,14 +103,14 @@ def declarations() -> list[types.FunctionDeclaration]:
             "key or token; the value never reaches you); copy_secret (`label`: back on the clipboard, hidden, "
             "cleared after a minute); secrets (their names only); forget_secret; clear.",
             {"action": _enum(("get", "copy", "copy_file", "copy_image", "copy_path", "copy_selection", "paste", "to_file",
-                              "open", "history", "restore", "paste_many", "pin", "pins", "paste_pin", "copy_pin", "unpin",
+                              "save", "open", "history", "restore", "paste_many", "pin", "pins", "paste_pin", "copy_pin", "unpin",
                               "save_secret", "copy_secret", "secrets", "forget_secret", "clear"), "what to do"),
              "text": STRING, "path": STRING,
-             "index": {**INTEGER, "description": "for restore / pin: the number from history (1 = newest)"},
+             "index": {**INTEGER, "description": "for restore / pin / save: the number from history (1 = newest)"},
              "count": {**INTEGER, "description": "for paste_many: how many (newest ones, pasted oldest first)"},
              "kind": _enum(("any", "text", "image", "screenshot", "files"), "for history / paste_many"),
              "indexes": {"type": types.Type.ARRAY, "items": types.Schema(type=types.Type.INTEGER),
-                         "description": "for paste_many: history numbers"},
+                         "description": "for paste_many / save: history numbers"},
              "label": {**STRING, "description": "for pins and secrets: the name ('invoice template', 'OpenAI key')"}},
             ["action"]),
     ]
@@ -337,6 +339,26 @@ def _bitmap(image):
     return AppKit.NSBitmapImageRep.imageRepWithData_(data) if data is not None else None
 
 
+def content_key(entry: dict) -> str:
+    """What a clip holds, as a short hash: the whole text (ends trimmed), the file list, or the picture's bytes
+    (its file is already named by their hash). Two copies of the same thing have the same key; the title
+    (first 80 characters) is not used, so two long texts that start alike stay two clips."""
+    import hashlib
+    if entry.get("image"):
+        body = "image\0" + Path(entry["image"]).name
+    elif entry.get("kind") == "files":
+        body = "files\0" + "\n".join(entry.get("files") or [])
+    else:
+        body = "text\0" + str(entry.get("text") or "").strip()
+    return hashlib.blake2b(body.encode("utf-8", "surrogatepass"), digest_size=12).hexdigest()
+
+
+def _key_of(h: dict) -> str:
+    if not h.get("key"):
+        h["key"] = content_key(h)                    # rows saved before keys were kept
+    return h["key"]
+
+
 def _remember(entry: dict) -> None:
     _load()
     import uuid
@@ -348,8 +370,8 @@ def _remember(entry: dict) -> None:
     if _pending_label:
         entry.update(_pending_label)
         _pending_label.clear()
-    same = [h for h in HISTORY if (h.get("image") and h.get("image") == entry.get("image"))
-            or (h.get("label") == entry.get("label") and h.get("kind") == entry.get("kind") and not h.get("image"))]
+    key = entry["key"] = content_key(entry)
+    same = [h for h in HISTORY if _key_of(h) == key]       # copied before: that row moves up, no second copy
     for h in same:
         if h.get("source") == "screenshot" and entry.get("source") != "screenshot":
             entry.update(source="screenshot", shot=h.get("shot"), label=h.get("label"))
@@ -753,6 +775,8 @@ def _clipboard(args: dict) -> str:
 
     if action == "to_file":
         return _to_file(args)
+    if action == "save":
+        return _save_action(args)
 
     if action == "paste_many":
         return _paste_many(args)
@@ -849,6 +873,204 @@ def _to_file(args: dict) -> str:
     from mint.tools import harness as harness_tools
     result = harness_tools.write_file({"path": path, "content": "\n".join(texts) + "\n", "mode": "append"})
     return f"{result} Wrote {len(texts)} copied item(s), exactly as copied, oldest first."
+
+
+def downloads() -> Path:
+    return Path.home() / "Downloads"
+
+
+def _name_from_text(text: str, words: int = 5, limit: int = 40) -> str:
+    """A file name from the first few words of a text: "Meeting notes for Friday.txt"."""
+    import unicodedata
+    picked = []
+    for word in text.split():                       # letters, marks (Hindi, Thai vowel signs), digits, ' - .
+        word = "".join(ch for ch in word if unicodedata.category(ch)[0] in "LMN" or ch in "'’-.").strip(".-'’")
+        if word:
+            picked.append(word)
+        if len(picked) == words:
+            break
+    name = " ".join(picked)[:limit].strip(" .-_'’")
+    return name or "Clipboard text"
+
+
+def _stamp(at: float) -> str:
+    return time.strftime("%Y-%m-%d at %H.%M.%S", time.localtime(at or time.time()))
+
+
+def _claim(folder: Path, name: str, is_dir: bool = False) -> Path:
+    """A new file (or folder) called `name`, or "name 2", "name 3"..., made atomically so nothing that is
+    there - or that another save makes at the same moment - is ever overwritten."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stem, suffix = (name, "") if is_dir else (Path(name).stem, Path(name).suffix)
+    for n in range(1, 100000):
+        path = folder / (f"{stem}{suffix}" if n == 1 else f"{stem} {n}{suffix}")
+        try:
+            if is_dir:
+                path.mkdir()
+            else:
+                os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+            return path
+        except FileExistsError:
+            continue
+    raise OSError(f"no free name for {name}")
+
+
+def _copy_refused(source: Path, folder: Path) -> str:
+    """Why a copied file or folder is not saved as a copy, or ''."""
+    from mint.tools import harness as harness_tools
+    if not source.name:
+        return "a whole disk can't be saved as a copy"
+    real, target = source.resolve(), folder.resolve()
+    if real == Path.home().resolve() or real == target or real in target.parents:
+        return f"{real.name or real} is too big a folder to copy"
+    why = harness_tools._blocked(real)
+    if why:
+        return why
+    if real.is_dir():
+        if any(real in (Path.home().resolve() / secret).parents for secret in harness_tools._SECRET_DIRS):
+            return f"{real.name} holds private keys or app data"
+        count, size = 0, 0
+        for base, dirs, files in os.walk(real):
+            count += len(files)
+            for f in files:
+                try:
+                    size += os.lstat(os.path.join(base, f)).st_size
+                except OSError:
+                    pass
+            if count > FOLDER_FILES or size > FOLDER_BYTES:
+                return f"{real.name} is too big a folder to copy (over {FOLDER_FILES} files or {FOLDER_BYTES >> 30} GB)"
+    return ""
+
+
+FOLDER_FILES, FOLDER_BYTES = 5000, 2 << 30          # a copied folder bigger than this is not copied
+
+
+def _private_names(base: str, names: list[str]) -> set[str]:
+    """For copytree: what in a copied folder is never copied - key, password and credentials files and the
+    folders that hold them (.ssh, .aws...)."""
+    from mint.tools import harness as harness_tools
+    hidden_dirs = {d for d in harness_tools._SECRET_DIRS if d.startswith(".") and "/" not in d}
+    nested = [tuple(d.split("/")) for d in harness_tools._SECRET_DIRS if "/" in d]      # .config/gh, Library/...
+    out = set()
+    for n in names:
+        parts = Path(base, n).parts
+        if harness_tools._SECRET_NAMES.match(n) or n in hidden_dirs or any(parts[-len(d):] == d for d in nested):
+            out.add(n)
+    return out
+
+
+def save_clip(h: dict, folder: Path | None = None) -> tuple[list[Path], str]:
+    """Save one clip as file(s) in `folder` (Downloads by default): text as a .txt named from its first words,
+    a picture as .png, copied files as copies. Never overwrites (" 2", " 3"...). ([saved paths], why not)."""
+    import shutil
+    folder = folder or downloads()
+    if h.get("secret"):
+        return [], "keys and tokens are never written to a file"
+    if h.get("kind") == "text":
+        text = h.get("text", "")
+        if not any(ch.isprintable() and not ch.isspace() for ch in text):
+            return [], "that text is blank"
+        path = _claim(folder, f"{_name_from_text(text)}.txt")
+        try:
+            path.write_text(text, encoding="utf-8", errors="replace")
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return [path], ""
+    if h.get("kind") == "files":
+        saved, problems = [], []
+        for raw in h.get("files") or []:
+            source = Path(str(raw or ""))
+            why = _copy_refused(source, folder) if str(raw or "").strip() else "a file with no name"
+            if not why and not source.exists():
+                why = f"{source.name} no longer exists"
+            if why:
+                problems.append(why)
+                continue
+            path = None
+            try:
+                path = _claim(folder, source.name, is_dir=source.is_dir())
+                if source.is_dir():
+                    skipped = []
+
+                    def ignore(base, names, skipped=skipped):
+                        private = _private_names(base, names)
+                        skipped += sorted(private)
+                        return private
+                    shutil.copytree(source, path, symlinks=True, dirs_exist_ok=True, ignore=ignore)
+                    if skipped:
+                        problems.append(f"left out of {source.name}: {', '.join(skipped[:3])}"
+                                        + (f" and {len(skipped) - 3} more" if len(skipped) > 3 else "")
+                                        + " (keys and passwords)")
+                else:
+                    if source.stat().st_size > shutil.disk_usage(folder).free - (256 << 20):
+                        raise OSError(28, "not enough free space")
+                    shutil.copy2(source, path)
+            except Exception as error:
+                if path is not None:
+                    shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+                problems.append(f"{source.name}: could not copy ({getattr(error, 'strerror', None) or error})")
+                continue
+            saved.append(path)
+        return saved, "; ".join(problems)
+    if h.get("image") and Path(h["image"]).exists():
+        kind = "Screenshot" if h.get("source") == "screenshot" else "Picture"
+        path = _claim(folder, f"{kind} {_stamp(h.get('at', 0))}.png")
+        try:
+            shutil.copyfile(h["image"], path)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return [path], ""
+    return [], "that picture is no longer kept"
+
+
+def save_clips(clips: list[dict], folder: Path | None = None) -> tuple[list[Path], list[str]]:
+    """Each clip on its own: one that can't be saved doesn't stop the rest."""
+    saved, problems = [], []
+    for h in clips:
+        try:
+            paths, why = save_clip(h, folder)
+        except Exception as error:
+            log.info("clipboard save: %s", error)
+            paths, why = [], f"could not write there ({getattr(error, 'strerror', None) or error})"
+        saved += paths
+        if why:
+            problems.append(why)
+    return saved, problems
+
+
+def _numbers(raw) -> list[int]:
+    out = []
+    for item in raw if isinstance(raw, list) else [raw]:
+        try:
+            out.append(int(str(item).strip()))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _save_action(args: dict) -> str:
+    """Voice: save history item(s) as files - Downloads unless the user named a folder."""
+    _load()
+    given = [args[k] for k in ("indexes", "index") if args.get(k) not in (None, "", [])]
+    indexes = list(dict.fromkeys(_numbers(given[0]))) if given else [1]      # nothing said: the newest
+    picked = [HISTORY[i - 1] for i in indexes if 1 <= i <= len(HISTORY)]
+    if not picked:
+        return "FAILED: nothing at that number in the clipboard history."
+    folder = downloads()
+    if str(args.get("path") or "").strip():
+        from mint.tools import harness as harness_tools
+        folder = Path(os.path.expanduser(str(args["path"]).strip()))
+        folder = (folder if folder.is_absolute() else Path.home() / folder).resolve()   # "Documents/x": in home
+        why = harness_tools._blocked(folder / "x", write=True)
+        if why:
+            return f"FAILED: {why}"
+    saved, problems = save_clips(picked, folder)
+    if not saved:
+        return f"FAILED: {'; '.join(problems) or 'nothing saved'}."
+    names = ", ".join(_short(str(p)) for p in saved[:5]) + (f" and {len(saved) - 5} more" if len(saved) > 5 else "")
+    return f"Saved {names}." + (f" Not saved: {'; '.join(problems)}." if problems else "")
 
 
 def _paste_many(args: dict) -> str:

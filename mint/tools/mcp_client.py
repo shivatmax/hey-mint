@@ -285,11 +285,12 @@ class Loopback:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 parts = urllib.parse.urlsplit(self.path)
-                if parts.path != owner.path:
+                query = {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()}
+                if parts.path != owner.path or not (query.get("code") or query.get("error")):
+                    # not the sign-in coming back (a stray visit, a prefetch): it doesn't end the wait
                     self.send_response(404)
                     self.end_headers()
                     return
-                query = {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()}
                 failed = query.get("error")
                 page = DONE_PAGE.format(
                     icon="⚠️" if failed else "✅", title="Not connected" if failed else "Connected",
@@ -379,7 +380,8 @@ class OAuth:
         self.opener = opener
         self.scopes = scopes
         self.send_resource = True           # RFC 8707; Google's and Slack's sign-in don't take it
-        self.redirect_host = "127.0.0.1"    # Slack matches a saved "localhost" redirect on any port
+        self.redirect_host = "127.0.0.1"    # Slack wants "localhost", spelled as its app lists it
+        self.redirect_port = 0              # 0: any free port; Slack matches the port too, so it gets a fixed one
         self._lock = _refresh_lock(server_url)   # one refresh at a time per server, across every OAuth object
 
     # tokens --------------------------------------------------------------------------------------------------
@@ -486,7 +488,11 @@ class OAuth:
             raise McpError(f"couldn't read the sign-in settings of {urllib.parse.urlsplit(issuer).netloc}")
         resource = prm.get("resource") or self.server_url
         scope = self.scopes or challenge_scope(www_authenticate) or " ".join(prm.get("scopes_supported") or [])
-        loop = Loopback(host=self.redirect_host)
+        try:
+            loop = Loopback(port=self.redirect_port, host=self.redirect_host)
+        except OSError:
+            raise McpError(f"the sign-in return port {self.redirect_port} is busy - another sign-in may still be "
+                           "open; close it and try again") from None
         try:
             client = self._client(meta, loop.redirect_uri)
             verifier, challenge = pkce()

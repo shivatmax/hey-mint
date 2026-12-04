@@ -372,6 +372,48 @@ def test_jobs_show_in_the_notch_list(hub, monkeypatch):
     assert s.state == "done" and s.summary == "Saved report.md" and all(x.status == "ok" for x in s.steps)
 
 
+def test_teammates_show_in_the_notch_without_news(hub, monkeypatch):
+    try:
+        from mint.tools import agent_watch
+    except ImportError:
+        from mint import agent_watch
+    w = agent_watch.Watcher()
+    monkeypatch.setattr(w, "start", lambda: None)
+    monkeypatch.setattr(agent_watch, "watcher", w)
+    r = runtime.Run(background.worker_agent(), "find the cheapest flight to Goa")
+    r.id = "luna-3"                                   # a teammate called in, not a background job
+    hub.runs[r.id] = r
+    background.notch_event({"run": "luna-3", "kind": "start", "text": r.task})
+    background.notch_event({"run": "luna-3", "kind": "tool", "text": "Searching flights"})
+    s = w.get("mint:luna-3")
+    assert s is not None and s.state == "working" and s.project.startswith(r.name + " · find the cheapest")
+    background.notch_event({"run": "luna-3", "kind": "ask", "text": "Which day?"})
+    background.notch_event({"run": "luna-3", "kind": "done", "text": "Found one"})
+    assert [e[0] for e in w._events] == ["asking"]    # its start and finish aren't alerts; its question is
+    assert w.get("mint:luna-3").state == "done"
+
+
+def test_critters_stay_off_the_desktop_in_notch_mode(monkeypatch):
+    try:
+        from mint.ui import critters, notch_agents
+    except ImportError:
+        from mint import critters, notch_agents
+    from mint.core import prefs
+    values = {"notch_mode": True, "agent_mode": "quiet"}
+    monkeypatch.setattr(prefs, "get", lambda key, default=None: values.get(key, default))
+    monkeypatch.setattr(notch_agents, "mode", lambda: "quiet")
+    assert critters.in_notch()
+    built = []
+    stage = critters.Stage()
+    monkeypatch.setattr(stage, "_build", lambda: built.append(1))
+    stage._handle({"run": "luna-1", "kind": "start", "agent": "Luna", "text": "x"})
+    assert built == [] and stage.critters == {}
+    values["notch_mode"] = False
+    assert not critters.in_notch()
+    values.update(notch_mode=True, agent_mode="off")
+    assert not critters.in_notch()                    # no agents wing: the critters still show the work
+
+
 def test_report_waits_for_a_quiet_moment(hub):
     async def go():
         mint = _attach(hub)

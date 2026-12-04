@@ -47,7 +47,10 @@ toolbar) - exact and fast. open_url or browser new_tab pick the browser themselv
 plain open_url), and read it there with read_window, not in the Mail app. Reading is read_window ONLY: opening an \
 email marks it read. A new doc (docs.new): keep using that doc; Google Doc to PDF: export_doc_pdf. Into a web app \
 (Notion, Google Docs): open it, then type_text. Slack workspace, channel or DM by name: open_slack.
-- Research where details are on linked pages: open and read each linked page, never guess a column."""
+- Research where details are on linked pages: open and read each linked page, never guess a column.
+- Never make up a page's address (a channel, profile, product page): search, or open the list the user means (their \
+subscriptions, their inbox) and read it. Say what a page shows only after reading it; if you say you'll do the next \
+step, do it now in the same turn."""
 
 DAY = """Reminders, calendar, notes, email, timers - instant tools, never click for them:
 - Reminders, notes and events go where the user says (list / folder / calendar); a missing one is made only if \

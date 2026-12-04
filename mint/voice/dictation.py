@@ -106,7 +106,10 @@ class Capture:
             return sum(map(len, self.chunks)) / 2 / RATE
 
     def _plain_mic_if_needed(self, gen: int | None = None) -> None:
-        time.sleep(0.1)
+        # Mint's own stream feeds the ring every 0.1 s while it runs: wait to see its frames only then. With it off
+        # (the mic setting off) that wait was 0.1 s of the first word lost for nothing (Dec 2026, dictation speed).
+        if time.monotonic() - _ring_at[0] < 0.5:
+            time.sleep(0.1)
         if gen is None:
             gen = getattr(self, "gen", 0)
         mine = lambda: self.on and getattr(self, "gen", 0) == gen    # noqa: E731 - this hold, still going
@@ -297,10 +300,12 @@ def tighten(pcm: bytes, longest: float = 0.6) -> bytes:
 
 
 _ring: list[bytes] = []
+_ring_at = [0.0]                          # when Mint's own stream last sent a frame
 
 
 def ring(pcm: bytes) -> None:
     """Every frame of Mint's own microphone stream (session): the last RING_SECONDS, for a capture's start."""
+    _ring_at[0] = time.monotonic()
     _ring.append(pcm)
     while len(_ring) > 1 and sum(map(len, _ring)) > RATE * 2 * RING_SECONDS:
         _ring.pop(0)

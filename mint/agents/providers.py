@@ -19,9 +19,11 @@ provider; the next model in the chain answers instead.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 
@@ -195,6 +197,13 @@ def chain(agent: dict) -> list[tuple[str, str]]:
     if agent.get("use_backups", True):
         refs += catalog.fallbacks()
     out, seen = [], set()
+    if agent.get("runner") in ("mint", "detached"):
+        # Mint's own long jobs (ask_apps, background_task): with "Think with Claude" on, the user's Claude plan
+        # goes first and this agent's usual models stay behind it as the backup (claude_plan.py).
+        from mint.agents import claude_plan
+        if claude_plan.enabled():
+            out.append(("claude", claude_plan.model()))
+            seen.add(out[0])
     for ref in refs:
         provider, model = catalog.split(ref, default)
         if (provider, model) not in seen and model:
@@ -208,6 +217,9 @@ def _problem(provider: str) -> str:
     if provider == "codex":
         from mint.agents import codex
         return codex.problem()
+    if provider == "claude":
+        from mint.agents import claude_plan
+        return claude_plan.problem()
     spec = catalog.all_providers().get(provider)
     if spec is None:
         return f"'{provider}' is not a provider Mint knows."
@@ -326,6 +338,9 @@ def chat(agent: dict, system: str, messages: list[dict], tools: list[dict], effo
 def _call(provider: str, model: str, system: str, messages: list[dict], tools: list[dict],
           effort: str | None) -> dict:
     from mint.agents import catalog
+    if provider == "claude":                 # the user's Claude plan through the Claude Code CLI
+        from mint.agents import claude_plan
+        return claude_plan.chat(model, system, messages, tools, effort)
     kind = catalog.all_providers()[provider]["kind"]
     if kind == "responses":
         return _responses(model, system, messages, tools, effort=effort)
@@ -352,12 +367,27 @@ GEMINI_THINKING = {"none": "low", "low": "low", "medium": "medium"}   # agent ef
 _no_thinking_level: set[str] = set()                                     # models that refused a thinking level
 
 
+_limits = threading.local()
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float):
+    """Calls made by this thread inside the block give up on a model after `seconds` (Gemini; default 90 s).
+    For answers the user waits for: a model that hangs (504) cost 90 s per step (ask_apps, 4 Dec)."""
+    before = getattr(_limits, "ms", None)
+    _limits.ms = int(seconds * 1000)
+    try:
+        yield
+    finally:
+        _limits.ms = before
+
+
 def _gemini(model: str, system: str, messages: list[dict], tools: list[dict], effort: str | None = None) -> dict:
     from google import genai
     from google.genai import types
 
     from mint.core import gemini_keys
-    client = gemini_keys.client(http_options=types.HttpOptions(timeout=90000,
+    client = gemini_keys.client(http_options=types.HttpOptions(timeout=getattr(_limits, "ms", None) or 90000,
                                                                retry_options=types.HttpRetryOptions(attempts=1)))
     contents = []
     for m in messages:

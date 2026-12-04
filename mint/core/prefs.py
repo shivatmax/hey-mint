@@ -215,6 +215,10 @@ DEFAULTS: dict = {
     # microphone - a headset mic held open switches the earbuds to call quality (everything sounds muddy).
     "bluetooth_mic": False,
     "share_mic_apps": [],              # extra bundle ids to step aside for
+    # Think with Claude (agents/claude_plan.py): Mint's long jobs (ask_apps, background_task) run on the user's own
+    # Claude plan through the Claude Code CLI, signed in separately for Mint; Gemini stays the voice and the backup.
+    "claude_brain": False,
+    "claude_brain_model": "claude-haiku-5-5",   # claude-haiku-5-5 | claude-sonnet-5-5 | claude-opus-5-5
     # Voice lock strictness: relaxed | balanced | strict.
     "lock_strictness": "balanced",
     # Telegram remote control (telegram.py): on only with a bot token and this switch; read-only

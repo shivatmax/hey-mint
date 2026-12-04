@@ -664,6 +664,8 @@ class Hub:
         return f"{child.name} {status}: {result[:6000]}{files}"
 
     async def _end(self, run: Run, status: str, result: str) -> None:
+        from mint.agents import claude_plan
+        await asyncio.to_thread(claude_plan.release, run.messages)   # Think with Claude: the run's session is done
         if run.id.startswith("task-"):
             print(f"  [{run.id} {status}: {' '.join(str(result).split())[:200]}]", flush=True)
         delivered = ""

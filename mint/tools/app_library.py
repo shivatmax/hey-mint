@@ -675,6 +675,9 @@ def check(app_id: str) -> str:
             words = str(words or "")
             ok = not words.startswith(("Didn't work", "Not ready", "FAILED")) and "isn't installed" not in words
             words = words.removeprefix("Checked: ").removeprefix("Didn't work: ")
+        elif (real := real_connector(row)) is not None and row.get("detail") == "Connected (its data)":
+            from mint.tools import hub                     # the row says "Connected (its data)": check that connector
+            ok, words = hub.test(real.id)
         elif mine and mine.get("how") == "browser":
             url = row.get("web_url") or mine.get("web") or ""
             ok, code = connector_maker._site_answers(url)

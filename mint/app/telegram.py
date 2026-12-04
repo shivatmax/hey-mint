@@ -2564,7 +2564,8 @@ def _secret(text: str) -> bool:
 
 
 def _looks_failed(result: str) -> bool:
-    lowered = result.lower()
+    from mint.app.session import own_result               # not the how-to notes Mint appended (they say "failed")
+    lowered = own_result(result).lower()
     return lowered.startswith(("not done", "not run", "failed")) or any(
         mark in lowered[:200] for mark in ("could not", "cannot", "failed", "not allowed", "timed out",
                                            "nothing was done", "refused"))

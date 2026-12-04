@@ -32,6 +32,14 @@ import time
 log = logging.getLogger("mint.app.background")
 
 DETACH_AFTER = 12.0        # seconds a foreground tool may run before it goes on in the background
+# Tools whose answer the user waits for and wants said straight away: a deep read of an app takes 20-40 s, and
+# handing it to the background at 12 s showed an extra "agent" and a "still checking" line (4 Dec). Talking over
+# it still sends it to the background at once.
+DETACH_AFTER_FOR = {"ask_apps": 60.0}
+
+
+def detach_after(name: str) -> float:
+    return DETACH_AFTER_FOR.get(name, DETACH_AFTER)
 YOU_GRACE = 6.0            # the conversation keeps the screen this long after its last screen step
 JOB_GRACE = 10.0           # a job keeps the screen this long between its own steps
 HANDS_OFF = 1.5            # the user's keyboard/mouse must be quiet this long before a job acts
@@ -826,7 +834,7 @@ def _verb(text: str) -> tuple[str, str]:
 def notch_event(event: dict) -> None:
     """A hub event for one of Mint's own jobs -> the agents list in the notch."""
     run_id = str(event.get("run", ""))
-    if not run_id.startswith("task-"):
+    if not run_id:
         return
     try:
         from mint.tools import agent_watch
@@ -840,9 +848,11 @@ def notch_event(event: dict) -> None:
     now = time.time()
     s = _shown.get(run_id)
     if s is None:
+        title = getattr(run, "title", "") or run.task[:60]
+        if not run_id.startswith("task-"):          # a teammate it called in (Luna, a helper): its name first
+            title = f"{run.name} · {run.task[:50]}"
         s = agent_watch.Session(key=f"mint:{run_id}", app="mint", id=run_id, where="mint",
-                               title=getattr(run, "title", "") or run.task[:60], prompt=run.task[:400],
-                               since=now, updated=now, turn_started=now)
+                               title=title, prompt=run.task[:400], since=now, updated=now, turn_started=now)
         _shown[run_id] = s
     state = _STATE.get(kind, "working")
     if state is None:
@@ -870,7 +880,9 @@ def notch_event(event: dict) -> None:
     if state != s.state:
         s.state, s.since = state, now
     try:
-        agent_watch.watcher.put(agent_watch.copy.deepcopy(s), _EVENT.get(kind, ""))
+        # A teammate's own start and finish aren't news (the job it works for says those); its questions are.
+        news = _EVENT.get(kind, "") if run_id.startswith("task-") or kind == "ask" else ""
+        agent_watch.watcher.put(agent_watch.copy.deepcopy(s), news)
     except Exception:
         log.debug("could not show the job in the notch", exc_info=True)
     if kind in ("done", "failed", "stopped"):

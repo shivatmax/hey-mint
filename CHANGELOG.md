@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.8.0 (2026-12-04)
+
+- **Clipboard: Save.** Select clips and press Save (or ⌘S), or say "save the last copy": text becomes a
+  .txt named from its first words, a picture or screenshot a .png, copied files are copied - into Downloads,
+  or a folder you name. Never overwrites (adds " 2"), never writes a copied key or token, and leaves keys and
+  password files out of a copied folder.
+- **Clipboard:** copying something you copied before moves it back to the top of the list instead of
+  adding it again (matched by a hash of the whole text, file list or picture). Two long texts that start the
+  same way are no longer merged into one.
+- **Think with Claude:** Mint's long jobs - what's in Linear or Slack, going through mail, analysing, research -
+  can run on your own Claude plan (Pro, Max, Team...) through Claude Code. Gemini stays the voice and the quick
+  replies, and takes over if Claude can't answer. Claude is ready by the time you finish speaking (it starts on
+  the wake word or the talk keys) and closes after 5 minutes unused. Mint's Claude has its own sign-in, so your
+  Claude app and terminal keep their own accounts. Settings ▸ Models & agents ▸ Claude (your plan).
+- **Deep answers from your apps:** ask "what's in progress for me in Linear?" or "how is the onboarding project
+  going?" and Mint reads the app with the right filters, opens what matters, checks the numbers and answers -
+  usually in 10-20 seconds. The line under the orb says what it is reading meanwhile.
+- **What Mint found, on screen:** the answer comes with a clean panel - a short summary, then a table or list of
+  the items with their status, priority and due date as coloured tags. Item ids open in your browser. "Show that
+  again" brings it back.
+- **A guide for every connected app:** when you connect an app (built in or one Mint built for you), Mint reads a
+  few safe things - your workspace, teams, statuses, projects, people - and writes itself a guide to that app's
+  words and the best way to ask it. "Relearn Linear" writes it again.
+- **Fixed:** the Test button on an app that is really connected said it wasn't connected.
+- **Fixed:** after "open YouTube and search ..." worked, Mint still showed an error: it read its own how-to
+  notes added after the result as a failure.
+- **Fixed:** Linear signed in but said "reading from it didn't work": its check picked a tool that needs an
+  issue id. The check now picks a who-am-I or list read by whole words and tries the next one if it fails.
+- **Fixed:** Slack said "Invalid client_id parameter" when its Client secret or Signing secret had been pasted as
+  the Client ID (they sit side by side on Slack's page). Mint's setup form now checks the value and says which one
+  to copy (Slack's Client ID is digits with a dot; Google's ends in .apps.googleusercontent.com).
+- **Fixed:** Slack's sign-in said "redirect_uri did not match": Mint came back on a different port each time, and
+  Slack matches the port. Slack now always uses http://localhost:47651/callback, which the app manifest lists (an
+  app made before this: add that address under OAuth & Permissions ▸ Redirect URLs). A stray visit to that
+  address no longer cancels a sign-in.
+- **Agents stay in the notch:** with Mint in the notch, its helpers and background jobs show as small faces in
+  the notch's wing with what they're doing, instead of a toy box and critters on the desktop.
+
 ## 0.7.1 (2026-12-04)
 
 - **Dictation on this Mac:** dictation (and, if you like, meeting transcripts) can now be written down by open speech
