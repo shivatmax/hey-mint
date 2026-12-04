@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.4 (2026-12-05)
+
+- **Live Claude plan limits:** Settings ▸ Models & agents and ▸ Usage ask Claude for your real 5-hour / weekly use
+  (a tiny request on your plan) instead of showing an old reading; Refresh, "Updated N min ago", one bar per window
+  your plan has (weekly-only plans show just the week).
+- **Calmer notch for coding agents:** new "Notch pop-ups" choice - only when a session finishes or needs you (the
+  default) or every update.
+- **Meetings:**
+  - Detection: a call app, or Meet/Zoom/Teams open in your browser - never ChatGPT/Claude/Gemini voice, dictation or
+    a chat app's voice note.
+  - A compact recorder you can minimise or hide while Mint stays usable; recording stops by itself shortly after the
+    call ends (Settings: after 15 s-5 min) and the notes are written.
+  - Optional "Record meetings automatically". Clearer notes: summary, decisions, action items, open questions.
+- **Your Claude plan does Mint's thinking:** with Think with Claude on, meeting notes, connector research and plans,
+  summaries, briefings, mail drafts and plans run on Claude (no tools, so text in mail or transcripts can't make it
+  fetch anything); Gemini answers when Claude can't. Settings: "Use Claude for", the account it uses, and a Test
+  button.
+- **Live dictation:** hold fn and your words appear under the notch as you speak (on your Mac's own speech model),
+  then they're typed when you let go. ✕ or Esc cancels.
+
 ## 0.8.3 (2026-12-05)
 
 - **Add any connector in plain words:** Settings has a new **Connectors** page (Accounts keeps Mint's own keys,

@@ -65,7 +65,52 @@ def _claude_facts() -> dict:
     from mint.agents import claude_plan
     have = bool(claude_plan.binary())
     return {"installed": have, "status": claude_plan.status() if have else {}, "running": claude_plan.running(),
-            "paused": claude_plan.auth_paused()}
+            "paused": claude_plan.auth_paused(),
+            "problem": _safe(claude_plan.problem) if have else ""}    # why Claude can't take a job now ("" = ready)
+
+
+def _safe(work) -> str:
+    try:
+        return str(work() or "")
+    except Exception as error:
+        return f"Mint couldn't check ({str(error)[:80]})."
+
+
+def claude_account_words(status: dict) -> str:
+    """Which account Mint's Claude uses: "Acme · Team plan" (org and plan from `claude auth status`; the
+    email is shown nowhere else in Settings, so it isn't here either). "" when signed out."""
+    if not status or not status.get("loggedIn"):
+        return ""
+    plan = str(status.get("subscriptionType") or "")
+    return " · ".join(x for x in (str(status.get("orgName") or ""), _PLANS.get(plan, plan)) if x)
+
+
+def claude_ready_words(info: dict) -> str:
+    """Whether Claude can take a job right now, in plain words (the page's facts: info["problem"])."""
+    if not info.get("installed"):
+        return "Claude Code isn't installed on this Mac."
+    return str(info.get("problem") or "") or "Ready - Claude can take a job now."
+
+
+def claude_test() -> str:
+    """One tiny question to Mint's Claude (what llm.think sends it, but without Gemini's fallback, so a Claude
+    problem shows instead of being covered up). Blocking: off the main thread. -> "Works - answered in 2.3 s" or
+    the plain problem."""
+    import time
+
+    from mint.core import llm
+    from mint.agents import claude_plan
+    started = time.monotonic()
+    try:
+        problem = claude_plan.problem()
+        if problem and not problem.startswith("Think with Claude is off"):
+            return problem
+        text = claude_plan.think("Reply with the single word: ok", llm.THINK_SYSTEM)
+    except Exception as error:
+        return " ".join(str(error).split())[:200] or "Claude didn't answer."
+    if not str(text).strip():
+        return "Claude answered with nothing."
+    return f"Works - answered in {time.monotonic() - started:.1f} s"
 
 
 def _pals() -> dict:
@@ -178,9 +223,15 @@ def _claude_section(win, page, facts: dict) -> None:
     win._switch(card, x, top + (h - 22) / 2, bool(prefs.get("claude_brain")), switched)
     win._row_popup(page, "claude_brain_model", "Claude model",
                    [("claude-haiku-5-5", "Haiku 5.5 - fast (recommended)"),
-                    ("claude-sonnet-5-5", "Sonnet 5.5 - deeper, slower"),
-                    ("claude-opus-5-5", "Opus 5.5 - deepest, slowest")], w=240,
+                    ("claude-sonnet-5-5", "Sonnet 5.5 - smarter, slower"),
+                    ("claude-opus-5-5", "Opus 5.5 - best, slowest and uses your plan's limits fastest")], w=330,
                    on_change=lambda *_: _in_background(claude_plan.close_idle))
+    if prefs.get("claude_brain"):
+        win._row_popup(page, "claude_for", "Use Claude for",
+                       [("everything", "Everything Mint thinks about (recommended)"), ("long", "Long jobs only")],
+                       hint="Meeting notes, connector research and plans, summaries, briefings and drafts run on "
+                            "your Claude plan; Gemini answers when Claude can't. Audio, pictures and quick steps "
+                            "stay on Gemini.", w=300)
     if not info.get("installed"):
         _claude_buttons(win, page, "Claude Code", [("Get it…", 90, lambda: _open("https://claude.com/download"))],
                          hint="Mint thinks with Claude through Claude Code, which comes with paid Claude plans "
@@ -191,9 +242,7 @@ def _claude_section(win, page, facts: dict) -> None:
                           ("Disconnect", 100, lambda: _claude_sign_out(win))],
                          hint="Claude refused Mint's login (it may have expired). Gemini answers meanwhile.")
     elif st.get("loggedIn"):
-        who = " · ".join(x for x in (st.get("orgName") or "", _PLANS.get(str(st.get("subscriptionType") or ""),
-                                                                           str(st.get("subscriptionType") or "")))
-                         if x)
+        who = claude_account_words(st)
         api_billed = st.get("authMethod") not in (None, "", "claude.ai")
         _claude_buttons(win, page, f"Connected: {who or 'Claude'}",
                          [("Disconnect", 100, lambda: _claude_sign_out(win))],
@@ -207,7 +256,32 @@ def _claude_section(win, page, facts: dict) -> None:
         _claude_buttons(win, page, "Claude Code", [("Connect Claude Code…", 170, lambda: _claude_sign_in(win), True)],
                          hint="Opens claude.ai in your browser: choose the account Mint should use (e.g. your Team "
                               "plan). Your Claude app and terminal keep their own accounts.")
+    if info.get("installed"):
+        where = {}
+        ready = claude_ready_words(info)
+        if st.get("loggedIn"):
+            win._row_buttons(page, "Ready now?", [("Test", 80, lambda: _claude_test_row(where.get("label")))],
+                             hint=ready, icon="anthropic")
+            where["label"] = page.hint
+        else:
+            page.text(ready, size=12, alpha=0.7)
+        page.text("When Claude can't answer (signed out, over the limit), Gemini answers.", size=12, alpha=0.7)
     page.end("Claude runs only through Anthropic's own Claude Code, signed in by you.")
+
+
+def _claude_test_row(label) -> None:
+    """Test: "Testing…" where the status hint is, then the result, from a background thread."""
+    if label is not None:
+        label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        label.setTextColor_(AppKit.NSColor.controlAccentColor())
+        label.setStringValue_("Testing…")
+
+    def run():
+        words = claude_test()
+        if label is not None:
+            AppHelper.callAfter(label.setStringValue_, words)
+            AppHelper.callAfter(label.setToolTip_, words)
+    _in_background(run)
 
 
 def _in_background(work) -> None:

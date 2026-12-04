@@ -37,6 +37,7 @@ DEFAULT = "parakeet-unified-en-0.6b"
 UNLOAD_AFTER = 300.0          # seconds unused before the model is let go (Handy: "min5")
 PIECE = 30.0                  # longest stretch of audio sent in one run (cut at a pause)
 RATE = 16000
+PREVIEW_TIMEOUT = 3.0         # a live-dictation preview slower than this is dropped (the helper is never killed for it)
 
 # Benchmarks are Handy's (FLEURS test, Q8_0): word errors in %, speed = times faster than real time on a laptop GPU.
 CATALOG = [
@@ -499,6 +500,27 @@ def transcribe(pcm, language: str | None = None, vocabulary: list[str] | None = 
                         model_id=model_id, timestamps=bool(timestamps))
 
 
+def transcribe_preview(pcm, language: str | None = None, vocabulary: list[str] | None = None,
+                       model_id: str | None = None) -> str | None:
+    """Live-dictation preview: the text of audio still being recorded, display only. Never loads a model and never
+    waits for the helper: None when the model is not already loaded or the helper is busy (the final run, another
+    preview) - the next preview simply tries again. Local only; nothing leaves this Mac."""
+    model_id = model_id or selected()
+    if _engine.proc is None or _engine.model_id != model_id:
+        return None
+    if not _engine.lock.acquire(blocking=False):
+        return None
+    try:
+        result = _engine.call("transcribe", _floats(pcm), timeout=PREVIEW_TIMEOUT, preview=True,
+                              language=language, vocabulary=list(vocabulary or []), model_id=model_id,
+                              timestamps=False)
+    except TimeoutError:
+        return None
+    finally:
+        _engine.lock.release()
+    return str((result or {}).get("text") or "").strip()
+
+
 def _transcribe_here(engine, samples, language, vocabulary, model_id, timestamps) -> dict:
     """Inside the helper: one model held from loading to the last run (another can't be swapped in between)."""
     with engine.lock:
@@ -632,6 +654,7 @@ class _Worker:
         self.model_id = ""
         self.used_at = 0.0
         self.timer: threading.Timer | None = None
+        self.stale = 0                      # answers of timed-out previews still to come
 
     def _start(self):
         import subprocess
@@ -640,16 +663,62 @@ class _Worker:
         self.proc = subprocess.Popen([sys.executable, "-m", __name__, "--worker"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         self.model_id = ""
+        self.stale = 0                      # a new helper owes nothing
         log.info("speech helper started (pid %s)", self.proc.pid)
 
-    def call(self, op: str, samples=None, timeout: float = 600.0, **args):
+    def _preview_call(self, samples, timeout: float, **args):
+        """A preview: never starts, restarts or stops the helper - on any trouble it gives up (TimeoutError)."""
+        import json
+        import select
+        if self.proc is None or self.proc.poll() is not None:
+            raise TimeoutError("no helper running")
+        if self.stale and not self._drain(0.5):
+            raise TimeoutError("the helper is still busy with an earlier preview")
+        data = samples.astype("float32").tobytes()
+        try:
+            self.proc.stdin.write((json.dumps({"op": "transcribe", "args": args, "n": len(data)}) + "\n").encode())
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            raise TimeoutError("could not send the preview")            # nothing was sent: nothing is owed
+        ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
+        if not ready:
+            self.stale += 1                                              # sent, slow: its answer is dropped later
+            raise TimeoutError("the preview took too long")
+        line = self.proc.stdout.readline()
+        if not line:
+            raise TimeoutError("the helper closed")                      # (the next real run restarts it)
+        answer = json.loads(line)
+        if "error" in answer:
+            raise TimeoutError(str(answer["error"]))
+        self.used_at = time.monotonic()
+        return answer.get("result")
+
+    def _drain(self, wait: float = 30.0) -> bool:
+        """Read and drop the answers of previews that timed out (the helper was left running them): True when the
+        stream is in step again. A real run waits here only for what is left of such a preview."""
+        import select
+        while self.stale:
+            ready, _, _ = select.select([self.proc.stdout], [], [], wait)
+            if not ready or not self.proc.stdout.readline():
+                return False
+            self.stale -= 1
+        return True
+
+    def call(self, op: str, samples=None, timeout: float = 600.0, preview: bool = False, **args):
         import json
         import select
         with self.lock:
+            if preview:
+                return self._preview_call(samples, timeout, **args)
             for attempt in (1, 2):
                 if self.proc is None or self.proc.poll() is not None:
                     self._start()
+                if self.stale and not self._drain():
+                    self.stop()
+                    self._start()
                 data = b"" if samples is None else samples.astype("float32").tobytes()
+                ready = False
                 try:
                     self.proc.stdin.write((json.dumps({"op": op, "args": args, "n": len(data)}) + "\n").encode())
                     self.proc.stdin.write(data)
@@ -702,6 +771,7 @@ class _Worker:
                 self.timer = None
             proc, self.proc = self.proc, None
             self.model_id = ""
+            self.stale = 0
             if proc is None:
                 return
             try:

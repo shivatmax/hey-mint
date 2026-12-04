@@ -162,3 +162,26 @@ def pytest_unconfigure(config):
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
     session.config._mint_exit_status = int(exitstatus)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_claude(tmp_path, monkeypatch):
+    """Claude's live limits: never run the real `claude -p` (one request on the user's plan), and never read or
+    write the real cached reading."""
+    try:
+        from mint.tools import agent_watch
+    except ImportError:
+        try:
+            from mint import agent_watch
+        except ImportError:
+            yield
+            return
+    monkeypatch.setattr(agent_watch, "claude_live", lambda *a, **k: None)
+    monkeypatch.setattr(agent_watch, "ACCOUNT_FILE", str(tmp_path / "claude-account.json"))
+    monkeypatch.setattr(agent_watch, "claude_account_fetch", lambda *a, **k: {})      # (`claude auth status`)
+    monkeypatch.setattr(agent_watch, "_acct", {"data": {}, "at": -1e9, "busy": False,
+                                                  "confirmed": False, "signed_out": False, "loaded": False})
+    monkeypatch.setattr(agent_watch, "CLAUDE_LIVE_FILE", str(tmp_path / "claude-live-limits.json"))
+    monkeypatch.setattr(agent_watch, "_claude_live", {"reading": None, "loaded": False, "busy": False,
+                                                      "started": -1e9, "auto": -1e9})
+    yield

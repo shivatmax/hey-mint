@@ -64,7 +64,7 @@ func check() -> [String: Any] {
 
 let meetingApps: [String: String] = [
     "us.zoom.xos": "Zoom", "com.microsoft.teams2": "Microsoft Teams", "com.microsoft.teams": "Microsoft Teams",
-    "com.apple.FaceTime": "FaceTime", "com.tinyspeck.slackmacgap": "Slack", "com.cisco.webexmeetingsapp": "Webex",
+    "com.apple.FaceTime": "FaceTime", "com.apple.avconferenced": "FaceTime", "com.tinyspeck.slackmacgap": "Slack", "com.cisco.webexmeetingsapp": "Webex",
     "Cisco-Systems.Spark": "Webex", "com.hnc.Discord": "Discord", "com.skype.skype": "Skype",
     "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan": "Google Meet", "com.gotomeeting.GoToMeeting": "GoTo Meeting",
     "com.around.Around": "Around", "co.teamgram.Tuple": "Tuple", "com.whatsapp.WhatsApp": "WhatsApp",
@@ -73,10 +73,24 @@ let meetingApps: [String: String] = [
 let browsers: Set<String> = [
     "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.canary", "com.apple.Safari",
     "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser", "org.mozilla.firefox",
-    "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "com.openai.atlas", "ai.perplexity.comet",
+    "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
 ]
+// Voice assistants, dictation tools and recorders: never a meeting, even when they hold the mic (ChatGPT / Atlas,
+// Claude, Perplexity / Comet, Gemini, Wispr Flow, Superwhisper, MacWhisper, Raycast, Siri / Dictation, Loom, OBS...).
+// They are also not in `browsers`, so a voice chat in them is not "a browser on the mic".
+let neverMeeting: [String] = [
+    "com.openai.", "com.anthropic.", "ai.perplexity.", "com.google.gemini", "com.electron.wispr", "com.wispr",
+    "com.superwhisper", "com.goodsnooze.macwhisper", "com.raycast.", "com.apple.siri", "com.apple.assistant",
+    "com.apple.speech", "com.apple.dictation", "com.loom.", "com.obsproject.", "com.apple.quicktimeplayerx",
+    "com.apple.voicememos",
+]
+func isNeverMeeting(_ bundle: String) -> Bool {
+    let low = bundle.lowercased()
+    return neverMeeting.contains { low.hasPrefix($0) }
+}
 
 func appFor(bundle: String) -> String? {
+    if isNeverMeeting(bundle) { return nil }
     if let name = meetingApps[bundle] { return name }
     // Helper processes carry the app's id as a prefix (com.google.Chrome.helper, us.zoom.CptHost...).
     for (id, name) in meetingApps where bundle.hasPrefix(id + ".") || (id == "us.zoom.xos" && bundle.hasPrefix("us.zoom.")) {
@@ -86,7 +100,8 @@ func appFor(bundle: String) -> String? {
 }
 
 func browserFor(bundle: String) -> String? {
-    browsers.first { bundle == $0 || bundle.hasPrefix($0 + ".") }
+    if isNeverMeeting(bundle) { return nil }
+    return browsers.first { bundle == $0 || bundle.hasPrefix($0 + ".") }
 }
 
 func meetingStatus() -> [String: Any] {
@@ -119,8 +134,11 @@ func meetingStatus() -> [String: Any] {
         "audio_output_users": Set(clients.filter(\.output).map(\.bundleID)).sorted(),
         "front_app": NSWorkspace.shared.frontmostApplication?.localizedName ?? NSNull(),
     ]
-    // A meeting app holding the mic is a call; a browser holding the mic may be Meet/Teams/Zoom web.
-    out["call_likely"] = callApp != nil || browserOnMic != nil
+    // Only a native call app holding the mic is a call. A browser holding the mic is one only while a tab is a
+    // meeting site - reading tabs needs AppleScript (and its permission), which is Mint's side: it reads
+    // "browser_on_mic" and checks the tabs itself (meetings.py _call_active). Never a voice chat in a browser.
+    out["call_likely"] = callApp != nil
+    out["browser_on_mic"] = browserOnMic != nil
     out["call_app"] = callApp ?? (browserOnMic != nil ? "browser" : NSNull())
     if let input { out["input_device"] = deviceName(input) }
     return out

@@ -653,7 +653,12 @@ def _ask_model(folder: Path, meta: dict, prompt: str, words: int = 350) -> str:
     if sheet.exists():
         contents += ["Contact sheet of keyframes:", types.Part.from_bytes(data=sheet.read_bytes(), mime_type="image/jpeg")]
     contents += ["Transcript:\n" + (transcript or "(no speech)"), prompt]
-    text, model = generate(contents, DIGEST_MODELS)
+    if not sheet.exists():               # text only (no keyframes to look at): Claude when it thinks for Mint
+        from mint.core import llm
+        text, model = llm.think("\n\n".join(str(c) for c in contents), DIGEST_MODELS, kind="video digest",
+                                with_model=True)
+    else:
+        text, model = generate(contents, DIGEST_MODELS)
     log.info("video answer by %s (%d chars of transcript)", model, len(transcript))
     return text.strip()
 

@@ -145,7 +145,7 @@ def plan(folder_text: str, how: str = "") -> str:
               "'Untitled.png'), from the file's text; keep the extension; otherwise rename null. A file that should "
               "stay where it is: to = \"\".\n"
               'Return JSON: {"moves": [{"i": <number>, "to": "<sub-folder>", "rename": null}]}\n\nFILES:\n' + listing)
-    answer = llm.ask_json(prompt)
+    answer = llm.think(prompt, json=True, kind="file plan")
     if not isinstance(answer, dict):
         return "FAILED: could not work out a plan (no answer from Gemini). Try again in a moment."
     moves = []

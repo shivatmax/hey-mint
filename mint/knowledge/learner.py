@@ -525,9 +525,8 @@ def _ask(prompt: str) -> dict | None:
     from mint.core import llm
     from mint.knowledge.conversation import MODELS
     try:
-        text, model = llm.generate(prompt, MODELS, json_mode=True)
-        data = llm.parse_json(text[text.find("{"): text.rfind("}") + 1] if "{" in text else text)
-        log.info("skill review answered by %s", model)
+        data = llm.think(prompt, MODELS, json=True, kind="skill review")
+        log.info("skill review answered")
         return data if isinstance(data, dict) else None
     except Exception as error:
         log.info("skill review failed: %s", str(error)[:160])

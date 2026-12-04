@@ -96,3 +96,14 @@ def test_telegram_on_without_a_token_is_a_cross(monkeypatch):
 def test_the_key_is_masked():
     assert doctor._mask(FAKE) == "••••1234"
     assert doctor._mask("short") == "••••"
+
+
+def test_statusline_check_talks_about_the_context_meter(monkeypatch):
+    try:
+        from mint.tools import agent_hooks
+    except ImportError:
+        from mint import agent_hooks
+    monkeypatch.setattr(agent_hooks, "statusline_installed", lambda: True)
+    assert "usage limits" not in doctor.check_statusline()[1] and "context" in doctor.check_statusline()[1]
+    monkeypatch.setattr(agent_hooks, "statusline_installed", lambda: False)
+    assert "Its usage limits" not in doctor.check_statusline()[2] and "Turn on" in doctor.check_statusline()[2]

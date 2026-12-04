@@ -1374,7 +1374,8 @@ def extract(conversation: str, still=None) -> list[str]:
     from mint.core import llm
     if not str(conversation or "").strip():
         return []
-    data = llm.ask_json(_EXTRACT.format(conversation=conversation[-8000:], sections="|".join(GROUPS)))
+    data = llm.think(_EXTRACT.format(conversation=conversation[-8000:], sections="|".join(GROUPS)), json=True,
+                     kind="memory notes")
     if not isinstance(data, dict):
         return []
     added = []
@@ -1558,9 +1559,10 @@ def tidy(force: bool = False) -> str:
             f"{b['id']} | {b['group']} | {b.get('kind', 'fact')} | {b.get('origin', '?')} | "
             f"{'pinned' if b.get('pinned') else '-'} | {str(b.get('updated', b.get('created', '')))[:10]} | "
             f"{int(b.get('confirm') or 0)} | {b['text']}" for b in live[-400:])
-        answer = llm.ask_json(_TIDY.format(today=time.strftime("%A %d %B %Y"), sections=", ".join(GROUPS),
-                                           cap=MAX_CHANGES, facts=facts,
-                                           clusters="; ".join("[" + ", ".join(c) + "]" for c in clusters) or "none"))
+        answer = llm.think(_TIDY.format(today=time.strftime("%A %d %B %Y"), sections=", ".join(GROUPS),
+                                        cap=MAX_CHANGES, facts=facts,
+                                        clusters="; ".join("[" + ", ".join(c) + "]" for c in clusters) or "none"),
+                           json=True, kind="memory tidy")
     done: list[str] = []
     with _lock:
         bank = _load()

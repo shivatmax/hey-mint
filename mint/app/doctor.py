@@ -294,8 +294,8 @@ def check_statusline():
     if installed is None:
         return WARN, "this version of Mint has no status line", "update Mint"
     if installed():
-        return OK, "Mint's status line installed (Claude's usage limits)", ""
-    return WARN, "not installed", "Settings ▸ Models & agents ▸ Coding agents ▸ Its usage limits ▸ Show"
+        return OK, "Mint's status line installed (the context-size meter)", ""
+    return WARN, "not installed", "Settings ▸ Models & agents ▸ Coding agents ▸ Claude Code's status line ▸ Turn on"
 
 
 def check_codex():

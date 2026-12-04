@@ -19,9 +19,9 @@ PreToolUse (the guard on shell commands; before an edit, another agent on the sa
 a commit or push while the tests fail). With the fix loop on (agent_checks.py), Stop asks Mint whether the work
 is done: failing or untested tests send Claude back, at most twice per request.
 
-Claude's usage limits: Claude Code gives them only to a status line command. install_statusline() (opt-in, from
-Settings) puts Mint's in ~/.claude/settings.json "statusLine": it saves the limits and context window sizes to
-claude-limits.json in Mint's folder and then runs your own status line, if you had one, so it looks the same.
+The status line: install_statusline() (opt-in) puts Mint's in ~/.claude/settings.json "statusLine": it saves each
+session's context window size to claude-limits.json in Mint's folder (for the context meter) and then runs your
+own status line, if you had one, so it looks the same. Usage limits do NOT come from it (agent_watch asks live).
 
 The socket is in Mint's Application Support folder (mode 600, folder 700) and only takes connections
 from this user (getpeereid). Nothing is sent anywhere else. Decisions are made only by a click on the
@@ -591,7 +591,7 @@ def _apply(add: bool) -> str:
             else "Disconnected. Claude Code is back to how it was.") + where
 
 
-# --- the status line (Claude's usage limits) -------------------------------------------------------------
+# --- the status line (each session's context size) -------------------------------------------------------------
 
 STATUS_PY = os.path.join(HOOK_DIR, "mint_statusline.py")
 STATUS_SH = os.path.join(HOOK_DIR, "mint-statusline")
@@ -599,7 +599,7 @@ STATUS_STATE = os.path.join(SUPPORT, "statusline.json")       # {"previous": the
 STATUS_MARK = "mint-statusline"
 
 STATUS_SCRIPT = r"""#!/usr/bin/env python3
-# Mint's Claude Code status line: saves Claude's usage limits and the context window size for Mint, then prints
+# Mint's Claude Code status line: saves each session's context window size for Mint, then prints
 # your own status line (the one you had before), or a short one. Nothing from your conversation is saved.
 import json, os, subprocess, sys, time
 
@@ -667,9 +667,9 @@ def statusline_installed() -> bool:
 
 def statusline_preview(add: bool = True) -> str:
     if add:
-        return ("Claude Code shares its usage limits only with a status line. Mint will set its own status line in "
-                "~/.claude/settings.json (a backup is saved first). It saves Claude's 5-hour and weekly limits for "
-                "Mint, then shows your current status line exactly as before. Removing it puts yours back.")
+        return ("Mint will set its own status line in ~/.claude/settings.json (a backup is saved first). It saves each "
+                "session's context window size for Mint's context meter, then shows your current status line "
+                "exactly as before. Removing it puts yours back.")
     return "Mint will put your own status line back in ~/.claude/settings.json (a backup is saved first)."
 
 
@@ -724,5 +724,5 @@ def _apply_statusline(add: bool) -> str:
         fh.write("\n")
     os.replace(tmp, SETTINGS)
     where = f" (backup: {os.path.basename(backup)})" if backup else ""
-    return ("On. Claude's usage limits show in Mint after Claude Code's next answer." if add
+    return ("On. Mint's context meter fills in after Claude Code's next answer." if add
             else "Off. Your own status line is back.") + where

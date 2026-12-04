@@ -32,6 +32,8 @@ def bank(tmp_path, monkeypatch):
     monkeypatch.setattr(membank, "_vec_cache", {"mtime": None, "data": None, "path": None})
     monkeypatch.setattr(membank, "_used", [])
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: None)
+    real_think = llm.think                                  # JSON thinking (extraction, tidy) answers nothing
+    monkeypatch.setattr(llm, "think", lambda *a, **k: None if k.get("json") else real_think(*a, **k))
     monkeypatch.setattr(llm, "generate", _no_network)
     monkeypatch.setattr(memory_mod, "HISTORY", tmp_path / "history.jsonl")
     monkeypatch.setattr(memory_mod, "SUMMARY", tmp_path / "summary.md")
@@ -311,7 +313,7 @@ def test_extraction_keeps_durable_facts_only(bank, monkeypatch):
 
     def fake(prompt, *a, **k):
         return {"facts": facts} if "worth remembering" in prompt else None
-    monkeypatch.setattr(llm, "ask_json", fake)
+    monkeypatch.setattr(llm, "think", fake)
     added = membank.extract("user: hi\nmint: hello")
     texts = [b["text"] for b in membank.all_blocks()]
     assert texts == ["The user's sister is named Maya.", "The user prefers dark mode in every app."]
@@ -439,7 +441,7 @@ def test_consolidation_archives_merges_and_logs(bank, monkeypatch):
                 "unpin": [{"id": "m4", "why": "not a correction"}],
                 "promote": [{"id": "m8"}],
                 "section": [{"id": "m8", "section": "preferences"}]}
-    monkeypatch.setattr(llm, "ask_json", fake)
+    monkeypatch.setattr(llm, "think", fake)
     result = membank.tidy(force=True)
     assert "archived" in result and seen
     assert "m4" in seen[0] and "Gemini" in seen[0], "pinned and vocabulary notes are reviewed too"

@@ -1549,6 +1549,11 @@ class Notch:
             key = getattr(session, "key", None)
             if not key:
                 return
+            alerts_for = getattr(mod, "alerts_for", None)
+            if alerts_for is not None and not alerts_for(kind):
+                if kind == "started":
+                    self.st.resolve(now, session=key)    # (still moves on: its old news isn't worth showing)
+                return
             if kind in ("waiting", "asking"):
                 if prefs.get("agent_approvals") is not False:
                     self.st.alert("need:" + key, "need", now, session=key)
@@ -1576,7 +1581,9 @@ class Notch:
         except Exception:
             self._wing = None
         keys = set()
-        if self._agents_mod() is not None and prefs.get("agent_approvals") is not False:
+        mod = self._agents_mod()
+        if mod is not None and prefs.get("agent_approvals") is not False and \
+                getattr(mod, "alerts_for", lambda kind: True)("asking"):
             try:
                 from mint.tools import agent_watch
                 keys = {s.key for s in agent_watch.sessions() if s.approval or s.state in ("waiting", "asking")}

@@ -411,11 +411,13 @@ def test_claude_usage_from_the_app_shows_until_its_window_could_reset(monkeypatc
         from mint import agent_watch
     noted = time.time() - 4.5 * 3600                     # the Claude app noted 2% / 18% four and a half hours ago
     monkeypatch.setattr(agent_watch, "_claude_saved", lambda: {})
+    monkeypatch.setattr(agent_watch, "_acct", {"data": {"orgId": "o"}, "at": time.monotonic(), "busy": False,
+                                               "confirmed": True, "signed_out": False, "loaded": True})           # (the same account as the Claude app)
     monkeypatch.setattr(agent_watch, "_claude_app_usage", lambda: {"at": noted, "source": "app", "5h": 2.0,
-                                                                    "week": 18.0})
+                                                                    "week": 18.0, "org": "o"})
     claude = agent_watch.limits(live=False)["claude"]
     assert claude["5h"] == 2.0 and claude["week"] == 18.0 and not claude["live"]
     monkeypatch.setattr(agent_watch, "_claude_app_usage", lambda: {"at": time.time() - 6 * 3600, "source": "app",
-                                                                    "5h": 2.0, "week": 18.0})
+                                                                    "5h": 2.0, "week": 18.0, "org": "o"})
     claude = agent_watch.limits(live=False)["claude"]
     assert "5h" not in claude and claude["week"] == 18.0  # past five hours the 5-hour window has started over

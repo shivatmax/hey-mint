@@ -90,11 +90,15 @@ def page(win, page, facts: dict) -> None:
                    "this).", w=200)
     win._row_switch(page, "speech_fillers", "Remove filler words", "“um”, “uh”, “hmm” - and a word said three times "
                     "in a row becomes one.")
+    win._row_switch(page, "dictation_live_text", "Show the words as you speak",
+                    "A small panel under the notch shows what's heard while you hold the key (on this Mac's model "
+                    "only; nothing is sent). ✕ or Esc throws it away.")
     win._row_switch(page, "dictation_ai_tidy", "Also clean it up with AI",
                     "On this Mac's text: Gemini fixes punctuation and your corrections (“Friday - no, Thursday”). "
                     "Sends the text, not your voice.")
     win._row_popup(page, "meeting_transcriber", "Meeting transcripts", MEETINGS,
-                   f"Recorded meetings are written down here, or by Gemini. {name}'s notes still use Gemini.", w=220)
+                   f"Recorded meetings are written down here, or by Gemini. {name}'s notes are written on your Claude plan "
+                   "with Think with Claude on (Settings ▸ Models & agents), else by Gemini.", w=220)
     page.end()
 
     page.section("Models on this Mac")

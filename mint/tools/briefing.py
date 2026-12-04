@@ -167,7 +167,7 @@ def brief(focus: str = "", news_topic: str = "") -> str:
               "newsletters); unfinished tasks; two or three headlines. Skip any section with nothing in it - "
               "never say 'no data'. Plain sentences, no lists, no Markdown.\n\n" + facts)
     try:
-        text, _ = llm.generate(prompt)
+        text = llm.think(prompt, kind="briefing")
     except Exception as error:
         return f"FAILED: could not write the briefing: {error}"
     return ("Say this briefing to the user, as it is:\n" + text.strip()

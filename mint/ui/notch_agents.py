@@ -2749,6 +2749,17 @@ def _hook() -> None:
         log.exception("agent hooks failed to start")
     agent_watch.on_change(_changed)
     agent_watch.on_event(_event)
+    _auto_limits()
+
+
+def _auto_limits() -> None:
+    """Once after launch: Claude's limits, live (a tiny background check, rate-limited by agent_watch), so the
+    numbers are there without opening Settings - only with Claude Code installed and agent features on."""
+    try:
+        if prefs.get("agent_mode") != "off" and agent_watch.installed().get("claude"):
+            agent_watch.refresh_claude(auto=True)
+    except Exception:
+        log.debug("auto limits failed", exc_info=True)
 
 
 def start() -> None:
@@ -2779,6 +2790,15 @@ def _changed() -> None:
         _card.refresh()
 
 
+def alerts_for(kind: str) -> bool:
+    """Does a pop-up (notch alert / orb card / hop) show for this agent event? Prefs "agent_alerts": "important"
+    (default) = a session finished or failed, or needs you (waiting for a permission / asking a question);
+    "all" = every event, "started" too. The watcher, history, Telegram and the Agents pane aren't gated by it."""
+    if kind in ("waiting", "asking", "finished", "failed"):
+        return True
+    return prefs.get("agent_alerts") == "all"
+
+
 def _event(kind: str, session) -> None:
     if mode() == "off":
         return
@@ -2794,9 +2814,9 @@ def _event(kind: str, session) -> None:
             fn(kind, session)
         except Exception:
             log.exception("agents event listener failed")
-    if _orb_mode() and kind in ("waiting", "asking", "finished", "failed") and prefs.get(
-            "agent_approvals" if kind in ("waiting", "asking") else "agent_open_on_done") is not False:
-        card_show(session.key, linger=None if kind in ("waiting", "asking") else 6.0)
+    if _orb_mode() and alerts_for(kind) and kind in ("waiting", "asking", "finished", "failed", "started") and \
+            prefs.get("agent_approvals" if kind in ("waiting", "asking") else "agent_open_on_done") is not False:
+        card_show(session.key, linger=None if kind in ("waiting", "asking") else 6.0 if kind != "started" else 4.0)
     if kind in ("waiting", "asking", "finished", "failed"):
         word = {"waiting": "needs your OK", "asking": "asks you something", "finished": "is done",
                 "failed": "failed"}[kind]

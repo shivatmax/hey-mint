@@ -763,9 +763,8 @@ def plan(description: str) -> dict:
     if not description:
         return {"error": "Say what the shortcut should do."}
     try:
-        text, _model = llm.generate(_PLAN.format(catalog=_catalog_text(), request=description[:1500]), MODELS,
-                                    json_mode=True)
-        answer = llm.parse_json(text)
+        answer = llm.think(_PLAN.format(catalog=_catalog_text(), request=description[:1500]), MODELS, json=True,
+                           kind="shortcut plan")
     except Exception as error:
         log.info("plan: %s", error)
         return {"error": f"Could not plan it right now ({str(error)[:120]})."}

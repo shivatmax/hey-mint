@@ -336,11 +336,12 @@ def plan(instruction: str, info: dict, extras: list[dict]) -> dict:
                            f"{_stamp(e['duration'])})" for i, e in enumerate(extras)) or "none"
     prompt = _PLAN.format(facts=f"{info['name']}: {_describe(info)}", extras=extra_text,
                           instruction=instruction.replace('"', "'")[:600], duration=info["duration"])
-    text, model = llm.generate(prompt, PLAN_MODELS, json_mode=True)
-    answer = llm.parse_json(text)
+    answer, model = llm.think(prompt, PLAN_MODELS, json=True, kind="edit plan", errors=True, with_model=True)
     if isinstance(answer, list):         # sometimes the whole answer comes wrapped in a list
         answer = answer[0] if len(answer) == 1 and isinstance(answer[0], dict) and "ops" in answer[0] \
             else {"ops": answer}
+    if not isinstance(answer, (dict, list)):
+        raise ValueError("the plan was not understood")
     _keep_named_part(answer)
     if not isinstance(answer, dict):
         raise ValueError("the plan was not understood")

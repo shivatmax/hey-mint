@@ -911,17 +911,19 @@ def can_search() -> bool:
     return bool(state.get("loggedIn")) and state.get("authMethod") in (None, "", "claude.ai")
 
 
-def ask_web(prompt: str, timeout: float = 120.0, which: str = DEFAULT_MODEL) -> str:
-    """One question to Claude (Haiku by default) with only its own WebSearch and WebFetch, as a fresh one-shot
-    `claude -p` - not a job session: a job session with no Mint tools is told "tools are closed" and then skips the
-    search. -> the answer text; ClaudeError when it can't run or failed."""
+def _one_shot(prompt: str, system: str, which: str, tools: str, timeout: float) -> str:
+    """One `claude -p` run on the user's plan with exactly `tools` ("" = none) -> the answer text. ClaudeError when
+    it can't run or failed."""
     exe = binary()
     if not exe:
         raise ClaudeError("Claude Code isn't installed on this Mac.", "missing")
-    args = [exe, "-p", prompt, "--output-format", "json", "--model", which, "--effort", EFFORT,
-            "--tools", WEB_TOOLS, "--allowedTools", WEB_TOOLS, "--disallowedTools", _NO_LOCAL_FETCH,
-            "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--setting-sources", "",
-            "--system-prompt", WEB_SYSTEM]
+    args = [exe, "-p", "--output-format", "json", "--model", which, "--effort", EFFORT, "--tools", tools]
+    if tools:
+        args += ["--allowedTools", tools]
+    # Every other tool is off; WebFetch never reaches this Mac even where web tools are on.
+    args += ["--disallowedTools", _NO_LOCAL_FETCH if tools else "WebSearch,WebFetch," + _NO_LOCAL_FETCH,
+             "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--setting-sources", "",
+             "--system-prompt", system, "--", prompt]     # after "--": a prompt is never read as an option
     config_dir().mkdir(parents=True, exist_ok=True)
     try:
         out = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=_env(), cwd=str(work_dir()),
@@ -940,3 +942,21 @@ def ask_web(prompt: str, timeout: float = 120.0, which: str = DEFAULT_MODEL) -> 
         said = str((data or {}).get("result") or out.stderr or text)[:300] if isinstance(data, dict) else text[:300]
         raise _classify(said or f"claude exited {out.returncode}")
     return str(data.get("result") or "")
+
+
+def ask_web(prompt: str, timeout: float = 120.0, which: str = DEFAULT_MODEL) -> str:
+    """One question to Claude (Haiku by default) with only its own WebSearch and WebFetch, as a fresh one-shot
+    `claude -p` - not a job session: a job session with no Mint tools is told "tools are closed" and then skips the
+    search. -> the answer text; ClaudeError when it can't run or failed."""
+    return _one_shot(prompt, WEB_SYSTEM, which, WEB_TOOLS, timeout)
+
+
+THINK_TIMEOUT = 240.0
+
+
+def think(prompt: str, system: str, which: str | None = None, timeout: float = THINK_TIMEOUT) -> str:
+    """One piece of background thinking (llm.think) on the user's plan with NO tools at all - not the job pool,
+    whose sessions carry WebSearch/WebFetch: the text here is often untrusted (mail, transcripts, web pages), and a
+    prompt injection in it must not be able to make Claude fetch a URL. ClaudeError when Claude can't answer - the
+    caller falls back to Gemini."""
+    return _one_shot(prompt, system, which or model(), "", timeout)

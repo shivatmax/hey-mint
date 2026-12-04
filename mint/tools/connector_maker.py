@@ -407,8 +407,7 @@ def _slug(text: str) -> str:
 
 def _ask_planner(prompt: str) -> dict:
     from mint.core import llm
-    text, _model = llm.generate(prompt, MODELS, json_mode=True)
-    answer = llm.parse_json(text)
+    answer = llm.think(prompt, MODELS, json=True, kind="connector plan", errors=True)   # (the real error shows)
     if not isinstance(answer, dict):
         raise PlanError("the planner gave no plan")
     return answer

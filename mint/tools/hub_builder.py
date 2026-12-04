@@ -132,7 +132,7 @@ def research(name: str) -> dict:
     notes = _grounded_notes(name) or _searched_notes(name)
     if not notes:
         return {}
-    data = llm.ask_json(EXTRACT.format(name=name, notes=notes[:24000]), MODELS)
+    data = llm.think(EXTRACT.format(name=name, notes=notes[:24000]), MODELS, json=True, kind="connector research")
     if not isinstance(data, dict):
         return {}
     if data.get("api_base_url") and not data.get("actions"):
@@ -161,15 +161,22 @@ def _actions(name: str, data: dict) -> list:
         pages = [f"## {u}\n{agent_tools.fetch_url(u, 9000)}" for u in urls]
     except Exception as error:
         log.info("api reference %s: %s", name, error)
-    answer = llm.ask_json(ACTIONS.format(name=name, base=data["api_base_url"], pages="\n\n".join(pages)[:24000]),
-                          MODELS)
+    answer = llm.think(ACTIONS.format(name=name, base=data["api_base_url"], pages="\n\n".join(pages)[:24000]),
+                       MODELS, json=True, kind="connector actions")
     return list((answer or {}).get("actions") or []) if isinstance(answer, dict) else []
 
 
 def _grounded_notes(name: str) -> str:
-    from google.genai import types
-
     from mint.core import llm
+    if llm.claude_thinks("connector research"):         # Claude with its own web search
+        try:
+            from mint.agents import claude_plan
+            notes = claude_plan.ask_web(RESEARCH.format(name=name))
+            if str(notes).strip():
+                return notes
+        except Exception as error:
+            log.info("claude research %s: %s", name, str(error)[:120])
+    from google.genai import types
     try:
         notes, _ = llm.generate(RESEARCH.format(name=name), MODELS[:2],
                                 config_extra={"tools": [types.Tool(google_search=types.GoogleSearch())]})

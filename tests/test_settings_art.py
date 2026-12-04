@@ -123,7 +123,7 @@ def test_usage_limits_rows(fresh_prefs, monkeypatch):
     assert [(m.label, m.used) for m in meters] == [("5 hours", 23.0), ("Week", 91.0)]
     assert meters[0].note.startswith("resets in") and str(meters[1].accessibilityValue()).startswith("91% used")
     texts = [str(v.stringValue()) for v in _views(doc) if isinstance(v, AppKit.NSTextField)]
-    assert "Codex" in texts and "Live" in texts
+    assert "Codex" in texts and any(t in texts for t in ("Live", "Updated just now"))   # (wording since 5 Dec)
     assert "Not seen yet" not in texts                         # Codex's limits unknown: no row, no old number
     assert settings_art.tone_rgb(10) == settings_art.GREEN and settings_art.tone_rgb(70) == settings_art.AMBER
     assert settings_art.tone_rgb(90) == settings_art.RED
@@ -140,9 +140,9 @@ def test_coding_agents_only_what_is_here(fresh_prefs, monkeypatch):
     doc = _coding(win, {"here": {"claude": False, "codex": True}, "limits": {}, "hooks": False})
     assert "Codex" in texts(doc) and "Claude Code" not in texts(doc) and "Connect" not in buttons(doc)
     doc = _coding(win, {"here": {"claude": True, "codex": False}, "limits": {}, "hooks": True, "statusline": False})
-    assert "Disconnect" in buttons(doc) and "Its usage limits" in texts(doc) and "Codex" not in texts(doc)
+    assert "Disconnect" in buttons(doc) and "Claude Code · checking account…" in texts(doc) and "Codex" not in texts(doc)
     doc = _coding(win, {"here": {"claude": True, "codex": False}, "limits": {}, "hooks": False, "statusline": True})
-    assert "Connect" in buttons(doc) and "Its usage limits" not in texts(doc)    # set up, nothing fresh: nothing
+    assert "Connect" in buttons(doc) and "Its usage limits" not in texts(doc)    # (no status-line offer any more)
 
 
 def test_every_drawn_picture_draws(monkeypatch):

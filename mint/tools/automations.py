@@ -1160,8 +1160,7 @@ def _job(auto: dict, task: str, context: str) -> tuple[str, str]:
 
 def _ask_model(prompt: str) -> str:
     from mint.core import llm
-    text, _model = llm.generate(prompt)
-    return text
+    return llm.think(prompt, kind="automation")
 
 
 def _awake() -> bool:

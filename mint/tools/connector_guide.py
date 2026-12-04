@@ -330,7 +330,8 @@ def _build(cid: str, reads: list[dict] | None = None, generation: int | None = N
                            reads=read_text, limit=GUIDE_MAX)
     try:
         from mint.core import llm
-        text, model = llm.generate(prompt, models=_models())
+        models = _models()
+        text, model = llm.think(prompt, models, kind="connector guide", with_model=True)
     except Exception as error:
         log.info("guide for %s: %s", cid, error)
         return _failed(cid, generation)

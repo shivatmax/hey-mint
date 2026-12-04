@@ -335,7 +335,7 @@ def recall_history(question: str, when: str = "", around: str = "") -> str:
               "Be specific (names, files, sites, results) and say when (day and time). If it is not in the log, "
               "say so plainly. At most 120 words; plain sentences to be spoken.\n\nLOG:\n" + log_text)
     try:
-        text, _model = llm.generate(prompt)
+        text = llm.think(prompt, kind="history recall")
     except Exception as error:
         return f"FAILED: could not read the history: {error}"
     more = (f"\n(Best match: line #{best.id}, {time.strftime('%a %d %b %H:%M', time.localtime(best.ts))}. "

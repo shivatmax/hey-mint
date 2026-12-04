@@ -6,7 +6,7 @@ pointer - stays at the end where the orb was, so it is still Mint, only reshaped
 the capsule springs back into the orb.
 
     meeting, on a call   [• ● rec | 🎙 | 🎥 | ×]         record; mic and video on or off
-    meeting, recording   [• ● 12:34 ▁▃▅▃▂ ■]            the face bobs with the call's sound
+    meeting, recording   [• ● 12:34 ▁▃▅▃▂ ■ – ×]        small recorder: stop, minimise (a tiny pill), hide
     meeting, after       [• ◌ Notes 3/10] -> [• ✓ Notes ready ↗]
     screen recording     [• ● 0:12 · screen ■]  /  [• Record this area? ✓ ✕]
     teaching a skill     [• ● 0:42 (4 steps) ⏸ ✓ ✕] -> Saving the skill -> ✓ Learned · <title>
@@ -325,6 +325,11 @@ class _Bars:
         Quartz.CATransaction.commit()
 
 
+def meetings_view() -> str:
+    from mint.tools import meetings
+    return meetings.recorder_view()
+
+
 class MeetingScene(Scene):
     """On a call: record (mic and video switchable). Then the recording, the notes, "Notes ready"."""
 
@@ -353,6 +358,10 @@ class MeetingScene(Scene):
             return "writing"
         if now < self.done_until:
             return "done"
+        ready = meetings.last_ready()       # notes finished: "Notes ready" shows even if the scene changes were missed
+        if ready and ready.get("folder") != self.done_folder and time.time() - ready.get("at", 0) < self.DONE_FOR:
+            self.done_folder, self.done_until = str(ready["folder"]), ready["at"] + self.DONE_FOR
+            return "done"
         call = meetings.on_call()
         if call and call.get("since") != self.dismissed_call and prefs.get("meeting_offer"):
             return "offer"
@@ -369,31 +378,36 @@ class MeetingScene(Scene):
             mode = "done"
         self.last_mode = mode
         self.mode = mode
+        if mode == "recording" and meetings_view() == "hidden":
+            return None                    # out of sight; the recording goes on (meetings.show_recorder() brings it back)
         self.priority = {"recording": 90, "starting": 88, "stopping": 88, "writing": 60, "done": 45,
                          "offer": 50}.get(mode, 0)
         return self if mode else None
 
     def _notes_ready(self) -> None:
         from mint.tools import meetings
-        latest = meetings.list_meetings(1)
-        self.done_folder = str(latest[0].get("folder") or "") if latest else ""
+        ready = meetings.last_ready()
+        latest = [] if ready.get("folder") else meetings.list_meetings(1)
+        self.done_folder = str(ready.get("folder") or "") or (str(latest[0].get("folder") or "") if latest else "")
         self.done_until = time.time() + self.DONE_FOR
 
     def signature(self) -> str:
         if self.mode == "recording":
             from mint.tools import meetings
-            return f"meeting:recording:{'video' if meetings.has_video() else 'audio'}"
+            return f"meeting:recording:{'video' if meetings.has_video() else 'audio'}:{meetings.recorder_view()}"
         return f"meeting:{self.mode}"
 
     def size(self):
-        return {"offer": (40 + 150, ROW), "recording": (40 + 154, ROW), "starting": (40 + 124, ROW),
+        if self.mode == "recording" and meetings_view() == "mini":
+            return (40 + 86, ROW)
+        return {"offer": (40 + 150, ROW), "recording": (40 + 212, ROW), "starting": (40 + 124, ROW),
                 "stopping": (40 + 124, ROW), "writing": (40 + 140, ROW), "done": (40 + 146, ROW)}[self.mode]
 
     def mood(self) -> str:
         return {"writing": "thinking", "starting": "thinking", "stopping": "thinking"}.get(self.mode, "awake")
 
     def closable(self) -> bool:
-        return self.mode != "offer"               # its own × ("Not this call") already closes it
+        return self.mode not in ("offer", "recording")   # their own buttons ("Not this call", hide) close them
 
     def level(self) -> float:
         if self.mode != "recording":
@@ -415,6 +429,11 @@ class MeetingScene(Scene):
                                             tip="Also a video of the call's window, with sound")
             self._paint_toggles()
             self.button(view, "xmark", self.dismiss, 116, mid - 11, DIM, size=22, symbol_size=9, tip="Not this call")
+        elif self.mode == "recording" and meetings.recorder_view() == "mini":
+            self.dot(view, 8, mid - 4, 8, RED, blink=True)
+            self.clock = self.label(view, _stamp(meetings.elapsed()), 22, mid - 9, 52, size=14, mono=True)
+            self.bars = None
+            view.setToolTip_("Recording - click to open the recorder")
         elif self.mode == "recording":
             self.dot(view, 8, mid - 4, 8, RED, blink=True)
             self.clock = self.label(view, _stamp(meetings.elapsed()), 22, mid - 9, 52, size=14, mono=True)
@@ -427,12 +446,16 @@ class MeetingScene(Scene):
                 view.addSubview_(icon)
             self.button(view, "stop.fill", self.stop, 122, mid - 14, RED, filled=True, size=28, symbol_size=11,
                         tip="Stop and write the notes")
+            self.button(view, "minus", self.minimise, 154, mid - 12, DIM, size=24, symbol_size=10,
+                        tip="Make it a tiny pill (still recording)")
+            self.button(view, "xmark", self.hide_recorder, 180, mid - 12, DIM, size=24, symbol_size=9,
+                        tip="Hide the recorder (still recording - say 'show the recorder')")
         elif self.mode in ("starting", "stopping"):
             self.spinner(view, 8, mid - 8)
             self.label(view, "Starting…" if self.mode == "starting" else "Saving…", 30, mid - 9, 90, size=13)
         elif self.mode == "writing":
             self.spinner(view, 8, mid - 8)
-            self.progress = self.label(view, "Writing notes", 30, mid - 9, 108, size=13)
+            self.progress = self.label(view, "Writing notes…", 30, mid - 9, 108, size=13)
         elif self.mode == "done":
             self.label(view, "✓  Notes ready", 10, mid - 9, 100, size=13, rgb=GREEN)
             self.button(view, "arrow.up.forward", self.open_notes, 112, mid - 13, size=26, symbol_size=10,
@@ -443,15 +466,27 @@ class MeetingScene(Scene):
         if self.mode == "recording" and hasattr(self, "clock"):
             self.clock.setStringValue_(_stamp(meetings.elapsed()))
             lv = meetings.levels()
-            self.bars.tick(now, max(float(lv.get("others") or 0), float(lv.get("you") or 0)))
+            if self.bars is not None:
+                self.bars.tick(now, max(float(lv.get("others") or 0), float(lv.get("you") or 0)))
         elif self.mode == "writing" and hasattr(self, "progress"):
             what = next(iter(meetings.processing().values()), "")
             found = [p for p in what.split() if "/" in p]
-            self.progress.setStringValue_(f"Notes · {found[0]}" if found else "Writing notes")
+            self.progress.setStringValue_(f"Notes · {found[0]}" if found else "Writing notes…")
 
     def clicked(self) -> None:
         if self.mode == "done":
             self.open_notes()
+        elif self.mode == "recording" and meetings_view() == "mini":
+            from mint.tools import meetings
+            meetings.set_recorder_view("full")
+
+    def minimise(self) -> None:
+        from mint.tools import meetings
+        meetings.set_recorder_view("mini")
+
+    def hide_recorder(self) -> None:
+        from mint.tools import meetings
+        meetings.set_recorder_view("hidden")
 
     # actions
     def _paint_toggles(self) -> None:
@@ -858,6 +893,12 @@ class DictationScene(Scene):
         if not self.snap:
             return None
         self.mode = self.snap["mode"]
+        try:
+            from mint.voice import dictation_live
+            if dictation_live.handled() and self.mode in ("recording", "writing", "done"):
+                return None            # the live pill shows these (and cancels, and says "Typed ✓"): not twice
+        except Exception:
+            pass
         return self
 
     def signature(self):

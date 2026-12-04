@@ -130,6 +130,8 @@ AGENT_MODES = [("quiet", "Pop-ups only", ("bubble.left.fill", _BLUE), "When one 
                ("auto", "Live while they work", ("play.circle.fill", _GREEN), "Step by step as they go"),
                ("on", "Always (Agents tab)", ("rectangle.stack.fill", _PURPLE), "The notch opens to your agents"),
                ("off", "Off", ("xmark.circle", _GREY))]
+AGENT_ALERTS = [("important", "Finished or needs you", ("bell.fill", _BLUE)),
+                ("all", "Every update", ("bell.badge.fill", _ORANGE))]
 WAKE_SENSITIVITY = [("normal", "Normal", ("ear", _BLUE)),
                     ("high", "High - catches more", ("ear.badge.waveform", _ORANGE)),
                     ("low", "Low - fewer false starts", ("checkmark.shield", _GREEN))]
@@ -1391,6 +1393,8 @@ class SettingsWindow:
         here = dict(agent_watch.installed())
         if here.get("codex"):
             agent_watch.refresh_live(block=True)
+        if here.get("claude"):
+            self._claude_limits_check(auto=True)         # a reading older than 10 min: one live check, in the background
         mcp = {}
         if self._advanced():
             try:
@@ -1472,12 +1476,7 @@ class SettingsWindow:
                 "Connected: allow, deny and answer its questions from the notch." if hooks else
                 "Connect to allow, deny and answer its questions from the notch. The terminal still asks too.",
                 icon="anthropic")
-            self._limit_meters(page, "claude", limits.get("claude"))
-            if limits.get("claude") is None and not facts.get("statusline"):
-                self._agent_limits_row = self._row_buttons(
-                    page, "Its usage limits", [("Show", 90, self._toggle_limits, True)],
-                    "Claude Code passes its 5-hour and weekly limits to Mint while it runs (your own status "
-                    "line keeps showing).")
+            self._claude_blocks(page, limits)
         if here.get("codex"):
             self._row_badge(page, "Codex", "Found", tone="ok",
                             hint="Mint follows its sessions: a pop-up when it asks you something or finishes.",
@@ -1487,35 +1486,109 @@ class SettingsWindow:
                          "A permission request or a question: answer it right in the pop-up.")
         self._row_switch(page, "agent_open_on_done", "Pop up when one finishes",
                          "What it did, for a few seconds.")
+        self._row_popup(page, "agent_alerts", "Notch pop-ups", AGENT_ALERTS,
+                        "Which moments pop up. The Agents tab shows everything.", w=170)
         if advanced:
             self._agent_more_rows(page, facts)
         page.end()
-        self._note_link(page, "Live figures only: ask “how much of my limits is left?”" if limits else
-                        "Usage limits show here when they're known for sure.", "Refresh limits", self._refresh_limits)
+        from mint.tools import agent_watch
+        busy = agent_watch.claude_live_busy()
+        self._note_link(page, "Ask “how much of my limits is left?” any time." if limits else
+                        "Usage limits show here when they're known for sure.",
+                        "Checking…" if busy else "Refresh limits", self._refresh_limits)
+
+    def _claude_blocks(self, page, limits: dict) -> None:
+        """One block per Claude account: Claude Code's (live, Refresh) and, when the Claude app is signed in to
+        another account, the app's own (its figures only change when you use the app)."""
+        x = limits.get("claude")
+        from mint.tools import agent_watch
+        if x:
+            acct = agent_watch.account_title(x.get("account"))
+            self._limit_meters(page, "claude", x, f"Claude Code · {acct}" if acct else "Usage limits")
+        else:                  # no number is shown as Claude Code's until its account is confirmed
+            state = agent_watch.claude_account_state()
+            busy = agent_watch.claude_live_busy()
+            if state == "signed_out":
+                page.row("Claude Code · not signed in", "Sign claude in to your account (claude auth login).")
+            elif state == "ok":
+                page.row(f"Claude Code · {agent_watch.account_title(agent_watch.claude_account_peek())}".rstrip(" ·"),
+                         "Checking…" if busy else "Refresh to check")
+            else:
+                page.row("Claude Code · checking account…", "Checking…" if busy else "Refresh to check")
+        if x and limits.get("claude_app"):
+            page.row("Which account", "This is the account your claude command is signed in to. To see another plan here, "
+                         "sign claude in to it (claude auth login).")
+        if limits.get("claude_app"):
+            self._limit_meters(page, "claude", limits["claude_app"], "Claude app · your plan", app_block=True)
+
+    def _refresh_button(self) -> tuple:
+        from mint.tools import agent_watch
+        busy = agent_watch.claude_live_busy()
+        return ("Checking…" if busy else "Refresh", 100, self._refresh_limits)
+
+    def _claude_limits_check(self, auto: bool = False, force: bool = False) -> None:
+        """Claude's limits, live (agent_watch.refresh_claude): one tiny request in the background; the page is
+        redrawn when it ends. `auto`: only when the newest reading is older than 10 minutes."""
+        from mint.tools import agent_watch
+
+        def signature() -> tuple:
+            return (float((agent_watch.claude_live_reading() or {}).get("at") or 0),
+                    agent_watch.claude_account_state(), (agent_watch.claude_account_peek() or {}).get("orgId"))
+        before = signature()
+
+        def redraw(tries: int = 0) -> None:
+            def go() -> None:
+                if self.window is None or self.page_key not in ("coding", "usage", "models"):
+                    return
+                if signature() == before and not agent_watch.claude_live_failed():
+                    return                                   # nothing changed: leave the page alone
+                first = self.window.firstResponder()
+                typing = isinstance(first, AppKit.NSTextView) and first.isFieldEditor()
+                if typing and tries < 30:
+                    AppHelper.callLater(2.0, lambda: redraw(tries + 1))   # typing: try again in a moment
+                    return
+                self.refresh(keep_scroll=True)
+            AppHelper.callAfter(go)
+        agent_watch.claude_account(done=redraw)               # (a page drawn as "checking account…" fills in)
+        agent_watch.refresh_claude(auto=auto, done=redraw)
 
     def _refresh_limits(self) -> None:
-        """Ask Codex again now, and read Claude's again: the section is rebuilt with what comes back."""
+        """Ask Codex again now, and Claude live (a background check): the page shows "Checking…", then redraws."""
         from mint.tools import agent_watch
         agent_watch.refresh_live(force=True)
+        self._claude_limits_check()
         AppHelper.callAfter(lambda: self.refresh(keep_scroll=True))
 
-    def _limit_meters(self, page, app: str, x) -> None:
-        """Two slim bars, the 5-hour and the weekly window: percent used, green / amber / red, and when it resets.
-        Nothing at all when the figures aren't known to be true now."""
+    def _limit_meters(self, page, app: str, x, title: str = "Usage limits", app_block: bool = False) -> None:
+        """One slim bar per window the plan has (a weekly-only plan: one bar, no blank slot): percent used,
+        green / amber / red, and when it resets; "Updated N min ago" under the title. Nothing at all when the
+        figures aren't known to be true now."""
         if not x:
             return
+        from mint.tools import agent_watch
         now = time.time()
-        age = now - float(x.get("at") or now)
-        when = "Live" if x.get("live") else ("Just now" if age < 90 else f"As of {settings_art.ago(x['at'], now)}")
-        meter_w, gap = 150, 16
-        card, top, left, h = page.row("Usage limits", when, height=58, control_w=2 * meter_w + gap)
-        name = {"claude": "Claude", "codex": "Codex"}[app]
-        for i, (key, label) in enumerate((("5h", "5 hours"), ("week", "Week"))):
-            if key not in x:
-                continue
+        windows = [(label, float(x[key]), x.get(f"{key}_resets") or 0)
+                   for key, label in (("5h", "5 hours"), ("week", "Week")) if isinstance(x.get(key), (int, float))]
+        for name, w in sorted((x.get("extra") or {}).items()):
+            windows.append((agent_watch.window_label(name), float(w["used"]), w.get("resets") or 0))
+        if not windows:
+            return
+        stamp = x.get("at")
+        if app_block:
+            when = (f"Updated {settings_art.ago(stamp, now)} - " if stamp else "") + \
+                "it updates when you use the Claude app"
+        elif app == "claude":
+            when = agent_watch.claude_stamp_words(stamp, settings_art.ago, now)
+        else:
+            when = f"Updated {settings_art.ago(stamp, now)}" if stamp else ""
+        meter_w, gap = (150 if len(windows) <= 2 else 112), 16
+        card, top, left, h = page.row(title, when, height=58,
+                                      control_w=len(windows) * meter_w + (len(windows) - 1) * gap)
+        name = {"claude": "Claude", "codex": "Codex"}[app] if not app_block else "Claude app"
+        for i, (label, used, resets) in enumerate(windows):
             meter = settings_art.usage_meter(
                 AppKit.NSMakeRect(left + i * (meter_w + gap), top + (h - 40) / 2 + 1, meter_w, 40),
-                label, float(x[key]), x.get(f"{key}_resets") or 0, now)
+                label, used, resets, now)
             meter.setAccessibilityLabel_(f"{name} {label.lower()} limit")
             card.addSubview_(meter)
 
@@ -1584,10 +1657,15 @@ class SettingsWindow:
                 "They can check their own work with Mint before saying done (read-only).")
             self._mcp_buttons = dict(zip(apps, buttons))
         self._mcp_state = dict(mcp)
+        if not facts.get("statusline") and (facts.get("here") or {}).get("claude"):
+            self._agent_limits_row = self._row_buttons(
+                page, "Claude Code's status line", [("Turn on", 90, self._toggle_limits, True)],
+                "Shows each session's context size in the notch.")
         if facts.get("statusline"):
             self._agent_limits_row = self._row_buttons(
-                page, "Claude's limits from its status line", [("Stop", 90, self._toggle_limits)],
-                "Claude Code passes its 5-hour and weekly limits to Mint while it runs.")
+                page, "Claude Code's status line", [("Stop", 90, self._toggle_limits)],
+                "Mint's status line passes each session's context size to Mint (its context meter). Usage limits "
+                "come from Refresh, not from here.")
 
     def _meet_setup(self) -> None:
         from mint.app import meet_call
@@ -2259,7 +2337,17 @@ class SettingsWindow:
         page.end("Files already saved stay where they are.")
 
         page.section("Meetings")
-        self._row_switch(page, "meeting_offer", "Offer to take notes on calls", "Meet, Zoom, Teams…")
+        self._row_switch(page, "meeting_offer", "Offer to take notes on calls",
+                         "Zoom, Teams, FaceTime, Slack… and Meet, Zoom or Teams in your browser. Never for ChatGPT, "
+                         "Claude or Gemini voice, or dictation.")
+        self._row_switch(page, "meeting_auto_record", "Record meetings automatically",
+                         "When a call or meeting starts, Mint starts recording it by itself. A small recorder shows "
+                         "it - minimise or hide it; recording carries on.")
+        self._row_popup(page, "meeting_end_grace", "Stop recording after the call ends",
+                        [(15, "After 15 s"), (30, "After 30 s"), (45, "After 45 s"), (60, "After 1 min"),
+                         (120, "After 2 min"), (300, "After 5 min")],
+                        hint="How long after everyone has left and the sound stops before Mint stops and writes "
+                             "the notes.", w=150)
         self._row_switch(page, "meeting_keep_audio", "Keep the recording", "Next to the transcript and notes.")
         page.end()
 
@@ -2294,10 +2382,13 @@ class SettingsWindow:
         self._usage_seen = usage.VERSION[0]
         try:
             from mint.tools import agent_watch
-            limits = agent_watch.limits(live=False).get("claude") or {}
+            self._claude_limits_check(auto=True)
+            everything = agent_watch.limits(live=False)
+            limits, app_limits = everything.get("claude") or {}, everything.get("claude_app") or {}
         except Exception:
-            limits = {}
-        return {"rows": usage.totals(days), "daily": usage.daily(14), "claude_limits": limits}
+            limits, app_limits = {}, {}
+        return {"rows": usage.totals(days), "daily": usage.daily(14), "claude_limits": limits,
+                "claude_app_limits": app_limits}
 
     def _usage_table(self, page, rows: list[dict], total_only: bool = False) -> None:
         """Model | Requests | Input | Output, one row per model (or just the total)."""
@@ -2343,7 +2434,10 @@ class SettingsWindow:
                  "Claude": "Think with Claude signed in with a Claude account uses your plan - no per-token bill. "
                            "Input includes what Claude reads from its cache each turn."}
         groups = usage.by_provider(rows or [])
+        app_limits = facts.get("claude_app_limits") or {}
         limits = facts.get("claude_limits") or {}
+        both = {"claude": limits, "claude_app": app_limits}
+        limits = limits or app_limits
         if limits and not any(name == "Claude" for name, _, _ in groups):
             groups.insert(1 if groups and groups[0][0] == "Gemini" else 0, ("Claude", "anthropic", []))
         for name, kind, group in groups:
@@ -2354,7 +2448,9 @@ class SettingsWindow:
                          f"{sums['requests']:,} requests · {sums['input']:,} in · {sums['output']:,} out", icon=kind)
                 self._usage_table(page, group)
             if name == "Claude" and limits:
-                page.row("Plan limits", _limit_words(limits), icon="anthropic")
+                self._claude_blocks(page, both)
+                self._row_buttons(page, "Claude Code limits", [self._refresh_button()],
+                                  "Asked live from your Claude Code login: one tiny request.", icon="anthropic")
             page.end(notes.get(name, ""))
         if not rows:
             page.section("Tokens by model")
@@ -2552,7 +2648,7 @@ class SettingsWindow:
         from mint.tools import agent_hooks
         on = agent_hooks.statusline_installed()
         alert = AppKit.NSAlert.alloc().init()
-        alert.setMessageText_("Stop reading Claude's usage limits?" if on else "Show Claude's usage limits?")
+        alert.setMessageText_("Stop sharing Claude Code's context size?" if on else "Share Claude Code's context size?")
         alert.setInformativeText_(agent_hooks.statusline_preview(not on))
         alert.addButtonWithTitle_("Stop" if on else "Show")
         alert.addButtonWithTitle_("Cancel")
@@ -2561,7 +2657,7 @@ class SettingsWindow:
         said = agent_hooks.uninstall_statusline() if on else agent_hooks.install_statusline()
         AppHelper.callAfter(lambda: self.refresh(keep_scroll=True))
         note = AppKit.NSAlert.alloc().init()
-        note.setMessageText_("Claude's usage limits")
+        note.setMessageText_("Claude Code's status line")
         note.setInformativeText_(said)
         note.runModal()
 

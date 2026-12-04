@@ -438,3 +438,47 @@ def test_restart_needs_mint_app(monkeypatch):
     assert not power.can_restart()
     assert "isn't running from Mint.app" in power.restart("test")
     assert not power._quitting.is_set()
+
+
+def test_notch_popups_row_leaves_its_label_and_hint_room(fresh_prefs, monkeypatch):
+    """The "Notch pop-ups" pop-up must not run over the row's own words (hint included)."""
+    win = _window()
+    facts = {"here": {"claude": True}, "hooks": True, "statusline": True, "limits": {}, "mcp": {}}
+    page = settings_window._Page(win, _column(), 560)
+    win._coding_section(page, facts)
+    doc = page.doc
+    popup = next(v for v in _views(doc) if isinstance(v, AppKit.NSPopUpButton) and v.numberOfItems() == 2
+                 and str(v.itemTitleAtIndex_(1)) == "Every update")
+    assert str(popup.itemTitleAtIndex_(0)) == "Finished or needs you"
+    card = popup.superview()
+    hint = next(v for v in card.subviews() if isinstance(v, AppKit.NSTextField)
+                and str(v.stringValue()).startswith("Which moments pop up"))
+    assert not AppKit.NSIntersectsRect(popup.frame(), hint.frame())
+    assert hint.frame().size.width >= 200
+
+
+def test_claude_blocks_name_the_account_and_say_when_it_is_unknown(fresh_prefs):
+    win = _window()
+    page = settings_window._Page(win, _column(), 560)
+    page.section()
+    win._claude_blocks(page, {})
+    assert "Claude Code · checking account…" in _texts(page.doc)
+    now = time.time()
+    page = settings_window._Page(win, _column(), 560)
+    page.section()
+    win._claude_blocks(page, {
+        "claude": {"week": 3.0, "at": now, "account": {"orgName": "Acme Co", "plan": "team"}},
+        "claude_app": {"week": 21.0, "at": now - 5 * 3600, "source": "app"}})
+    words = _texts(page.doc)
+    assert "Claude Code · Acme Co (Team plan)" in words and "Claude app · your plan" in words
+    assert any("sign claude in to it (claude auth login)" in w for w in words)
+
+
+def test_status_line_offer_row_can_turn_it_on_again(fresh_prefs):
+    win = _window()
+    page = settings_window._Page(win, _column(), 560)
+    page.section()
+    win._agent_more_rows(page, {"here": {"claude": True}, "statusline": False, "mcp": {}})
+    doc = page.doc
+    assert "Claude Code's status line" in _texts(doc) and "Shows each session's context size in the notch." in _texts(doc)
+    assert "Turn on" in [str(v.title()) for v in _views(doc) if isinstance(v, AppKit.NSButton)]

@@ -36,6 +36,8 @@ import json
 import logging
 import os
 import re
+import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -1236,14 +1238,15 @@ def _claude_app_usage() -> dict:
             last = max((x for x in samples if isinstance(x, dict) and isinstance(x.get("u"), dict)),
                        key=lambda x: float(x.get("t") or 0), default=None)
             if last is not None:
-                data = {"at": float(last.get("t") or 0) / 1000, **{k: last["u"].get(k) for k in ("fh", "sd")}}
+                data = {"at": float(last.get("t") or 0) / 1000, "org": str(last.get("org") or ""),
+                        **{k: last["u"].get(k) for k in ("fh", "sd")}}
         except (OSError, ValueError, TypeError, AttributeError):
             data = {}
         _app_usage.update(mtime=mtime, data=data)
     data, now = _app_usage["data"], time.time()
     if not data or now - data["at"] > 7 * 86400:
         return {}
-    out = {"at": data["at"], "source": "app"}
+    out = {"at": data["at"], "source": "app", "org": data.get("org") or ""}
     if isinstance(data.get("fh"), (int, float)) and now - data["at"] < 5 * 3600:
         out["5h"] = float(data["fh"])
     if isinstance(data.get("sd"), (int, float)):
@@ -1372,6 +1375,447 @@ def refresh_live(block: bool = False, force: bool = False) -> None:
         threading.Thread(target=run, daemon=True, name="codex-limits").start()
 
 
+# --- Claude's limits, live: one tiny request on the user's own Claude Code login ---------------------------------
+# `claude -p` reports the plan's windows in a rate_limit_event line ({"rate_limit_info": {"unifiedWindows":
+# {"five_hour": {"utilization", "resetsAt", "status"}, "seven_day": {...}, "seven_day_opus": {...}}}}). A plan may
+# list only some of them (a weekly-only plan has just seven_day). Utilization: a 0-1 fraction or 0-100 percent;
+# the rule (_percent): a value <= 1.0 WITH a fractional part is a fraction (0.34 -> 34%); 0, 1 and anything above
+# 1 are percent already (0 -> 0%, 1 -> 1%, 34 -> 34%, 34.5 -> 34.5%). A whole 1 (1% or a full 100% as a
+# fraction) can't be told apart: it is read as 1%. (The one real run so far reported 0 for both windows.)
+CLAUDE_LIVE_FILE = os.path.join(SUPPORT, "claude-live-limits.json")
+CLAUDE_LIVE_MODEL = "claude-haiku-5-5"
+CLAUDE_LIVE_MIN = 60.0           # never two runs closer than this (manual Refresh included)
+CLAUDE_LIVE_AUTO = 10 * 60.0     # nothing automatic more often than this (on opening a page)
+CLAUDE_LIVE_TIMEOUT = 60.0
+_ENV_STRIP = ("AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")
+_ENV_PREFIX = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+_WINDOW_KEYS = {"five_hour": "5h", "seven_day": "week"}
+_claude_live = {"reading": None, "loaded": False, "busy": False, "started": -1e9, "auto": -1e9, "failed": False}
+_claude_live_lock = threading.Lock()
+
+
+# --- which Claude account the Claude Code CLI is signed in to ------------------------------------------------
+# The Claude app can be signed in to another account (a personal plan) than Claude Code (a team): readings are
+# kept per account (orgId) and never merged across them. Claude Code's status-line file has no org: it is the CLI's.
+ACCOUNT_TTL = 3600.0
+API_ACCOUNT = "api"            # the id of a login that has no org
+ACCOUNT_RETRY = 60.0           # a failed read is asked again after this, not after ACCOUNT_TTL ...
+ACCOUNT_BACKOFF = (60.0, 120.0, 300.0, 900.0, 3600.0)     # ... then after 2, 5, 15, 60 min while it keeps failing
+ACCOUNT_FILE = os.path.join(SUPPORT, "claude-account.json")
+# data: the last org read for sure ({"orgId", "orgName", "plan"}; a failed read never clears it) - remembered across
+# restarts only as the label / org to compare with. confirmed: a read of `claude auth status` succeeded in THIS
+# session: until then no number is shown as Claude Code's. signed_out: the last successful read said nobody is.
+_acct = {"data": {}, "at": -1e9, "busy": False, "confirmed": False, "signed_out": False, "loaded": False,
+         "fails": 0}
+_acct_lock = threading.Lock()
+_account_waiters: list = []     # done() hooks of calls that came while a read was running
+
+
+def _account_load() -> None:
+    if _acct.get("loaded") or _acct["data"]:
+        _acct["loaded"] = True
+        return
+    _acct["loaded"] = True
+    try:
+        with open(ACCOUNT_FILE, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if isinstance(d, dict) and d.get("orgId"):
+            _acct["data"] = {"orgId": str(d["orgId"]), "orgName": str(d.get("orgName") or ""),
+                             "plan": str(d.get("plan") or "")}
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def _write_json(path: str, data) -> None:
+    """Write `data` as JSON to `path` through a unique temp file in the same folder (two writers can't collide)."""
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _account_save() -> None:
+    try:
+        _write_json(ACCOUNT_FILE, _acct["data"])
+    except OSError:
+        log.debug("claude account not saved", exc_info=True)
+
+
+def parse_account(text: str) -> dict:
+    """{"orgId", "orgName", "plan"} from `claude auth status` JSON. {} when unreadable; {"signedOut": True} when it
+    says nobody is signed in; a login without an org (an API key, ...) is the synthetic account "api"."""
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if not data.get("loggedIn"):
+        return {"signedOut": True}
+    return {"orgId": str(data.get("orgId") or "") or API_ACCOUNT, "orgName": str(data.get("orgName") or ""),
+            "plan": str(data.get("subscriptionType") or "")}
+
+
+def claude_account_fetch(timeout: float = 20.0) -> dict:
+    """Run `claude auth status` (blocking, never on the main thread; no API key, no CLAUDE_CONFIG_DIR)."""
+    exe = ""
+    try:
+        from mint.agents import claude_plan
+        exe = claude_plan.binary()
+    except Exception:
+        log.debug("claude binary lookup", exc_info=True)
+    if not exe:
+        import shutil
+        exe = shutil.which("claude") or ""
+    if not exe:
+        return {}
+    try:
+        with tempfile.TemporaryDirectory(prefix="mint-limits-") as work:
+            done = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=timeout,
+                                  env=claude_live_env(), cwd=work, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return parse_account(done.stdout or "")
+
+
+def _set_account(data: dict) -> None:
+    """A read of the account. A failed one ({}) never forgets the last known org (and is asked again in a minute);
+    a successful one confirms it for this session; another org than before is a switch: older readings are dropped;
+    {"signedOut": True}: nobody is signed in (readings dropped, no numbers)."""
+    _account_load()
+    if data.get("signedOut"):
+        _acct.update(data={}, confirmed=True, signed_out=True, fails=0,
+                     at=time.monotonic() - ACCOUNT_TTL + ACCOUNT_RETRY)      # (cheap: looked at again in a minute)
+        _drop_claude_live()
+        return
+    if not data.get("orgId"):
+        fails = int(_acct.get("fails") or 0)
+        _acct["fails"] = fails + 1
+        _acct["at"] = time.monotonic() - ACCOUNT_TTL + ACCOUNT_BACKOFF[min(fails, len(ACCOUNT_BACKOFF) - 1)]
+        return
+    _claude_live_load()
+    reading = _claude_live["reading"]
+    if reading is not None and reading.get("org") != data["orgId"]:
+        _drop_claude_live()                        # (another login's, or from before orgs were stamped)
+    _acct["data"] = {k: data.get(k, "") for k in ("orgId", "orgName", "plan")}
+    _acct.update(at=time.monotonic(), confirmed=True, signed_out=False, fails=0)
+    _account_save()
+
+
+def claude_account_state() -> str:
+    """"ok" (read this session), "signed_out", or "checking" (not read yet this session)."""
+    if not _acct.get("confirmed"):
+        return "checking"
+    return "signed_out" if _acct.get("signed_out") else "ok"
+
+
+def claude_account_peek() -> dict:
+    """The last known account, without starting any read."""
+    _account_load()
+    return _acct["data"]
+
+
+def claude_account(block: bool = False, done=None) -> dict:
+    """The last known account of the CLI ({} when never read), re-read in the background (or here: `block`) when
+    older than ACCOUNT_TTL, or sooner after a failed read (ACCOUNT_BACKOFF) or a signed-out one (a minute).
+    `done()` is called when the read ends - also when a read was already running (every waiter is called)."""
+    _account_load()
+    with _acct_lock:
+        if done is not None and _acct["busy"]:
+            _account_waiters.append(done)
+            done = None
+            start = False
+        else:
+            start = time.monotonic() - _acct["at"] >= ACCOUNT_TTL and not _acct["busy"]
+            if start:
+                _acct["busy"] = True
+    if start:
+        def run():
+            try:
+                _set_account(claude_account_fetch())
+            except Exception:
+                log.debug("claude account", exc_info=True)
+                _set_account({})
+            finally:
+                with _acct_lock:
+                    _acct["busy"] = False
+                    waiters = list(_account_waiters) + ([done] if done is not None else [])
+                    del _account_waiters[:]
+                for fn in waiters:
+                    try:
+                        fn()
+                    except Exception:
+                        log.debug("claude account callback", exc_info=True)
+        if block:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True, name="claude-account").start()
+    return _acct["data"]
+
+
+def account_title(acct: dict | None) -> str:
+    """'Acme (Team plan)' ('' when unknown)."""
+    acct = acct or {}
+    if acct.get("orgId") == API_ACCOUNT:
+        return "API key login"
+    name, plan = acct.get("orgName") or acct.get("org_name") or "", acct.get("plan") or ""
+    plan = f"{plan.capitalize()} plan" if plan else ""
+    return f"{name} ({plan})" if name and plan else name or plan
+
+
+def _percent(v) -> float | None:
+    """Utilization as percent used (see the rule above)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    v = float(v)
+    if v < 0:
+        return None
+    return v * 100.0 if v <= 1.0 and v != int(v) else v
+
+
+def _epoch(v) -> float:
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return float(v) / (1000 if v > 1e12 else 1)
+    return 0.0
+
+
+def window_label(name: str) -> str:
+    """'seven_day_opus' -> 'Week (Opus)', 'five_hour' -> '5 hours'."""
+    if name in ("5h", "five_hour"):
+        return "5 hours"
+    if name in ("week", "seven_day"):
+        return "Week"
+    base, rest = name, ""
+    for suffix in ("_opus", "_sonnet", "_haiku", "_oauth_apps", "_cowork"):
+        if name.endswith(suffix):
+            base, rest = name[:-len(suffix)], suffix[1:]
+            break
+    head = {"seven_day": "Week", "five_hour": "5 hours"}.get(base, base.replace("_", " ").capitalize())
+    return f"{head} ({rest.replace('_', ' ').capitalize()})" if rest else head
+
+
+def parse_claude_events(text: str, now: float | None = None) -> dict | None:
+    """The rate_limit_event lines of `claude -p --output-format stream-json` as agent_watch.limits() reads them:
+    {"5h", "5h_resets", "week", "week_resets", "extra": {name: {"used", "resets"}}, "at", "live", "source"}.
+    seven_day -> "week", five_hour -> "5h"; any other window goes under "extra". None when there is none."""
+    now = time.time() if now is None else now
+    out: dict = {}
+    extra: dict = {}
+
+    def take(name, w, fraction, status):
+        if not isinstance(w, dict):
+            return
+        raw = w.get("utilization")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
+            return
+        used = float(raw) * 100.0 if fraction else float(raw)
+        state = w.get("status") or status
+        if isinstance(state, str) and not state.startswith("allowed"):
+            used = max(used, 100.0)             # at its limit (rejected / exceeded): never shown as a low figure
+        resets = _epoch(w.get("resetsAt"))
+        key = _WINDOW_KEYS.get(name)
+        if key:
+            out[key], out[key + "_resets"] = used, resets
+        else:
+            extra[name] = {"used": used, "resets": resets}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        info = event.get("rate_limit_info") if isinstance(event, dict) and event.get("type") == "rate_limit_event" \
+            else None
+        if not isinstance(info, dict):
+            continue
+        windows = info.get("unifiedWindows")
+        if isinstance(windows, dict) and windows:
+            items = [(str(n), w, None) for n, w in windows.items()]
+        elif info.get("rateLimitType"):
+            items = [(str(info["rateLimitType"]), {"utilization": info.get("utilization"),
+                                                   "resetsAt": info.get("resetsAt")}, info.get("status"))]
+        else:
+            continue
+        raws = [w.get("utilization") for _, w, _ in items if isinstance(w, dict)
+                and isinstance(w.get("utilization"), (int, float)) and not isinstance(w.get("utilization"), bool)]
+        # One scale per event: any value above 1 means percent for all of them; otherwise a fractional value
+        # of 1 or less means fractions (so a whole 1.0 beside a 0.34 is 100%, not 1%).
+        fraction = bool(raws) and max(raws) <= 1.0 and any(v != int(v) for v in raws)
+        for name, w, status in items:
+            take(name, w, fraction, status)
+    if not out and not extra:
+        return None
+    out.update(at=now, live=True, source="cli")
+    if extra:
+        out["extra"] = extra
+    return out
+
+
+def claude_live_env(base: dict | None = None) -> dict:
+    """The environment for the live check: the user's own login (no CLAUDE_CONFIG_DIR) and nothing that would
+    bill an API account (ANTHROPIC_*, Bedrock / Vertex / Foundry switches)."""
+    env = {k: v for k, v in (os.environ if base is None else base).items()
+           if k not in _ENV_STRIP and not k.startswith(_ENV_PREFIX)}
+    home = os.path.expanduser("~")
+    extra = [os.path.join(home, ".local/bin"), os.path.join(home, ".claude/local"), "/opt/homebrew/bin",
+             "/usr/local/bin"]
+    env["PATH"] = os.pathsep.join([env.get("PATH", "/usr/bin:/bin")] + extra)
+    env.setdefault("DISABLE_AUTOUPDATER", "1")
+    return env
+
+
+def claude_live_args(exe: str) -> list:
+    return [exe, "-p", "ok", "--model", CLAUDE_LIVE_MODEL, "--output-format", "stream-json", "--verbose",
+            "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+            "--no-session-persistence", "--system-prompt", "Reply with the single word ok."]
+
+
+def claude_live(timeout: float = CLAUDE_LIVE_TIMEOUT) -> dict | None:
+    """Run the tiny request (blocking up to `timeout`; never on the main thread) and parse the limits it reports.
+    None when there is no CLI, it isn't signed in, it times out or says nothing about limits."""
+    exe = ""
+    try:
+        from mint.agents import claude_plan
+        exe = claude_plan.binary()
+    except Exception:
+        log.debug("claude binary lookup", exc_info=True)
+    if not exe:
+        import shutil
+        exe = shutil.which("claude") or ""
+    if not exe:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="mint-limits-") as work:
+            done = subprocess.run(claude_live_args(exe), capture_output=True, text=True, timeout=timeout,
+                                  env=claude_live_env(), cwd=work, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        log.debug("claude live limits failed", exc_info=True)
+        return None
+    return parse_claude_events(done.stdout or "")
+
+
+def _claude_live_load() -> None:
+    if _claude_live["loaded"]:
+        return
+    _claude_live["loaded"] = True
+    try:
+        with open(CLAUDE_LIVE_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and isinstance(data.get("at"), (int, float)):
+            _claude_live["reading"] = data
+    except (OSError, ValueError):
+        pass
+
+
+def _drop_claude_live() -> None:
+    _claude_live["reading"] = None
+    try:
+        os.remove(CLAUDE_LIVE_FILE)
+    except OSError:
+        pass
+
+
+def claude_live_reading() -> dict | None:
+    _claude_live_load()
+    return _claude_live["reading"]
+
+
+def claude_live_checked_ago() -> float | None:
+    """Seconds since the last live check started (None: never this session)."""
+    return None if _claude_live["started"] < -1e8 else time.monotonic() - _claude_live["started"]
+
+
+def claude_live_failed() -> bool:
+    """The last live check found nothing (no CLI, signed out, offline, timed out)."""
+    return bool(_claude_live.get("failed"))
+
+
+def claude_stamp_words(at, ago, now: float | None = None) -> str:
+    """The grey words under a Claude limits row. "Checking…" while a check runs; for 90 s after one: "Checked
+    just now" only when the reading itself is that recent, "Couldn't check just now" when it failed; otherwise
+    "Updated <ago(at)>" (old numbers are never made to look fresh)."""
+    now = time.time() if now is None else now
+    updated = f"Updated {ago(at, now)}" if at else ""
+    if claude_live_busy():
+        return "Checking…"
+    ran = claude_live_checked_ago()
+    if ran is not None and ran < 90:
+        if claude_live_failed():
+            return "Couldn't check just now" + (f" · {updated.lower()}" if updated else "")
+        if at and now - float(at) < 90:
+            return f"Checked {int(ran)} s ago" if ran >= 5 else "Checked just now"
+    return updated
+
+
+def claude_live_busy() -> bool:
+    return bool(_claude_live["busy"])
+
+
+def refresh_claude(block: bool = False, auto: bool = False, done=None) -> str:
+    """Start the live Claude check on a thread (or here when `block`). At most one run per CLAUDE_LIVE_MIN seconds;
+    `auto` (opening a page): only when the newest reading is older than CLAUDE_LIVE_AUTO and no attempt was
+    made that recently. `done()` is called (on the worker) when a started run ends. Returns "started", "busy" or
+    "skipped"."""
+    now = time.monotonic()
+    _claude_live_load()
+    with _claude_live_lock:
+        if _claude_live["busy"]:
+            return "busy"
+        if now - _claude_live["started"] < CLAUDE_LIVE_MIN:
+            return "skipped"
+        if auto:
+            newest = max(float((limits(live=False).get("claude") or {}).get("at") or 0),
+                         float((_claude_live["reading"] or {}).get("at") or 0))
+            if time.time() - newest < CLAUDE_LIVE_AUTO or now - _claude_live["auto"] < CLAUDE_LIVE_AUTO:
+                return "skipped"
+            _claude_live["auto"] = now
+        _claude_live["busy"] = True
+        _claude_live["started"] = now
+
+    def run():
+        try:
+            reading = claude_live()
+            if reading is not None:
+                acct = claude_account_fetch()           # fresh, with the reading: the login may have been switched
+                _set_account(acct)
+                if not acct.get("orgId"):               # (signed out, or the read failed)
+                    reading = None                      # which account it came from isn't known: not kept, not shown
+                else:
+                    reading.update(org=acct["orgId"], org_name=acct.get("orgName", ""), plan=acct.get("plan", ""))
+            _claude_live["failed"] = reading is None
+            if reading is not None:
+                _claude_live["reading"] = reading
+                try:
+                    _write_json(CLAUDE_LIVE_FILE, reading)
+                except OSError:
+                    log.debug("live limits not cached", exc_info=True)
+        except Exception:
+            log.debug("claude live limits", exc_info=True)
+        finally:
+            _claude_live["busy"] = False
+            if done is not None:
+                try:
+                    done()
+                except Exception:
+                    log.debug("claude live limits callback", exc_info=True)
+    if block:
+        run()
+    else:
+        threading.Thread(target=run, daemon=True, name="claude-limits").start()
+    return "started"
+
+
 def _fresh(x, now: float | None = None, keep: dict | None = None):
     """Only the windows still true: read recently enough, and not reset since. None when nothing is left."""
     if not isinstance(x, dict):
@@ -1379,16 +1823,23 @@ def _fresh(x, now: float | None = None, keep: dict | None = None):
     now = time.time() if now is None else now
     age = now - float(x.get("at") or 0)
     keep = keep or LIMITS_FRESH
-    out = {k: v for k, v in x.items() if k not in ("5h", "5h_resets", "week", "week_resets")}
+    out = {k: v for k, v in x.items() if k not in ("5h", "5h_resets", "5h_at", "week", "week_resets", "week_at")}
     for name in ("5h", "week"):
-        if not isinstance(x.get(name), (int, float)) or age > keep[name] or age < -60:
+        win_age = now - float(x.get(name + "_at") or x.get("at") or 0)         # (a window merged in has its own time)
+        if not isinstance(x.get(name), (int, float)) or win_age > keep[name] or win_age < -60:
             continue
         resets = float(x.get(name + "_resets") or 0)
         if resets and resets < now:
             continue
         out[name], out[name + "_resets"] = float(x[name]), resets
     out["live"] = bool(x.get("live")) and age < LIVE_EVERY + 60
-    return out if ("5h" in out or "week" in out) else None
+    if isinstance(x.get("extra"), dict) and 0 <= age <= keep["week"]:
+        out["extra"] = {k: v for k, v in x["extra"].items()
+                        if isinstance(v, dict) and isinstance(v.get("used"), (int, float))
+                        and not (v.get("resets") and v["resets"] < now)}
+    else:
+        out.pop("extra", None)
+    return out if ("5h" in out or "week" in out or out.get("extra")) else None
 
 
 def limits(live: bool = True) -> dict:
@@ -1401,18 +1852,42 @@ def limits(live: bool = True) -> dict:
     codex = LIVE.get("codex") or LIMITS.get("codex")
     if LIVE.get("codex") and LIMITS.get("codex") and LIMITS["codex"].get("at", 0) > LIVE["codex"]["at"] + 5:
         codex = LIMITS["codex"]                          # a Codex turn just logged newer numbers
-    claude = None
-    saved = _claude_saved()
-    rl = saved.get("rate_limits") or {}
-    if rl:
-        claude = _limit_pair(rl.get("five_hour"), rl.get("seven_day"), "used_percentage",
-                             float(saved.get("updatedAt") or 0) / 1000)
-        claude["live"] = True
+    # One fail-closed rule: Claude Code's numbers are live readings stamped with the account that `claude auth
+    # status` confirmed in this session and that is still the current one. (The status-line file isn't used for
+    # limits at all: it has no account on it.) The Claude app's samples join only when their org is that account.
+    acct = claude_account()
+    confirmed = claude_account_state() == "ok"
+    cli_org = (acct.get("orgId") or "") if confirmed else ""
+    cli = claude_live_reading()
+    if cli and cli_org and cli.get("org") != cli_org:
+        if cli.get("org"):
+            _drop_claude_live()                   # another login's: gone for good
+        cli = None
+    claude = cli if (cli and cli_org) else None
     app = _claude_app_usage()
-    if app and app["at"] > float((claude or {}).get("at") or 0):
-        claude = app
-    for name, x in (("codex", codex), ("claude", claude)):
-        x = _fresh(x, keep=CLAUDE_FRESH if name == "claude" and not (x or {}).get("live") else None)
+    app_sep = app or None
+    if app and app.get("org") and cli_org and app["org"] == cli_org:
+        app_sep = None                            # the same account: one block, window by window
+        if claude is None:
+            claude = app
+        elif app["at"] > float(claude.get("at") or 0) or any(k in app for k in ("5h", "week")):
+            merged = dict(claude)
+            for key in ("5h", "week"):
+                if isinstance(app.get(key), (int, float)) and (
+                        app["at"] > float(claude.get(key + "_at") or claude.get("at") or 0) or key not in claude):
+                    merged[key], merged[key + "_resets"], merged[key + "_at"] = app[key], 0.0, app["at"]
+                elif key in claude:
+                    merged[key + "_at"] = float(claude.get(key + "_at") or claude.get("at") or 0)
+            merged["at"] = max(float(claude.get("at") or 0), app["at"])
+            claude = merged
+    if claude is not None:
+        info = {"orgName": claude.get("org_name") or acct.get("orgName") or "",
+                "plan": claude.get("plan") or acct.get("plan") or ""}
+        if info["orgName"] or info["plan"]:
+            claude = dict(claude, account=info)
+    for name, x in (("codex", codex), ("claude", claude), ("claude_app", app_sep)):
+        x = _fresh(x, keep=CLAUDE_FRESH if name != "codex" and (
+            (x or {}).get("source") == "cli" or not (x or {}).get("live")) else None)
         if x is not None:
             out[name] = x
     return out

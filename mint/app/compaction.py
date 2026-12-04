@@ -294,7 +294,7 @@ def summarize(items: list[dict], previous: str = "", plan: str = "") -> str:
     if not items and not previous:
         raise ValueError("there is nothing to compact yet")
     started = time.monotonic()
-    text, model = llm.generate(build_prompt(items, previous, plan), MODELS)
+    text, model = llm.think(build_prompt(items, previous, plan), MODELS, kind="summary", with_model=True)
     body = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", (text or "").strip())
     if not body or "## " not in body:
         raise RuntimeError("the summary came back empty")

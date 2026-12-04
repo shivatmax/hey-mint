@@ -156,6 +156,13 @@ def mic_users(exclude_pids: set[int] | None = None) -> list[dict]:
     return users
 
 
+def output_bundles() -> set[str]:
+    """Lower-cased bundle ids of the processes playing audio now (kAudioProcessPropertyIsRunningOutput)."""
+    count = _size(SYSTEM, "prs#") // 4
+    processes = _get(SYSTEM, "prs#", ctypes.c_uint32, count=count) or []
+    return {b.lower() for b in (_cfstring(p, "pbid") for p in processes if _uint(p, "piro")) if b}
+
+
 def _app_name(pid: int, bundle: str) -> str:
     try:
         import AppKit

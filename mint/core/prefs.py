@@ -104,6 +104,9 @@ DEFAULTS: dict = {
     "agent_telegram": "away",   # coding agents message you on Telegram: away (from the Mac) / always / off
     "agent_checks": True,       # read agents' test runs, risky steps and changed files (agent_tests.py): verdicts in alerts and answers
     "agent_fix_loop": False,    # with Mint's Claude Code hooks: send Claude back when it stops or pushes with failing / untested tests
+    # Which agent events pop up in the notch / beside the orb: "important" = only when a session finishes or needs you
+    # (asks a question or waits for a permission); "all" = every event (started, failed, too).
+    "agent_alerts": "important",
     # The guard (guard.py): ask before deleting / changing / risky commands. all / delete / off.
     "guard": "all",
     # Google Meet calls with Mint (meet_call.py): share the whole screen ("screen") or not ("off"); the longest call.
@@ -145,6 +148,9 @@ DEFAULTS: dict = {
     # Where Mint saves what it makes ("" = ~/Documents/Mint), and meeting notes.
     "storage_folder": "",
     "meeting_offer": True,
+    "dictation_live_text": True,   # dictation: the words show live under the notch while you talk (local model only)
+    "meeting_auto_record": False,   # a detected meeting starts recording by itself (the small recorder shows it)
+    "meeting_end_grace": 45,        # seconds after the call app lets go of the mic and the sound before recording stops
     "meeting_keep_audio": True,
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).
     "instant_commands": True,
@@ -219,6 +225,11 @@ DEFAULTS: dict = {
     # Claude plan through the Claude Code CLI, signed in separately for Mint; Gemini stays the voice and the backup.
     "claude_brain": False,
     "claude_brain_model": "claude-haiku-5-5",   # claude-haiku-5-5 | claude-sonnet-5-5 | claude-opus-5-5
+    # What Think with Claude covers: "everything" = also Mint's background thinking (meeting notes, connector research
+    # and plans, summaries, briefings, drafts...: llm.think) / "long" = only the long jobs (ask_apps, background_task).
+    # Gemini answers whenever Claude can't (signed out, over its limit, busy). Audio, pictures and quick in-turn steps
+    # stay on Gemini.
+    "claude_for": "everything",
     # Voice lock strictness: relaxed | balanced | strict.
     "lock_strictness": "balanced",
     # Telegram remote control (telegram.py): on only with a bot token and this switch; read-only

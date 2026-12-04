@@ -73,9 +73,12 @@ def _page(monkeypatch, facts):
     win._jobs["usage"]["done"].wait(5)
     page = win._build_page(column, 480)
 
+    from mint_test_meters import meter_words
+
     def texts(view, out):
         if isinstance(view, AppKit.NSTextField):
             out.append(str(view.stringValue()))
+        out.extend(meter_words(view))
         for sub in view.subviews():
             texts(sub, out)
         return out
@@ -93,14 +96,15 @@ def test_usage_page_shows_gemini_and_claude_apart_with_plan_limits(monkeypatch):
                                 "claude_limits": {"5h": 12.0, "5h_resets": reset, "week": 30.4}})
     assert "Gemini" in " ".join(words) and "Claude" in " ".join(words)
     assert "1,200 tokens" in words and "3,930 tokens" in words
-    assert any(w.startswith("5-hour window: 12% used (resets ") and "Week: 30% used" in w for w in words)
+    # Since 5 Dec: one meter per window the plan has (label + "N% used"), not a line of words.
+    assert "meter:5 hours:12% used" in words and "meter:Week:30% used" in words
     assert "Total" in words
 
 
 def test_plan_limits_show_even_before_mint_used_claude(monkeypatch):
     rows = [{"model": "gemini-4-live", "requests": 1, "input": 10, "output": 2, "thinking": 0}]
     words = _page(monkeypatch, {"rows": rows, "daily": DAILY, "claude_limits": {"week": 5.0}})
-    assert "Plan limits" in words and any(w.startswith("Week: 5% used") for w in words)
+    assert "meter:Week:5% used" in words and not any(w.startswith("meter:5 hours") for w in words)
 
 
 def test_the_usage_page_redraws_itself_when_counts_change(monkeypatch):

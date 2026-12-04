@@ -885,7 +885,6 @@ class Mint:
                     await asyncio.to_thread(self.audio.suspend, name)
                     self._print(f"[{name} is using the microphone - Mint steps aside until it's done]")
                     self._state("paused", f"{name} is using the mic")
-                self._offer_meeting_notes(name)
                 free_since = 0.0
             elif callers:
                 free_since = 0.0
@@ -894,6 +893,61 @@ class Mint:
                 if time.monotonic() - free_since >= 3.0:
                     self._call_over()
                     free_since = 0.0
+            # A MEETING (stricter than "a call app has the mic"): offered / recorded only after the mic has
+            # been held for MEETING_DEBOUNCE seconds.
+            meeting = self._meeting_poll(users, time.monotonic())
+            meet_state = self._meeting_watch_step(meeting, time.monotonic())
+            if meet_state:
+                self._offer_meeting_notes(meet_state)
+
+    def _meeting_poll(self, users: list[dict], now: float):
+        """The latest answer of the meeting check, which runs in its own thread every ~3 s (it may read browser
+        tabs: up to 4 s) - the step-aside poll above never waits for it. None when nothing holds the mic."""
+        if not users:
+            self._meet_job = None
+            self._meet_found = None
+            return None
+        job = getattr(self, "_meet_job", None)
+        if job is not None and job["done"].is_set():
+            self._meet_found, self._meet_job = job["result"], None
+            job = None
+        if job is None and now - getattr(self, "_meet_asked", -1e9) >= 3.0:
+            self._meet_asked = now
+            box = {"done": threading.Event(), "result": None}
+
+            def look():
+                try:
+                    box["result"] = _meeting_caller(users)
+                except Exception:
+                    log.info("meeting check failed", exc_info=True)
+                finally:
+                    box["done"].set()
+            self._meet_job = box
+            threading.Thread(target=look, daemon=True, name="meeting-check").start()
+        return getattr(self, "_meet_found", None)
+
+    def _meeting_watch_step(self, meeting: dict | None, now: float) -> str:
+        """One poll of the meeting detector -> the app name to offer when a meeting has held the mic for
+        MEETING_DEBOUNCE seconds (once per call), else ""."""
+        from mint.tools import meetings
+        state = getattr(self, "_meet_state", None)
+        if state is None:
+            state = self._meet_state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0}
+        if meeting is None:
+            if state["key"]:
+                state["gone"] = state["gone"] or now
+                if now - state["gone"] >= 30.0:          # one call, not a flickering mic
+                    state.update(key="", since=0.0, offered=False, gone=0.0)
+                    meetings.call_ended()
+            return ""
+        state["gone"] = 0.0
+        if state["key"] != meeting["key"]:
+            state.update(key=meeting["key"], since=now, offered=False)
+        if state["offered"] or now - state["since"] < meetings.MEETING_DEBOUNCE:
+            return ""
+        state["offered"] = True
+        user = meeting.get("user") or {}
+        return _app_label(user) if meetings.is_native_call_app(str(user.get("bundle") or "")) else meeting["name"]
 
     def _call_over(self) -> None:
         """The call app let go of the microphone (or sharing was switched off): the usual microphone again."""
@@ -930,12 +984,22 @@ class Mint:
             self._state(self._idle_state(), f"{self._in_call} has the mic to itself")
 
     def _offer_meeting_notes(self, app: str) -> None:
-        """A call started: the orb turns into the recorder (island.py) - Settings > Storage & Privacy
-        turns the offer off. Mint has let go of the mic for the call, so it is one click, not a word."""
+        """A meeting has held the mic for a while: the orb turns into the recorder (island.py) - Settings >
+        Storage & Privacy turns the offer off - or, with meeting_auto_record, recording simply starts."""
         from mint.tools import meetings
         from mint.core import prefs
         meetings.call_started(app)
-        if not prefs.get("meeting_offer") or meetings.is_recording():
+        if meetings.is_recording() or meetings.phase():
+            return
+        if prefs.get("meeting_auto_record"):
+            def go():
+                try:
+                    print(f"  [meeting auto-record] {meetings.start()}", flush=True)
+                except Exception:
+                    log.warning("auto-record failed", exc_info=True)
+            threading.Thread(target=go, daemon=True, name="meeting-auto-record").start()
+            return
+        if not prefs.get("meeting_offer"):
             return
         if time.monotonic() - getattr(self, "_meeting_offered", -1e9) < 1800:
             return
@@ -4170,6 +4234,19 @@ CALL_APPS = [
     "com.obsproject.obs-studio", "com.apple.QuickTimePlayerX", "com.apple.VoiceMemos",
     "com.logmein.GoToMeeting", "com.ringcentral",
 ]
+
+
+def _meeting_caller(users: list[dict]):
+    """Is a meeting (not just any call app) holding the mic? See meetings.meeting_caller: a native call app, or a
+    browser with a meeting tab - never ChatGPT, Claude, Gemini, dictation tools or recorders. Separate from
+    _is_call_app / CALL_APPS, which only decide where Mint steps aside. Blocking (reads browser tabs, cached)."""
+    from mint.voice import devices as audio_devices
+    from mint.tools import meetings
+    try:
+        outputs = audio_devices.output_bundles()
+    except Exception:
+        outputs = set()
+    return meetings.meeting_caller(users, outputs=outputs)
 
 
 def _app_label(user: dict) -> str:

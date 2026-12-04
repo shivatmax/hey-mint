@@ -48,15 +48,38 @@ NOTES_MODELS = [m for m in (os.environ.get("MINT_NOTES_MODEL"), "gemini-3.7-flas
                             "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest") if m]
 KEEP_WAV = os.environ.get("MINT_MEETING_KEEP_WAV") == "1"
 MEETING_SITES = re.compile(r"meet\.google\.com/[a-z]{3,4}-|teams\.(?:microsoft|live)\.com|zoom\.us/(?:wc|j)/|"
-                           r"app\.zoom\.us|whereby\.com/|app\.slack\.com/huddle|meet\.jit\.si/|webex\.com/", re.I)
+                           r"app\.zoom\.us|whereby\.com/|app\.slack\.com/huddle|meet\.jit\.si/|webex\.com/|around\.co/|"
+                           r"discord\.com/channels/|gotomeet(?:ing)?\.com/|ringcentral\.com/", re.I)
 CHROME_FAMILY = {"com.google.Chrome": "Google Chrome", "com.brave.Browser": "Brave Browser",
                  "com.microsoft.edgemac": "Microsoft Edge", "company.thebrowser.Browser": "Arc"}
 # Meeting apps (and their helpers) by bundle id: one of them playing sound means the call is still on.
 MEETING_BUNDLES = ("us.zoom.", "com.microsoft.teams", "com.apple.FaceTime", "com.cisco.webex", "Cisco-Systems.Spark",
-                   "com.gotomeeting.", "com.around.", "co.teamgram.Tuple", "com.hnc.Discord", "com.skype.")
+                   "com.gotomeeting.", "com.around.", "co.teamgram.Tuple", "com.hnc.Discord", "com.skype.",
+                   "com.apple.avconferenced")
+# What may be offered as a meeting. NOT CALL_APPS in session.py: that list (every browser, recorders...) only
+# decides where Mint steps aside from the mic. A meeting is a native call app, or a browser with a meeting tab.
+NATIVE_CALL_APPS = ("us.zoom", "com.microsoft.teams", "com.apple.facetime", "com.apple.avconferenced",
+                    "com.cisco.webex", "cisco-systems.spark", "com.tinyspeck.slackmacgap", "net.whatsapp.",
+                    "desktop.whatsapp", "com.whatsapp.", "com.hnc.discord", "com.skype.", "ru.keepcoder.telegram",
+                    "com.tdesktop.telegram", "com.logmein.gotomeeting", "com.gotomeeting.", "com.ringcentral",
+                    "com.around.", "co.teamgram.tuple", "com.google.chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan")
+# Never a meeting, whatever else matches: voice assistants, dictation, recorders.
+NEVER_MEETING = ("com.openai.", "com.anthropic.", "ai.perplexity.", "com.google.gemini", "com.electron.wispr",
+                 "com.wispr", "com.superwhisper", "com.goodsnooze.macwhisper", "com.raycast.", "com.apple.siri",
+                 "com.apple.assistant", "com.apple.speech", "com.apple.dictation", "com.loom.", "com.obsproject.",
+                 "com.apple.quicktimeplayerx", "com.apple.voicememos")
+# Browsers whose tabs can be read (Chrome family by AppleScript name, Safari); others are never offered.
+# Chat apps: a voice note or clip also holds the mic, so these count as a call only while they play sound too.
+CHAT_APPS = ("com.tinyspeck.slackmacgap", "net.whatsapp.", "desktop.whatsapp", "com.whatsapp.", "com.hnc.discord",
+             "ru.keepcoder.telegram", "com.tdesktop.telegram")
+# Browsers whose tabs can be read: bundle id -> AppleScript name. Helpers map to their parent exactly (browser_bundle).
+BROWSER_NAMES = {**CHROME_FAMILY, "com.apple.Safari": "Safari"}
+
 MAX_RECORDING = 4 * 3600   # the recorder stops by itself after this (its --seconds)
-AUTO_STOP_IDLE = 5 * 60    # no call app on the mic this long -> the call is over, recording stops
-AUTO_STOP_POLL = 20        # how often the call is checked while recording (seconds)
+END_GRACE = 45             # default of prefs "meeting_end_grace": seconds with the call off the mic AND silent -> stop
+AUTO_STOP_POLL = 5         # how often the call is checked while recording (seconds)
+MEETING_DEBOUNCE = 15      # seconds a call must hold the mic before it is offered / auto-recorded
+TAB_CACHE_TTL = 4.0        # a browser's tabs are read at most this often
 RESUME_AFTER = 120         # an unfinished meeting folder untouched this long, with no recorder, is picked up
 RETRY_WINDOW = 7 * 86400   # a failed / partial meeting keeps its raw WAVs this long for action=retry (sweep_audio)
 
@@ -193,35 +216,144 @@ def _calendar_title() -> str:
         return ""
 
 
-def _browser_call() -> tuple[str, str]:
-    """(site, tab title) of a call open in a running Chromium browser or Safari, else ("", "")."""
+def _site_name(url: str) -> str:
+    return ("Google Meet" if "meet.google" in url else "Teams" if "teams." in url else
+            "Zoom" if "zoom.us" in url else "Slack huddle" if "slack.com" in url else
+            "Discord" if "discord.com" in url else "Webex" if "webex.com" in url else "Call")
+
+
+def _tab_script(name: str) -> str:
+    if name == "Safari":
+        return ('tell application "Safari" to repeat with w in windows\nrepeat with t in tabs of w\n'
+                'set out to out & (URL of t) & tab & (name of t) & linefeed\nend repeat\nend repeat')
+    return (f'tell application "{name}" to repeat with w in windows\n'
+            f'repeat with t in tabs of w\nset out to out & (URL of t) & tab & (title of t) & linefeed\n'
+            f'end repeat\nend repeat')
+
+
+_running_cache: dict = {"at": -1e9, "ids": set()}
+
+
+def _running_bundles() -> set[str]:
+    """Bundle ids of the running apps (cached 2 s: the mic poll is fast)."""
+    now = time.monotonic()
+    if now - _running_cache["at"] < 2.0:
+        return set(_running_cache["ids"])
     try:
         import AppKit
-        running = {str(a.bundleIdentifier() or "") for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications()}
+        ids = {str(a.bundleIdentifier() or "") for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications()}
     except Exception:
-        return "", ""
-    scripts = []
-    for bundle, name in CHROME_FAMILY.items():
-        if bundle in running:
-            scripts.append(f'tell application "{name}" to repeat with w in windows\n'
-                           f'repeat with t in tabs of w\nset out to out & (URL of t) & tab & (title of t) & linefeed\n'
-                           f'end repeat\nend repeat')
+        ids = set()
+    _running_cache.update(at=now, ids=ids)
+    return set(ids)
+
+
+def _read_tabs(name: str) -> list[tuple[str, str]]:
+    """[(url, title)] of every tab of a RUNNING browser (the caller checked; this never launches one, opens or
+    focuses anything). One osascript, up to 4 s - never on a fast poll without the cache (meeting_tab)."""
+    try:
+        done = subprocess.run(["osascript", "-e", f'set out to ""\n{_tab_script(name)}\nreturn out'],
+                              capture_output=True, text=True, timeout=4)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    tabs = []
+    for line in done.stdout.splitlines():
+        url, _, title = line.partition("\t")
+        tabs.append((url, title.strip()))
+    return tabs
+
+
+_tab_cache: dict[str, tuple[float, list]] = {}
+
+
+def meeting_tabs(name: str, ttl: float = TAB_CACHE_TTL) -> list[tuple[str, str]]:
+    """[(site, tab title)] of EVERY meeting tab in the running browser `name` ("Google Chrome", "Safari"...).
+    Cached `ttl` seconds per browser, so the 1.5 s mic poll costs one osascript every few seconds."""
+    now = time.monotonic()
+    with _lock:
+        hit = _tab_cache.get(name)
+        if hit and now - hit[0] < ttl:
+            return list(hit[1])
+    found = [(_site_name(url), title) for url, title in _read_tabs(name) if MEETING_SITES.search(url)]
+    with _lock:
+        _tab_cache[name] = (time.monotonic(), found)
+    return list(found)
+
+
+def meeting_tab(name: str, ttl: float = TAB_CACHE_TTL) -> tuple[str, str]:
+    """The first meeting tab of the browser `name`: (site, title), else ("", "")."""
+    found = meeting_tabs(name, ttl)
+    return found[0] if found else ("", "")
+
+
+def _browser_call() -> tuple[str, str]:
+    """(site, tab title) of a call open in a running Chromium browser or Safari, else ("", "")."""
+    running = _running_bundles()
+    names = [name for bundle, name in CHROME_FAMILY.items() if bundle in running]
     if "com.apple.Safari" in running:
-        scripts.append('tell application "Safari" to repeat with w in windows\nrepeat with t in tabs of w\n'
-                       'set out to out & (URL of t) & tab & (name of t) & linefeed\nend repeat\nend repeat')
-    for body in scripts:
-        script = f'set out to ""\n{body}\nreturn out'
-        try:
-            done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=4)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        for line in done.stdout.splitlines():
-            url, _, title = line.partition("\t")
-            if MEETING_SITES.search(url):
-                site = ("Google Meet" if "meet.google" in url else "Teams" if "teams." in url else
-                        "Zoom" if "zoom.us" in url else "Slack huddle" if "slack.com" in url else "Call")
-                return site, title.strip()
+        names.append("Safari")
+    for name in names:
+        site, title = meeting_tab(name, ttl=0)
+        if site:
+            return site, title
     return "", ""
+
+
+def browser_bundle(bundle: str) -> str:
+    """The browser app a mic-holding process belongs to, by exact id: the app itself or its ".helper..." processes
+    (com.google.Chrome.helper -> com.google.Chrome; com.google.Chrome.canary.* is another app). A web view of any
+    app (com.apple.WebKit.*) is taken for Safari's - the caller then needs Safari running."""
+    low = (bundle or "").lower()
+    if any(low.startswith(p) for p in NEVER_MEETING):
+        return ""
+    for known in BROWSER_NAMES:
+        k = known.lower()
+        if low == k or low.startswith(k + ".helper"):
+            return known
+    if low.startswith("com.apple.webkit.") or low.startswith("com.apple.safari."):
+        return "com.apple.Safari"
+    return ""
+
+
+def browser_name(bundle: str) -> str:
+    """The scriptable browser name ("Google Chrome", "Safari") a process belongs to, else ""."""
+    return BROWSER_NAMES.get(browser_bundle(bundle), "")
+
+
+def is_native_call_app(bundle: str) -> bool:
+    low = (bundle or "").lower()
+    return bool(low) and not any(low.startswith(p) for p in NEVER_MEETING) and \
+        any(low.startswith(p) for p in NATIVE_CALL_APPS)
+
+
+def meeting_caller(users: list[dict], tabs=None, running=None, outputs=None) -> dict | None:
+    """Which process holding the mic is a MEETING (not a voice assistant, dictation, a recorder)? A native call
+    app (a chat app only while it also plays sound), or a browser that is RUNNING while one of its tabs is a
+    meeting site. -> {"key", "name", "user"} or None. `users` are audio_devices.mic_users(); `outputs` the
+    lower-cased bundle ids playing sound; `running` the running bundle ids; `tabs` reads a browser's tabs."""
+    read = tabs or meeting_tab
+    outputs = {o.lower() for o in (outputs or ())}
+    for user in users:
+        bundle = str(user.get("bundle") or "")
+        if not is_native_call_app(bundle):
+            continue
+        low = bundle.lower()
+        chat = next((p for p in CHAT_APPS if low.startswith(p)), "")
+        if chat and not any(o.startswith(chat) for o in outputs):
+            continue                                  # a voice note: the mic alone proves nothing
+        return {"key": low, "name": str(user.get("name") or bundle), "user": user}
+    asked = set()
+    for user in users:
+        parent = browser_bundle(str(user.get("bundle") or ""))
+        if not parent or parent in asked:
+            continue
+        asked.add(parent)
+        if parent not in (_running_bundles() if running is None else running):
+            continue                                  # asking would launch it
+        site, _title = read(BROWSER_NAMES[parent])
+        if site:
+            return {"key": f"{parent}:{site}", "name": site, "user": user}
+    return None
 
 
 def guess_title() -> str:
@@ -401,41 +533,107 @@ def _reader(rec: dict, started: threading.Event) -> None:
         _notify(f"(The meeting recording could not start: {reason}. Nothing was recorded; tell the user briefly.)")
 
 
-def _call_active(recorder_pid: int) -> bool | None:
-    """Is a call still using the Mac? A meeting app or browser on the mic, or a meeting app playing
-    sound. None when the recorder cannot tell."""
+# A meeting tab that says the call is over (Meet "You left the meeting" / "Rejoin", Zoom "Meeting ended", Teams
+# "You left" / "Thanks for joining"): its sound is not the call.
+ENDED_TAB = re.compile(r"you left|left the meeting|meeting ended|call ended|has ended|thanks for joining|rejoin|"
+                       r"removed from the", re.I)
+BROWSER_MUTED_MAX = 20 * 60    # a browser call that let go of the mic (muted) counts this long on its sound alone
+
+
+def _call_active(recorder_pid: int, state: dict | None = None) -> bool | None:
+    """Is the call still on? A native call app on the mic or playing sound, or a browser holding the mic while one
+    of its tabs is a meeting. None when the recorder cannot tell."""
     info = _recorder_json("meeting-status", "--ignore", f"{os.getpid()},{recorder_pid}")
     if not info:
         return None
     if info.get("call_likely"):
         return True
-    return any(str(b).startswith(MEETING_BUNDLES) for b in info.get("audio_output_users") or [])
+    outputs = [str(b) for b in info.get("audio_output_users") or []]
+    if any(b.startswith(MEETING_BUNDLES) for b in outputs):
+        return True
+    # A browser: holding the mic with a meeting tab is the call. Muted (mic released) while its sound plays still
+    # counts - but only on a tab that doesn't say the call is over, and for BROWSER_MUTED_MAX after the browser
+    # last held the mic in this recording, so a forgotten tab next to a video can't keep recording for hours.
+    state = state if state is not None else {}
+    now = time.time()
+    state.setdefault("since", now)
+    on_mic = bool(info.get("browser_on_mic"))
+    if not (on_mic or any(browser_name(b) for b in outputs)):
+        return False
+    running = _running_bundles()
+    names = [n for bundle, n in CHROME_FAMILY.items() if bundle in running]
+    if "com.apple.Safari" in running:
+        names.append("Safari")
+    tabs = [t for n in names for t in meeting_tabs(n)]
+    if on_mic:
+        if any(site for site, _t in tabs):
+            state["mic_at"] = now
+            return True
+        return False
+    if now - state.get("mic_at", state["since"]) >= BROWSER_MUTED_MAX:
+        return False
+    return any(site and not ENDED_TAB.search(title) for site, title in tabs)
+
+
+def end_grace() -> float:
+    """Seconds the call must be gone (off the mic and silent) before the recording stops: prefs meeting_end_grace."""
+    try:
+        from mint.core import prefs
+        value = float(prefs.get("meeting_end_grace"))
+    except Exception:
+        return float(END_GRACE)
+    return min(1800.0, max(5.0, value)) if value == value else float(END_GRACE)
 
 
 def _watch_call(rec: dict) -> None:
-    """Stop the recording once the call is over: no call on the mic for AUTO_STOP_IDLE seconds. Only
-    after a call was seen at all - an in-person meeting (just the mic) is never stopped this way."""
+    """Stop the recording like a meeting app does: once the call app / meeting tab has let go of the mic AND
+    stopped playing sound for prefs "meeting_end_grace" seconds, the notes are written in the background. Only
+    after a call was seen at all - an in-person recording (just the mic) is stopped by hand."""
     proc = rec["proc"]
-    seen, quiet_since = False, time.time()
+    seen, quiet_since, state = False, time.time(), {}
     while not rec["eof"].wait(AUTO_STOP_POLL):
         with _lock:
             if _rec is not rec or rec.get("stopping") or proc.poll() is not None:
                 return
-        active = _call_active(proc.pid)
+        active = _call_active(proc.pid, state)
         now = time.time()
         if active is None:
             continue
         if active:
             seen, quiet_since = True, now
             continue
-        if seen and now - quiet_since >= AUTO_STOP_IDLE:
+        grace = end_grace()
+        if seen and now - quiet_since >= grace:
             log.info("no call for %d s: stopping the recording", now - quiet_since)
             text = _stop(rec, reason="the call ended")
             if text.startswith("Stopped"):
-                _notify(f"(Meeting notes) The call seems to be over, so I stopped recording '{rec['title']}' - "
-                        f"no call app has used the microphone for {_duration(AUTO_STOP_IDLE)}. Writing the "
+                _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}' - nothing has "
+                        f"used the microphone or played call sound for {_duration(grace)}. Writing the "
                         "transcript and notes now. (Tell the user briefly.)")
             return
+
+
+# --- The small recorder (island.py) -------------------------------------------------------------
+
+_view = {"mode": "full"}      # the recorder capsule while recording: "full" | "mini" (a tiny pill) | "hidden"
+
+
+def recorder_view() -> str:
+    with _lock:
+        return str(_view["mode"])
+
+
+def set_recorder_view(mode: str) -> None:
+    with _lock:
+        _view["mode"] = mode if mode in ("full", "mini", "hidden") else "full"
+
+
+def show_recorder() -> str:
+    """Bring the recorder capsule back (it was minimised or hidden). Any thread."""
+    if not is_recording() and phase() not in ("starting", "stopping"):
+        return "No meeting is being recorded."
+    set_recorder_view("full")
+    return f"The recorder is showing ({_stamp(elapsed())} so far)."
 
 
 def start(title: str = "", video: bool = False, mic: bool = True) -> str:
@@ -454,6 +652,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         # Taken now: guessing the title can take a while, and a second start must not launch a second recorder.
         rec = {"starting": True, "title": (title or "").strip() or "Meeting", "started": time.time()}
         _rec = rec
+        _view["mode"] = "full"
     try:
         binary = recorder_path()
         if binary is None:
@@ -544,6 +743,7 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
     with _lock:
         if _rec is rec:
             _rec = {}
+            _view["mode"] = "full"
         _processing[str(folder)] = "queued"      # busy() from the recording straight into the notes
     meta = _read_meta(folder)
     seconds = rec.get("seconds") or (time.time() - rec["started"])
@@ -767,7 +967,13 @@ def _process_all(folders: list[Path]) -> list[dict]:
             if meta.get("status") == "recording":
                 meta.setdefault("stopped_because", "Mint quit during the recording")
                 _write_meta(folder, meta)
-            results.append(process(folder))
+            done = process(folder)
+            results.append(done)
+            if done.get("status") in ("done", "partial"):
+                try:
+                    _announce_ready(done, (Path(done["folder"]) / "notes.md").read_text()[:2500])
+                except OSError:
+                    pass
         except Exception as error:
             log.exception("resuming %s", folder.name)
             results.append({"title": folder.name, "status": "failed", "error": str(error)[:300], "folder": str(folder)})
@@ -1104,8 +1310,8 @@ def _name_speakers(you: list[dict], others: list[dict]) -> None:
     rows = sorted([dict(r, _you=True) for r in you] + others, key=lambda r: r["s"])
     lines = "\n".join(f"[{_stamp(r['s'])}] " + ("You" if r.get("_you") else f"{r['piece']}/{r['who'] or '?'}")
                       + f": {r['text']}" for r in rows)[:200_000]
-    from mint.core.llm import ask_json
-    names = ask_json(_NAMES.format(lines=lines))
+    from mint.core import llm
+    names = llm.think(_NAMES.format(lines=lines), NOTES_MODELS, json=True, kind="meeting notes")
     if not isinstance(names, dict):
         return
     for r in others:
@@ -1285,7 +1491,8 @@ _NOTES = """You are writing the notes of a meeting the user recorded, from its t
 ("Others (2)" means a second voice within that 2-minute piece, not necessarily the same person all
 meeting). Timestamps are [m:ss] from the start.
 
-Write Markdown, in the language of the meeting, concise and concrete, only what the transcript supports:
+Write Markdown, in the language of the meeting, concise and concrete, only what the transcript supports. Use the
+speakers' real names wherever the transcript gives them (never invent one). Exactly these sections, in this order:
 
 # <a short, specific title for the meeting{title_hint}>
 **Date:** {when} · **Length:** {length}
@@ -1293,7 +1500,7 @@ Write Markdown, in the language of the meeting, concise and concrete, only what 
 same people, so never list or count labels like "Others (2)"; omit the line if nobody is identifiable>
 
 ## Summary
-3-6 sentences: purpose, what was discussed, where it landed.
+2-3 short lines: what the meeting was for and where it landed. Plain words, no filler.
 
 ## Decisions
 - bullet per decision (with [m:ss]); "None recorded." if none
@@ -1306,8 +1513,10 @@ same people, so never list or count labels like "Others (2)"; omit the line if n
 ## Open questions
 - unresolved questions or follow-ups; omit the section if none
 
-## Key quotes
-- [m:ss] **<speaker>:** "<exact short quote>"  (2-5 of the most important)
+## Key points
+Grouped by topic: a "### <topic>" line, then 2-5 bullets with the facts, numbers, names and reasons that were
+said (with [m:ss]). Name who said what ("Asha: ...", "You: ...") whenever the speaker is known; an exact short
+quote only when the wording matters.
 
 Transcript:
 """
@@ -1315,13 +1524,15 @@ Transcript:
 
 def write_notes(folder: Path, transcript: str, meta: dict) -> tuple[str, str]:
     """-> (notes markdown, model)."""
-    from mint.core.llm import generate
+    from mint.core import llm
     given = meta.get("title") or ""
     hint = f"; it was recorded as '{given}' - keep that unless it is generic" if given else ""
     prompt = _NOTES.format(title_hint=hint, when=_when(meta) or "unknown",
                            length=_duration(float(meta.get("seconds") or 0))) + transcript[:400_000]
-    text, model = generate(prompt, NOTES_MODELS)
-    text = text.strip()
+    text, model = llm.think(prompt, NOTES_MODELS, kind="meeting notes", with_model=True, errors=True)
+    text = (text or "").strip()
+    if not text:
+        raise RuntimeError("no model wrote the notes")
     if text.startswith("```"):
         text = re.sub(r"^```[a-z]*\s*|\s*```$", "", text)
     return text + "\n", model
@@ -1448,17 +1659,66 @@ def _state_text(meta: dict) -> str:
     return state
 
 
+_ready: dict = {}          # the notes written last: {"folder", "title", "summary", "at"}
+
+
+def last_ready() -> dict:
+    """The meeting whose notes were finished last (the capsule's "Notes ready" opens this one)."""
+    with _lock:
+        return dict(_ready)
+
+
+def _summary_line(notes: str) -> str:
+    """The first line of the notes' Summary section."""
+    section = re.search(r"## Summary\s*\n(.*?)(?:\n## |\Z)", notes, re.S)
+    for line in (section.group(1) if section else notes).splitlines():
+        line = line.strip().lstrip("-*> ").strip()
+        if line and not line.startswith("#"):
+            return line[:140]
+    return ""
+
+
+def open_latest_notes() -> bool:
+    """Open the notes of the meeting finished last (else the newest meeting) on screen. True if something opened."""
+    ready = last_ready()
+    folder = Path(ready["folder"]) if ready.get("folder") else None
+    if folder is None:
+        latest = list_meetings(1)
+        folder = Path(latest[0]["folder"]) if latest else None
+    if folder is None:
+        return False
+    target = folder / "notes.md" if (folder / "notes.md").exists() else folder
+    subprocess.run(["open", str(target)], capture_output=True, check=False)
+    return True
+
+
+def _announce_ready(meta: dict, notes: str) -> None:
+    """Remember the finished notes (for the capsule) and post one notification: title + the summary's first line."""
+    with _lock:
+        _ready.clear()
+        _ready.update(folder=str(meta["folder"]), title=str(meta.get("title") or "Meeting"),
+                      summary=_summary_line(notes), at=time.time())
+    try:
+        from mint.tools import everyday as skills
+        skills.notify(f"Notes ready: {meta.get('title') or 'Meeting'}"[:80], _summary_line(notes) or "Open Mint's Meetings folder.")
+    except Exception:
+        log.info("notes-ready notification failed", exc_info=True)
+
+
 def _process_and_tell(folder: Path) -> None:
     try:
         meta = process(folder)
+        notes = ""
+        if meta.get("status") in ("done", "partial"):
+            try:
+                notes = (Path(meta["folder"]) / "notes.md").read_text()[:2500]
+            except OSError:
+                pass
+            _announce_ready(meta, notes)      # before the "writing" state ends: the capsule opens THIS meeting
     finally:
         with _lock:
             _processing.pop(str(folder), None)     # queued by _finish_recording/_queue: never left behind
     if meta.get("status") in ("done", "partial"):
-        try:
-            notes = (Path(meta["folder"]) / "notes.md").read_text()[:2500]
-        except OSError:
-            notes = ""
         gap = ""
         if meta["status"] == "partial":
             gap = (f" They are only partial: {_missing(meta)}. The audio is kept, so they can be redone later "
@@ -1625,7 +1885,7 @@ names the meeting). While recording, "what's been said so far?", "summary so far
 and summary", "what did they say about X?" -> action=so_far: it does NOT stop the recording - never stop a \
 meeting unless the user says it is over or says stop. "stop recording", "the meeting is over" -> action=stop (when only a screen recording is running, \
 screen_record stop); the notes arrive later by \
-themselves (recording also stops by itself a few minutes after the call ends, or after 4 hours). \
+themselves (recording also stops by itself shortly after the call app or meeting tab lets go of the mic and goes quiet, or after 4 hours). \
 If notes came out partial or were interrupted, "try the notes again" -> action=retry (which= optional). \
 For questions about a past meeting - "what did we decide in the Acme call?", "my action items from \
 yesterday's standup" - use action=open with which=<how the user described it> and answer from the notes \
@@ -1650,10 +1910,11 @@ def declarations():
                      "matching `which`), open (the notes of one past meeting, to answer questions about it), "
                      "retry (write the transcript and notes again for `which`, else the latest partial or "
                      "interrupted meeting), reminders (turn the meeting's action items into Reminders: the "
-                     "user's own, or everyone's with everyone=true)."),
+                     "user's own, or everyone's with everyone=true), show_recorder (bring back the small recorder "
+                     "capsule the user minimised or hid - 'show the recorder')."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "action": types.Schema(type=S, enum=["start", "stop", "so_far", "status", "list", "open",
-                                                                "retry", "reminders"]),
+                                                                "retry", "reminders", "show_recorder"]),
             "video": types.Schema(type=types.Type.BOOLEAN, description="start: also record a video of the call's "
                                                                        "window (with sound) - 'record the meeting with video'"),
             "title": s(S, "start: the meeting's name if the user gave one (otherwise it is guessed from the "
@@ -1672,6 +1933,8 @@ def tool(args: dict) -> str:
         return start(str(args.get("title") or ""), bool(args.get("video")))
     if action == "stop":
         return stop()
+    if action == "show_recorder":
+        return show_recorder()
     if action == "so_far":
         return _so_far_tool()
     if action == "list":

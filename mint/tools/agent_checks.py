@@ -265,8 +265,8 @@ def _limits() -> str:
                 bits.append(f"{left}% of the {label} limit left{when}")
         parts.append(f"{name}: " + "; ".join(bits) + (" (live)" if x.get("live") else f" (as of {_ago(x.get('at') or 0)})"))
     if "claude" not in lim:
-        parts.append("Claude's limits aren't known right now: Claude Code passes them to Mint while it runs (Settings "
-                     "▸ Models & agents ▸ Coding agents), and the Claude app notes them while it's open")
+        parts.append("Claude Code's limits aren't known right now: Mint checks them live with a tiny request - press "
+                     "Refresh in Settings ▸ Models & agents ▸ Coding agents")
     return ". ".join(parts) + "." if parts else "No usage limits known right now."
 
 

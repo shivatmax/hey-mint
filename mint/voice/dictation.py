@@ -110,6 +110,15 @@ class Capture:
             pcm = level_up(pcm)            # the raw mic is quiet: a normal speaking level for the check and the model
         return pcm
 
+    def peek(self, seconds: float) -> bytes:
+        """A copy of the last `seconds` heard so far (the capture goes on) - for live previews only."""
+        with self.lock:
+            data = b"".join(self.chunks)
+            plain = getattr(self, "used_plain", False)
+        data = data[-int(seconds * RATE) * 2:]
+        data = data[len(data) % 2:]
+        return level_up(data) if plain and data else data
+
     def describe(self, pcm: bytes) -> str:
         """For the log: where the sound came from and how loud it was (a silent capture is otherwise a mystery)."""
         import numpy as np
@@ -410,6 +419,7 @@ def start(hands_free: bool = False) -> None:
         _state.update(mode="recording", started=time.time(), hands_free=hands_free, app=_front_app())
     _rec.begin()                       # (already on since the key went down: keeps what it has)
     print(f"  {time.strftime('%H:%M:%S')} [dictation: listening{' (hands-free)' if hands_free else ''}]", flush=True)
+    _live_start()
 
 
 def cancel() -> None:
@@ -419,6 +429,8 @@ def cancel() -> None:
             _state.update(mode="idle")
     _rec.end()
     if recording:
+        _live_stop()
+        _live_view("cancel")
         print(f"  {time.strftime('%H:%M:%S')} [dictation: cancelled]", flush=True)
 
 
@@ -428,6 +440,8 @@ def finish() -> None:
         if _state.get("mode") != "recording":
             return
         _state.update(mode="writing", stopped=time.time())
+    _live_stop()                       # previews end the instant the key is let go
+    _live_view("working")
     pcm = _rec.end()
     threading.Thread(target=_write, args=(pcm,), daemon=True, name="dictation").start()
 
@@ -446,6 +460,111 @@ def toggle() -> None:
 def _end(mode: str, **extra) -> None:
     with _lock:
         _state.update(mode=mode, ended=time.time(), **extra)
+    if mode == "done":
+        _live_view("done", extra.get("text", ""), bool(extra.get("pasted", True)))
+    else:
+        _live_view("cancel")
+
+
+# --- live words while the key is held (display only) ---------------------------------------------------
+
+PREVIEW_EVERY = 0.8                     # seconds between previews
+PREVIEW_MAX = 3.0                       # ... doubling up to this while the previews say the same thing
+PREVIEW_WINDOW = 8.0                    # seconds of the most recent speech a preview reads (bounds its cost)
+_live_gen = [0]
+
+
+def _live_enabled() -> bool:
+    """Live text only with a speech model on this Mac that is the dictation engine, and the pref not off: previews
+    are never sent to Gemini, so without a model the plain timer stays."""
+    try:
+        return bool(prefs_get("dictation_live_text") is not False and engine() == "local"
+                    and local_speech_ready())
+    except Exception:
+        return False
+
+
+def _live_view(call: str, *args) -> None:
+    """Calls into the view (dictation_live), which hops to the main thread itself; never raises."""
+    try:
+        from mint.voice import dictation_live
+        getattr(dictation_live, call)(*args)
+    except Exception:
+        log.debug("live dictation view", exc_info=True)
+
+
+def _live_start() -> None:
+    _live_gen[0] += 1
+    if not _live_enabled():
+        _live_view("skip")
+        return
+    gen = _live_gen[0]
+    _live_view("show")
+    threading.Thread(target=_live_loop, args=(gen,), daemon=True, name="dictation-preview").start()
+
+
+def _live_stop() -> None:
+    _live_gen[0] += 1
+
+
+def _preview_text(pcm: bytes) -> str | None:
+    """Words in `pcm` for display: the local model + Handy's tidy-up only (no AI tidy, no Gemini)."""
+    from mint.voice import local_speech
+    from mint.core import prefs
+    from mint.voice import speech_text
+    words = speech_text.words_from(prefs.get("dictation_words"))
+    language = str(prefs.get("speech_language") or "auto")
+    audio = pcm if len(pcm) >= PAD_TO * 2 else pcm + bytes(PAD_TO * 2 - len(pcm))
+    raw = local_speech.transcribe_preview(audio, language=language, vocabulary=words)
+    if raw is None:
+        return None
+    return speech_text.clean(raw, words, "" if language == "auto" else language,
+                             fillers=prefs.get("speech_fillers") is not False)
+
+
+def _new_speech(pcm: bytes, seconds: float) -> bool:
+    """Is there speech in the last `seconds` of `pcm` (what came since the previous preview)? Loudness against the
+    room heard in the whole window, so a quiet hold - or silence after the words - is not worth a model run."""
+    import numpy as np
+    samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
+    frames = samples[: samples.size // 1600 * 1600].reshape(-1, 1600)
+    if not frames.size:
+        return False
+    loud = np.sqrt(np.mean(frames * frames, axis=1))
+    floor = float(np.percentile(loud, 10))
+    newest = loud[-max(1, int(seconds * 10)):]
+    return int((newest > max(0.015, min(floor * 3, 0.04))).sum()) >= 2
+
+
+def _live_loop(gen: int) -> None:
+    """Level every 0.1 s (cheap); one preview at a time, only when new speech came in, every PREVIEW_EVERY s (slower
+    while it keeps saying the same), until released/cancelled."""
+    heard, last, gap, before = 0.0, time.monotonic(), PREVIEW_EVERY, None
+    while _live_gen[0] == gen and _rec.on:
+        time.sleep(0.1)
+        if _live_gen[0] != gen or not _rec.on:
+            break
+        with _lock:
+            level = _levels[-1] if _levels else 0.0
+        _live_view("update", None, min(1.0, level * 6))
+        if time.monotonic() - last < gap:
+            continue
+        last = time.monotonic()
+        pcm = _rec.peek(PREVIEW_WINDOW)
+        size = _rec.seconds()
+        if len(pcm) < RATE * 0.4 * 2 or size - heard < 0.3 or not _new_speech(pcm, size - heard):
+            continue                    # nothing new was said: no model run
+        heard = size
+        try:
+            text = _preview_text(pcm)
+        except Exception:
+            log.debug("dictation preview", exc_info=True)
+            continue
+        if text is None or _live_gen[0] != gen or not _rec.on:
+            continue                    # busy / not loaded, or let go meanwhile: dropped
+        gap = min(PREVIEW_MAX, gap * 2) if text == before else PREVIEW_EVERY
+        before = text
+        _live_view("update", text, min(1.0, level * 6))
 
 
 # --- writing it down --------------------------------------------------------------------------

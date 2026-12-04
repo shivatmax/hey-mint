@@ -68,11 +68,12 @@ def triage(count: int = 15) -> str:
     if not rows:
         return "The inbox is empty."
     listing = "\n".join(f"{r['n']}. {'[unread] ' if r['unread'] else ''}{r['from']} | {r['subject']}" for r in rows)
-    answer = llm.ask_json(
+    answer = llm.think(
         "Sort these emails (newest first) for a busy person. For each: its number, a category - reply (a person "
         "is waiting for their answer), action (something to do: pay, sign, book, review), fyi, newsletter, promo, "
         "automated (receipts, alerts, notifications) - urgent true/false, and one short line on what it is about. "
-        'Return JSON {"emails": [{"n": 1, "category": "...", "urgent": false, "about": "..."}]}.\n\n' + listing)
+        'Return JSON {"emails": [{"n": 1, "category": "...", "urgent": false, "about": "..."}]}.\n\n' + listing,
+        json=True, kind="mail triage")
     if not isinstance(answer, dict):
         return "Could not sort the inbox just now:\n" + listing[:1500]
     by_n = {r["n"]: r for r in rows}
@@ -150,7 +151,7 @@ def draft_reply(number: int, instruction: str = "") -> str:
               f"MESSAGE from {msg['from']}, subject '{msg['subject']}':\n{msg['body'][:5000]}\n\n"
               f"THE USER'S SENT EMAILS (style only):\n{style or '(none available)'}")
     try:
-        body, _ = llm.generate(prompt)
+        body = llm.think(prompt, kind="mail draft")
     except Exception as error:
         return f"FAILED: could not write the reply: {error}"
     body = body.strip()

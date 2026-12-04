@@ -105,6 +105,10 @@ def _app_usage(tmp_path, monkeypatch, samples):
     monkeypatch.setattr(agent_watch, "CLAUDE_LIMITS", (str(tmp_path / "none.json"),))
     monkeypatch.setattr(agent_watch, "LIMITS", {})
     monkeypatch.setattr(agent_watch, "_app_usage", {"mtime": 0.0, "data": {}})
+    # (Claude Code is signed in to the same account as the Claude app here: one reading; another account's
+    # would be "claude_app", see test_live_limits_and_alerts)
+    monkeypatch.setattr(agent_watch, "_acct", {"data": {"orgId": "o"}, "at": time.monotonic(), "busy": False,
+                                               "confirmed": True, "signed_out": False, "loaded": True})
     return path
 
 
@@ -164,7 +168,7 @@ def test_live_codex_beats_its_logs(tmp_path, monkeypatch):
     assert agent_checks.limits_line() == "Codex 5h 43% · week 16%"
 
 
-def test_a_newer_status_line_wins(tmp_path, monkeypatch):
+def test_the_status_line_file_no_longer_feeds_limits(tmp_path, monkeypatch):
     now = time.time()
     _app_usage(tmp_path, monkeypatch, [{"t": (now - 600) * 1000, "org": "o", "u": {"fh": 3, "sd": 36}}])
     line = tmp_path / "claude-limits.json"
@@ -173,7 +177,7 @@ def test_a_newer_status_line_wins(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_watch, "CLAUDE_LIMITS", (str(line),))
     monkeypatch.setattr(agent_watch, "_claude_file", {"mtime": 0.0, "data": {}})
     claude = agent_watch.limits()["claude"]
-    assert claude["5h"] == 12 and claude["week"] == 40
+    assert claude["5h"] == 3 and claude["week"] == 36                # the app's (same account); the file has no org
 
 
 def test_no_claude_app_no_limits(tmp_path, monkeypatch):
