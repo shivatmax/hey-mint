@@ -451,8 +451,24 @@ def _screenshots_saved() -> None:
         log.debug("screenshot folder: %s", error)
 
 
+WATCH_EVERY = 1.0           # s between looks at the clipboard's change count
+WATCH_LOW_POWER = 2.0       # ... in Low Power Mode
+WATCH_AWAY_MAX = 300.0      # nobody there: no look until someone is back (at most this long, should a wake be missed)
+
+
+def _watch_pause() -> None:
+    """Between two looks. Nobody there (the display asleep, the screen locked) nobody copies anything: no looks at
+    all until someone is back, and then one at once - a copy made right after waking is caught by the change count,
+    which counts every copy made meanwhile (Dec 2026, battery: a look a second all night)."""
+    from mint.core import powerstate
+    if powerstate.away():
+        powerstate.wait_present(WATCH_AWAY_MAX)
+        return
+    powerstate.nap(WATCH_LOW_POWER if powerstate.low_power() else WATCH_EVERY)
+
+
 def start_watching() -> None:
-    """Note each new clipboard content (once a second), for history/restore."""
+    """Note each new clipboard content (once a second while someone is there), for history/restore."""
     global _watch_started
     if _watch_started:
         return
@@ -476,7 +492,7 @@ def start_watching() -> None:
                     log.debug("clipboard watch: %s", error)
                 finally:
                     BOARD_LOCK.release()
-            time.sleep(1.0)
+            _watch_pause()
     threading.Thread(target=watch, name="clipboard-watch", daemon=True).start()
 
 

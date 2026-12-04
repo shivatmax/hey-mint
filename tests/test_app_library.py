@@ -141,9 +141,11 @@ def test_connected_through_mine_or_a_custom_connector():
                                                                                  "trello": {"how": "browser"}},
                            customs=[{"id": "linear", "bundle_id": "com.linear", "actions": [{}, {}, {}]}])
     connected = {r["id"]: r for r in g["connected"]}
-    assert set(connected) >= {"discord", "linear", "trello"}
-    assert connected["linear"]["detail"] == "Your connector · 3 actions"
-    assert connected["trello"]["detail"] == "In your browser"
+    assert "linear" in connected and connected["linear"]["detail"] == "Your connector · 3 actions"
+    # used in the browser is not "Connected" (audit, Dec 2026): opening a site proves nothing about its data
+    assert not {"discord", "trello"} & set(connected)
+    browser = {r["id"]: r for r in g["browser"]}
+    assert browser["trello"]["detail"] == "In your browser"
 
 
 def test_aggregate_connector_details_read_as_ready():

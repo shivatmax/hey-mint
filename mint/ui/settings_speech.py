@@ -127,7 +127,8 @@ def page(win, page, facts: dict) -> None:
     page.section("History")
     win._row_popup(page, "dictation_history_keep", "Keep", KEEP, w=160, on_change=changed)
     win._row_switch(page, "dictation_keep_audio", "Keep the recordings",
-                    "So a dictation can be transcribed again with another model. On this Mac only.")
+                    "So a dictation can be transcribed again with another model. On this Mac only; recordings are deleted "
+                    "after 30 days (the text stays).")
     rows = facts.get("history") or []
     if not rows:
         page.text("No dictations yet. Hold fn and talk - let go and it's typed where your cursor is.", size=12,

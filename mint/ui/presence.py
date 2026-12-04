@@ -347,7 +347,7 @@ class Presence:
         self._row(menu, f"What {prefs.name()} can do…", "onboarding:tour")
         self._row(menu, "Welcome tour…", "onboarding:show")
         self._row(menu, "Grant Accessibility…", "grant")
-        self._row(menu, "Forget conversation history", "forget")
+        self._row(menu, "Forget conversations and memories…", "forget")
         if self.log_path:
             self._row(menu, "Open log", "log")
         self._row(menu, "Report a problem…", "report:open")
@@ -532,6 +532,11 @@ class Presence:
     def activity_start(self, name: str, args: dict) -> None:
         if self.hud is not None:
             self.hud.activity_start(name, args)
+
+    def activity_note(self, name: str, text: str, key: int | None = None) -> None:
+        """A live progress line for the running step `name` (connector_agent's reads). Any thread."""
+        if self.hud is not None:
+            self.hud.activity_note(name, text, key)
 
     def activity_end(self, name: str, ok: bool) -> None:
         if not ok:

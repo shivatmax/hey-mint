@@ -47,6 +47,8 @@ HANDS_WAIT = 120.0         # ...waited for at most this long, then the job goes 
 QUIET_WAIT = 45.0          # a report waits at most this long for Mint to stop talking
 MAX_JOBS = 4               # background jobs running at once (more wait their turn)
 WORKER_STEPS = 40
+JOB_DEADLINE = 20 * 60   # a job that has not finished in this long fails, saying so (agents/runtime.Hub._run)
+STEP_CAP = 5 * 60        # one model step (providers.chat, its fallbacks included) may take at most this long
 
 # Fast first: a worker step is many small calls. (6 Oct: 3.8-flash hung 90 s and gave 504 on every step; 3.6-flash
 # took 2.7 s for the same step, 3.7-flash 10 s.)
@@ -571,6 +573,7 @@ def start(task: str, context: str = "", title: str = "", on_end=None) -> str:
     run.id = f"task-{run.id.split('-')[-1]}"
     run.title = (title or task)[:60]
     run.on_end = on_end
+    hub.prune()                              # finished jobs are not kept for ever (with their messages)
     hub.runs[run.id] = run
 
     async def begin():
@@ -620,6 +623,7 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
     run.status, run.doing = "working", "still running"
     run.task_handle = coroutine_task
     run.why = why
+    hub.prune()
     hub.runs[run.id] = run
     hub.emit("start", run, what)
 

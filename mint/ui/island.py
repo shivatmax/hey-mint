@@ -150,6 +150,8 @@ class _IslandRoot(AppKit.NSView):
 
 
 class _IslandTicker(AppKit.NSObject):
+    owner = None    # (class default: read every tick, an instance-only attribute walks the ObjC classes)
+
     def initWithOwner_(self, owner):
         self = objc.super(_IslandTicker, self).init()
         if self is None:

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.2 (2026-12-04)
+
+- **Lighter listening:** the voice lock and wake word do less work per sound, and with the notch (on Macs with a
+  camera notch) Mint can now unload when idle and hand listening to its small Ear, as it does without the notch.
+  Idle timers slow down when the display sleeps, the lid is closed or Low Power Mode is on.
+- **See what Mint is checking:** while it answers about your apps, a small line beside the orb in the notch says
+  what it's reading. App guides refresh when an app's teams, statuses or projects change.
+- **"Forget conversations and memories" really forgets:** besides the log and summary it now deletes the history
+  archive, its search index, the facts Mint remembered about you (with their embeddings and backups), helpers'
+  notes and the full tool-result logs - and it asks first. A summary or fact extraction already running can't write
+  them back. Skills and settings stay.
+- **"Forget my voice" deletes your enrolment recordings and personal wake models too**, and says so if a file
+  couldn't be deleted. A voiceprint that can't be read keeps live speech out (and tells you) instead of silently
+  turning the voice lock off.
+- **Safer outside text:** results from Mail/Notes scripts, shell commands and file searches are marked as data; a
+  page can't slip past by starting like an error or by faking the marker; notes drawn from past conversations drop
+  lines that give the assistant orders.
+- **Connections stay honest:** "Connected" is re-checked in the background (a revoked sign-in shows as needing
+  sign-in; a busy sign-in server doesn't sign you out); apps that are only installed show "Ready to open"; Mint asks
+  apps for fewer permissions; a tool an app calls read-only but whose name says it changes things is treated as a
+  change; app answers keep their 50 s limit; a Test of a many-part app is capped.
+- **Bounded growth:** mint.log rotates (about 15 MB at most, readable only by you); dictation recordings are deleted
+  after 30 days (the text stays); failed meeting recordings are tidied after 7 days; finished background jobs are
+  pruned; a background job has a 20-minute limit (time waiting for your answer doesn't count); a stuck hold-to-talk
+  key stops recording after 6 minutes.
+
 ## 0.8.1 (2026-12-04)
 
 - **Usage shows Gemini and Claude apart:** Settings ▸ Usage groups tokens by provider, each with its logo, and

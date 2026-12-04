@@ -90,6 +90,17 @@ def archive_dir() -> Path:
     return HISTORY.parent / "history-archive"
 
 
+def forgotten_files() -> list[Path]:
+    """Files besides history.jsonl that hold what was said or done (cleared by "Forget conversation history")."""
+    logs = Path.home() / "Library" / "Logs" / "Mint"
+    return [HISTORY.parent / "agents-experience.jsonl", HISTORY.parent / "web-runs.jsonl", logs / "tools.log"]
+
+
+def forgotten_folders() -> list[Path]:
+    """Folders of the same: the rotated history, and big tool results saved whole."""
+    return [archive_dir(), Path.home() / "Library" / "Logs" / "Mint" / "results"]
+
+
 def _state_path() -> Path:
     return HISTORY.parent / "memory" / "state.json"
 
@@ -126,6 +137,7 @@ class Memory:
         self._io = threading.RLock()
         self._working = False
         self._caught_up = False
+        self._generation = 0          # bumped by clear(): a summary that started before must not write anything
 
     # --- the cursor --------------------------------------------------------------------
 
@@ -314,7 +326,11 @@ class Memory:
         text = compress_tool(e["text"]) if e.get("role") == "tool" else e["text"]
         return f"[{e['t']}] {e['role']}: {text}"
 
+    def _forgotten_since(self, generation: int) -> bool:
+        return generation != self._generation
+
     def _summarize(self, batch: list[dict]) -> None:
+        generation = self._generation
         try:
             from mint.core import llm
             today = dt.date.today().strftime("%A %b %-d %Y")
@@ -325,6 +341,8 @@ class Memory:
             notes, episodes = _parse(text)
             if not notes:
                 raise RuntimeError("the summary came back empty")
+            if self._forgotten_since(generation):
+                return                         # "Forget" came while the model was writing: drop it all
             SUMMARY.write_text(notes[: KEEP_SUMMARY_CHARS + 500] + "\n")
             os.chmod(SUMMARY, 0o600)
             ends = [e["_end"] for e in batch if isinstance(e.get("_end"), int)]
@@ -337,6 +355,8 @@ class Memory:
             from mint.knowledge import memory as membank
             day = str(batch[-1].get("t", ""))[:10] or None
             for line in episodes[:3]:
+                if self._forgotten_since(generation):
+                    return
                 try:
                     membank.add(line, origin="auto", kind="episode", day=day)
                 except Exception as error:
@@ -344,28 +364,68 @@ class Memory:
             # Durable facts go to the memory bank, block by block.
             try:
                 membank.extract("\n".join(f"{e['role']}: {e['text']}" for e in batch
-                                          if e["role"] in ("user", "mint", "jarvis")))
+                                          if e["role"] in ("user", "mint", "jarvis")),
+                                still=lambda: not self._forgotten_since(generation))
             except Exception as error:
                 log.warning("fact extraction failed: %s", str(error)[:120])
         except Exception as error:
             log.warning("summary failed: %s", str(error)[:160])
-            with self._lock:   # keep the turns for next time
-                self._pending = batch + self._pending
-                self._pending_chars += sum(_weight(e) for e in batch)
+            with self._lock:   # keep the turns for next time - unless they were forgotten meanwhile
+                if not self._forgotten_since(generation):
+                    self._pending = batch + self._pending
+                    self._pending_chars += sum(_weight(e) for e in batch)
         finally:
             with self._lock:
                 self._working = False
                 self._lock.notify_all()
 
     def clear(self) -> None:
+        """Forget the conversation and what was learned from it: the log and its archive, the summary, the search
+        index over them, the facts and episodes drawn from them (memory bank, embeddings, backups), what Mint's
+        helpers noted from past jobs, and the logs that keep whole tool results. Skills (how-tos) stay."""
+        import shutil
         with self._lock:
+            self._generation += 1
             self._pending, self._pending_chars = [], 0.0
-        for path in (HISTORY, SUMMARY, _state_path()):
+            deadline = time.monotonic() + 3.0
+            while self._working and time.monotonic() < deadline:      # a summary mid-write finishes or gives up
+                self._lock.wait(0.25)
+        try:
+            from mint.knowledge.learner import learner
+            learner.forget()                   # turns it holds for its next skill review
+        except Exception:
+            log.debug("forget: learner", exc_info=True)
+        for path in (HISTORY, _state_path(), *forgotten_files()):
             try:
                 path.unlink()
             except OSError:
                 pass
+        for folder in forgotten_folders():
+            shutil.rmtree(folder, ignore_errors=True)
+        try:
+            from mint.knowledge import history_index
+            history_index.reset(HISTORY)
+        except Exception:
+            log.debug("forget: history index", exc_info=True)
+        for db in (HISTORY.parent / "memory").glob("history.db*"):       # also when no index was opened yet
+            try:
+                db.unlink()
+            except OSError:
+                pass
+        self._wipe_derived()
         self._caught_up = False
+
+    def _wipe_derived(self) -> None:
+        """What summaries write: the notes and the memory bank (facts, episodes)."""
+        try:
+            SUMMARY.unlink()
+        except OSError:
+            pass
+        try:
+            from mint.knowledge import memory as membank
+            membank.clear()
+        except Exception:
+            log.warning("forget: memory bank", exc_info=True)
 
 
 def _parse(text: str) -> tuple[str, list[str]]:

@@ -58,6 +58,7 @@ MAX_RECORDING = 4 * 3600   # the recorder stops by itself after this (its --seco
 AUTO_STOP_IDLE = 5 * 60    # no call app on the mic this long -> the call is over, recording stops
 AUTO_STOP_POLL = 20        # how often the call is checked while recording (seconds)
 RESUME_AFTER = 120         # an unfinished meeting folder untouched this long, with no recorder, is picked up
+RETRY_WINDOW = 7 * 86400   # a failed / partial meeting keeps its raw WAVs this long for action=retry (sweep_audio)
 
 _lock = threading.RLock()
 _rec: dict = {}            # the recording in progress (see "Recording"): proc, folder, title, started, levels...
@@ -796,7 +797,50 @@ def resume_pending(min_age: float = RESUME_AFTER) -> list[str]:
     todo = _queue(stale)
     if todo:
         threading.Thread(target=_resume, args=(todo,), daemon=True, name="meeting-resume").start()
+    threading.Thread(target=sweep_audio, daemon=True, name="meeting-audio-sweep").start()
     return [f.name for f in todo]
+
+
+def sweep_audio(window: float = RETRY_WINDOW) -> list[str]:
+    """Failed and partial meetings keep their raw WAVs (about 115 MB an hour a track) for action=retry - not for
+    ever (audit, Dec 2026: they stayed even with meeting_keep_audio off). Once untouched for `window`, they go the
+    way a finished meeting's do (_compress): deleted when the recording is not to be kept, else compressed to
+    .m4a (retry still works from that). -> the folders swept. Runs at start (resume_pending)."""
+    try:
+        folders = [p for p in meetings_root().iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    now, swept = time.time(), []
+    for folder in folders:
+        meta = _read_meta(folder)
+        if meta.get("status") not in ("failed", "partial"):
+            continue
+        wavs = [folder / f"{n}.wav" for n, _l in TRACKS if (folder / f"{n}.wav").exists()]
+        if not wavs:
+            continue
+        try:
+            newest = max(p.stat().st_mtime for p in wavs + [folder / "meta.json"] if p.exists())
+        except (OSError, ValueError):
+            continue
+        if now - newest < window:
+            continue
+        with _lock:
+            if str(folder) in _processing or _rec.get("folder") == folder:
+                continue
+            _processing[str(folder)] = "tidying the audio"
+        try:
+            _compress(folder)
+            if not _has_audio(folder):
+                meta = _read_meta(folder)
+                meta["no_audio"] = True
+                _write_meta(folder, meta)
+            swept.append(folder.name)
+        except Exception:
+            log.exception("sweeping the audio of %s", folder.name)
+        finally:
+            with _lock:
+                _processing.pop(str(folder), None)
+    return swept
 
 
 def _resume(folders: list[Path]) -> None:
@@ -1395,6 +1439,8 @@ def _state_text(meta: dict) -> str:
     """A meeting's state for lists and status lines."""
     state = meta.get("status") or "unknown"
     if state == "partial":
+        if meta.get("no_audio"):
+            return f"partial - {_missing(meta) or 'some audio was not transcribed'}; the audio is no longer kept"
         return f"partial - {_missing(meta) or 'some audio was not transcribed'}; audio kept, action=retry redoes it"
     if state == "failed":
         retry_hint = "" if meta.get("no_audio") else "; action=retry redoes it"

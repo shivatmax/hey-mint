@@ -271,6 +271,8 @@ class MintNotchAct(AppKit.NSObject):
 
 
 class MintNotchTicker(AppKit.NSObject):
+    owner = None    # (class default: read every tick, an instance-only attribute walks the ObjC classes)
+
     def initWithOwner_(self, owner):
         self = objc.super(MintNotchTicker, self).init()
         if self is not None:
@@ -624,8 +626,23 @@ class Notch:
             return
         self.snooze()
 
+    def fold_progress(self) -> bool:
+        """The dropped-down line of a step at work (ask_apps' "Reading Linear · list issues"), with nothing else in
+        it: folded into the wing's spinner for the rest of that step. True if it was showing."""
+        hud = self.hud
+        activity = getattr(hud, "_activity", None)
+        if activity is None or getattr(self, "mode", "") != "open" or getattr(getattr(hud, "_said", None), "words", None) \
+                or getattr(getattr(hud, "_you", None), "words", None) or self.progress or self.st.is_open:
+            return False                        # (a progress bar or an opened notch keeps the shape: not a fold)
+        self._folded_key = activity.get("key")
+        self.st.armed = not self.st.hover       # folded under the pointer: no peek back until it leaves
+        return True
+
     def snooze(self) -> None:
         """Esc (or "dismiss"): the notch folds at once; news on show goes, needs-you alerts wait until it's opened."""
+        if self.fold_progress():
+            _sfx("close")
+            return
         if self.st.is_open or self.st.shown() is not None:
             self.st.snooze(time.monotonic())
             _sfx("close")
@@ -1019,8 +1036,13 @@ class Notch:
         activity = getattr(hud, "_activity", None)
         said = getattr(getattr(hud, "_said", None), "words", None)
         you = getattr(getattr(hud, "_you", None), "words", None)
-        # Only real words or a task open the shape: a bare status ("Mic off") stays an icon.
-        caption = self.caption if (said or you or activity) and prefs.get("notch_words") is not False else None
+        # Only real words or a task open the shape: a bare status ("Mic off") stays an icon. A task's line the user
+        # folded (Esc, or a click on it) stays folded for that step - the spinner in the wing - unless they rest on
+        # the notch to look.
+        folded = activity is not None and activity.get("key") == getattr(self, "_folded_key", None) \
+            and not (said or you or peeking or hovering)
+        caption = self.caption if (said or you or (activity and not folded)) and prefs.get("notch_words") is not False \
+            else None
         compact_w = self.nw + 2 * WING
         playful = prefs.get("notch_playful") is not False
 
@@ -1160,7 +1182,10 @@ class Notch:
         self._countdown(now, mode)
         # (Not calm while the shape still has to fold: the content went first and the shape waits CLOSE_LEAD - a
         # calm look skipped the fold, and the empty black shape hung there until the next full look, ~5 s, 4 Dec.)
-        self._calm = (mode in ("compact", "plain") and not self._hold_until and not music and not activity and not caption and not guests
+        # ("bar" too: the agents' bar under the camera updates itself and Core Animation moves its shimmer and the
+        # sweep - looking 30 times a second for a paused Mint with an agent at work was ~5% of a core all day, 4 Dec.
+        # Their changes are in _unchanged's signs, so a calm look still follows them within a second.)
+        self._calm = (mode in ("compact", "plain", "bar") and not self._hold_until and not music and not activity and not caption and not guests
                       and not shown_island and not agent_push and not pushed and not self.progress
                       and not st.is_open and not st.hover and state in ("sleeping", "paused", "offline"))
         if getattr(self.orb, "_parked", False) == showing_face:
@@ -1194,12 +1219,25 @@ class Notch:
                 getattr(hud, "hidden", False),
                 bool(getattr(getattr(hud, "chat", None), "is_open", False)), self._inside(mouse), self.progress,
                 self.battery_peek_until, self.search_until, self.drag_until, self.music_peek_until,
-                bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"))
+                bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"), self._agents_sign())
         if gfx.lively() or sign != getattr(self, "_calm_sign", None) or now - getattr(self, "_full_at", 0.0) > \
                 self.FULL_EVERY:
             self._calm_sign, self._full_at = sign, now
             return False
         return True
+
+    def _agents_sign(self):
+        """Cheap: changes whenever the coding agents' sessions change (the watcher counts every change) or the bar's
+        lead agent moves on, so a calm notch showing their wing or bar takes a full look then."""
+        if not getattr(self, "_agents_hooked", False):
+            return None
+        try:
+            from mint.tools import agent_watch
+            mod = self._agents_mod()
+            lead = getattr(mod, "_lead", None) or {}
+            return getattr(agent_watch.watcher, "_gen", None), lead.get("key")
+        except Exception:
+            return None
 
     def _stirring(self, hud, mouse, now: float) -> bool:
         """Cheap: is anything starting that the notch must follow at full speed?"""
@@ -3144,6 +3182,9 @@ class Notch:
             pass
         if getattr(getattr(self.hud, "chat", None), "is_open", False):
             self._chat()
+            return
+        if self.fold_progress():                # a click on a step's progress line minimises it (hover shows it)
+            _sfx("close")
             return
         # Opened, it folds 8 s after the pointer leaves or after a quiet minute under it; folded by a click, it
         # doesn't peek again until the pointer leaves (notch_state).

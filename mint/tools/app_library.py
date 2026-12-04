@@ -325,7 +325,7 @@ def build(installed: dict[str, str], states: dict[str, dict], mine: dict[str, di
             if custom:
                 state, detail = "connected", f"Your connector · {len(custom.get('actions') or [])} actions"
             elif mine.get(app.id, {}).get("how") == "browser":
-                state, detail = "connected", "In your browser"
+                state, detail = "ready", "In your browser"     # opening its web app is no connection to it
             elif status and status.get("state") == "connected":
                 state, detail = "connected", _friendly(status.get("detail"))
             elif status:
@@ -337,8 +337,10 @@ def build(installed: dict[str, str], states: dict[str, dict], mine: dict[str, di
             if detail.lower() == app.name.lower():          # Finder's status is its own name
                 detail = "Ready"
             rows.append(_row(app, state, detail, path, bundle))
-        elif custom or mine.get(app.id, {}).get("how") == "browser":
+        elif custom:
             rows.append(_row(app, "connected", "In your browser"))
+        elif mine.get(app.id, {}).get("how") == "browser":
+            rows.append(_row(app, "web", "In your browser"))   # used there; a site that answers proves nothing
         elif app.bundles and app.how != "browser":
             rows.append(_row(app, "get", "Not on this Mac"))
         else:
@@ -498,6 +500,11 @@ def all_rows(fresh: bool = False, deep: bool = False) -> list[dict]:
         return rows
     from mint.tools import connectors
     started = time.monotonic()
+    try:                                         # Settings / the library read this Mac: check "connected" is true
+        from mint.tools import hub
+        hub.reverify_later(live=True)            # in the background, time-capped, at most every 15 minutes
+    except Exception:
+        log.debug("recheck", exc_info=True)
     snap = connectors.snapshot(deep=False, max_age=0 if (fresh or stale) else 120)
     states = {r["id"]: {"state": r["state"], "detail": r["detail"]} for r in snap["library"]}
     try:
@@ -746,13 +753,16 @@ def check(app_id: str) -> str:
             app = connectors.app_for(row["bundle_id"]) if row.get("bundle_id") else None
             words = lib.do_test(lib) if lib.do_test else connectors.check_basics(lib, app=app)
             words = str(words or "")
-            ok = not words.startswith(("Didn't work", "Not ready", "FAILED")) and "isn't installed" not in words
+            ok = connectors.checked_ok(words)
+            connectors.mark_checked(lib.id, ok)          # a passing check is what makes an installed app Connected
+            invalidate()
             words = words.removeprefix("Checked: ").removeprefix("Didn't work: ")
         elif mine and mine.get("how") == "browser":
             url = row.get("web_url") or mine.get("web") or ""
             ok, code = connector_maker._site_answers(url)
             host = url.split("/")[2] if url.count("/") >= 2 else url
-            words = f"{host} answers - Mint uses {name} in your browser" if ok else f"{host} didn't answer ({code})"
+            words = (f"{host} answers - Mint opens {name} in your browser (that is no connection to its data)"
+                     if ok else f"{host} didn't answer ({code})")
         else:
             return f"✗ {name} isn't connected yet."
     except Exception as error:

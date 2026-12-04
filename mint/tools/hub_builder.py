@@ -342,24 +342,50 @@ def build(name: str) -> str:
     started = time.time()
     p = plan(name)
     p["made_at"] = started
+    p["asked"] = _request_words()                # the request that asked for the plan is never its yes
     with _lock:
         _plans[p["id"]] = p
     return plan_words(p)
 
 
+# A yes to the plan read back: these words in the user's latest request ("connect it" or "set it up" alone is how
+# the build was asked for, not an answer to the plan).
+YES_WORDS = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "please do", "confirm",
+             "save it", "go for it", "sounds good", "alright", "all right", "haan", "han ji")
+
+
+def _request_words() -> str:
+    try:
+        from mint.tools.connector_maker import _request
+        return _request() or ""
+    except Exception:
+        return ""
+
+
+def said_yes(request: str) -> bool:
+    """The user's latest request says yes (not "don't", not "no")."""
+    from mint.tools.harness import _asked
+    request = " ".join((request or "").lower().replace("’", "'").split())
+    if not request or re.match(r"^(no|nope|nah|not now|don't|do not|cancel|stop|wait)\b", request):
+        return False
+    return any(re.search(r"\b" + re.escape(w) + r"\b", request) and _asked(request, w) for w in YES_WORDS)
+
+
 def save(plan_id: str) -> str:
+    """The model's save_built: only after the user's yes to the plan, in their latest request. No live request
+    (or one that can't be read) is no yes; nor is the request that asked for the plan."""
     with _lock:
         p = _plans.get(plan_id) or (list(_plans.values())[-1] if _plans and not plan_id else None)
     if not p or p.get("error"):
         return "NOT DONE: no plan to save - connector action=build name=<app> first."
+    not_yet = "NOT YET: the user hasn't said yes to the plan. Read it back and wait for their yes."
     try:
-        from mint.tools.connector_maker import _request, _YES
-        request = _request()
-        if request and not _YES.match(request) and not re.search(r"\b(save|set it up|connect|go ahead|do it)\b",
-                                                                  request):
-            return "NOT YET: the user hasn't said yes to the plan. Read it back and wait for their yes."
+        from mint.tools.connector_maker import _request
+        request = " ".join((_request() or "").lower().replace("’", "'").split())
     except Exception:
-        pass
+        return not_yet
+    if not request or request == " ".join(str(p.get("asked") or "").lower().split()) or not said_yes(request):
+        return not_yet
     return save_now(p["id"])
 
 

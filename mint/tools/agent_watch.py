@@ -63,6 +63,8 @@ def installed() -> dict:
     return dict(_installed["apps"])
 ALIVE_EVERY = 10.0       # with no Claude Code / Codex process: how often to look for one (nothing else is read)
 POLL = 0.6               # seconds between looks at the files already followed
+AWAY_SLOWER = 5.0        # nobody there (the display asleep, the screen locked): every look this many times less often
+LOW_POWER_SLOWER = 2.0   # ... in Low Power Mode (a hook's news still pokes it at once; the display waking too)
 SCAN = 4.0               # seconds between looks for new session files
 FRESH = 20 * 60          # a file written within this long is followed
 KEEP = 45 * 60           # a quiet session that just finished stays near the top this long
@@ -193,6 +195,11 @@ class Watcher:
                 return
             self._thread = threading.Thread(target=self._run, name="mint-agent-watch", daemon=True)
             self._thread.start()
+        try:
+            from mint.core import powerstate
+            powerstate.on_wake(self.poke)           # back at the Mac: the sessions looked at now, not in a while
+        except Exception:
+            pass
 
     @property
     def _dirty(self) -> bool:
@@ -234,7 +241,9 @@ class Watcher:
             return copy.deepcopy(s) if s is not None else None
 
     def poke(self) -> None:
-        """Look again now (a hook said something happened)."""
+        """Look again now (a hook said something happened) - past the away/Low Power slowdown, which is only for
+        the idle loop."""
+        self._alive_at, self._last_scan = -1e9, 0.0
         self._wake.set()
 
     def refresh(self, timeout: float = 3.0) -> None:
@@ -242,6 +251,7 @@ class Watcher:
         thread does the reading: reading the same files from two threads at once would mix up their places."""
         self.start()
         self._passed.clear()
+        self._alive_at, self._last_scan = -1e9, 0.0     # a real look, whatever the slowdown (away, Low Power)
         self._wake.set()
         self._passed.wait(timeout)
 
@@ -263,7 +273,7 @@ class Watcher:
         ALIVE_EVERY seconds. With none, the watcher reads no files at all (Dec 2026, battery: it scanned the
         session folders every 4 s, and every 0.6 s for a minute after any write, all day)."""
         now = time.monotonic()
-        if now - getattr(self, "_alive_at", -1e9) >= ALIVE_EVERY:
+        if now - getattr(self, "_alive_at", -1e9) >= ALIVE_EVERY * self._slower():
             self._alive_at = now
             self._alive = _agent_processes()
         return getattr(self, "_alive", True)
@@ -278,14 +288,26 @@ class Watcher:
             self._wake.wait(self._poll_wait())
             self._wake.clear()
 
+    def _slower(self) -> float:
+        """How many times less often to look now: nobody there to see the notch, AWAY_SLOWER (an agent's news still
+        reaches Telegram, a little later); Low Power Mode, LOW_POWER_SLOWER; else 1 (Dec 2026, battery)."""
+        try:
+            from mint.core import powerstate
+            if powerstate.away():
+                return AWAY_SLOWER
+            return LOW_POWER_SLOWER if powerstate.low_power() else 1.0
+        except Exception:
+            return 1.0
+
     def _poll_wait(self) -> float:
         """Every POLL while an agent is writing (its words show at once); every SCAN (new files are only looked
         for that often anyway) while nothing is followed or nothing was written for a minute - a Mac left on
-        with idle sessions otherwise wakes for this ~100 times a minute (battery, 12 Oct)."""
+        with idle sessions otherwise wakes for this ~100 times a minute (battery, 12 Oct). All of it slower while
+        nobody is there or in Low Power Mode (_slower)."""
         newest = max((f.mtime or 0.0 for f in self._files.values()), default=0.0)
         if time.time() - newest < 60:
-            return POLL
-        return SCAN if getattr(self, "_alive", True) else ALIVE_EVERY
+            return POLL * self._slower()
+        return (SCAN if getattr(self, "_alive", True) else ALIVE_EVERY) * self._slower()
 
     def _pass(self) -> None:
         now = time.time()
@@ -300,7 +322,7 @@ class Watcher:
             self._flush()
             return
         self._was_alive = alive                  # (the pass after the last one quits still reads its last lines)
-        if now - self._last_scan > SCAN:
+        if now - self._last_scan > SCAN * self._slower():
             self._last_scan = now
             self._scan(now)
         for f in list(self._files.values()):

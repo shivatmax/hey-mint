@@ -191,11 +191,71 @@ def _ensure_desktop_voice() -> None:
     subprocess.run(["defaults", "write", "local.jev-use", "Headless", "-bool", "YES"], check=False)
 
 
+LOG_MAX = 5 * 1024 * 1024     # mint.log is rotated past this size...
+LOG_BACKUPS = 2               # ...into mint.log.1 and mint.log.2: about 15 MB at most (it grew for ever, mode 644)
+
+
+def _shift_logs(path: Path) -> Path:
+    """mint.log.1 -> .2 ... (the oldest dropped); -> the free mint.log.1."""
+    for i in range(LOG_BACKUPS, 1, -1):
+        older = path.with_name(f"{path.name}.{i - 1}")
+        if older.exists():
+            os.replace(older, path.with_name(f"{path.name}.{i}"))
+    return path.with_name(f"{path.name}.1")
+
+
+class _LogFile:
+    """mint.log as stdout/stderr: owner-only (0600), rotated at LOG_MAX by copying it to mint.log.1 and emptying
+    it in place - the file descriptor stays the same, which faulthandler (kill -USR1) and child processes hold."""
+
+    CHECK_EVERY = 64 * 1024   # bytes written between size checks
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.fchmod(fd, 0o600)                       # an older log keeps its mode otherwise
+        self._stream = os.fdopen(fd, "a", buffering=1)
+        self._since = 0
+        self._rotate_if_big()
+
+    def _rotate_if_big(self) -> None:
+        with self._lock:
+            try:
+                self._stream.flush()
+                if os.fstat(self._stream.fileno()).st_size <= LOG_MAX:
+                    return
+                backup = _shift_logs(self.path)
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                os.fchmod(fd, 0o600)
+                with open(self.path, "rb") as source, os.fdopen(fd, "wb") as target:
+                    while chunk := source.read(1 << 20):
+                        target.write(chunk)
+                os.ftruncate(self._stream.fileno(), 0)     # O_APPEND: the next line goes at the start
+            except OSError:
+                pass
+
+    def write(self, text: str) -> int:
+        written = self._stream.write(text)
+        self._since += len(text)
+        if self._since >= min(self.CHECK_EVERY, LOG_MAX):
+            self._since = 0
+            self._rotate_if_big()
+        return written
+
+    def __getattr__(self, name):                   # flush, fileno, isatty, encoding, buffer, close...
+        return getattr(self._stream, name)
+
+
+def _open_log(path: Path) -> _LogFile:
+    return _LogFile(path)
+
+
 def _log_to_file() -> Path:
     """When there is no terminal (the app bundle), send all output to a log file."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     path = LOG_DIR / "mint.log"
-    stream = open(path, "a", buffering=1)
+    stream = _open_log(path)
     sys.stdout = sys.stderr = stream
     print(f"\n==== Mint started {time.strftime('%Y-%m-%d %H:%M:%S')} ====", flush=True)
     return path
@@ -309,6 +369,28 @@ def main() -> int:
         except Exception:
             logging.getLogger("mint.tools.app_map").exception("app map at start")
     threading.Thread(target=app_map_start, name="app-map-start", daemon=True).start()
+
+    def expire_recordings() -> None:
+        """Dictation recordings older than dictation.AUDIO_DAYS go, starred ones' too (their text stays)."""
+        time.sleep(30)
+        try:
+            from mint.voice import dictation
+            dictation.expire_audio()
+        except Exception:
+            logging.getLogger("mint.voice.dictation").exception("expiring dictation recordings")
+    threading.Thread(target=expire_recordings, name="expire-recordings", daemon=True).start()
+
+    def recheck_connections() -> None:
+        """Connected apps checked for real once Mint has settled: a revoked token or a lost vault key shows as
+        "needs sign-in" instead of a stale "Connected" (audit, Dec 2026). In the background, time-boxed."""
+        time.sleep(45)
+        try:
+            from mint.tools import hub
+            hub.reverify_later(live=True)
+        except Exception:
+            logging.getLogger("mint.tools.hub").exception("re-checking connections at start")
+    if not args.text:
+        threading.Thread(target=recheck_connections, name="recheck-connections", daemon=True).start()
 
     from mint.tools import fastinput
     if not args.text and not fastinput.has_accessibility():
@@ -524,10 +606,21 @@ def main() -> int:
 
     def forget_voice():
         from mint.voice import voicelock
-        voicelock.lock.forget()
-        voicelock.plain.forget()
-        mint.refresh_voice_lock()
-        print("  [voiceprint deleted]", flush=True)
+        # The voiceprints, the enrolment audio they came from and the personal "Hey Mint" models (audit, Dec 2026:
+        # only the voiceprint JSON was deleted; the raw recordings stayed on disk).
+        try:
+            gone = voicelock.forget_all()
+        except OSError as error:
+            from mint.core import prefs
+            from mint.tools import everyday as skills
+            mint.refresh_voice_lock()
+            print(f"  [voice not fully forgotten: {error}]", flush=True)
+            skills.notify(prefs.name(), f"Your voice wasn't fully forgotten: Mint {error}. Try again, or delete "
+                                        "those files in Finder.")
+            return
+        mint.refresh_voice_lock()           # also reloads the wake word: back to the general model
+        print(f"  [voice forgotten: {len(gone)} file(s) deleted - voiceprints, enrolment recordings, "
+              "personal wake model]", flush=True)
 
     settings_window = [None]
 
@@ -591,9 +684,29 @@ def main() -> int:
     presence.on("customise", customise)
 
     def forget():
-        from mint.knowledge.conversation import memory
-        memory.clear()
-        print("  [memory cleared]", flush=True)
+        """Menu ▸ Forget conversation history: everything said and what Mint learned from it (the log, its archive
+        and search index, the summary, the memory bank). Asked first: it can't be undone. Skills stay."""
+        def ask() -> None:
+            import AppKit
+            AppKit.NSApp.activateIgnoringOtherApps_(True)
+            alert = AppKit.NSAlert.alloc().init()
+            alert.setMessageText_("Forget your conversations and what Mint remembers?")
+            alert.setInformativeText_("This deletes everything you and Mint said on this Mac, its search index, "
+                                      "Mint's notes, and the facts it remembered about you. Your settings, skills and "
+                                      "voice training stay. This can't be undone.")
+            alert.addButtonWithTitle_("Forget")
+            alert.addButtonWithTitle_("Cancel")
+            if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+                return
+            from mint.knowledge.conversation import memory
+            threading.Thread(target=lambda: (memory.clear(), print("  [memory cleared]", flush=True)),
+                             daemon=True, name="mint-forget").start()
+        import Foundation
+        from PyObjCTools import AppHelper
+        if Foundation.NSThread.isMainThread():
+            ask()
+        else:
+            AppHelper.callAfter(ask)
 
     presence.on("forget", forget)
     from mint.app import power

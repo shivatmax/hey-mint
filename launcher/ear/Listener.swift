@@ -171,6 +171,7 @@ final class Listener {
         audio.inputUID = prefs["input_device"] as? String ?? ""
         audio.echo = prefs["echo_cancellation"] as? String ?? "auto"
         audio.bluetoothMic = prefs["bluetooth_mic"] as? Bool ?? false
+        audio.lockNeedsProcessing = Settings.lockNeedsProcessing(prefs)
         audio.start()
         watchStdin()
         watchCalls()
@@ -213,6 +214,7 @@ final class Listener {
             }
             if fired {
                 armed = true
+                audio.processNow()
                 handoff.arm(reason: "wake", lag: detector.phraseEndLag, preroll: audio.ringUnsafe())
                 say("WAKE")
             }
@@ -230,6 +232,7 @@ final class Listener {
                     self.audio.queue.async {
                         guard !self.armed else { return }
                         self.armed = true
+                        self.audio.processNow()
                         self.handoff.arm(reason: reason, lag: nil, preroll: Data())
                     }
                 }
@@ -283,6 +286,31 @@ enum Settings {
 
     static func stamp() -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: Bundled.root + "/settings.json"))?[.modificationDate] as? Date
+    }
+
+    /// mint/app/session.py _quiet_asleep_wanted: waiting for the wake word, Mint listens on the plain microphone
+    /// unless the voice lock is on with only the voiceprint recorded through voice processing (voiceprint.json
+    /// without voiceprint-plain.json), or the user turned quiet_while_waiting off.
+    /// Mint writes its own verdict when it unloads (ear/waiting.json, mint/app/ear.py write_waiting): used while it is
+    /// newer than settings.json. Without it, the same rule from the files (a voiceprint unreadable for Mint counts
+    /// as there - voice processing, the safe side for the voice lock).
+    static func lockNeedsProcessing(_ prefs: [String: Any]) -> Bool {
+        let verdict = Bundled.root + "/ear/waiting.json"
+        if let data = FileManager.default.contents(atPath: verdict),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let needed = object["lock_needs_processing"] as? Bool,
+           let written = (try? FileManager.default.attributesOfItem(atPath: verdict))?[.modificationDate] as? Date,
+           written >= (stamp() ?? .distantPast),
+           !["/voiceprint.json", "/voiceprint-plain.json"].contains(where: {
+               ((try? FileManager.default.attributesOfItem(atPath: Bundled.root + $0))?[.modificationDate] as? Date
+                ?? .distantPast) > written }) {      // a voice trained or forgotten since: the files decide
+            return needed
+        }
+        if (prefs["quiet_while_waiting"] as? Bool) == false { return true }
+        let files = FileManager.default
+        return (prefs["voice_lock"] as? Bool ?? true)
+            && files.fileExists(atPath: Bundled.root + "/voiceprint.json")
+            && !files.fileExists(atPath: Bundled.root + "/voiceprint-plain.json")
     }
 
     static func name(_ prefs: [String: Any]) -> String {

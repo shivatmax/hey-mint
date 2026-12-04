@@ -28,6 +28,21 @@ final class EarAudio {
     var inputUID = ""
     var echo = "auto"                          // settings.json echo_cancellation
     var bluetoothMic = false                   // settings.json bluetooth_mic (see listeningDevice)
+    var lockNeedsProcessing = true             // Settings.lockNeedsProcessing: Mint's own rule while it waits
+    /// Only waiting for the wake word: voice processing may be bypassed while the room is quiet (as Mint does,
+    /// mint/voice/engine.py QUIET_FOR). False once the wake word fired: the request is heard processed.
+    var idle = true
+
+    // Quiet bypass state, on the tap's thread.
+    private(set) var bypassed = false
+    private var bypassChanged = Date.distantPast
+    private var quietSince: Date?
+    private var floorRaw: Float?
+    private var floorProcessed: Float?
+    static let quietFor: TimeInterval = 3.0
+    static let bypassSettle: TimeInterval = 0.25
+    static let soundMin: Float = 3e-4, soundTimes: Float = 3.0
+    static let quietMin: Float = 9e-4, quietTimes: Float = 2.0, quietMax: Float = 3e-3
 
     /// The last 3 s of audio, int16 little-endian. Call on `queue`.
     func ringUnsafe() -> Data {
@@ -49,8 +64,14 @@ final class EarAudio {
         // 48 -> 16 kHz averaging, and through a plain tap and Apple's converter
         // the user's "Hey Mint" scored 0.45-0.49 against a 0.5 bar - rejected four
         // times in a row (27 Sep, 18:21). Same echo setting as Mint's:
-        // auto = on with speakers, off with headphones.
-        voiceProcessing = EarAudio.wantsVoiceProcessing(echo)
+        // auto = on with speakers, off with headphones. And Mint's own rule for
+        // waiting (session._quiet_asleep_wanted, Dec 2026): voice processing only
+        // when the voice lock needs it - else the plain mic (~25% of a core less).
+        voiceProcessing = lockNeedsProcessing && EarAudio.wantsVoiceProcessing(echo)
+        bypassed = false
+        quietSince = nil
+        floorRaw = nil
+        floorProcessed = nil
         if voiceProcessing {
             _ = engine.outputNode                  // voice processing needs the output side too
             do {
@@ -145,6 +166,11 @@ final class EarAudio {
         let frames = Int(buffer.frameLength)
         guard frames > 0, let channel = buffer.floatChannelData?[0] else { return }
         let source = UnsafeBufferPointer(start: channel, count: frames)
+        if voiceProcessing {
+            var energy: Float = 0
+            for value in source { energy += value * value }
+            quietBypass(level: (energy / Float(frames)).squareRoot(), now: lastTap)
+        }
         let ratio = inputRate / 16000
         var out: [Int16]
         if abs(ratio - ratio.rounded()) < 1e-6 && ratio >= 2 {
@@ -169,6 +195,51 @@ final class EarAudio {
             }
         }
         queue.async { [weak self] in self?.take(out) }
+    }
+
+    /// The voice-processing DSP bypassed after `quietFor` of quiet while only waiting for the wake word, back at
+    /// the first buffer with sound (mint/voice/engine.py _quiet_bypass: the same numbers, measured 25% -> 4% of a core).
+    private func quietBypass(level: Float, now: Date) {
+        guard idle else {
+            if bypassed { setBypass(false, now) }
+            quietSince = nil
+            return
+        }
+        if now.timeIntervalSince(bypassChanged) < EarAudio.bypassSettle { return }
+        if bypassed {
+            let start = floorRaw ?? floorProcessed ?? EarAudio.quietMin
+            let floor = min(level, start * 1.005 + 1e-7)
+            floorRaw = floor
+            if level > max(EarAudio.soundMin, EarAudio.soundTimes * floor) { setBypass(false, now) }
+            return
+        }
+        let start = floorProcessed ?? EarAudio.quietMin / EarAudio.quietTimes
+        let floor = min(level, start * 1.005 + 1e-7)
+        floorProcessed = floor
+        if level < min(EarAudio.quietMax, max(EarAudio.quietMin, EarAudio.quietTimes * floor)) {
+            if let since = quietSince {
+                if now.timeIntervalSince(since) >= EarAudio.quietFor { setBypass(true, now) }
+            } else {
+                quietSince = now
+            }
+        } else {
+            quietSince = nil
+        }
+    }
+
+    private func setBypass(_ on: Bool, _ now: Date) {
+        guard let input = engine?.inputNode, on != bypassed else { return }
+        input.isVoiceProcessingBypassed = on
+        bypassed = on
+        bypassChanged = now
+        quietSince = nil
+        if on { floorRaw = nil }
+    }
+
+    /// The wake word fired: the request is heard through voice processing (from the next buffer, on the tap's
+    /// thread - the only one that touches the bypass).
+    func processNow() {
+        idle = false
     }
 
     private static func pcm(_ value: Float) -> Int16 {

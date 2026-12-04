@@ -59,6 +59,8 @@ class Capture:
         self.lock = threading.RLock()
         self.on_level = None               # called with each plain-mic frame's loudness (0..1): the notch's bars
         self.device = ""                   # the plain microphone's name, for the log
+        self.on_full = None                # called (own thread) when the capture stopped itself at MAX_SECONDS
+        self._bytes = 0
 
     def begin(self) -> bool:
         """Start (again: nothing). False if it was already on."""
@@ -70,6 +72,7 @@ class Capture:
             self.gen = getattr(self, "gen", 0) + 1     # a plain-mic thread from an earlier hold stops feeding
             self.began = time.monotonic()
             self.chunks = list(_ring)
+            self._bytes = sum(map(len, self.chunks))
         threading.Thread(target=self._plain_mic_if_needed, args=(self.gen,), daemon=True,
                          name=f"{self.name}-mic").start()
         return True
@@ -82,12 +85,27 @@ class Capture:
                 if self.stream is not None or not any(pcm):
                     return                 # the plain mic took over, or the engine is still starting (zeros)
                 self.real_at = time.monotonic()
-            self.chunks.append(pcm)
+            # At most MAX_SECONDS: a key stuck down (or a lost key-up) filled memory without end and kept Mint deaf
+            # (audit, Dec 2026). Full, the capture stops itself - what it holds stays for end() - so Mint's stream
+            # goes back to Mint and a plain microphone opened for it closes.
+            limit = int(MAX_SECONDS * RATE) * 2
+            room = limit - self._bytes
+            if room > 0:
+                piece = pcm[:room - room % 2]
+                self.chunks.append(piece)
+                self._bytes += len(piece)
+            if self._bytes < limit:
+                return
+            self.on = False
+            hook = self.on_full
+        log.info("%s: stopped at %.0f s (the most a capture keeps)", self.name, MAX_SECONDS)
+        if hook is not None:
+            threading.Thread(target=hook, daemon=True, name=f"{self.name}-full").start()
 
     def end(self) -> bytes:
         with self.lock:
             self.on = False
-            pcm, self.chunks = b"".join(self.chunks), []
+            pcm, self.chunks, self._bytes = b"".join(self.chunks), [], 0
         if getattr(self, "used_plain", False):
             pcm = level_up(pcm)            # the raw mic is quiet: a normal speaking level for the check and the model
         return pcm
@@ -141,6 +159,7 @@ class Capture:
                 self.stream = stream
                 self.used_plain = True
                 self.chunks = [c for c in self.chunks if any(c)]
+                self._bytes = sum(map(len, self.chunks))
             log.info("%s: plain microphone %s (Mint's audio engine is off or starting)", self.name, self.device)
             failed = None
             try:
@@ -312,7 +331,7 @@ def ring(pcm: bytes) -> None:
 
 
 _rec = Capture("dictation")
-talk = Capture("hold-to-talk")            # session.hold_to_talk
+talk = Capture("hold-to-talk")            # session.hold_to_talk (full: it stops; the keys' release sends what it has)
 
 
 def _level(pcm: bytes) -> None:
@@ -411,6 +430,9 @@ def finish() -> None:
         _state.update(mode="writing", stopped=time.time())
     pcm = _rec.end()
     threading.Thread(target=_write, args=(pcm,), daemon=True, name="dictation").start()
+
+
+_rec.on_full = finish          # full at MAX_SECONDS: written down and pasted as if the key had been let go
 
 
 def toggle() -> None:
@@ -676,13 +698,29 @@ def _private_write(path: Path, data: bytes) -> None:
         handle.write(data)
 
 
+AUDIO_DAYS = 30        # recordings older than this are deleted - starred entries' too (their text stays)
+
+
+def _when(row: dict) -> float:
+    """A row's time as a number (0 when missing or not a number: old or hand-edited rows)."""
+    try:
+        return float(row.get("at") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _save_rows(rows: list[dict], known: set | None = None) -> None:
-    """Keep the newest `dictation_history_keep` (starred ones too, beyond it), and only their recordings."""
+    """Keep the newest `dictation_history_keep` (starred ones too, beyond it), and only their recordings - each for
+    AUDIO_DAYS at most (audit, Dec 2026: recordings were kept by default, starred ones forever)."""
     keep = _keep()
+    expired = time.time() - AUDIO_DAYS * 86400
+    for row in rows:
+        if row.get("audio") and 0 < _when(row) < expired:         # no date known: keep it (never expire by accident)
+            row.pop("audio")
     starred = [r for r in rows if r.get("starred")]
     plain = [r for r in rows if not r.get("starred")]
     kept_plain = plain[-keep:] if keep else []
-    rows = sorted(starred + kept_plain, key=lambda r: r.get("at", 0))
+    rows = sorted(starred + kept_plain, key=_when)
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     tmp = HISTORY.with_suffix(".tmp")
     _private_write(tmp, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode())
@@ -715,6 +753,22 @@ def _remember(text: str, seconds: float, pcm: bytes = b"", info: dict | None = N
             _save_rows(current + [row], _audio_of(current + [row]))
         except OSError:
             log.debug("dictation history", exc_info=True)
+
+
+def expire_audio() -> None:
+    """Delete dictation recordings older than AUDIO_DAYS (at start, and with every new dictation via _save_rows),
+    also a stray one no readable entry points to. The entries' text stays."""
+    with _lock:
+        try:
+            if HISTORY.exists():
+                rows = _rows()
+                _save_rows(rows, _audio_of(rows))
+            expired = time.time() - AUDIO_DAYS * 86400
+            for file in RECORDINGS.glob("*.wav") if RECORDINGS.exists() else []:
+                if file.stat().st_mtime < expired:
+                    file.unlink(missing_ok=True)
+        except OSError:
+            log.debug("expiring dictation audio", exc_info=True)
 
 
 def history(count: int = 100) -> list[dict]:

@@ -256,6 +256,8 @@ class MintAgentPaneView(AppKit.NSView):
 
 
 class MintAgentTicker(AppKit.NSObject):
+    fn = None    # (class default: read every tick, an instance-only attribute walks the ObjC classes)
+
     def initWithFn_(self, fn):
         self = objc.super(MintAgentTicker, self).init()
         if self is not None:

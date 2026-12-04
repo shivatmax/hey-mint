@@ -654,11 +654,25 @@ def _announce(t: dict, outcome: str, message: str, keep: bool = False) -> None:
         del _recent[:-5]
 
 
+_wake = threading.Event()        # a tracker was added: the loop works out its wait again (none: it sleeps for good)
+
+
+def _next_wait(now: float) -> float | None:
+    """Seconds until the next tracker is due a check (at least 1 s, as before); None while nothing is watched - the
+    loop then waits for add() without waking at all (it looked every 5 s, all day; Dec 2026, battery)."""
+    with _lock:
+        due = [t.get("checked", 0) + KINDS[t["kind"]][1] for t in _trackers.values()
+               if t["status"] == "watching" and t.get("kind") in KINDS]
+    if not due:
+        return None
+    return min(max(min(due) - now, 1.0), 5.0)
+
+
 def _loop() -> None:
     while True:
-        with _lock:
-            watching = any(t["status"] == "watching" for t in _trackers.values())
-        time.sleep(1.0 if watching else 5.0)      # nothing watched: no need to wake every second (battery)
+        if _wake.wait(_next_wait(time.time())):
+            _wake.clear()
+            continue                              # a new tracker: the wait worked out again (first check in 1 s)
         now = time.time()
         with _lock:
             live = [t for t in _trackers.values() if t["status"] == "watching"]
@@ -689,6 +703,7 @@ def _loop() -> None:
 
 def _ensure_thread() -> None:
     global _thread
+    _wake.set()                                   # (a new tracker: looked at now, not at the next due one)
     if _thread is None or not _thread.is_alive():
         _thread = threading.Thread(target=_loop, daemon=True, name="trackers")
         _thread.start()

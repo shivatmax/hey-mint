@@ -146,6 +146,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         environment["MINT_EAR_REASON"] = reason
         environment["MINT_APP_PATH"] = Bundle.main.bundlePath      // for "start at login"
         environment["MINT_HEARTBEAT"] = Watchdog.path              // mint/app/ear.py beats here (Watchdog.swift)
+        environment["MINT_EAR_NOTCH"] = "1"        // this Ear stands in for the notch too: Mint may unload in notch mode
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.terminationHandler = { [weak self] done in
@@ -300,7 +301,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         let micOn = prefs["mic"] as? Bool ?? true
         let shortcut = (prefs["shortcuts"] as? [String: Any])?["toggle"] as? String ?? "cmd+j"
         listening = true
-        ui.show(name: Settings.name(prefs), paused: !micOn, shortcut: shortcut)
+        ui.show(name: Settings.name(prefs), paused: !micOn, shortcut: shortcut,
+                notchMode: prefs["notch_mode"] as? Bool ?? false)
         if micOn { startListener() }
         // Settings edited while only the Ear runs (mic off/on, device, shortcut, name).
         prefsTimer?.invalidate()

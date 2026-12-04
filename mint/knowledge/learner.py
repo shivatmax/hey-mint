@@ -135,11 +135,24 @@ class Learner:
         self._since_write = 0                      # real tool calls since a skill was last written
         self._cancels: set[threading.Event] = set()  # set one: that running review gives way
         self._deferred: list[tuple] = []           # reviews that gave way, for the next quiet moment
+        self._generation = 0                       # bumped by forget(): older episodes are never put off for later
         self.last_activity = 0.0
         skillbook.on_write(self._wrote)
 
     def last_request(self) -> str:
         return self._last_request
+
+    def forget(self) -> None:
+        """"Forget conversation history": drop the turns held for the next review, stop reviews that are running
+        and the ones put off for later, so no skill is written from what was forgotten."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+            self._episode, self._timer, self._deferred, self._skills_used = [], None, [], []
+            self._last_request = ""
+            self._generation += 1
+            for cancel in self._cancels:
+                cancel.set()
 
     def idle_for(self) -> float:
         return time.time() - self.last_activity if self.last_activity else float("inf")
@@ -189,10 +202,14 @@ class Learner:
             episode, self._episode, self._timer = self._episode, [], None
             used, self._skills_used = self._skills_used, []
             deferred, self._deferred = self._deferred, []
+            generation = self._generation
         try:
             for old in deferred:
-                self.finish(*old)
-            self.finish(episode, used)
+                if generation != self._generation:
+                    return                         # "Forget conversation history" came meanwhile
+                self.finish(*old, generation=generation)
+            if generation == self._generation:
+                self.finish(episode, used, generation=generation)
         except Exception:
             log.exception("learning from an episode failed")
 
@@ -258,7 +275,8 @@ class Learner:
                 skillbook.record_result(name, worked, actor="review")
                 print(f"  [skill {name}: {'worked' if worked else 'failed'} (scored from the result)]", flush=True)
 
-    def finish(self, episode: list[dict], used: list[str], cancel: threading.Event | None = None) -> str:
+    def finish(self, episode: list[dict], used: list[str], cancel: threading.Event | None = None,
+               generation: int | None = None) -> str:
         """Close an episode: review it when it earns one, else score the skills used by the regex judge.
         -> 'reviewed' | 'scored' | 'deferred' | 'skipped'."""
         if not any(e["role"] == "user" for e in episode):
@@ -275,6 +293,10 @@ class Learner:
             return "scored"
         cancel = cancel or threading.Event()
         with self._lock:
+            if generation is None:
+                generation = self._generation
+            if generation != self._generation:
+                return "forgotten"                 # its turns were forgotten before the review began
             self._cancels.add(cancel)
         try:
             outcome, judged = self.review(episode, used, why, cancel)
@@ -283,6 +305,8 @@ class Learner:
                 self._cancels.discard(cancel)
         if outcome == "cancelled":
             with self._lock:
+                if generation != self._generation:
+                    return "forgotten"             # "Forget conversation history" stopped it: not kept for later
                 self._deferred = (self._deferred + [(episode, used)])[-MAX_DEFERRED:]
             print(f"  [learning: review put off - the user is talking ({why})]", flush=True)
             return "deferred"
@@ -310,6 +334,8 @@ class Learner:
             log.info("skill review (%s): no model answered", why)
             return "failed", set()
         gave_up = self.judge(episode) is False
+        if cancel.is_set():
+            return "cancelled", set()              # e.g. "Forget conversation history" while the model planned
         done, judged = apply_plan(plan, loaded, used, asked=asked, gave_up=gave_up)
         for line in done:
             print(f"  [learning: {line}]", flush=True)
@@ -326,6 +352,8 @@ class Learner:
             return
         episode = job_episode(run, status, result)
         used = list(getattr(run, "skills_used", []) or [])
+        with self._lock:
+            generation = self._generation          # a "Forget" while it waits drops the review
 
         def later():
             waited = 0.0
@@ -333,7 +361,7 @@ class Learner:
                 time.sleep(5)
                 waited += 5
             try:
-                self.finish(episode, used)
+                self.finish(episode, used, generation=generation)
             except Exception:
                 log.exception("learning from job %s failed", getattr(run, "id", "?"))
         threading.Thread(target=later, daemon=True, name="learn-job").start()

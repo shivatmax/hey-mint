@@ -38,6 +38,7 @@ log = logging.getLogger("mint.agents")
 ANSWER_TIMEOUT = 15 * 60
 _ids = itertools.count(1)
 GATHER = 2.0          # results finishing this close together are reported to Mint as one message
+KEEP_FINISHED = 20    # finished runs kept in hub.runs (status, follow-ups); older ones are dropped (Hub.prune)
 
 _HARD = ("research", "investigate", "compare", "analy", "design", "architect", "debug", "plan", "strategy",
          "reward", "rl environment", "reinforcement", "algorithm", "optimi", "prove", "evaluate", "benchmark",
@@ -271,6 +272,7 @@ class Hub:
         # The task starts a mission: this agent leads, and may bring in teammates.
         run.mission = team.Mission(Path(run.agent["workspace"]).expanduser(), agent["name"], helpers)
         run.mission.runs.append(run)
+        self.prune()
         self.runs[run.id] = run
 
         async def start():
@@ -296,6 +298,35 @@ class Hub:
                                        str(job.get("context", "")), job.get("thinking"), "",
                                        str(job.get("folder", "") or ""), None, str(job.get("save_to", "") or "")))
         return "\n".join(lines) or "No tasks given."
+
+    def prune(self, keep: int | None = None) -> int:
+        """Drop all but the newest `keep` finished runs from self.runs, and their messages (each run kept up to
+        ~120k characters of conversation, and none was ever let go: audit, Dec 2026). A run whose team (lead,
+        helpers) is still working stays. -> how many were dropped."""
+        keep = KEEP_FINISHED if keep is None else keep
+
+        def root(run: Run) -> Run:
+            seen = set()
+            while run.parent is not None and id(run) not in seen:
+                seen.add(id(run))
+                run = run.parent
+            return run
+
+        def busy(run: Run) -> bool:
+            top = root(run)
+            return top.active or any(r.active for r in self._descendants(top))
+
+        done = sorted((r for r in self.runs.values() if not r.active),
+                      key=lambda r: r.finished or r.started, reverse=True)
+        dropped = 0
+        for run in done[keep:]:
+            if busy(run):
+                continue
+            self.runs.pop(run.id, None)
+            run.messages = []
+            run.inbox = []
+            dropped += 1
+        return dropped
 
     def find(self, ref: str) -> Run | None:
         ref = (ref or "").strip().lower()
@@ -453,10 +484,27 @@ class Hub:
                              (f"\n\nContext:\n{run.context}" if run.context else "") + memory_note}]
         run.status = "working"
         self.emit("start", run, run.task)
+        # A background job has an overall deadline and each model step a cap: 40 steps of a 180 s client timeout
+        # over several models could hold a job (and its screen turn) for hours (audit, Dec 2026).
+        # Time spent waiting for the user's answer (ask_user) moves the deadline on: it is not the job's time.
+        run.deadline_at = time.monotonic() + background.JOB_DEADLINE if mint_job else None
+        deadline = run.deadline_at
+
+        def left(cap: float | None = None) -> float | None:
+            if run.deadline_at is None:
+                return cap
+            remaining = max(0.0, run.deadline_at - time.monotonic())
+            return min(cap, remaining) if cap is not None else remaining
+
+        def out_of_time() -> str:
+            return (f"Ran out of time: background jobs get {background.JOB_DEADLINE / 60:.0f} minutes and this one "
+                    f"had not finished after {run.steps} steps. What it did so far stays done; say so plainly.")
         try:
             for step in range(int(agent.get("max_steps", 24))):
                 if run.stop:
                     return await self._end(run, "stopped", "Stopped on request.")
+                if deadline is not None and time.monotonic() >= run.deadline_at:
+                    return await self._end(run, "failed", out_of_time())
                 if run.inbox:
                     notes = [m for m in run.inbox if m.startswith("[Team note")]
                     updates = [m for m in run.inbox if not m.startswith("[Team note")]
@@ -470,7 +518,19 @@ class Hub:
                 run.steps = step + 1
                 run.doing = "thinking"
                 self.emit("thinking", run)
-                out = await asyncio.to_thread(providers.chat, run.agent, system, run.messages, schema, run.effort)
+                thinking = asyncio.to_thread(providers.chat, run.agent, system, run.messages, schema, run.effort)
+                if deadline is None:
+                    out = await thinking
+                else:
+                    cap = left(background.STEP_CAP)
+                    try:
+                        out = await asyncio.wait_for(thinking, cap)
+                    except asyncio.TimeoutError:
+                        if time.monotonic() >= run.deadline_at:
+                            return await self._end(run, "failed", out_of_time())
+                        return await self._end(run, "failed", f"The model did not answer within {cap:.0f} s "
+                                               f"(step {run.steps}), so the job was stopped rather than left "
+                                               "hanging. Nothing more was done; say so plainly.")
                 if step == 0 and out.get("note"):
                     self.emit("note", run, out["note"])
                 run.model = f"{out.get('provider')}/{out.get('model')}"
@@ -492,16 +552,41 @@ class Hub:
                 run.messages.append({"role": "assistant", "content": out["text"], "tool_calls": out["tool_calls"],
                                      **_continuation(out)})
                 calls = out["tool_calls"]
-                if mint_job and background.parallel_safe(calls):
-                    results = await asyncio.gather(*(self._tool(run, c, workspace) for c in calls))
-                elif len(calls) > 1 and all(c["name"] in _PARALLEL for c in calls):
-                    # Independent lookups in one step run together (searches, page
-                    # reads): Astra's 16 one-at-a-time searches took 65 s in testing.
-                    results = await asyncio.gather(*(self._tool(run, c, workspace) for c in calls))
-                else:
-                    results = []
+
+                async def act() -> list:
+                    if mint_job and background.parallel_safe(calls):
+                        return await asyncio.gather(*(self._tool(run, c, workspace) for c in calls))
+                    if len(calls) > 1 and all(c["name"] in _PARALLEL for c in calls):
+                        # Independent lookups in one step run together (searches, page
+                        # reads): Astra's 16 one-at-a-time searches took 65 s in testing.
+                        return await asyncio.gather(*(self._tool(run, c, workspace) for c in calls))
+                    done = []
                     for call in calls:
-                        results.append("(skipped: stopped)" if run.stop else await self._tool(run, call, workspace))
+                        done.append("(skipped: stopped)" if run.stop else await self._tool(run, call, workspace))
+                    return done
+                if deadline is None:
+                    results = await act()
+                elif any(c["name"] == "ask_user" for c in calls):
+                    # A question waits for the user, on their time (ANSWER_TIMEOUT; the deadline moves on by it);
+                    # every other call in the step keeps the deadline. One after another, so the waits add up right.
+                    results, asked = [], False
+                    for call in calls:
+                        if run.stop:
+                            results.append("(skipped: stopped)")
+                        elif call["name"] == "ask_user":
+                            results.append("(one question at a time: ask it again after this answer)" if asked
+                                           else await self._tool(run, call, workspace))
+                            asked = True
+                        else:
+                            try:
+                                results.append(await asyncio.wait_for(self._tool(run, call, workspace), left()))
+                            except asyncio.TimeoutError:
+                                return await self._end(run, "failed", out_of_time())
+                else:
+                    try:
+                        results = await asyncio.wait_for(act(), left())
+                    except asyncio.TimeoutError:
+                        return await self._end(run, "failed", out_of_time())
                 for call, result in zip(calls, results):
                     run.messages.append({"role": "tool", "tool_call_id": call["id"], "name": call["name"],
                                          "content": result})
@@ -532,10 +617,14 @@ class Hub:
                        f"\"{question}\". Ask the user this now, briefly and in your own words; when they answer, "
                        "pass the answer back with answer_agent.")
             await self.tell_mint(ask, wake=True)
+            asked_at = time.monotonic()
             try:
                 answer = await asyncio.wait_for(asyncio.shield(run.answer), ANSWER_TIMEOUT)
             except asyncio.TimeoutError:
                 answer = "(no answer in 15 minutes - make a sensible assumption and say which)"
+            finally:
+                if getattr(run, "deadline_at", None) is not None:
+                    run.deadline_at += time.monotonic() - asked_at
             run.status, run.question, run.answer = "working", None, None
             return f"The user answered: {answer}"
         if name == "report_progress":

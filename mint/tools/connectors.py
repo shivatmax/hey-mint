@@ -51,8 +51,11 @@ PRIVACY = "x-apple.systempreferences:com.apple.preference.security?Privacy_"
 
 HOW = {"builtin": "Built into Mint", "account": "macOS account", "scripting": "App scripting",
        "url": "URL scheme", "shortcuts": "Shortcuts", "browser": "Browser", "key": "API key"}
-STATES = {"connected": "Connected", "setup": "Not set up", "missing": "Not installed",
+STATES = {"connected": "Connected", "installed": "Installed", "setup": "Not set up", "missing": "Not installed",
           "scriptable": "Scriptable: Mint can make a connector"}
+# "connected" only after a real check (a read, macOS's permission, its links opening it, a passing Test); an app
+# that is only on this Mac is "installed" - "Ready to open" - never "Connected".
+READY_TO_OPEN = "Ready to open"
 
 # AEDeterminePermissionToAutomateTarget results
 AE_OK, AE_DENIED, AE_WOULD_ASK, AE_NOT_RUNNING = 0, -1743, -1744, -600
@@ -487,7 +490,9 @@ class Connector:
             return ask_automation(app["bundle_id"], app["name"])
         if self.settings_page:
             return f"Set it up in Settings ▸ {_PAGE_TITLES.get(self.settings_page, self.settings_page)}."
-        return f"{self.name}: nothing to set up - Mint can use it now."
+        words = self.test()                      # nothing to set up: check it for real - only that connects it
+        mark_checked(self.id, checked_ok(words))
+        return words
 
     def test(self) -> str:
         """A read-only check that it really works: its own test, else check_basics."""
@@ -507,10 +512,44 @@ class Connector:
 _PAGE_TITLES = {"accounts": "Accounts & connections", "models": "Models & agents", "apple_shortcuts": "Shortcuts"}
 
 
+# Connectors whose check passed in this run (Connect / Test, or its links seen opening it): id -> when. In memory:
+# a restart checks afresh.
+_verified: dict[str, float] = {}
+
+
+def mark_checked(cid: str, ok: bool) -> None:
+    """A real check of this connector passed (or failed): only a passing one makes an installed app Connected."""
+    if ok:
+        _verified[cid] = time.time()
+    else:
+        _verified.pop(cid, None)
+
+
+def checked_ok(words: str) -> bool:
+    """A Test's words say it worked (the tests here start their failures with these)."""
+    words = str(words or "")
+    return not words.startswith(("Didn't work", "Not ready", "Not checked", "FAILED")) and \
+        "isn't installed" not in words
+
+
+def _links_open(app: dict) -> bool:
+    """Its own links (facetime:, podcasts:, maps:...) open this very app: Mint's way in works."""
+    schemes = [x for x in app.get("schemes") or [] if x.lower() not in ("http", "https", "file")]
+    if not schemes:
+        return False
+    path = _scheme_owner(schemes[0])
+    try:
+        return bool(path) and Path(path).resolve() == Path(app["path"]).resolve()
+    except (OSError, KeyError, TypeError):
+        return False
+
+
 def _app_status(c: Connector, deep: bool) -> tuple[str, str]:
-    """Installed? Then, for scripting, whether macOS lets Mint control it (without asking)."""
+    """Installed? Then, for scripting, whether macOS lets Mint control it (without asking). An app Mint only opens
+    (its links, its window) is "installed" ("Ready to open") until a real check passed: its links seen opening it
+    (deep), or its Connect / Test."""
     if not c.bundles:
-        return "connected", "Ready"
+        return ("connected", "Checked") if c.id in _verified else ("setup", "Not checked yet")
     app = c.app()
     if app is None:
         return "missing", "Not installed"
@@ -525,7 +564,15 @@ def _app_status(c: Connector, deep: bool) -> tuple[str, str]:
     custom = _custom_for(app["bundle_id"])
     if custom:
         return "connected", f"Your connector: {len(custom.get('actions') or [])} actions"
-    return "connected", app["name"] if app["name"] != c.name else "Ready"
+    if "scripting" in c.how:
+        return "connected", app["name"] if app["name"] != c.name else "Ready"
+    if deep and "url" in c.how:                  # a real check, again each time: its links open this app
+        ok = _links_open(app)
+        mark_checked(c.id, ok)
+        return ("connected", "Its links open it") if ok else ("installed", READY_TO_OPEN)
+    if c.id in _verified:
+        return "connected", app["name"] if app["name"] != c.name else "Ready"
+    return "installed", READY_TO_OPEN
 
 
 def _scheme_owner(scheme: str) -> str:
@@ -538,11 +585,12 @@ def _scheme_owner(scheme: str) -> str:
         return ""
 
 
-def check_basics(c: "Connector", owner: Callable[[str], str] = _scheme_owner,
+def check_basics(c: "Connector", owner: Callable[[str], str] | None = None,
                  control: Callable[[str], int] | None = None, app: dict | None = None) -> str:
     """The test for a connector without one of its own - nothing is run in the app, nothing opens: the app is
     installed, macOS lets Mint control it (for scripting), its links open it, and its live status."""
     control = control or automation
+    owner = owner or _scheme_owner
     live = c.status(deep=True)
     status = f"{STATES[live['state']]} - {live['detail']}"
     waiting = live["state"] != "connected"
@@ -570,6 +618,8 @@ def check_basics(c: "Connector", owner: Callable[[str], str] = _scheme_owner,
             problem = problem or f"its {schemes[0]}: links don't open {app['name']}"
     if problem:
         return f"Didn't work: {problem}."
+    if waiting and live["state"] == "installed":
+        return "Not checked: " + ", ".join(found) + ", but Mint has no read that shows it works yet."
     if waiting:
         return "Not ready yet: " + ", ".join(found) + f", but: {live['detail']}."
     return "Checked: " + ", ".join(found) + f" ({status})."
@@ -607,7 +657,7 @@ def _privacy_check(kind: str):
             return "setup", f"{label} access is off for Mint"
         if status == 0:
             return "setup", f"Allow {label} once"
-        return "connected", "Ready"
+        return "installed", "Couldn't check access"         # macOS didn't say: never "Connected" unchecked
     return check
 
 
@@ -673,7 +723,7 @@ def _microsoft_check(c: Connector, deep: bool) -> tuple[str, str]:
     if sources or mail:
         return "connected", f"{len(set(sources) | set(mail))} Microsoft account(s)"
     if outlook:
-        return "connected", "Outlook app"
+        return "installed", "Outlook app (no account in Internet Accounts)"
     return "setup", "Add in Internet Accounts"
 
 
@@ -744,7 +794,7 @@ def _shortcuts_check(c: Connector, deep: bool) -> tuple[str, str]:
     have = set(apple_shortcuts._cache["names"]) if not deep and apple_shortcuts._cache["at"] else \
         shortcut_library.installed(fresh=False)
     if not have and not deep:
-        return "connected", "Ready"
+        return "installed", READY_TO_OPEN       # nothing read yet: Test reads the shortcuts
     missing = [n for n in shortcut_library.mint_names() if n not in have]
     theirs = len([n for n in have if n not in shortcut_library.mint_names()])
     if missing:
@@ -762,7 +812,7 @@ def _playground_check(c: Connector, deep: bool) -> tuple[str, str]:
     draw = shortcut_library.registry()[0]["name"]
     if have and draw not in have:
         return "setup", "Add Mint's drawing shortcut"
-    return "connected", "Ready" if have else "Ready (via Mint's shortcut)"
+    return ("connected", "Ready") if have else ("installed", READY_TO_OPEN)
 
 
 def _playground_connect(c: Connector) -> str:
@@ -797,10 +847,29 @@ def _keys_check(c: Connector, deep: bool) -> tuple[str, str]:
     return "connected", ", ".join(have)
 
 
+def _mic_status() -> int:
+    """macOS's microphone permission for Mint: 0 not asked, 1 restricted, 2 denied, 3 allowed; -1 unknown."""
+    try:
+        import AVFoundation
+        return int(AVFoundation.AVCaptureDevice.authorizationStatusForMediaType_(AVFoundation.AVMediaTypeAudio))
+    except Exception:
+        return -1
+
+
 def _meetings_check(c: Connector, deep: bool) -> tuple[str, str]:
+    """Recording needs the microphone: connected once macOS allows it (a real check), never on the call apps
+    alone."""
     have = [n for n, ids in (("Zoom", ("us.zoom.xos",)), ("Teams", ("com.microsoft.teams2", "com.microsoft.teams")))
             if app_for(ids)]
-    return "connected", " + ".join(have + ["Meet in the browser"])
+    apps = " + ".join(have + ["Meet in the browser"])
+    mic = _mic_status()
+    if mic == 3 or c.id in _verified:
+        return "connected", apps
+    if mic in (1, 2):
+        return "setup", "Microphone access is off for Mint"
+    if mic == 0:
+        return "setup", "Allow the microphone once"
+    return "installed", f"Not checked: {apps}"
 
 
 def _slack_check(c: Connector, deep: bool) -> tuple[str, str]:
@@ -811,14 +880,27 @@ def _slack_check(c: Connector, deep: bool) -> tuple[str, str]:
     except Exception:
         spaces = {}
     if state == "missing":
-        return "connected", "In the browser (app not installed)"
+        return "missing", "Not installed (works in the browser)"
+    if state != "connected":                     # installed, not checked: say so, not "Desktop app ✓"
+        return state, detail
     return state, f"{len(spaces)} workspace name{'s' * (len(spaces) != 1)} set" if spaces else "Desktop app"
 
 
 def _ai_apps_check(c: Connector, deep: bool) -> tuple[str, str]:
     have = [n for n, b in (("ChatGPT", ("com.openai.codex", "com.openai.chat")),
                            ("Claude", ("com.anthropic.claudefordesktop",))) if app_for(b)]
-    return ("connected", " + ".join(have)) if have else ("missing", "Neither app installed")
+    if not have:
+        return "missing", "Neither app installed"
+    # Mint reads their windows through Accessibility: allowed is a real check; installed alone is not
+    return ("connected" if c.id in _verified or _ax_trusted() else "installed"), " + ".join(have)
+
+
+def _ax_trusted() -> bool:
+    try:
+        import ApplicationServices
+        return bool(ApplicationServices.AXIsProcessTrusted())
+    except Exception:
+        return False
 
 
 def _any_installed(names_ids: tuple):
@@ -1186,10 +1268,12 @@ def get(cid: str) -> Connector | None:
 
 def list_text(deep: bool = True) -> str:
     snap = snapshot(deep=deep)
-    by = {"connected": [], "setup": [], "missing": []}
+    by = {"connected": [], "installed": [], "setup": [], "missing": []}
     for row in snap["library"]:
-        by[row["state"]].append(f"{row['name']} ({row['detail']})")
+        by.setdefault(row["state"], []).append(f"{row['name']} ({row['detail']})")
     lines = ["Connected: " + "; ".join(by["connected"])]
+    if by["installed"]:
+        lines.append("Installed, not checked yet (Mint can open them): " + "; ".join(by["installed"]))
     if by["setup"]:
         lines.append("On this Mac, not set up yet: " + "; ".join(by["setup"]))
     if by["missing"]:

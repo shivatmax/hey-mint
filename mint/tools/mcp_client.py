@@ -27,6 +27,7 @@ import html
 import http.server
 import json
 import logging
+import re
 import secrets
 import socket
 import threading
@@ -188,6 +189,40 @@ def challenge_scope(www_authenticate: str) -> str:
         if key.strip().lower().split()[-1:] == ["scope"]:
             return value.strip().strip('"')
     return ""
+
+
+# Scopes Mint never asks for unless an app's own entry names them (hub.Service.scopes) or the server's own 401
+# challenge does: running the account (admin, owner), its billing, acting as someone else, or deleting - not what
+# reading and everyday changes need.
+PRIVILEGED = {"admin", "administrator", "admins", "owner", "sudo", "superuser", "root", "manage", "management",
+              "delete", "destroy", "purge", "billing", "payment", "payments", "impersonate", "impersonation"}
+
+
+def least_scopes(supported) -> str:
+    """The scopes to ask for when neither the app's entry nor the server's challenge names any: never every scope
+    the server lists (that asked for admin and webhook-managing rights Mint never uses). The listed scopes without
+    the privileged ones; "" (no scope sent: the server's own default) when nothing ordinary is listed."""
+    keep = []
+    for raw in supported or []:
+        scope = str(raw or "").strip()
+        words = set(re.split(r"[^a-z0-9]+", scope.lower())) - {""}
+        if scope and " " not in scope and "*" not in scope and not words & PRIVILEGED:
+            keep.append(scope)
+    return " ".join(dict.fromkeys(keep))
+
+
+def _challenge(server_url: str) -> str:
+    """The WWW-Authenticate of the server's own 401 to a request without a sign-in (its scope="..." is the scope
+    MCP says to ask for first); '' when it doesn't send one. Only at sign-in: one small request."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                       "params": {"protocolVersion": PROTOCOL, "capabilities": {},
+                                  "clientInfo": {"name": CLIENT_NAME, "version": "1"}}}).encode()
+    try:
+        reply = request("POST", server_url, {"Content-Type": "application/json",
+                                             "Accept": "application/json, text/event-stream"}, body, timeout=15)
+    except McpError:
+        return ""
+    return reply.header("www-authenticate") if reply.status == 401 else ""
 
 
 def protected_resource(server_url: str, hint: str = "") -> dict:
@@ -437,9 +472,17 @@ class OAuth:
             if reply.status != 200 or error or not (answer or {}).get("access_token") and not (
                     isinstance(answer, dict) and isinstance(answer.get("authed_user"), dict)):
                 log.info("refresh refused for %s: %s %s", self.server_url, reply.status, error or reply.body[:120])
-                if error in DEAD_REFRESH:            # only a dead refresh token is forgotten; a hiccup keeps it
-                    saved["tokens"] = {}
+                if error in DEAD_REFRESH and reply.status in (200, 400, 401):
+                    saved["tokens"] = {}             # only a dead refresh token is forgotten; a hiccup keeps it
                     self.store.put(saved)
+                    return False
+                temporary = (reply.status in (408, 429) or not 400 <= reply.status < 500       # 5xx, 200, 0
+                             or (reply.status in (401, 403, 404) and not error))                # a gateway page
+                if temporary:
+                    # The sign-in server is busy or down (or answered without a token): the sign-in is still good.
+                    # Not AuthNeeded - that would show the app as signed out and hide it until a reconnect.
+                    raise McpError(f"{self.server_url} sign-in server didn't answer properly ({reply.status}); "
+                                   "the sign-in is kept - try again in a moment")
                 return False
             saved["tokens"] = self._keep(answer, old=tokens)
             self.store.put(saved)
@@ -502,7 +545,8 @@ class OAuth:
         if not meta:
             raise McpError(f"couldn't read the sign-in settings of {urllib.parse.urlsplit(issuer).netloc}")
         resource = prm.get("resource") or self.server_url
-        scope = self.scopes or challenge_scope(www_authenticate) or " ".join(prm.get("scopes_supported") or [])
+        scope = self.scopes or challenge_scope(www_authenticate) or challenge_scope(_challenge(self.server_url)) \
+            or least_scopes(prm.get("scopes_supported") or [])
         try:
             loop = Loopback(port=self.redirect_port, host=self.redirect_host)
         except OSError:

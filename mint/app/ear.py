@@ -16,7 +16,7 @@ path - the same wake word model, the voice lock, the phrase cut - so "Hey Mint,
 open Slack" said while the app is starting is heard in full.
 
     START reason=wake lag=4160 pre=96000\\n<pre bytes><live bytes>...
-    reasons: launch (app opened), wake, console (⌘J / orb / menu), settings
+    reasons: launch (app opened), wake, console (⌘J / orb / menu), settings, notch (the Ear's notch clicked)
 
 This app answers READY (its orb and menu are up: the Ear hides its own) and
 STOP (its microphone runs: the Ear stops listening).
@@ -48,6 +48,36 @@ UNLOADED = 75
 def managed() -> bool:
     """Started by Mint Ear (Mint.app), so unloading hands back to it."""
     return bool(os.environ.get("MINT_EAR_SOCKET"))
+
+
+def write_waiting(lock_needs_processing: bool) -> None:
+    """Before unloading: how Mint listens while it waits (session._quiet_asleep_wanted), for the Ear to listen the
+    same way - its own guess from the files can't tell a voiceprint Mint could not use (Listener.swift)."""
+    import json
+
+    from mint.core import config
+    try:
+        folder = config.PROJECT_ROOT / "ear"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "waiting.json").write_text(json.dumps({"lock_needs_processing": bool(lock_needs_processing)}))
+    except OSError:
+        log.debug("ear/waiting.json not written", exc_info=True)
+
+
+def stands_in_for_notch() -> bool:
+    """This Ear (Dec 2026 on) shows a plain notch in notch mode - click it, say the wake word or press the shortcut
+    and Mint comes back - so Mint may unload in notch mode too. Older Ears only have the floating orb."""
+    return managed() and os.environ.get("MINT_EAR_NOTCH") == "1" and _camera_notch()
+
+
+def _camera_notch() -> bool:
+    """A screen with a camera notch: the only place the Ear draws its stand-in (without one, Mint's notch is an
+    island drawn in the menu bar, which the Ear does not draw - so Mint stays loaded there, as before)."""
+    try:
+        import AppKit
+        return any(screen.safeAreaInsets().top > 0 for screen in AppKit.NSScreen.screens())
+    except Exception:
+        return False
 
 
 class Link:

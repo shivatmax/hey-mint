@@ -11,7 +11,10 @@ final class EarUI: NSObject {
 
     private var item: NSStatusItem?
     private var orb: NSPanel?
-    private var hoverTimer: Timer?
+    private var orbHit: NSPanel?                   // the clickable spot on the orb (the picture lets clicks through)
+    private var notch: NSPanel?                    // notch mode: a plain black notch, click to bring Mint back
+    private var notchWanted = false
+    private var screenObserver: NSObjectProtocol?
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private let root: String
@@ -22,7 +25,7 @@ final class EarUI: NSObject {
 
     // --- menu bar ------------------------------------------------------------------
 
-    func show(name: String, paused: Bool, shortcut: String) {
+    func show(name: String, paused: Bool, shortcut: String, notchMode: Bool = false) {
         if item == nil {
             item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         }
@@ -49,18 +52,31 @@ final class EarUI: NSObject {
         quit.target = self
         menu.addItem(quit)
         item?.menu = menu
-        showOrb()
+        if notchMode {
+            hideOrb()
+            showNotch()
+        } else {
+            notchWanted = false
+            hideNotch()
+            showOrb()
+        }
         register(shortcut)
     }
 
     func hide() {
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
-        hoverTimer?.invalidate()
-        hoverTimer = nil
+        hideOrb()
+        notchWanted = false
+        hideNotch()
+        unregister()
+    }
+
+    private func hideOrb() {
         orb?.orderOut(nil)
         orb = nil
-        unregister()
+        orbHit?.orderOut(nil)
+        orbHit = nil
     }
 
     @objc private func openConsole() { onOpen?("console") }
@@ -127,14 +143,77 @@ final class EarUI: NSObject {
         panel.orderFrontRegardless()
         orb = panel
 
-        // Clickable only on the orb itself, as in Mint: elsewhere the window is air.
-        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak panel] _ in
-            guard let panel else { return }
-            let mouse = NSEvent.mouseLocation
-            let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
-            let over = hypot(mouse.x - center.x, mouse.y - center.y) < diameter * 0.75
-            if panel.ignoresMouseEvents == over { panel.ignoresMouseEvents = !over }
+        // Clickable only on the orb itself, as in Mint: elsewhere the window is air. A small panel of its own
+        // over the orb takes the click (before Dec 2026 a 10-a-second timer moved the pointer test - all day,
+        // for a picture).
+        let spot = diameter * 1.2                  // about the old pointer test's circle (radius 0.75 x diameter)
+        let hit = NSPanel(contentRect: NSRect(x: x + (size - spot) / 2, y: y + (size - spot) / 2, width: spot, height: spot),
+                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        hit.level = .statusBar
+        hit.isOpaque = false
+        hit.backgroundColor = .clear
+        hit.hasShadow = false
+        hit.ignoresMouseEvents = false
+        hit.hidesOnDeactivate = false
+        hit.collectionBehavior = panel.collectionBehavior
+        hit.sharingType = .none
+        let target = OrbView(frame: NSRect(x: 0, y: 0, width: spot, height: spot))
+        target.wantsLayer = true
+        target.layer?.backgroundColor = NSColor(white: 0, alpha: 0.01).cgColor     // never click-through
+        target.onClick = { [weak self] in self?.onOpen?("console") }
+        hit.contentView = target
+        hit.orderFrontRegardless()
+        orbHit = hit
+    }
+
+    // --- notch mode ------------------------------------------------------------------
+
+    /// Notch mode, unloaded: no orb (Mint lives in the notch). Over a real camera notch, a black shape exactly its
+    /// size - invisible - that brings Mint (and its notch) back on a click. A screen without a notch gets nothing:
+    /// a panel there would sit on the menu bar and take its clicks; the wake word, the menu-bar glyph and the
+    /// shortcut bring Mint back as with the orb. No timer: Core Animation draws it once; it is placed again when
+    /// the displays change.
+    private func showNotch() {
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.notch != nil || self.notchWanted else { return }
+                self.hideNotch()
+                self.showNotch()
+            }
         }
+        notchWanted = true
+        guard notch == nil else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
+              let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else { return }
+        let frame = screen.frame
+        let width = max(120, right.minX - left.maxX)
+        let height = screen.safeAreaInsets.top
+        let rect = NSRect(x: frame.midX - width / 2, y: frame.maxY - height, width: width, height: height)
+        let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.sharingType = .none
+        let view = OrbView(frame: NSRect(origin: .zero, size: rect.size))
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor
+        view.layer?.cornerRadius = min(10, height / 2)
+        view.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]     // rounded at the bottom
+        view.toolTip = "Mint is resting - click to bring it back, or say the wake word"
+        view.onClick = { [weak self] in self?.onOpen?("notch") }
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        notch = panel
+    }
+
+    private func hideNotch() {
+        notch?.orderOut(nil)
+        notch = nil
     }
 
     // --- ⌘J ------------------------------------------------------------------------

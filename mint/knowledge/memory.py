@@ -709,12 +709,21 @@ def refresh_vectors() -> int:
         for b, v in zip(batch, vectors):
             store[b["id"]] = {"h": _hash(b["text"]), "m": model, "v": v}
         done += len(batch)
-    live_ids = {b["id"] for b in bank}
-    stale = [k for k in store if k not in live_ids]
-    for k in stale:
-        store.pop(k)
-    if done or stale:
-        _write_vectors(store)
+    with _lock:
+        # The bank as it is NOW: blocks forgotten (or the whole bank cleared) while the batches were embedded
+        # must not have their vectors written back.
+        live_ids = {b["id"] for b in all_blocks()}
+        stale = [k for k in store if k not in live_ids]
+        for k in stale:
+            store.pop(k)
+        if not live_ids:
+            try:
+                _p("vectors.json").unlink()
+            except OSError:
+                pass
+            return done
+        if done or stale:
+            _write_vectors(store)
     return done
 
 
@@ -1293,12 +1302,20 @@ def forget(what: str, for_good: bool = False) -> str:
 
 
 def clear() -> None:
+    """Every fact, episode and profile line, with their embeddings, change log and backups - and the first flat
+    file, which _load would otherwise bring back once bank.json is gone."""
+    import shutil
     with _lock:
         for name in ("bank.json", "MEMORY.md", "changes.jsonl", "tidied.json", "vectors.json"):
             try:
                 _p(name).unlink()
             except OSError:
                 pass
+        shutil.rmtree(_p("backups"), ignore_errors=True)
+        try:
+            LEGACY.unlink()
+        except OSError:
+            pass
 
 
 # --- learning from conversation -----------------------------------------------------------------
@@ -1351,7 +1368,7 @@ JSON only: {{"facts": [{{"text": "...", "section": "{sections}", "kind": "profil
 MAX_EXTRACT = 6
 
 
-def extract(conversation: str) -> list[str]:
+def extract(conversation: str, still=None) -> list[str]:
     """Pull durable notes about the user out of a conversation (one LLM call) and add them (origin auto),
     each deduplicated / superseded against the whole bank."""
     from mint.core import llm
@@ -1370,6 +1387,8 @@ def extract(conversation: str) -> list[str]:
             log.info("memory: skipped a transient fact: %s", text[:80])
             continue
         about = [str(n) for n in fact.get("about") or [] if str(n).strip()][:4]
+        if still is not None and not still():
+            break                                  # "Forget conversation history" came while the model worked
         result = add(text, section=str(fact.get("section") or ""), origin="auto", kind=kind, about=about)
         if result.startswith(("Remembered", "Updated")):
             added.append(result)

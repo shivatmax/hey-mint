@@ -166,6 +166,8 @@ ORB_HELD_LEVEL = Quartz.CGWindowLevelForKey(Quartz.kCGMainMenuWindowLevelKey) + 
 
 
 class _Ticker(AppKit.NSObject):
+    owner = None    # (class default: read every tick, an instance-only attribute walks the ObjC classes)
+
     def initWithOwner_(self, owner):
         self = objc.super(_Ticker, self).init()
         if self is None:
@@ -609,6 +611,26 @@ class HUD:
         if self._built and name not in ("step_done",):
             self.chat.action(key, activity.phrase(name, args))
 
+    def activity_note(self, name: str, text: str, key: int | None = None) -> None:
+        """A live progress line for the step running now ("Reading Linear · list issues"): it takes the step's
+        place in the status line (beside the orb, or under the notch) until the step ends. Only for that tool -
+        a deep read that went on in the background never writes over another step (`key`: the step it belongs to,
+        when the caller knows it - another run of the same tool doesn't write on this one either)."""
+        text = " ".join(str(text or "").split())[:90]
+
+        def apply():
+            if self._activity is None or self._activity.get("name") != name or not text:
+                return
+            if key is not None and self._activity.get("key") != key:
+                return
+            if self._activity.get("note") == text:
+                return
+            self._activity["note"] = text
+            self._bubble_dirty = True
+            self._touch()
+            self._update_chat_status()
+        AppHelper.callAfter(apply)
+
     def activity_end(self, name: str, ok: bool) -> None:
         def apply():
             current = self._activity
@@ -752,7 +774,7 @@ class HUD:
         if self._state == "speaking" and not prefs.get("voice"):
             text = "Replying (silent)"
         if self._activity:
-            text = self._activity["text"]
+            text = self._activity.get("note") or self._activity["text"]
         if not prefs.get("mic") and self._state in ("paused", "sleeping"):
             text = "Mic off"
         busy = self._activity is not None or self._state in ("working", "thinking")
@@ -760,7 +782,7 @@ class HUD:
 
     def _status_line(self, now: float) -> str:
         if self._activity:
-            text = self._activity["text"]
+            text = self._activity.get("note") or self._activity["text"]
             if text.endswith("…"):                  # already shortened: no dots after its ellipsis
                 return text
             return text + "." * (1 + int(now * 3) % 3)

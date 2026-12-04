@@ -163,13 +163,31 @@ def _write(entry: dict) -> None:
         f.write(json.dumps({"t": round(time.time()), **entry}, ensure_ascii=False) + "\n")
 
 
+EVERY_LOW_POWER = 30.0      # s between looks in Low Power Mode
+OFF_EVERY = 15.0            # the timeline off: how soon turning it on is noticed
+AWAY_MAX = 1800.0           # idle written and nobody there: no looks until someone is back (at most this long)
+
+
+def _pause() -> None:
+    """Between two looks. Once "idle" is written and nobody is there (the display asleep, the screen locked) there
+    is nothing to note: no looks until someone is back, then one at once (Dec 2026, battery: a look every 15 s, all
+    night). Until then it looks as before, so idle is still written after IDLE_AFTER, as always."""
+    from mint.core import powerstate
+    if not enabled():
+        time.sleep(OFF_EVERY)
+    elif _last["key"] == "idle" and powerstate.away():
+        powerstate.wait_present(AWAY_MAX)
+    else:
+        powerstate.nap(EVERY_LOW_POWER if powerstate.low_power() else EVERY)
+
+
 def _loop() -> None:
     pruned = 0.0
     while True:
         if time.time() - pruned > 6 * 3600:      # Mint can stay loaded for days
             prune()
             pruned = time.time()
-        time.sleep(EVERY)
+        _pause()
         if not enabled():
             _last.update(key="", at=0.0)
             continue

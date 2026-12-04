@@ -176,7 +176,8 @@ def _live_config() -> types.LiveConnectConfig:
     from mint.tools.diet import clip
     personal = custom.prompt_addendum()
     # The running notes grow with use: capped, so the prompt re-read on every tool step stays small (9 Oct).
-    remembered = clip(memory.summary(), 1200, "recall_history has more")
+    from mint.core import untrusted
+    remembered = clip(untrusted.notes_for_prompt(memory.summary()), 1200, "recall_history has more")
     from mint.voice import vocab
     words = vocab.prompt_text()
     from mint.core import prefs as _prefs
@@ -196,7 +197,8 @@ def _live_config() -> types.LiveConnectConfig:
                       f"(your own notes; use them, do not recite them):\n{remembered}" if remembered else "")
                    + (f"\n\n{jobs}" if (jobs := _jobs_note()) else "")
                    + (f"\n\n{brain}" if (brain := _claude_note()) else "")
-                   + (f"\n\n{compaction.framed(clip(_carry_over, 2000))}" if _carry_over else ""))
+                   + (f"\n\n{compaction.framed(clip(untrusted.notes_for_prompt(_carry_over), 2000))}"
+                      if _carry_over else ""))
     from mint.tools import diet as tool_diet
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
@@ -462,6 +464,27 @@ class Mint:
             self._preroll = PreRoll(seconds=2.0, rate=config.SEND_SAMPLE_RATE)
         self.refresh_voice_lock()
 
+    def _tell_if_voice_lock_broken(self) -> None:
+        """A voiceprint that can't be read keeps the lock shut (voicelock fails closed): Mint then ignores live
+        speech, so say why - once, unless it is already rebuilding itself from the saved recordings."""
+        from mint.core import prefs
+        from mint.voice import voicelock
+        try:
+            health = voicelock.health()
+        except Exception:
+            return
+        if not health.get("blocking") or getattr(self, "_recalibrating", False):
+            self._told_broken_lock = False
+            return
+        if getattr(self, "_told_broken_lock", False):
+            return
+        self._told_broken_lock = True
+        self._print(f"[voice lock: {health.get('message', 'voiceprint unreadable')}]")
+        try:
+            skills.notify(prefs.name(), health.get("message") or "Your voice lock needs retraining.")
+        except Exception:
+            log.debug("voice lock notice", exc_info=True)
+
     def refresh_voice_lock(self) -> None:
         """Turn the voice lock on or off to match settings and enrolment."""
         from mint.core import prefs
@@ -480,8 +503,8 @@ class Mint:
             def recalibrate():
                 try:
                     recorded = voicelock.load_recordings()
-                    if not recorded or not recorded[0]:
-                        return
+                    if not recorded or not recorded[0] or not voicelock.RECORDINGS.exists():
+                        return                  # nothing to rebuild from (or "Forget my voice" came meanwhile)
                     self._print("[voice lock: rebuilding from your saved recordings (about a minute)…]")
                     report = lock.enroll(*recorded)
                     from mint.voice.enroll import train_personal_wake
@@ -517,6 +540,7 @@ class Mint:
             self._gate = None
         if self._wake is not None and hasattr(self._wake, "load"):
             self._wake.load()        # picks up a freshly trained personal "Hey Mint"
+        self._tell_if_voice_lock_broken()
         self._print(f"[voice lock {'on' if on else 'off'}"
                     + ((" - rebuilding your voiceprint from your saved recordings" if getattr(self, "_recalibrating", False)
                         else " - the voice model was upgraded: please retrain your voice") if lock.stale
@@ -951,6 +975,23 @@ class Mint:
     # --- microphone routing ----------------------------------------------------
 
     async def _on_audio(self, pcm: bytes, from_ear: bool = False) -> None:
+        # Only waiting for the wake word (set by the asleep branch of _route_audio): the audio engine may bypass
+        # its voice-processing DSP while the room is quiet (audio_vp.QUIET_FOR); anything else brings it back now.
+        self._idle_frame = False
+        try:
+            await Mint._route_audio(self, pcm, from_ear)     # (tests call _on_audio on stand-in objects)
+        finally:
+            audio = self.audio
+            if self._idle_frame:
+                audio.idle_ok = True
+            elif getattr(audio, "idle_ok", False) or getattr(audio, "bypassed", False):
+                process_now = getattr(audio, "process_now", None)
+                if process_now is not None:
+                    process_now("Mint is listening")
+                else:
+                    audio.idle_ok = False
+
+    async def _route_audio(self, pcm: bytes, from_ear: bool) -> None:
         for probe in list(getattr(self, "_mic_probes", ())):
             try:
                 probe(pcm)                        # the mic test hears exactly what Mint hears
@@ -998,6 +1039,7 @@ class Mint:
             self._near_miss(fired)
             if fired and self._wake_is_user():
                 await self.wake_up("wake word")
+            self._idle_frame = self.asleep and not self._pending_wake and self.enroller is None
             return
 
         if self._busy and not self._heard_during_work and not self.listen_while_working:
@@ -1398,6 +1440,8 @@ class Mint:
                                  floor=self._gate.speech_threshold())
         verdict, phrase, voice = voicelock.current().wake_verdict(audio)
         mic = ", plain mic" if voicelock.capture_shift else ""       # to tune voicelock.PLAIN_MIC from real wakes
+        if time.monotonic() - getattr(self.audio, "unbypassed_at", -1e9) < 2.0:
+            mic += ", from quiet"            # the phrase began while the DSP was bypassed (audio_vp.QUIET_FOR)
         if verdict == "yes":
             log.info("wake word voice check: phrase %.2f voice %.2f%s", phrase, voice, mic)
             return True
@@ -1663,18 +1707,27 @@ class Mint:
             loop.call_soon_threadsafe(event.set)
 
     async def _until_needed(self) -> None:
-        """Resting: wait until the connection is needed (_link_needed), then let run() connect. Looks once a
-        second (stir() makes it at once); no socket, no keep-alive, no hourly reconnect in the meantime."""
+        """Resting: wait until the connection is needed (_link_needed), then let run() connect. No socket, no
+        keep-alive, no hourly reconnect in the meantime. stir() makes it at once (typing, the talk keys, the mic going
+        on, and the display waking); otherwise it looks once a second while someone is at the Mac (an agent's report,
+        a call), every 10 s while nobody is (the display asleep, the screen locked) and every 2 s in Low Power Mode
+        (Dec 2026, battery)."""
         self._stir_event = asyncio.Event()
-        while True:
-            why = self._link_needed()
-            if why:
-                break
-            try:
-                await asyncio.wait_for(self._stir_event.wait(), 1.0)
-            except asyncio.TimeoutError:
-                pass
-            self._stir_event.clear()
+        from mint.core import powerstate
+        powerstate.on_wake(self.stir)
+        try:
+            while True:
+                why = self._link_needed()
+                if why:
+                    break
+                look = 3.0 if powerstate.away() else 2.0 if powerstate.low_power() else 1.0
+                try:
+                    await asyncio.wait_for(self._stir_event.wait(), look)
+                except asyncio.TimeoutError:
+                    pass
+                self._stir_event.clear()
+        finally:
+            powerstate.off_wake(self.stir)
         self._resting_link = False
         self._quiet_since = time.monotonic()      # a fresh quiet clock for the new connection
         if time.monotonic() - getattr(self, "_rested_at", 0.0) > 600:
@@ -1989,11 +2042,18 @@ class Mint:
     # --- inbound ---------------------------------------------------------------
 
     async def _receive(self) -> None:
+        wait = 0.1
         while True:
-            if self.session is None:
-                await asyncio.sleep(0.1)
+            session = self.session
+            if session is None:
+                # Only for a moment: the connection is going (_rest_watch, a drop) and this connection's tasks end
+                # with it - the next connection runs its own _receive. Looked at less and less often meanwhile
+                # rather than 10 times a second for as long as that lasts.
+                await asyncio.sleep(wait)
+                wait = min(wait * 2, 2.0)
                 continue
-            async for response in self.session.receive():
+            wait = 0.1
+            async for response in session.receive():
                 await self._handle(response)
 
     async def _handle(self, response) -> None:
@@ -4006,8 +4066,8 @@ class Mint:
             return
         while True:
             await asyncio.sleep(15)
-            if prefs.get("notch_mode"):
-                continue                     # the Ear's stand-in is the floating orb, hidden in notch mode
+            if prefs.get("notch_mode") and not ear.stands_in_for_notch():
+                continue                     # an older Ear's only stand-in is the floating orb, hidden in notch mode
             minutes = prefs.get("unload_after_minutes")
             try:
                 minutes = float(minutes)
@@ -4027,12 +4087,20 @@ class Mint:
 
     def _unload(self) -> None:
         from mint.app import ear
+        from mint.core import prefs
         try:
-            if not ear.snapshot_orb(self.ui):
+            if prefs.get("notch_mode"):
+                pass                         # the Ear shows a plain notch, no orb (EarUI.showNotch)
+            elif not ear.snapshot_orb(self.ui):
                 log.info("no orb picture; the Ear shows a plain orb")
         except Exception:
             log.exception("orb picture failed")
         self.close()
+        try:
+            # Last, so it is newer than any settings write while closing: the Ear listens as Mint did.
+            ear.write_waiting(not self._quiet_asleep_wanted())
+        except Exception:
+            log.debug("waiting verdict for the Ear", exc_info=True)
         logging.shutdown()
         os._exit(ear.UNLOADED)
 

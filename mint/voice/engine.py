@@ -56,6 +56,20 @@ _DUCK_MIN = 10                # AVAudioVoiceProcessingOtherAudioDuckingLevelMin
 MIN_GAP = 2.0                 # seconds between two rebuilds of the engine
 OUT_IDLE = 4.0                # the speaker side (plain-mic mode) pauses after this long with nothing to say
 
+# Quiet bypass (Dec 2026, battery). With the voice lock on (and no plain-mic voiceprint) voice processing has to run
+# while Mint waits for "Hey Mint": the voiceprint was recorded through it. Running, its DSP cost ~25% of a core
+# (measured: plain mic 0.8%, voice processing 25%, voice processing bypassed 4.3%), mostly for silence. Bypassing it
+# is a property on the running unit (4-30 ms, no rebuild) and processed audio is back from the next 100 ms buffer,
+# so while Mint only waits for the wake word the DSP is bypassed once the room has been quiet for QUIET_FOR, and back
+# at the first buffer with any sound - long before a "Hey Mint" is over, so the voice check hears processed audio.
+QUIET_FOR = 3.0               # seconds of quiet (processed) before the DSP is bypassed
+BYPASS_SETTLE = 0.25          # after a switch the first buffers are in between: not judged
+SOUND_MIN = 3e-4              # bypassed (raw capsule) level always counted as sound (quiet room ~0.7e-4, speech ~1e-2)
+SOUND_TIMES = 3.0             # ... or this many times the bypassed floor
+QUIET_MIN = 9e-4              # processed level always counted as quiet (quiet room ~2.4e-4; wake.QUIET_MIN) ...
+QUIET_TIMES = 2.0             # ... or under this many times the processed floor ...
+QUIET_MAX = 3e-3              # ... but never above this (a noisy room keeps the DSP)
+
 
 def _resample(samples: np.ndarray, source: float, target: float) -> np.ndarray:
     """Resample mono float audio. For 48k -> 16k, average then decimate (a
@@ -72,6 +86,16 @@ def _resample(samples: np.ndarray, source: float, target: float) -> np.ndarray:
 
 
 class VoiceAudio:
+    # Quiet bypass state (QUIET_FOR); class defaults too, for engines made without __init__ (tests).
+    idle_ok = False
+    bypassed = False
+    unbypassed_at = 0.0
+    bypass_count = 0
+    _bypass_changed = 0.0
+    _quiet_since = None
+    _floor_raw = None
+    _floor_proc = None
+
     def __init__(self, echo: str = "auto", input_uid: str = "", output_uid: str = "", defer: bool = False,
                  quiet_asleep: bool = True) -> None:
         self.muted = False
@@ -105,6 +129,15 @@ class VoiceAudio:
         self._restart_pending = False
         self._settle_until = 0.0               # our own rebuild's notifications, ignored
         self._closed = False
+        # Quiet bypass (QUIET_FOR): the session sets idle_ok while it only waits for the wake word (session._on_audio).
+        self.idle_ok = False
+        self.bypassed = False
+        self.unbypassed_at = 0.0               # when the DSP last came back (the wake check notes "from quiet")
+        self.bypass_count = 0
+        self._bypass_changed = 0.0
+        self._quiet_since = None
+        self._floor_raw = None
+        self._floor_proc = None
         self.play_format = A.AVAudioFormat.alloc().initStandardFormatWithSampleRate_channels_(
             config.RECEIVE_SAMPLE_RATE, 1)
         # `defer`: Mint Ear is handing over the user's words from its own
@@ -180,6 +213,8 @@ class VoiceAudio:
         self.out_engine.connect_to_format_(self.player, self.out_engine.mainMixerNode(), self.play_format)
 
         self.echo_cancelled = False
+        self.bypassed = False                  # a new unit processes; the room is learnt again (another mic?)
+        self._quiet_since = self._floor_raw = self._floor_proc = None
         if want_vp:
             # Only after the output is connected: enabled first, the engine
             # could not initialise its output (-10875) in testing.
@@ -470,9 +505,85 @@ class VoiceAudio:
         if frames == 0:
             return
         samples = np.frombuffer(buffer.floatChannelData()[0].as_buffer(frames), dtype=np.float32)
+        if self.echo_cancelled:
+            self._quiet_bypass(float(np.sqrt(np.dot(samples, samples) / frames)), self._last_tap)
         mono16k = _resample(samples, self.in_rate, config.SEND_SAMPLE_RATE)
         pcm = (np.clip(mono16k, -1, 1) * 32767).astype(np.int16).tobytes()
         self._loop.call_soon_threadsafe(self._offer, pcm)
+
+    # --- quiet bypass (QUIET_FOR) ----------------------------------------------------
+
+    def _may_bypass(self) -> bool:
+        """Only while Mint just waits for the wake word, with voice processing up and nothing to cancel."""
+        return (self.idle_ok and self.echo_cancelled and self._started and not self.playing and not self._pending
+                and not self._restarting and not self._switching and not self.conversation and not self._closed)
+
+    def _quiet_bypass(self, level: float, now: float) -> None:
+        """Audio thread, per buffer: bypass the voice-processing DSP after QUIET_FOR of quiet while idle; bring it
+        back at the first buffer with sound, or as soon as Mint is no longer idle."""
+        if not self._may_bypass():
+            if self.bypassed:
+                self._set_bypass(False, now, "busy")
+            self._quiet_since = None
+            return
+        if now - self._bypass_changed < BYPASS_SETTLE:
+            return                             # in between the two modes: neither floor learns from it
+        if self.bypassed:
+            # The raw capsule is quieter than the processed mic (no gain): its floor starts at the processed one
+            # and drops to the room's at once - never at a first buffer that is already speech.
+            start = (self._floor_proc or QUIET_MIN) if self._floor_raw is None else self._floor_raw
+            floor = self._floor_raw = min(level, start * 1.005 + 1e-7)
+            if level > max(SOUND_MIN, SOUND_TIMES * floor):
+                self._set_bypass(False, now, "sound")
+            return
+        # The processed floor starts low and rises slowly to a steady noise (a fan: ~25 s), so a room that is loud
+        # from the start (a video) is never taken for quiet.
+        start = QUIET_MIN / QUIET_TIMES if self._floor_proc is None else self._floor_proc
+        floor = self._floor_proc = min(level, start * 1.005 + 1e-7)
+        if level < min(QUIET_MAX, max(QUIET_MIN, QUIET_TIMES * floor)):
+            if self._quiet_since is None:
+                self._quiet_since = now
+            elif now - self._quiet_since >= QUIET_FOR:
+                self._set_bypass(True, now, "quiet")
+        else:
+            self._quiet_since = None
+
+    def process_now(self, why: str = "") -> None:
+        """Any thread: Mint is more than waiting for the wake word - the DSP back now, not at the next buffer."""
+        self.idle_ok = False
+        if self.bypassed:
+            self._set_bypass(False, why=why)
+
+    def _set_bypass(self, on: bool, now: float | None = None, why: str = "") -> bool:
+        """Any thread, never waits: a rebuild under way (it holds the build lock) makes a fresh, processing unit."""
+        if not self._build_lock.acquire(blocking=False):
+            return False
+        try:
+            if on == self.bypassed or (on and not self._may_bypass()):
+                return False
+            self.mic.setVoiceProcessingBypassed_(on)
+            self.bypassed = on
+            self._bypass_changed = time.monotonic() if now is None else now
+            self._quiet_since = None
+            if on:
+                self.bypass_count += 1
+                self._floor_raw = None         # learnt again from this quiet spell (from the processed floor)
+            else:
+                self.unbypassed_at = self._bypass_changed
+            log.debug("voice processing %s (%s)", "bypassed" if on else "back", why)
+            return True
+        except Exception as error:
+            log.debug("voice processing bypass %s failed: %s", on, error)
+            if on:
+                self._bypass_changed = time.monotonic() + 60.0   # a unit that refuses: ask again in a minute
+                self._quiet_since = None
+            else:
+                # Stuck bypassed would leave Mint unprocessed (and its echo uncancelled): a fresh unit processes.
+                threading.Thread(target=self._schedule_restart, args=("voice processing stuck bypassed",),
+                                 daemon=True).start()
+            return False
+        finally:
+            self._build_lock.release()
 
     def _offer(self, pcm: bytes) -> None:
         try:
@@ -588,6 +699,8 @@ class VoiceAudio:
             if self.suspended or not self._started:
                 continue                       # a call has the speaker; say nothing
             self._out_wanted = time.monotonic()     # (a pending _rest_output now leaves it alone)
+            if self.bypassed:
+                self._set_bypass(False, why="Mint speaks")   # the echo canceller hears Mint from the first word
             if not self._ensure_output():
                 continue
             samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768

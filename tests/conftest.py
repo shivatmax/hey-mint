@@ -117,9 +117,31 @@ def _private_connectors(tmp_path, monkeypatch):
     monkeypatch.setattr(hub, "BUILT_DIR", base / "built")
     monkeypatch.setattr(app_map, "MAP_FILE", tmp_path / "app-map.json")
     monkeypatch.setattr(app_map, "CLEANUP_FLAG", base / "cleanup-v1.json")
+    # no background re-check of "connected" apps (hub.reverify_later) unless a test starts one itself
+    monkeypatch.setattr(hub, "_reverified", {"local": 9e18, "live": 9e18}, raising=False)
     hub.reset()
     yield
     hub.reset()
+
+
+@pytest.fixture(autouse=True)
+def _someone_at_the_mac(monkeypatch):
+    """Tickers and loops slow down while the display sleeps or in Low Power Mode (powerstate): pinned to "awake, no
+    Low Power Mode" in tests, or a run while the Mac's display dozes (or on battery saver) timed things differently.
+    Tests of powerstate itself change it."""
+    try:
+        from mint.core import powerstate
+    except ImportError:
+        try:
+            from mint import powerstate
+        except ImportError:
+            yield
+            return
+    monkeypatch.setattr(powerstate, "_probe", lambda: (False, False))
+    monkeypatch.setattr(powerstate, "_state", {"asleep": False, "locked": False, "until": -1e9, "gen": 0,
+                                               "lpm": False, "lpm_until": float("inf")})
+    monkeypatch.setattr(powerstate, "_wake_fns", [])
+    yield
 
 
 def pytest_unconfigure(config):

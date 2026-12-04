@@ -269,6 +269,21 @@ def train_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray]) ->
     return {"threshold": model["threshold"], "your_scores": [round(float(p), 2) for p in peaks]}
 
 
+def forget_personal_wake() -> list[str]:
+    """Delete every personal wake model made from the user's recordings (hey_<name>_personal.json, one per name or
+    "Hey <name>" phrase trained with). The shipped/general model stays, so the wake word keeps working; the session
+    loads it again (refresh_voice_lock -> wake.load). -> the files deleted."""
+    from mint.core import config
+    gone = []
+    for path in sorted(config.PROJECT_ROOT.glob("hey_*_personal.json")):
+        try:
+            path.unlink()
+            gone.append(str(path))
+        except OSError as error:
+            log.warning("could not delete %s: %s", path, error)
+    return gone
+
+
 # --- the window (main thread) ----------------------------------------------------------
 
 class EnrollWindow:

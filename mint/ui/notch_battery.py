@@ -50,6 +50,8 @@ from mint.ui import gfx
 log = logging.getLogger("mint.ui.notch_battery")
 
 POLL = 2.0                 # seconds between readings
+POLL_LOW_POWER = 5.0       # ... in Low Power Mode
+POLL_AWAY = 30.0           # ... while nobody sees the notch (the display asleep, the screen locked); back at once
 INK = (1.0, 1.0, 1.0)
 DIM = (0.65, 0.65, 0.65)   # boring.notch's Color(white: 0.65)
 GREEN = (0.20, 0.84, 0.29)  # the system green
@@ -249,7 +251,17 @@ def _watch() -> None:
             if text:
                 AppHelper.callAfter(_tell, dict(info, event=text))
         last = info
-        time.sleep(POLL)
+        _pause()
+
+
+def _pause() -> None:
+    """Between readings: only the notch shows them, so nobody there means a reading every POLL_AWAY s (a change is
+    still told within that, never hours late), and the display waking means one at once (Dec 2026, battery)."""
+    from mint.core import powerstate
+    if powerstate.away():
+        powerstate.nap(POLL_AWAY)
+    else:
+        powerstate.nap(POLL_LOW_POWER if powerstate.low_power() else POLL)
 
 
 def _tell(info: dict) -> None:

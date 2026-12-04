@@ -9,6 +9,7 @@ import weakref
 import AppKit
 import objc
 
+from mint.core import powerstate
 from mint.core import prefs
 
 GREY = (0.55, 0.57, 0.60)
@@ -171,6 +172,12 @@ CLOSE_REST = 0.5           # how visible the × is while the pointer is not on i
 class CloseButton(AppKit.NSButton):
     """The small round × a card closes with (island scenes, the image card, the clipboard)."""
 
+    # Read every frame of a card (track_close): class defaults, so each read is a dict hit, not a walk of NSButton's
+    # whole class tree (~2 us an attribute set only on the instance, ~0.4 ms one that is missing).
+    _mint_hot = _mint_want = None
+    _mint_base = 0.12
+    _mint_rest = CLOSE_REST
+
     def acceptsFirstMouse_(self, event):
         return True                          # one click, even on a panel that is not the key window
 
@@ -239,7 +246,9 @@ def pace(owner, attr: str, target, selector: str, interval: float, common: bool 
     """Keep `owner.<attr>` a repeating NSTimer firing every `interval` s, made again only when the interval
     changes: a ticker can run at 30 a second while something moves and slow down when calm (an NSTimer that
     fires and does nothing still wakes the Mac - battery, 14 Oct). A little tolerance lets macOS group wake-ups.
-    Every paced ticker is remembered, so kick() can bring it back to its fastest pace at once."""
+    Every paced ticker is remembered, so kick() can bring it back to its fastest pace at once.
+    Nobody looking (the display asleep, the screen locked) every ticker waits powerstate.AWAY_TICK; in Low Power
+    Mode the calm ones look half as often (powerstate.stretch). The display waking kicks them all (_watch_power)."""
     key = (id(owner), attr)
     entry = _paced.get(key)
     if entry is None or entry[0]() is not owner:
@@ -247,6 +256,9 @@ def pace(owner, attr: str, target, selector: str, interval: float, common: bool 
     else:
         entry[2], entry[3], entry[4] = target, selector, common
         entry[5] = min(entry[5], interval)
+    if not _power_watched:
+        _watch_power()
+    interval = powerstate.stretch(interval)
     timer = getattr(owner, attr, None)
     if timer is not None and timer.isValid() and abs(timer.timeInterval() - interval) < 1e-6:
         return timer
@@ -259,6 +271,20 @@ def pace(owner, attr: str, target, selector: str, interval: float, common: bool 
         timer, AppKit.NSRunLoopCommonModes if common else AppKit.NSDefaultRunLoopMode)
     setattr(owner, attr, timer)
     return timer
+
+
+_power_watched: list = []
+
+
+def _watch_power() -> None:
+    """Main thread (the first pace), once: the display's sleep and wake known at once; waking, every ticker looks
+    again now at its full pace (each slows down again by itself once calm)."""
+    _power_watched.append(True)
+    try:
+        powerstate.start()
+        powerstate.on_wake(kick_soon)
+    except Exception:
+        pass
 
 
 _kick = {"pending": False, "at": -1e9}

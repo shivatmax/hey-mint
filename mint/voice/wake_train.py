@@ -777,29 +777,39 @@ def record_samples(n: int = 4, seconds: float = 2.5, on_take=None, pause: float 
         with _lock:
             _take.update(on=True, chunks=[], fed=0.0)
         stream, audio = None, None
-        began = time.monotonic()
-        time.sleep(0.5)
-        with _lock:
-            fed = _take["fed"]
-        if not fed:
-            try:
-                import pyaudio
-                audio = pyaudio.PyAudio()
-                stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, frames_per_buffer=1600)
-            except Exception as error:
-                log.info("wake word takes: no microphone (%s)", error)
-        while time.monotonic() - began < seconds:
+        # Whatever happens (the microphone goes away mid-take, a callback raises), the session gets its microphone
+        # back (capturing() false) and the stream opened here is closed (audit, Dec 2026).
+        try:
+            began = time.monotonic()
+            time.sleep(0.5)
+            with _lock:
+                fed = _take["fed"]
+            if not fed:
+                try:
+                    import pyaudio
+                    audio = pyaudio.PyAudio()
+                    stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True,
+                                        frames_per_buffer=1600)
+                except Exception as error:
+                    log.info("wake word takes: no microphone (%s)", error)
+            while time.monotonic() - began < seconds:
+                if stream is not None:
+                    feed(stream.read(1600, exception_on_overflow=False))
+                else:
+                    time.sleep(0.05)
+        finally:
+            with _lock:
+                _take["on"] = False
+                pcm = b"".join(_take["chunks"])
+                _take["chunks"] = []
             if stream is not None:
-                feed(stream.read(1600, exception_on_overflow=False))
-            else:
-                time.sleep(0.05)
-        with _lock:
-            _take["on"] = False
-            pcm = b"".join(_take["chunks"])
-        if stream is not None:
-            stream.stop_stream()
-            stream.close()
-            audio.terminate()
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    log.debug("closing the take's stream", exc_info=True)
+            if audio is not None:
+                audio.terminate()
         clip = _trim(np.frombuffer(pcm, np.int16))
         takes.append(clip.astype(np.float32) / 32768)
         if on_take:

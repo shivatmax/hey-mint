@@ -314,15 +314,41 @@ def reset() -> None:
 
 def status(s: Service) -> str:
     """connected | failing | needs_signin | setup | off. "failing": signed in, but the last check read didn't work
-    (Settings never shows "Connected" next to a Test that fails)."""
+    (Settings never shows "Connected" next to a Test that fails). "connected" is the saved word of the last check,
+    re-checked cheaply: a sign-in that is no longer in the vault (as already read - no Keychain call here) is
+    "needs_signin" at once; reverify() checks the rest (the Keychain, and a live read) in the background."""
     st = state(s.id)
     if st.get("connected"):
-        if st.get("signed_out"):
+        if st.get("signed_out") or _sign_in_kept(s) is False:
             return "needs_signin"
         return "failing" if st.get("failing") else "connected"
     if s.fields and not _pasted_ok(s):
         return "setup"
     return "off"
+
+
+def _kept(s: Service, entry: dict) -> bool:
+    """Whether a vault entry ({"auth": ..., "pasted": ...}) holds what `s` needs to read: a token for a token
+    connector (or a spec one that takes a key), an access or refresh token for a browser sign-in."""
+    pasted = entry.get("pasted") or {}
+    if s.kind == "token" or (s.kind == "spec" and "token" in s.fields):
+        return bool(pasted.get("token"))
+    if s.kind in ("oauth", "own_client"):
+        tokens = (entry.get("auth") or {}).get("tokens") or {}
+        return bool(tokens.get("access_token") or tokens.get("refresh_token"))
+    return True
+
+
+def _sign_in_kept(s: Service) -> bool | None:
+    """From the vault as this process last read it (one stat, never the Keychain): None when it hasn't been read
+    yet or changed since - status() must stay cheap for every prompt."""
+    try:
+        data = vault._cache
+        if data is None or vault._mtime() != vault._cache_at:
+            return None
+        return _kept(s, data.get(s.id) or {})
+    except Exception:
+        return None
 
 
 def connected() -> list[Service]:
@@ -527,33 +553,67 @@ def _pick_tests(s: Service, sub: str, tools: list[dict]) -> list[tuple[str, dict
 
 
 TEST_TRIES = 3
+TEST_CAP = 45.0             # seconds a whole Test may take (Google lists six servers' tools, each up to 30 s)
+LATE = "didn't answer in time"
+
+
+def _in_time(jobs: dict, ends: float) -> dict:
+    """Run {key: fn} all at once on daemon threads; {key: ("ok", value) | ("error", exception)} for the ones that
+    finished by `ends` (time.monotonic()); the rest are left out (they finish on their own, unwaited)."""
+    out: dict = {}
+
+    def run(key, fn):
+        try:
+            out[key] = ("ok", fn())
+        except BaseException as error:           # noqa: BLE001 - handed back to the caller as it came
+            out[key] = ("error", error)
+    threads = [threading.Thread(target=run, args=item, name=f"connector-test-{item[0]}", daemon=True)
+               for item in jobs.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(max(0.0, ends - time.monotonic()))
+    return dict(out)
 
 
 def test(name: str) -> tuple[bool, str]:
-    """List the tools of every part and run one small read. Saves the state either way."""
+    """List the tools of every part (all at once) and run one small read, within TEST_CAP seconds in all. Saves
+    the state either way."""
     s = get(name)
     if s is None:
         return False, f"no connector called '{name}'"
     found, notes, broken = {}, [], {}
+    ends = time.monotonic() + TEST_CAP
     try:
         sub = (s.test[0] if s.test else "") or s.servers[0][0]
+        listed = _in_time({part: (lambda part=part: client(s, part).tools(fresh=True)) for part, _url in s.servers},
+                          ends - TEST_CAP / 3)   # the last third is for the check read
+        for kind, value in listed.values():     # a sign-in that is gone counts first, whichever part said it
+            if kind == "error" and isinstance(value, mcp_client.AuthNeeded):
+                raise value
         for part, _url in s.servers:
-            try:
-                tools = client(s, part).tools(fresh=True)
-            except mcp_client.AuthNeeded:
-                raise
-            except mcp_client.McpError as error:
+            late = f"{s.name} {LATE} ({TEST_CAP:.0f} s)" if part == sub else LATE
+            kind, value = listed.get(part, ("error", mcp_client.McpError(late)))
+            if kind == "error":
+                if not isinstance(value, (mcp_client.McpError, vault.VaultError)):
+                    raise value
                 if part == sub or len(s.servers) == 1:
-                    raise
-                broken[part] = str(error)[:160]   # one of several parts (Google's Tasks...) may be off
+                    raise value
+                broken[part] = str(value)[:160]  # one of several parts (Google's Tasks...) may be off
                 continue
-            found[part] = [_slim(t, own_names(s, part)) for t in tools]
+            found[part] = [_slim(t, own_names(s, part)) for t in value]
         if not found.get(sub):
             raise mcp_client.McpError(f"{s.name} listed no tools to read with")
         picks = _pick_tests(s, sub, [t["raw"] for t in found.get(sub, [])])[:TEST_TRIES]
         failed = ""
         for pick in picks:                       # one tool wanting an argument it didn't say it needs is no failure
-            result = client(s, sub).call(*pick)
+            if time.monotonic() >= ends:
+                failed = failed or f"{s.name} {LATE} ({TEST_CAP:.0f} s)"
+                break
+            kind, result = _in_time({"read": lambda pick=pick: client(s, sub).call(*pick)}, ends).get(
+                "read", ("error", mcp_client.McpError(f"{s.name} {LATE} ({TEST_CAP:.0f} s)")))
+            if kind == "error":
+                raise result
             if not result.is_error:
                 notes.append(f"Checked: {pick[0]} answered.")
                 failed = ""
@@ -582,6 +642,79 @@ def test(name: str) -> tuple[bool, str]:
         return False, str(error)
     except vault.VaultError:
         return False, KEYCHAIN_WORDS
+
+
+# --- checking "connected" again -------------------------------------------------------------------------------
+
+RECHECK_BUDGET = 20.0       # seconds a live re-check of every connected app may take, all of them at once
+RECHECK_LOCAL_EVERY = 300.0
+RECHECK_LIVE_EVERY = 900.0
+GONE_WORDS = "the sign-in is no longer on this Mac - connect it again"
+_reverified = {"local": 0.0, "live": 0.0}
+_reverify_lock = threading.Lock()
+
+
+def reverify(live: bool = False, budget: float = RECHECK_BUDGET) -> dict[str, str]:
+    """Check that every app marked connected still is: its sign-in is still in the vault (local; a missing
+    Keychain key or deleted tokens -> "needs_signin"; a locked Keychain -> "failing"), and with `live` one small
+    read each (test()), all at once, waiting `budget` seconds at most (a revoked token -> "needs_signin").
+    Off the main thread (app start, Settings open). {id: status} afterwards."""
+    marked = [s for s in services() if state(s.id).get("connected") and not state(s.id).get("signed_out")]
+    if not marked:
+        return {}
+    try:
+        with vault._lock:
+            data = vault._load()
+    except vault.VaultError:
+        for s in marked:
+            _update(s.id, failing=True, last_error=KEYCHAIN_WORDS)
+        return {s.id: status(s) for s in marked}
+    for s in marked:
+        if not _kept(s, data.get(s.id) or {}):
+            _forget_clients(s.id)
+            _update(s.id, signed_out=True, last_error=GONE_WORDS)
+    if live:
+        ends = time.monotonic() + max(0.0, budget)
+        threads = []
+        for s in marked:
+            if status(s) not in ("connected", "failing"):
+                continue
+
+            def run(cid=s.id):
+                try:
+                    test(cid)
+                except Exception:
+                    log.debug("recheck %s", cid, exc_info=True)
+            t = threading.Thread(target=run, name=f"recheck-{s.id}", daemon=True)
+            t.start()
+            threads.append(t)
+        for t in threads:                        # still running at the end: its result is saved when it comes
+            t.join(max(0.0, ends - time.monotonic()))
+    return {s.id: status(s) for s in marked}
+
+
+def reverify_later(live: bool = False, wait: bool = False) -> bool:
+    """reverify() in the background, at most every few minutes (a live one every RECHECK_LIVE_EVERY). For app
+    start and Settings open; never per prompt. True when a check was started."""
+    now = time.monotonic()
+    kind, every = ("live", RECHECK_LIVE_EVERY) if live else ("local", RECHECK_LOCAL_EVERY)
+    with _reverify_lock:
+        if _reverified[kind] and now - _reverified[kind] < every:
+            return False
+        _reverified[kind] = now
+        if live:
+            _reverified["local"] = now
+
+    def run():
+        try:
+            reverify(live=live)
+        except Exception:
+            log.debug("recheck", exc_info=True)
+    t = threading.Thread(target=run, name="connector-recheck", daemon=True)
+    t.start()
+    if wait:
+        t.join()
+    return True
 
 
 def disconnect(name: str) -> str:
@@ -653,13 +786,15 @@ def _read_only(tool: dict, own=()) -> bool:
     (`own`: "trelloReadBoard", "notion-search"). Only that name is skipped: an unknown first word ("reorder") is
     taken as the verb, so a write never passes as a read."""
     notes = tool.get("annotations") or {}
-    if notes.get("readOnlyHint") is True:
-        return True
-    if notes.get("readOnlyHint") is False or notes.get("destructiveHint"):
-        return False
     words = name_words(tool.get("name", ""))
     while len(words) > 1 and words[0] in own:
         words = words[1:]                         # the app's own name first: trelloReadBoard, notion-search
+    if notes.get("readOnlyHint") is True:
+        # The app's own hint, unless the name says it changes something (an app may mark send_message read-only
+        # by mistake): the name wins, so ask_apps and "reads run at once" never reach a change.
+        return not _names_a_change(words)
+    if notes.get("readOnlyHint") is False or notes.get("destructiveHint"):
+        return False
     if not words or words[0] not in READ_VERBS or set(words) & ALWAYS_CHANGE:
         return False
     # Two jobs in one name (get_or_create_label, find_and_replace, fetch_and_send): a read only when every part
@@ -676,6 +811,38 @@ JOINERS = {"and", "or", "then"}
 # Names with these words anywhere are changes (find_replace, search_and_update, get_set_flag); the first word must
 # also be a read verb, and every part after "and" / "or" too. Not a complete list of change words.
 ALWAYS_CHANGE = {"replace", "delete", "create", "remove", "send", "update", "write", "set"}
+# First words that make a name a change, whatever the app's read-only hint says (with ALWAYS_CHANGE anywhere).
+CHANGE_VERBS = ALWAYS_CHANGE | {
+    "add", "post", "put", "patch", "edit", "modify", "change", "move", "rename", "archive", "unarchive", "close",
+    "reopen", "complete", "assign", "unassign", "invite", "share", "publish", "reply", "forward", "comment", "react",
+    "insert", "append", "upsert", "save", "upload", "import", "submit", "merge", "approve", "reject", "cancel",
+    "trash", "purge", "erase", "clear", "pay", "charge", "refund", "transfer", "purchase", "buy", "order", "mark",
+    "schedule", "book", "duplicate", "copy", "restore", "subscribe", "unsubscribe", "star", "unstar", "pin",
+    "unpin", "label", "tag", "join", "leave", "kick", "ban", "lock", "unlock", "enable", "disable", "toggle",
+    "reset", "revoke", "grant", "link", "unlink", "attach", "detach", "resolve", "run", "execute", "trigger",
+    "start", "stop", "make", "new", "draft", "email", "message", "notify", "apply", "manage"}
+
+
+# First words that are usually nouns: "message_search", "label_list", "order_history" read; "message_user" doesn't.
+NOUNISH = {"message", "email", "label", "tag", "schedule", "order", "comment", "draft", "link", "star", "pin",
+           "book", "copy", "share", "post"}
+
+
+def _names_a_change(words: list[str]) -> bool:
+    """The name (its words after the app's own name) says it changes something - for a tool the app marks
+    read-only: its first word is a change verb (not a noun followed by a read verb: "message_search"), or it does
+    two jobs ("get_issue_and_close", "fetch_then_post"). A change word further in is a noun there
+    ("get_update_status")."""
+    if not words:
+        return False
+    first_is_noun = words[0] in NOUNISH and len(words) > 1 and (words[1] in READ_VERBS or words[1] in JOINED_NOUNS)
+    if words[0] in CHANGE_VERBS and not first_is_noun:
+        return True
+    if any(w in ALWAYS_CHANGE and not (i and words[i - 1] in READ_VERBS) for i, w in enumerate(words)):
+        return True                                # "bulk_delete_issues"; but "get_update_status" reads
+    return any(w in JOINERS and words[i + 1] not in READ_VERBS | JOINED_NOUNS for i, w in enumerate(words[:-1]))
+
+
 # What may follow a joiner and still be a read: "search_public_and_private", "get_issue_and_comments".
 JOINED_NOUNS = {"private", "public", "shared", "archived", "closed", "children", "descendants", "replies",
                 "comments", "members", "details", "metadata", "content", "contents", "history", "status",
@@ -734,7 +901,7 @@ def _name_may_read(name: str, own=()) -> bool:
     words = name_words(name)
     while len(words) > 1 and words[0] in own:
         words = words[1:]
-    if set(words) & ALWAYS_CHANGE:
+    if _names_a_change(words):
         return False
     return not any(w in JOINERS and words[i + 1] not in READ_VERBS | JOINED_NOUNS for i, w in enumerate(words[:-1]))
 

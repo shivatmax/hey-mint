@@ -20,6 +20,10 @@ log = logging.getLogger("mint.core.llm")
 LITE = [m for m in (os.environ.get("MINT_LITE_MODEL"), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
                     "gemini-flash-lite-latest", "gemini-3.7-flash", "gemini-3.5-flash") if m]
 
+CALL_TIMEOUT = 180    # one request at most (s): audio transcription takes 20-40 s, long notes a minute or two
+BUDGET = 6 * 60       # one generate() at most (s), over every model and retry: 7 models x 2 passes x 180 s could
+                      # hold a background job for 40 minutes (audit, Dec 2026)
+
 _client_cache = None
 _busy: dict[str, float] = {}      # model -> monotonic time it may be tried again
 
@@ -43,26 +47,35 @@ def _make_client():
         from mint.core import config
         from mint.core import gemini_keys
         # Fails over between the two Gemini keys by itself (gemini_keys.py).
-        _client_cache = gemini_keys.client(http_options=types.HttpOptions(timeout=180_000))
+        _client_cache = gemini_keys.client(http_options=types.HttpOptions(timeout=CALL_TIMEOUT * 1000))
     return _client_cache
 
 
 def generate(contents, models: list[str] | None = None, json_mode: bool = False,
-             config_extra: dict | None = None) -> tuple[str, str]:
-    """First model in `models` that answers -> (text, model)."""
+             config_extra: dict | None = None, budget: float | None = None) -> tuple[str, str]:
+    """First model in `models` that answers -> (text, model). Gives up (RuntimeError) once `budget` seconds
+    (BUDGET) are spent; each request is capped at CALL_TIMEOUT and at what is left of the budget."""
     from google.genai import types
     models = models or LITE
     last = None
+    deadline = time.monotonic() + (BUDGET if budget is None else budget)
     for attempt in range(2):
         for model in models:
             if time.monotonic() < _busy.get(model, 0):
                 continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"no Gemini model answered in {BUDGET if budget is None else budget:.0f} s: "
+                                   f"{str(last)[:160]}")
+            extra = dict(config_extra or {})
+            if "http_options" not in extra:
+                extra["http_options"] = types.HttpOptions(timeout=max(1000, int(min(CALL_TIMEOUT, remaining) * 1000)))
             try:
                 reply = client().models.generate_content(
                     model=model, contents=contents,
                     config=types.GenerateContentConfig(
                         temperature=0, automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                        **({"response_mime_type": "application/json"} if json_mode else {}), **(config_extra or {})))
+                        **({"response_mime_type": "application/json"} if json_mode else {}), **extra))
                 return str(reply.text or ""), model
             except Exception as error:
                 last, text = error, str(error)
@@ -74,6 +87,8 @@ def generate(contents, models: list[str] | None = None, json_mode: bool = False,
                 elif attempt and any(code in text for code in ("503", "UNAVAILABLE", "504", "DEADLINE")):
                     _busy[model] = time.monotonic() + 60
         if attempt == 0:
+            if deadline - time.monotonic() <= 3:
+                break
             time.sleep(3)
     raise RuntimeError(f"no Gemini model answered: {str(last)[:160]}")
 

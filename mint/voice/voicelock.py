@@ -175,6 +175,11 @@ class VoiceLock:
         self.level = 0.0            # typical loudness of the user's speech at the mic
         self.enrolled_at = ""
         self.stale = False          # a voiceprint from an older version: retrain
+        # Why the voiceprint on disk could not be read ("" when it could, or there is none). The lock then fails
+        # closed: it counts as enrolled (so the session keeps its Gate) but nothing scores as the user, so live
+        # speech is refused until it is rebuilt, retrained or forgotten - hold-to-talk still works (audit, Dec 2026:
+        # an unreadable file silently turned the lock off while Settings said it was on).
+        self.broken = ""
         self.nearest_voice: dict = {}
         self._load_profile()
 
@@ -225,7 +230,7 @@ class VoiceLock:
 
     @property
     def enrolled(self) -> bool:
-        return self.centroid is not None
+        return self.centroid is not None or bool(self.broken)
 
     def _load_profile(self) -> None:
         try:
@@ -250,16 +255,37 @@ class VoiceLock:
         except FileNotFoundError:
             pass
         except Exception as error:
-            log.warning("voiceprint unreadable, ignoring it: %s", error)
+            # Fail closed, and loudly: see self.broken. stale too, so the session rebuilds it from the saved
+            # recordings when there are some (session.refresh_voice_lock) and Settings asks for a retrain.
+            self.centroid, self.templates = None, None
+            self.thresholds = dict(BASE)
+            self.broken = f"{type(error).__name__}: {str(error)[:200]}"
+            self.stale = True
+            log.error("voiceprint %s unreadable - voice lock refuses live speech until it is retrained: %s",
+                      self.path, error)
+            print(f"  [voice lock: your voiceprint could not be read ({self.broken}) - live speech is refused "
+                  "until you retrain your voice; hold to talk still works]", flush=True)
 
-    def forget(self) -> None:
+    def forget(self) -> bool:
+        """Delete the voiceprint and reset what was learned from it. -> False if the file could not be deleted
+        (then nothing is reset: the lock keeps what is still on disk, and the caller says it failed)."""
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning("could not delete %s: %s", self.path, error)
+            return False
         self.centroid = None
         self.thresholds = dict(BASE)
         self.templates = None
-        try:
-            self.path.unlink()
-        except OSError:
-            pass
+        self.broken = ""
+        self.stale = False
+        self.enrolled_at = ""
+        self.level = 0.0
+        self.wake_threshold = 0.40
+        self.template_threshold = 0.6
+        return True
 
     def threshold(self, seconds: float) -> float:
         return _interp(self.thresholds, seconds) + strictness()
@@ -391,6 +417,7 @@ class VoiceLock:
         self.centroid, self.thresholds, self.level = centroid, thresholds, level
         self.enrolled_at = time.strftime("%Y-%m-%d %H:%M")
         self.stale = False
+        self.broken = ""
         self.path.write_text(json.dumps({
             "centroid": [round(float(x), 6) for x in centroid],
             "thresholds": {str(k): v for k, v in thresholds.items()},
@@ -611,3 +638,73 @@ def current() -> VoiceLock:
     """The voiceprint for the microphone as it is now: the plain one while listening plain (if trained), else the
     usual one (with the PLAIN_MIC allowance when that is heard through the plain mic)."""
     return plain if listening_plain and plain.enrolled else lock
+
+
+def health() -> dict:
+    """The voice lock's state for the app to show (Settings, the notch, the log):
+    {"state": "off" | "untrained" | "on" | "stale" | "broken", "blocking": bool, "message": str, "plain": state}.
+    "blocking": the lock is switched on but a voiceprint could not be read, so live speech (and "Hey Mint") is
+    refused - fail closed - until the user retrains or forgets their voice; hold-to-talk still reaches Mint."""
+    from mint.core import prefs
+
+    def state(v: VoiceLock) -> str:
+        if v.broken:
+            return "broken"
+        if v.stale:
+            return "stale"
+        return "on" if v.enrolled else "untrained"
+
+    wanted = bool(prefs.get("voice_lock"))
+    main, low = state(lock), state(plain)
+    broken = [v for v in (lock, plain) if v.broken]
+    blocking = wanted and bool(broken)
+    if not wanted:
+        overall = "off"
+    else:
+        overall = "broken" if broken else main
+    if blocking:
+        which = " and ".join("low-power voiceprint" if v is plain else "voiceprint" for v in broken)
+        message = (f"Your {which} could not be read, so Mint ignores live speech until you retrain your voice "
+                   "(Settings > Your voice) or forget it. Hold to talk still works.")
+    elif overall == "stale":
+        message = "The voice model was upgraded: retrain your voice."
+    elif overall == "untrained":
+        message = "Voice lock is on but your voice is not trained yet."
+    else:
+        message = ""
+    return {"state": overall, "blocking": blocking, "message": message, "plain": low}
+
+
+def forget_all() -> list[str]:
+    """"Forget my voice": the voiceprints, the enrolment recordings they were made from and the personal
+    "Hey Mint" models trained on them (enroll.train_personal_wake). -> the files deleted. Raises OSError (and
+    deletes nothing more) when a voiceprint can't be deleted."""
+    gone, failed = [], []
+    for v in (lock, plain):
+        existed = v.path.exists()
+        if v.forget():
+            if existed:
+                gone.append(str(v.path))
+        else:
+            failed.append(str(v.path))
+    def problem(what: str) -> OSError:
+        names = ", ".join(os.path.basename(f) for f in failed)
+        done = ("; deleted " + ", ".join(os.path.basename(g) for g in gone)) if gone else ""
+        return OSError(f"couldn't delete {names}{done}{what}")
+    if failed:
+        # The recordings and personal wake models stay while a voiceprint does: "Forget" must stay retryable.
+        raise problem(" - the rest of your voice data was kept")
+    for path in (RECORDINGS, RECORDINGS_PLAIN):
+        try:
+            path.unlink()
+            gone.append(str(path))
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning("could not delete %s: %s", path, error)
+            failed.append(str(path))
+    from mint.voice.enroll import forget_personal_wake
+    gone += forget_personal_wake()
+    if failed:
+        raise problem("")                     # a recording left on disk: never reported as forgotten
+    return gone
