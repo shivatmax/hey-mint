@@ -686,8 +686,13 @@ def _accounts_connect(which: str):
 
 
 def _accounts_test(c: Connector) -> str:
+    """Google through macOS: works when Calendar or Mail has a Google account ("Didn't work" first otherwise: the
+    Test button reads that)."""
     from mint.tools import accounts
-    return accounts.summary()
+    words = accounts.summary()
+    calendars, mail = accounts.google_calendars(), accounts.mail_accounts()
+    has_mail = any("google" in a.lower() or "gmail" in a.lower() for a in mail or [])
+    return words if calendars or has_mail else f"Didn't work: {words}"
 
 
 # Special statuses -------------------------------------------------------------------------------------
@@ -776,7 +781,9 @@ def _shortcuts_connect(c: Connector) -> str:
 
 def _shortcuts_test(c: Connector) -> str:
     from mint.tools import shortcuts as apple_shortcuts
-    return f"{len(apple_shortcuts.names(fresh=True))} shortcuts in the Shortcuts app."
+    names = apple_shortcuts.names(fresh=True)
+    return f"{len(names)} shortcuts in the Shortcuts app." if names else \
+        "Didn't work: Mint couldn't read any shortcuts (the Shortcuts app may have refused)."
 
 
 def _keys_check(c: Connector, deep: bool) -> tuple[str, str]:
@@ -833,27 +840,32 @@ def _messages_test(c: Connector) -> str:
 def _calendar_test(c: Connector) -> str:
     sources = _calendar_sources()
     if sources is None:
-        return "Calendar access isn't allowed for Mint yet."
+        return "Didn't work: Calendar access isn't allowed for Mint yet (Privacy & Security ▸ Calendars)."
+    import EventKit
+
     from mint.tools import everyday as skills
-    return skills.calendar_events(1)[:300]
+    store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
+    if store is None:
+        return f"Didn't work: {problem or 'no access to Calendar'}"
+    return f"{len(sources)} calendar accounts. Today: " + skills.calendar_events(1)[:300]
 
 
 def _reminders_test(c: Connector) -> str:
     if privacy_status("reminders") not in (3, 4):
-        return "Reminders access isn't allowed for Mint yet."
+        return "Didn't work: Reminders access isn't allowed for Mint yet (Privacy & Security ▸ Reminders)."
     import EventKit
 
     from mint.tools import everyday as skills
     store, problem = skills._event_store(EventKit.EKEntityTypeReminder)
     if store is None:
-        return problem or "No access."
+        return f"Didn't work: {problem or 'no access to Reminders'}"
     lists = store.calendarsForEntityType_(EventKit.EKEntityTypeReminder) or []
     return f"{len(lists)} reminder lists."
 
 
 def _contacts_test(c: Connector) -> str:
     if privacy_status("contacts") not in (3, 4):
-        return "Contacts access isn't allowed for Mint yet."
+        return "Didn't work: Contacts access isn't allowed for Mint yet (Privacy & Security ▸ Contacts)."
     ok, out = osascript('tell application "Contacts" to count people')
     return f"{out} contacts." if ok else f"Didn't work: {out}"
 
@@ -1125,7 +1137,8 @@ def snapshot(deep: bool = False, max_age: float = 0.0) -> dict:
                         "enables": item.get("summary") or "", "examples": item.get("examples") or [],
                         "how": [HOW.get(item.get("kind") or "scripting", "App scripting")],
                         "state": status["state"], "detail": status["detail"], "path": app["path"] if app else "",
-                        "bundle_id": item.get("bundle_id") or "", "tools": ["connector"], "testable": True,
+                        "bundle_id": item.get("bundle_id") or "", "domain": item.get("domain") or "",
+                        "tools": ["connector"], "testable": True,
                         "settings_page": "", "makeable": False, "site": item.get("site") or "", "custom": True,
                         "actions": [a.get("title") or a.get("id") for a in item["actions"]]})
     try:

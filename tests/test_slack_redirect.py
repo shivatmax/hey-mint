@@ -103,3 +103,25 @@ def test_a_slack_time_out_names_the_address_to_add(monkeypatch):
     assert words.startswith("FAILED") and hub.SLACK_REDIRECT in words
     monkeypatch.setattr(hub, "get", lambda n: hub.Service("x", "X", "", "oauth", (("x", "https://x"),)))
     assert "Redirect URLs" not in hub.connect("x")       # a random-port app has nothing to add
+
+
+def test_slacks_manifest_turns_on_its_mcp_server():
+    assert json.loads(hub.SLACK_MANIFEST)["settings"]["is_mcp_enabled"] is True
+    assert any("Model Context Protocol" in step for step in hub.get("slack").setup)
+
+
+def test_a_server_error_is_said_in_plain_words():
+    body = (b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"App is not enabled for Slack MCP server '
+            b'access. Please enable it here: https:\\/\\/api.slack.com\\/apps\\/A1\\/app-assistant"}}')
+    assert mcp_client._said(body) == ("App is not enabled for Slack MCP server access. Please enable it here: "
+                                      "https://api.slack.com/apps/A1/app-assistant")
+    assert mcp_client._said(b'{"error":"invalid_token","error_description":"Token expired"}') == "Token expired"
+    assert mcp_client._said(b'{"error":"invalid_token"}') == "invalid_token"
+    assert mcp_client._said(b"<html>Bad gateway</html>") == "<html>Bad gateway</html>"
+    assert mcp_client._said(b"[1, 2]") == "[1, 2]"
+
+
+def test_slacks_check_reads_your_profile_not_an_empty_search():
+    tools = [{"name": n, "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": True}}
+             for n in ("slack_search_public", "slack_search_channels", "slack_read_user_profile")]
+    assert hub._pick_tests(hub.get("slack"), "slack", tools)[0] == ("slack_read_user_profile", {})

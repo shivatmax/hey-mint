@@ -25,6 +25,7 @@ KEEP_DAYS = 90
 
 _lock = threading.Lock()
 _days: dict | None = None
+VERSION = [0]                   # bumped on every count: Settings ▸ Usage redraws while it is open
 _dirty = [0.0]
 
 
@@ -77,6 +78,7 @@ def record(model: str, input_tokens: int = 0, output_tokens: int = 0, thinking: 
             row["input"] += int(input_tokens or 0)
             row["output"] += int(output_tokens or 0)
             row["thinking"] += int(thinking or 0)
+            VERSION[0] += 1
         _save_soon()
     except Exception:
         log.debug("usage record", exc_info=True)
@@ -120,6 +122,48 @@ def install() -> None:
     counted._mint_counted = True
     models.Models.generate_content = counted
     models.AsyncModels.generate_content = counted_async
+
+
+def from_claude_code(model: str, used: dict | None) -> None:
+    """One Claude Code turn: its result event's `usage` (that turn only - modelUsage and the cost are running
+    totals). Cache writes and reads are input Claude read, so they count as input."""
+    if not isinstance(used, dict):
+        record(model)
+        return
+
+    def n(value) -> int:
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0                                     # one odd field counts as 0; the turn still counts
+    details = used.get("output_tokens_details")
+    thinking = details.get("thinking_tokens") if isinstance(details, dict) else 0
+    record(model, n(used.get("input_tokens")) + n(used.get("cache_creation_input_tokens"))
+           + n(used.get("cache_read_input_tokens")), n(used.get("output_tokens")), n(thinking))
+
+
+PROVIDERS = (("gemini", "Gemini", "gemini"), ("claude", "Claude", "anthropic"), ("anthropic", "Claude", "anthropic"),
+             ("gpt", "OpenAI", "openai"), ("o1", "OpenAI", "openai"), ("o3", "OpenAI", "openai"), ("o4", "OpenAI", "openai"),
+             ("openai", "OpenAI", "openai"), ("grok", "xAI", "xai"))
+
+
+def provider(model: str) -> tuple[str, str]:
+    """(name, brand kind) a model's row is grouped under on the Usage page."""
+    full = str(model or "").lower()
+    for start, name, kind in PROVIDERS:
+        if full.startswith(start) or full.split("/")[-1].startswith(start):     # "anthropic/claude-..", "models/.."
+            return name, kind
+    return "Other", ""
+
+
+def by_provider(rows: list[dict]) -> list[tuple[str, str, list[dict]]]:
+    """[(provider, brand kind, its rows)] - Gemini first, then Claude, then the rest, each busiest first."""
+    groups: dict[str, tuple[str, list]] = {}
+    for row in rows:
+        name, kind = provider(row["model"])
+        groups.setdefault(name, (kind, []))[1].append(row)
+    order = {"Gemini": 0, "Claude": 1, "OpenAI": 2}
+    return [(name, kind, rows) for name, (kind, rows) in sorted(groups.items(), key=lambda g: (order.get(g[0], 9), g[0]))]
 
 
 def totals(days: int = 1) -> list[dict]:

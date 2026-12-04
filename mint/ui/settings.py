@@ -195,6 +195,7 @@ ADVANCED_PAGES = {"general", "voice", "looks", "shortcuts", "accounts", "models"
 # Pages that show permissions: read again every PERM_EVERY seconds while one is on screen.
 PERM_PAGES = {"general": "important", "storage": "all"}
 PERM_EVERY = 3.0
+USAGE_EVERY = 5.0                 # Settings ▸ Usage redraws at most this often while counts come in
 # A small coloured symbol before a section's title.
 SECTION_ICONS = {
     "Needs your OK": ("exclamationmark.triangle.fill", (1.0, 0.62, 0.04)),
@@ -211,7 +212,9 @@ SECTION_ICONS = {
     "Words to spell exactly": ("textformat.abc", (1.0, 0.6, 0.1)), "History": ("clock.fill", (0.2, 0.6, 1.0)),
     "API keys": ("key.fill", (0.95, 0.68, 0.0)), "Google: Gmail, Calendar and Meet": ("g.circle.fill", (0.26, 0.52, 0.96)),
     "Telegram remote control": ("paperplane.fill", (0.16, 0.62, 0.93)), "Email control": ("at", (1.0, 0.55, 0.1)),
-    "Gemini": ("sparkles", (0.4, 0.45, 0.98)), "AI models for your agents": ("cpu.fill", (0.55, 0.45, 0.95)),
+    "Gemini": ("sparkles", (0.4, 0.45, 0.98)), "Claude": ("asterisk", (0.85, 0.47, 0.34)),
+    "Claude (your plan)": ("asterisk", (0.85, 0.47, 0.34)), "All models": ("chart.bar.fill", (0.2, 0.6, 1.0)),
+    "OpenAI": ("circle.hexagongrid.fill", (0.45, 0.5, 0.62)), "AI models for your agents": ("cpu.fill", (0.55, 0.45, 0.95)),
     "Agents": ("person.3.fill", (0.24, 0.72, 0.62)), "Mint folder": ("folder.fill", (0.2, 0.6, 1.0)),
     "Meetings": ("video.fill", (0.2, 0.75, 0.4)), "Clipboard": ("doc.on.clipboard.fill", (0.55, 0.45, 0.95)),
     "Privacy": ("lock.fill", (0.45, 0.5, 0.62)), "Settings window": ("gearshape.fill", (0.45, 0.5, 0.62)),
@@ -435,6 +438,23 @@ class _Page:
             self.y += h
         self.y += 22
         self.card = None
+
+
+def _limit_words(limits: dict) -> str:
+    """'5-hour window: 12% used (resets 21:00) · Week: 30% used (resets Mon 09:00)' - as the Claude app or Claude
+    Code last reported them (they are for the account signed in there)."""
+    bits = []
+    for key, label, fmt in (("5h", "5-hour window", "%H:%M"), ("week", "Week", "%a %H:%M")):
+        if limits.get(key) is None:
+            continue
+        reset = limits.get(f"{key}_resets")
+        when = f" (resets {time.strftime(fmt, time.localtime(reset))})" if reset else ""
+        bits.append(f"{label}: {float(limits[key]):.0f}% used{when}")
+    if not bits:
+        return ""
+    at = limits.get("at")
+    when = f" at {time.strftime('%a %H:%M', time.localtime(at))}" if at else ""
+    return " · ".join(bits) + f" - as your Claude app / Claude Code last reported{when}."
 
 
 class SettingsWindow:
@@ -823,10 +843,21 @@ class SettingsWindow:
                 self.refresh(keep_scroll=True)
         self._background("permissions-watch", lambda: permissions.snapshot(asked, kinds), done)
 
+    def _usage_check(self) -> None:
+        """Settings ▸ Usage redraws by itself when a new count came in (at most every USAGE_EVERY seconds)."""
+        if self.page_key != "usage" or self.window is None or not self.window.isVisible():
+            return
+        from mint.core import usage
+        if usage.VERSION[0] != getattr(self, "_usage_seen", -1) and \
+                time.monotonic() - getattr(self, "_usage_drawn", 0.0) >= USAGE_EVERY:
+            self._usage_drawn = time.monotonic()
+            self.refresh(keep_scroll=True)
+
     def _perm_watch(self, gen: int) -> None:
         if gen != self._perm_gen or self.window is None:
             return
         self._perm_check()
+        self._usage_check()
         AppHelper.callLater(1.0 if time.monotonic() < self._perm_fast_until else PERM_EVERY, self._perm_watch, gen)
 
     # --- pages -----------------------------------------------------------------------
@@ -2249,7 +2280,41 @@ class SettingsWindow:
     def _facts_usage(self) -> dict:
         from mint.core import usage
         days = (1, 7, 30)[getattr(self, "_usage_period", 0)]
-        return {"rows": usage.totals(days), "daily": usage.daily(14)}
+        self._usage_seen = usage.VERSION[0]
+        try:
+            from mint.tools import agent_watch
+            limits = agent_watch.limits(live=False).get("claude") or {}
+        except Exception:
+            limits = {}
+        return {"rows": usage.totals(days), "daily": usage.daily(14), "claude_limits": limits}
+
+    def _usage_table(self, page, rows: list[dict], total_only: bool = False) -> None:
+        """Model | Requests | Input | Output, one row per model (or just the total)."""
+        widths = (("output", 110), ("input", 110), ("requests", 90))
+        if not total_only:
+            card, top, _, _ = page.row("", height=30)
+            x = page.width - 16
+            for words, w in (("Output", 110), ("Input", 110), ("Requests", 90)):
+                x -= w
+                head = self._label(card, words, x, top + 7, w, size=11, alpha=0.5)
+                head.setAlignment_(AppKit.NSTextAlignmentRight)
+            self._label(card, "Model", 16, top + 7, 200, size=11, alpha=0.5)
+            for row in rows:
+                card, top, _, _ = page.row("", height=34)
+                self._label(card, row["model"], 16, top + 8, page.width - 360, size=12)
+                x = page.width - 16
+                for key, w in widths:
+                    x -= w
+                    value = self._label(card, f"{row[key]:,}", x, top + 8, w, size=12, alpha=0.8)
+                    value.setAlignment_(AppKit.NSTextAlignmentRight)
+            return
+        card, top, _, _ = page.row("", height=34)
+        self._label(card, "Total", 16, top + 8, 200, size=12, bold=True)
+        x = page.width - 16
+        for key, w in widths:
+            x -= w
+            value = self._label(card, f"{sum(r[key] for r in rows):,}", x, top + 8, w, size=12, bold=True)
+            value.setAlignment_(AppKit.NSTextAlignmentRight)
 
     def _page_usage(self, page, facts: dict) -> None:
         from mint.core import usage
@@ -2263,37 +2328,32 @@ class SettingsWindow:
         page.end()
 
         rows = facts["rows"]
-        page.section("Tokens by model")
-        columns = [("Model", 0), ("Requests", 90), ("Input", 110), ("Output", 110)]
-        card, top, _, _ = page.row("", height=34)
-        x = page.width - 16
-        for words, w in reversed(columns[1:]):
-            x -= w
-            head = self._label(card, words, x, top + 9, w, size=11, alpha=0.5)
-            head.setAlignment_(AppKit.NSTextAlignmentRight)
-        self._label(card, "Model", 16, top + 9, 200, size=11, alpha=0.5)
-        total = {"requests": 0, "input": 0, "output": 0}
-        for row in rows or []:
-            card, top, _, _ = page.row("", height=34)
-            self._label(card, row["model"], 16, top + 8, page.width - 360, size=12)
-            x = page.width - 16
-            for key, w in (("output", 110), ("input", 110), ("requests", 90)):
-                x -= w
-                value = self._label(card, f"{row[key]:,}", x, top + 8, w, size=12, alpha=0.8)
-                value.setAlignment_(AppKit.NSTextAlignmentRight)
-                total[key] += row[key]
+        notes = {"Gemini": "Free Gemini keys cost nothing; Google's limits are per key, per day.",
+                 "Claude": "Think with Claude signed in with a Claude account uses your plan - no per-token bill. "
+                           "Input includes what Claude reads from its cache each turn."}
+        groups = usage.by_provider(rows or [])
+        limits = facts.get("claude_limits") or {}
+        if limits and not any(name == "Claude" for name, _, _ in groups):
+            groups.insert(1 if groups and groups[0][0] == "Gemini" else 0, ("Claude", "anthropic", []))
+        for name, kind, group in groups:
+            page.section(name)
+            if group:
+                sums = {k: sum(r[k] for r in group) for k in ("requests", "input", "output")}
+                page.row(f"{sums['input'] + sums['output']:,} tokens",
+                         f"{sums['requests']:,} requests · {sums['input']:,} in · {sums['output']:,} out", icon=kind)
+                self._usage_table(page, group)
+            if name == "Claude" and limits:
+                page.row("Plan limits", _limit_words(limits), icon="anthropic")
+            page.end(notes.get(name, ""))
         if not rows:
+            page.section("Tokens by model")
             page.text("Nothing yet for this period.", size=12, alpha=0.55)
+            page.end()
         else:
-            card, top, _, _ = page.row("", height=34)
-            self._label(card, "Total", 16, top + 8, 200, size=12, bold=True)
-            x = page.width - 16
-            for key, w in (("output", 110), ("input", 110), ("requests", 90)):
-                x -= w
-                value = self._label(card, f"{total[key]:,}", x, top + 8, w, size=12, bold=True)
-                value.setAlignment_(AppKit.NSTextAlignmentRight)
-        page.end("Counts only - never what was said. Input includes what Mint sends with each request (the "
-                 "conversation so far, screenshots). Free Gemini keys cost nothing; limits are per day.")
+            page.section("All models")
+            self._usage_table(page, rows, total_only=True)
+            page.end("Counts only - never what was said. Input includes what Mint sends with each request (the "
+                     "conversation so far, screenshots). Updates by itself while this page is open.")
 
         page.section("Last 14 days")
         card, top, _, _ = page.row("", height=110)

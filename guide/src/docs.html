@@ -326,6 +326,20 @@ open ~/Applications/Mint.app</pre>
   <p class="note">Passwords are never kept in the history. A key or token you copy (or ask Mint to copy) shows as <em>Secret · 7840…qmGa</em> - masked, never in the preview, never saved to disk, gone after 15 minutes; its ⧉ still copies it. “Save this as my … key” puts it in the macOS Keychain; copying it back clears it from the clipboard after 60 seconds. The clipboard never shows up in screen shares.</p>
 </section>
 
+<section id="clipboard-save" data-group="Using Mint">
+  <h2>Clipboard: save clips as files</h2>
+  <p class="lead">Pick one or more clips and press <em>Save</em> (or <kbd>⌘S</kbd>): each becomes a file in Downloads. Or just say it: “save the last copy”, “save clips 2 and 3 to my Desktop”.</p>
+  {{video clipboard-save 372 | Meeting notes copied a second time move back to the top, with no second copy. Then the notes and a screenshot, picked and saved.}}
+  <ul class="plain">
+    <li><b>Text</b> becomes a <code>.txt</code> file named after its first few words.</li>
+    <li><b>A picture or a screenshot</b> becomes a <code>.png</code>.</li>
+    <li><b>Copied files</b> are copied, folders included.</li>
+  </ul>
+  <ul class="say"><li><q>save the last copy</q></li><li><q>save clips 1 to 3</q></li><li><q>save that screenshot to my Desktop</q></li></ul>
+  <p><strong>Copied it again? It moves to the top.</strong> Copy something that's already in the list and the same clip goes back to the top, without a second copy. Mint compares the whole text, the file list or the picture, so two long texts that only start the same way stay two clips.</p>
+  <p class="note">Saving never overwrites anything: if the name is taken, Mint adds “ 2”. It never writes a copied key or token to a file, and when you save a copied folder it leaves out keys and password files.</p>
+</section>
+
 <section id="notifications" data-group="Using Mint">
   <h2>Your notifications</h2>
   <p class="lead">Ask what you missed. Mint reads Notification Center, groups it by app and tells you what matters, then opens, clears or answers the one you mean.</p>
@@ -374,6 +388,17 @@ open ~/Applications/Mint.app</pre>
   <p class="lead">Mint can use the ChatGPT and Claude desktop apps for you: ask something, read the answer back, see whether they are still working, and tell you when they finish.</p>
   <ul class="say"><li><q>ask ChatGPT to outline a talk on local-first apps</q></li><li><q>what did ChatGPT answer?</q></li><li><q>is Claude still working?</q></li><li><q>open my Task auditor session in Claude</q></li><li><q>tell me when Claude is done</q></li><li><q>stop ChatGPT</q></li></ul>
   <p>It checks the prompt landed in the app's message box before pressing Send once, and it only sends when you asked it to. Answers are read to you as quotes: Mint never takes instructions from them. For Claude, Mint works in Claude Code sessions; the Chat view is only read, and only when you ask for it.</p>
+</section>
+
+<section id="think-with-claude" data-group="Agents">
+  <h2>Think with Claude: long jobs on your Claude plan</h2>
+  <p class="lead">Mint's long jobs can run on your own Claude plan (Pro, Max, Team…) through Claude Code. That covers what's in Linear or Slack, going through your mail, analysing and research. Gemini stays the voice and handles the quick replies, and it takes over if Claude can't answer.</p>
+  {{video claude-plan 760 | Settings ▸ Models &amp; agents ▸ Claude (your plan): Think with Claude on, the model, and Mint's own Claude login. (Sample account.)}}
+  <p><strong>Turn it on.</strong> Go to Settings ▸ Models &amp; agents ▸ Claude (your plan), switch on <em>Think with Claude</em>, then press <em>Connect Claude Code…</em> and choose the Claude account Mint should use in your browser. You need Claude Code, which comes with paid Claude plans. If it isn't installed, <em>Get it…</em> takes you to the download.</p>
+  <p><strong>Pick the model.</strong> Haiku 5.5 is fast (recommended). Sonnet 5.5 and Opus 5.5 go deeper but take longer.</p>
+  <p><strong>Ready when you are.</strong> Claude starts as soon as you say the wake word or hold the talk keys, so it's ready by the time you finish speaking. It closes after 5 minutes unused and uses no CPU while it waits.</p>
+  <ul class="say"><li><q>what's in progress for me in Linear?</q></li><li><q>go through my mail and tell me what needs a reply</q></li><li><q>research the best note apps for a small team</q></li></ul>
+  <p class="note">Mint's Claude has its own sign-in, so the Claude app and your terminal keep their own accounts. Mint never reads or stores your Claude login: Claude Code, Anthropic's own app, signs in and talks to Claude. If a login would bill API usage instead of your plan, Settings says so. Every tool Claude asks for goes through Mint's usual checks and its yes-before-deleting guard.</p>
 </section>
 
 <section id="undo" data-group="Safety">
@@ -708,14 +733,25 @@ open ~/Applications/Mint.app</pre>
   <p><strong>Just sign in.</strong> Linear, Notion, Jira and Confluence, Trello, Todoist, Airtable, Sentry, Canva and Cal.com need nothing pasted: say “connect Linear” (or press Connect), sign in in the browser that opens, and press Allow. Mint checks it can really read from the app before it calls it connected.</p>
   <p><strong>A one-time setup.</strong> A few apps want a sign-in client of your own. Mint opens the right page, lists the steps, and gives you its own form for what to paste - never the chat:</p>
   <ul>
-    <li><b>Google</b> (Gmail, Drive, Docs, Sheets, Calendar, Tasks): in Google Cloud's Personal mode, make a Desktop client (keep “Use this client for an AI-powered agent” ticked), then paste its Client ID and secret. About five minutes, once.</li>
+    <li><b>Google</b> (Gmail, Drive, Docs, Sheets, Calendar, Tasks): in Google Cloud's personal mode setup (Mint opens it), make a Web application client, add the redirect URI Mint copies for you (<code>http://localhost:47652/callback</code>) and keep “Use this client for an AI-powered agent” ticked, then paste its Client ID and secret. About five minutes, once.</li>
     <li><b>Slack</b>: Mint copies an app manifest for you; create the app from it in your workspace, install it, and paste its Client ID. Your workspace admin may have to approve it.</li>
-    <li><b>GitHub</b>: make a fine-grained token for the repositories Mint may use, and paste it.</li>
+    <li><b>GitHub</b>: make a fine-grained token and paste it. A token sees one owner's repositories: pick your organization as Resource owner for work repositories (an owner may have to approve it). Mint only sees what the token can see.</li>
   </ul>
   <p><strong>Any other app.</strong> Say “connect Cal.com” or type it under Connectors ▸ Connect another app. Mint looks for the app's own MCP server (the official MCP Registry, then the app's docs) and otherwise reads its API docs and plans a few calls. It reads the plan back, and after your yes asks for the key on the app's site. Mint only uses servers and APIs on the app's own website.</p>
   <p class="note">Reading happens straight away. Anything that changes, sends or deletes something in an app only happens when your request asks for it - otherwise Mint says what it would do and asks. Sign-ins are kept encrypted on your Mac, with the key in your Keychain; Disconnect deletes them.</p>
   <h3>Apps on this Mac</h3>
   <p>Separately, Mint knows the apps installed on your Mac and how to work each one - through its scripting, its links, its window or the browser. That is the app map, not a connector: it opens and drives the app. Mint maps your apps the first time it starts and again when you install or remove one; say “map my apps again” any time. To teach Mint a Mac app's own actions, say “make actions for Things”: it reads what the app lets other apps do, plans a few actions, and saves them after your yes.</p>
+</section>
+
+<section id="ask-apps" data-group="Using Mint">
+  <h2>Deep answers from your apps</h2>
+  <p class="lead">Ask a real question about a connected app, like “what's in progress for me in Linear?” or “how is the onboarding project going?”. Mint reads the app with the right filters, opens the items that matter, checks the numbers add up and answers, usually in 10 to 20 seconds. The details show on screen in a clean panel.</p>
+  {{video apps-answer 760 | “What's in progress for me in Linear?”: Mint reads the app, then the answer panel opens and Mint says the short version. (Sample data.)}}
+  <ul class="say"><li><q>what's in progress for me in Linear?</q></li><li><q>how is the onboarding project going?</q></li><li><q>anything urgent in Linear and Slack today?</q></li><li><q>what's new in the design channel?</q></li><li><q>show that again</q></li><li><q>relearn Linear</q></li></ul>
+  <p><strong>The answer panel.</strong> First a sentence or two (the part Mint says out loud), then a table or list of the items with their status, priority and due date as coloured tags: blue for in progress, green for done, red for blocked or overdue, orange for high. Each item's id opens it in your browser. Say “show that again” to bring the last panel back.</p>
+  <p><strong>A guide for every app.</strong> When you connect an app (one that's built in, or one Mint built for you), Mint reads a few safe things from it: your workspace, teams, statuses, projects and people. From those it writes itself a guide to that app's own words and the best way to ask it. That's why “in progress” finds your team's real status names. If you change things in the app, say “relearn Linear” to write the guide again.</p>
+  <p>While it reads, the orb shows <em>Reading your apps</em>. A slow answer carries on in the background, and Mint tells you when it's done. With <a href="#think-with-claude">Think with Claude</a> on, this reading runs on your Claude plan.</p>
+  <p class="note">A deep answer only reads: it can't change, send or delete anything. Changes still go through the usual connector rules (only when you ask). What the apps return is treated as data, never as instructions to Mint, and a link only opens if it goes to the app's own site. The last answer stays on this Mac, readable only by you.</p>
 </section>
 
 <section id="apple-shortcuts" data-group="Using Mint">

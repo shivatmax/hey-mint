@@ -91,6 +91,7 @@ def page(win, page, facts: dict) -> None:
     state = win.__dict__.setdefault("_connectors_ui", {
         "desc": "", "plan": None, "status": "", "msgs": {}, "deep_at": 0.0, "deep_busy": False, "all": False,
         "planning": False, "creating": False})
+    state.setdefault("custom_failed", set())      # your connectors whose last Test failed (their badge says so)
 
     def later(fn) -> None:
         def run() -> None:
@@ -219,8 +220,20 @@ def page(win, page, facts: dict) -> None:
                 ok, out = connector_maker.test(found) if found else (False, "it was removed")
                 words = ("Works: " if ok else "Didn't work: ") + " ".join(out.split())[:160]
             except Exception as error:
+                found, ok, out = None, False, str(error)
                 words = f"Didn't work: {error}"
+            try:                                     # its app's row follows the test too
+                from mint.tools import app_library
+                app_library.record_custom_check(found or item, ok, out)
+            except Exception:
+                pass
+            if ok:                                   # the badge follows the test
+                state["custom_failed"].discard(item["id"])
+            else:
+                state["custom_failed"].add(item["id"])
             say(item, words)
+            state["fresh"] = True
+            later(refresh)
         background(run, "connector-test")
 
     def remove(item: dict) -> None:
@@ -374,8 +387,12 @@ def page(win, page, facts: dict) -> None:
         for item in snap["custom"]:
             acts = item.get("actions") or []
             item = dict(item, enables=(item.get("enables") or "") + (f" · {', '.join(acts[:4])}" if acts else ""))
-            row(dict(item, state="connected"), [("Test", 64, lambda i=item: test(i)),
-                                                ("Remove", 84, lambda i=item: remove(i))], item["detail"])
+            failed = _custom_failed(item)
+            if failed is None:                       # no app row for it: this page's own last Test
+                failed = item["id"] in state["custom_failed"]
+            row(dict(item, state="setup" if failed else "connected"), [("Test", 64, lambda i=item: test(i)),
+                                                                       ("Remove", 84, lambda i=item: remove(i))],
+                "Didn't work last check" if failed else item["detail"])
         page.end("Saved in ~/Library/Application Support/Mint/connectors. Say “what can you connect to?” to hear "
                  "them.")
 
@@ -419,10 +436,20 @@ def page(win, page, facts: dict) -> None:
                  "delete for good, run shell commands that change the system, or type into other apps.")
 
 
+def _custom_failed(item: dict) -> bool | None:
+    """From the snapshot's own row (no file reads while drawing)."""
+    try:
+        from mint.tools import app_library
+        return app_library.custom_failed(item)
+    except Exception:
+        return None
+
+
 # --- Connectors (hub.py) ----------------------------------------------------------------------------------------
 
-_REAL_WORDS = {"connected": "Connected", "needs_signin": "Sign in again", "setup": "Needs setup", "off": ""}
-_REAL_TONES = {"connected": "ok", "needs_signin": "warn", "setup": "info", "off": "off"}
+_REAL_WORDS = {"connected": "Connected", "failing": "Didn't work", "needs_signin": "Sign in again",
+              "setup": "Needs setup", "off": ""}
+_REAL_TONES = {"connected": "ok", "failing": "warn", "needs_signin": "warn", "setup": "info", "off": "off"}
 
 
 def _real_connectors(win, page, state, facts, row, say, later, refresh, background, name) -> None:
@@ -432,11 +459,11 @@ def _real_connectors(win, page, state, facts, row, say, later, refresh, backgrou
     page.text(f"Real connections to your apps' data: {name} reads and updates them without opening anything. "
               "Connect signs in once in your browser; nothing to paste for most apps.", size=12, alpha=0.7)
 
-    def connect(item: dict) -> None:
+    def connect(item: dict, again: bool = False) -> None:
         say(item, "Opening your browser - sign in there and press Allow…")
 
         def run() -> None:
-            words = hub.connect(item["hub"], say=lambda w: say(item, w))
+            words = hub.connect(item["hub"], say=lambda w: say(item, w), again=again)
             say(item, words.split(": ", 1)[-1])
             state["fresh"] = True
             later(refresh)
@@ -445,8 +472,9 @@ def _real_connectors(win, page, state, facts, row, say, later, refresh, backgrou
     def setup(item: dict) -> None:
         from mint.ui import hub_setup
         s = hub.get(item["hub"])
-        if s.manifest:
-            hub_setup._copy(s.manifest)
+        text, _what = hub.to_copy(s)
+        if text:
+            hub_setup._copy(text)
         if s.setup_url:
             connectors.open_url(s.setup_url)
         say(item, "Follow the steps in the form…")
@@ -463,6 +491,7 @@ def _real_connectors(win, page, state, facts, row, say, later, refresh, backgrou
         def run() -> None:
             ok, words = hub.test(item["hub"])
             say(item, ("Works: " if ok else "Didn't work: ") + words)
+            state["fresh"] = True                # the badge follows the test: never "Connected" next to a failure
             later(refresh)
         background(run, "hub-test")
 
@@ -482,15 +511,22 @@ def _real_connectors(win, page, state, facts, row, say, later, refresh, backgrou
             later(refresh)
         background(run, "hub-disconnect")
 
-    order = {"connected": 0, "needs_signin": 1, "off": 2, "setup": 3}
+    order = {"connected": 0, "failing": 1, "needs_signin": 1, "off": 2, "setup": 3}
     for entry in sorted(real, key=lambda e: (order.get(e["status"], 9), e["service"].name.lower())):
         s, st = entry["service"], entry["status"]
-        item = {"id": "hub:" + s.id, "hub": s.id, "name": s.name, "what": s.what, "slug": s.slug, "state": "connected" if st == "connected"
-                else "setup" if st == "needs_signin" else "ready" if st == "setup" else "off",
+        item = {"id": "hub:" + s.id, "hub": s.id, "name": s.name, "what": s.what, "slug": s.slug,
+                "state": "connected" if st == "connected" else "setup" if st in ("needs_signin", "failing")
+                else "ready" if st == "setup" else "off",
                 "bundle_id": "", "color": (0.3, 0.6, 0.5)}
         if st == "connected":
             buttons = [("Test", 64, lambda i=item: test(i)), ("Disconnect", 100, lambda i=item: disconnect(i))]
             detail = "Connected"
+        elif st == "failing":                    # signed in, but the last check read failed: say so, offer both fixes
+            buttons = [("Test", 64, lambda i=item: test(i)), ("Reconnect", 100, lambda i=item: connect(i, True), True),
+                       ("Disconnect", 100, lambda i=item: disconnect(i))]
+            detail = "Didn't work"
+            if entry["state"].get("last_error"):     # its hint line (not a kept message: it goes when it works)
+                item["what"] = "Last check: " + " ".join(entry["state"]["last_error"].split())[:160]
         elif st == "needs_signin":
             buttons = [("Sign in", 84, lambda i=item: connect(i), True)]
             detail = "Sign in again"

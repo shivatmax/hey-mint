@@ -507,6 +507,7 @@ def all_rows(fresh: bool = False, deep: bool = False) -> list[dict]:
         extras = []
     rows = build(installed_bundles(), states, load_mine(), connectors.custom_connectors(), extras)
     _mark_real(rows)
+    apply_checks(rows)
     with _lock:
         _cache.update(at=time.time(), rows=rows, fresh=False)
     log.debug("app library: %d rows in %.0f ms", len(rows), 1000 * (time.monotonic() - started))
@@ -514,10 +515,11 @@ def all_rows(fresh: bool = False, deep: bool = False) -> list[dict]:
 
 
 def _mark_real(rows: list[dict]) -> None:
-    """An installed app whose real connector is connected is ready, not waiting for "Set up…"."""
+    """An installed app whose real connector is connected is ready, not waiting for "Set up…" - and one whose
+    connector's last check failed says so (never "Connected" next to a failing Test)."""
     try:
         from mint.tools import hub
-        on = {s.id for s in hub.connected()}
+        on = {s.id: hub.status(s) for s in hub.connected()}
     except Exception:
         return
     if not on:
@@ -525,8 +527,63 @@ def _mark_real(rows: list[dict]) -> None:
     for r in rows:
         if r["state"] == "ready" and r.get("installed"):
             real = real_connector(r)
-            if real is not None and real.id in on:
-                r.update(state="connected", action="", button="", detail="Connected (its data)")
+            if real is not None and on.get(real.id) == "connected":
+                r.update(state="connected", action="", button="", detail="Connected (its data)", real=real.id)
+            elif real is not None and on.get(real.id) == "failing":
+                r.update(detail=FAILED_WORDS, real=real.id)
+
+
+# The last Test of a row that failed: {app id: what was wrong}. The row leaves "Connected" until a Test passes or
+# the user connects it again (in memory: a restart checks afresh).
+FAILED_WORDS = "Didn't work last check"
+_failed_checks: dict[str, str] = {}
+
+
+def apply_checks(rows: list[dict]) -> None:
+    for r in rows:
+        why = _failed_checks.get(r["id"])
+        if why is None or r["state"] != "connected" or r.get("real"):
+            continue                              # a real connector's row follows hub's own status (_mark_real)
+        state = "setup" if r["kind"] == "service" else "ready"
+        r.update(state=state, detail=FAILED_WORDS, action="connect", button=STATES[state], failed=why)
+
+
+def _rows_for_custom(custom: dict) -> list[dict]:
+    """The app rows a connector the user made stands for: matched as check() finds it (by app, even when the app
+    isn't on this Mac now), or by its bundle id for an app outside the catalog."""
+    bundle = str((custom or {}).get("bundle_id") or "")
+    out = []
+    for r in cached() or []:
+        app = BY_ID.get(r["id"])
+        if (app is not None and _custom_for(app, [custom]) is not None) or (bundle and r.get("bundle_id") == bundle):
+            out.append(r)
+    return out
+
+
+def record_custom_check(custom: dict, ok: bool, words: str) -> None:
+    """A Test of a connector the user made (Settings ▸ Your app actions): its app's row follows it too."""
+    for r in _rows_for_custom(custom):
+        _record_check(r["id"], ok, words)
+
+
+def custom_failed(custom: dict) -> bool | None:
+    """Whether the last Test of this connector (from any place) failed; None when no app row stands for it."""
+    rows = _rows_for_custom(custom)
+    if not rows:
+        return None
+    with _lock:
+        return any(r["id"] in _failed_checks for r in rows)
+
+
+def _record_check(app_id: str, ok: bool, words: str) -> None:
+    with _lock:
+        if ok:
+            changed = _failed_checks.pop(app_id, None) is not None
+        else:
+            changed = _failed_checks.get(app_id) != words
+            _failed_checks[app_id] = words
+    if changed:
+        invalidate()
 
 
 def invalidate() -> None:
@@ -609,6 +666,19 @@ def _make(row: dict, confirm: Callable | None, say: Callable) -> str:
 
 def connect(app_id: str, confirm: Callable[[dict], bool] | None = None,
             say: Callable[[str], None] | None = None) -> str:
+    """What a row's button does (_connect). A row whose last Test failed is tested again afterwards: only a
+    passing check makes it "Connected" again (opening a Settings page proves nothing)."""
+    row = get(app_id, all_rows())
+    with _lock:
+        failed_before = row is not None and row["id"] in _failed_checks
+    words = _connect(app_id, confirm, say)
+    if failed_before:
+        words = f"{words} {check(row['id'])}"
+    return words
+
+
+def _connect(app_id: str, confirm: Callable[[dict], bool] | None = None,
+             say: Callable[[str], None] | None = None) -> str:
     """What a row's button does; returns what happened, in a sentence. Off the main thread: it may wait for
     macOS's permission prompt or the planner.
 
@@ -630,7 +700,7 @@ def connect(app_id: str, confirm: Callable[[dict], bool] | None = None,
         if row["action"] == "get":
             connectors.open_url(row["get_url"])
             return f"Opened the page to get {name}. Once it's installed, press Connect."
-        real = real_connector(row) if row["how"] == "browser" else None
+        real = real_connector(row) if row["how"] == "browser" or row.get("real") else None
         if real is not None and row["action"] != "web":
             # An installed app Mint only knows in the browser, with a real connector: connect that (its data).
             return connect_real(real)
@@ -666,7 +736,10 @@ def check(app_id: str) -> str:
     try:
         custom = _custom_for(BY_ID[row["id"]], connectors.custom_connectors()) if row["id"] in BY_ID else None
         mine = load_mine().get(row["id"])
-        if custom is not None:
+        if row.get("real") and (real := real_connector(row)) is not None and real.id == row["real"]:
+            from mint.tools import hub                     # the row stands for a real connector: check that connector
+            ok, words = hub.test(real.id)
+        elif custom is not None:
             ok, words = connector_maker.test(custom)
         elif row.get("connector") and connectors.get(row["connector"]) is not None:
             lib = connectors.get(row["connector"])
@@ -675,9 +748,6 @@ def check(app_id: str) -> str:
             words = str(words or "")
             ok = not words.startswith(("Didn't work", "Not ready", "FAILED")) and "isn't installed" not in words
             words = words.removeprefix("Checked: ").removeprefix("Didn't work: ")
-        elif (real := real_connector(row)) is not None and row.get("detail") == "Connected (its data)":
-            from mint.tools import hub                     # the row says "Connected (its data)": check that connector
-            ok, words = hub.test(real.id)
         elif mine and mine.get("how") == "browser":
             url = row.get("web_url") or mine.get("web") or ""
             ok, code = connector_maker._site_answers(url)
@@ -689,6 +759,7 @@ def check(app_id: str) -> str:
         log.exception("check %s", app_id)
         ok, words = False, str(error)
     words = " ".join(str(words).split()).rstrip(".")
+    _record_check(row["id"], ok, words)
     return f"✓ {name} works: {words}." if ok else f"✗ {name}: {words}."
 
 

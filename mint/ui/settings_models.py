@@ -153,6 +153,11 @@ _PLANS = {"team": "Team plan", "max": "Max plan", "pro": "Pro plan", "ultra": "U
           "enterprise": "Enterprise plan", "free": "Free plan"}
 
 
+def _claude_buttons(win, page, title, buttons, hint="", icon="anthropic") -> None:
+    """A Claude row: Claude's logo before it (unless the row brings its own), so the section reads as Claude's."""
+    win._row_buttons(page, title, buttons, hint=hint, icon=icon or "anthropic")
+
+
 def _claude_section(win, page, facts: dict) -> None:
     """One switch, the model, and Mint's own Claude sign-in (separate from the Claude app and the terminal)."""
     from mint.core import prefs
@@ -164,7 +169,7 @@ def _claude_section(win, page, facts: dict) -> None:
                                "Long jobs - what's in Linear or Slack, going through mail, analysing, research - run "
                                "on your Claude plan. Gemini stays the voice and the quick replies, and takes over if "
                                "Claude can't answer. Claude starts when you say the wake word or hold the talk keys, "
-                               "and closes after 5 minutes unused.", control_w=38)
+                               "and closes after 5 minutes unused.", control_w=38, icon="anthropic")
 
     def switched(on: bool) -> None:
         prefs.set("claude_brain", on)
@@ -177,11 +182,11 @@ def _claude_section(win, page, facts: dict) -> None:
                     ("claude-opus-5-5", "Opus 5.5 - deepest, slowest")], w=240,
                    on_change=lambda *_: _in_background(claude_plan.close_idle))
     if not info.get("installed"):
-        win._row_buttons(page, "Claude Code", [("Get it…", 90, lambda: _open("https://claude.com/download"))],
+        _claude_buttons(win, page, "Claude Code", [("Get it…", 90, lambda: _open("https://claude.com/download"))],
                          hint="Mint thinks with Claude through Claude Code, which comes with paid Claude plans "
                               "(Pro, Max, Team). Install it, then connect it here.", icon="")
     elif info.get("paused"):
-        win._row_buttons(page, "Claude Code needs connecting again",
+        _claude_buttons(win, page, "Claude Code needs connecting again",
                          [("Reconnect…", 110, lambda: _claude_sign_in(win), True),
                           ("Disconnect", 100, lambda: _claude_sign_out(win))],
                          hint="Claude refused Mint's login (it may have expired). Gemini answers meanwhile.")
@@ -190,16 +195,16 @@ def _claude_section(win, page, facts: dict) -> None:
                                                                            str(st.get("subscriptionType") or "")))
                          if x)
         api_billed = st.get("authMethod") not in (None, "", "claude.ai")
-        win._row_buttons(page, f"Connected: {who or 'Claude'}",
+        _claude_buttons(win, page, f"Connected: {who or 'Claude'}",
                          [("Disconnect", 100, lambda: _claude_sign_out(win))],
                          hint=("This login bills API usage, not your Claude plan - disconnect, then connect with your "
                                "Claude account to use the plan." if api_billed else
                                "Mint's own Claude login. Your Claude app and terminal keep their own accounts."))
     elif st.get("problem") == "unknown":
-        win._row_buttons(page, "Claude Code", [("Check again", 100, lambda: _claude_recheck(win))],
+        _claude_buttons(win, page, "Claude Code", [("Check again", 100, lambda: _claude_recheck(win))],
                          hint="Claude Code didn't answer when Mint checked its sign-in. Gemini answers meanwhile.")
     else:
-        win._row_buttons(page, "Claude Code", [("Connect Claude Code…", 170, lambda: _claude_sign_in(win), True)],
+        _claude_buttons(win, page, "Claude Code", [("Connect Claude Code…", 170, lambda: _claude_sign_in(win), True)],
                          hint="Opens claude.ai in your browser: choose the account Mint should use (e.g. your Team "
                               "plan). Your Claude app and terminal keep their own accounts.")
     page.end("Claude runs only through Anthropic's own Claude Code, signed in by you.")

@@ -1,0 +1,133 @@
+"""Settings ▸ Usage: Gemini and Claude counted and shown apart (each with its logo), Claude's plan limits, and the
+page redrawing itself while counts come in."""
+import time
+
+import pytest
+
+try:
+    from mint.agents import claude_plan
+    from mint.core import usage
+    from mint.ui import settings as settings_window
+    from mint.ui import settings_models
+except ImportError:
+    from mint import settings_models, settings_window, usage
+    from mint.agents import claude_plan
+
+AppKit = pytest.importorskip("AppKit")
+
+
+@pytest.fixture
+def fresh_usage(monkeypatch, tmp_path):
+    monkeypatch.setattr(usage, "PATH", tmp_path / "usage.json")
+    monkeypatch.setattr(usage, "_days", {})
+    monkeypatch.setattr(usage, "_save_soon", lambda: None)
+
+
+def test_a_claude_code_turn_counts_its_own_tokens(fresh_usage):
+    before = usage.VERSION[0]
+    # The result event of one turn (shape seen from Claude Code 4 Dec): usage is that turn only.
+    usage.from_claude_code("claude-haiku-5-5", {"input_tokens": 2, "cache_creation_input_tokens": 3250,
+                                                "cache_read_input_tokens": 649, "output_tokens": 3,
+                                                "output_tokens_details": {"thinking_tokens": 1}})
+    usage.from_claude_code("claude-haiku-5-5", {"input_tokens": "x", "output_tokens": None})   # odd: no crash
+    usage.from_claude_code("claude-haiku-5-5", None)
+    for odd in ({"output_tokens_details": {"thinking_tokens": "x"}}, {"output_tokens_details": {"thinking_tokens": [1]}},
+                {"input_tokens": float("inf")}):
+        usage.from_claude_code("claude-haiku-5-5", odd)     # each still counts as a request, odd field as 0
+    row = usage.totals(1)[0]
+    assert row["model"] == "claude-haiku-5-5" and row["requests"] == 6
+    assert row["input"] == 3901 and row["output"] == 3 and row["thinking"] == 1
+    assert usage.VERSION[0] == before + 6
+
+
+def test_models_are_grouped_by_provider_gemini_first():
+    rows = [{"model": m, "requests": 1, "input": 1, "output": 1, "thinking": 0}
+            for m in ("claude-haiku-5-5", "deepseek-chat", "gemini-3.6-flash", "anthropic/claude-sonnet-5-5",
+                      "gpt-5", "gemini-4-live")]
+    groups = usage.by_provider(rows)
+    assert [(name, kind) for name, kind, _ in groups] == [("Gemini", "gemini"), ("Claude", "anthropic"),
+                                                           ("OpenAI", "openai"), ("Other", "")]
+    assert [r["model"] for r in groups[1][2]] == ["claude-haiku-5-5", "anthropic/claude-sonnet-5-5"]
+
+
+def test_the_claude_session_records_each_answer(monkeypatch, fresh_usage):
+    seen = []
+    monkeypatch.setattr(usage, "from_claude_code", lambda model, used: seen.append((model, used)))
+    session = claude_plan._Session.__new__(claude_plan._Session)
+    session.model, session.native_misses = "claude-sonnet-5-5", []
+    session.proc = type("P", (), {"stdin": type("S", (), {"write": lambda *a: None, "flush": lambda *a: None})()})()
+    import queue
+    session.lines = queue.Queue()
+    session.lines.put('{"type": "result", "subtype": "success", "result": "hi", "usage": {"output_tokens": 5}}\n')
+    assert session.ask("hello", 5) == "hi"
+    assert seen == [("claude-sonnet-5-5", {"output_tokens": 5})]
+
+
+def _page(monkeypatch, facts):
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_usage", lambda self: facts)
+    win = settings_window.SettingsWindow({"audio_status": lambda: "ok"})
+    win.target = settings_window._SettingsTarget.alloc().initWithOwner_(win)
+    win.page_key = "usage"
+    column = settings_window._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 500, 10))
+    win._build_page(column, 480)
+    win._jobs["usage"]["done"].wait(5)
+    page = win._build_page(column, 480)
+
+    def texts(view, out):
+        if isinstance(view, AppKit.NSTextField):
+            out.append(str(view.stringValue()))
+        for sub in view.subviews():
+            texts(sub, out)
+        return out
+    return texts(page.doc, [])
+
+
+DAILY = [(f"2026-12-{d:02d}", d) for d in range(1, 15)]
+
+
+def test_usage_page_shows_gemini_and_claude_apart_with_plan_limits(monkeypatch):
+    rows = [{"model": "gemini-4-live", "requests": 10, "input": 1000, "output": 200, "thinking": 0},
+            {"model": "claude-haiku-5-5", "requests": 2, "input": 3900, "output": 30, "thinking": 0}]
+    reset = time.time() + 3600
+    words = _page(monkeypatch, {"rows": rows, "daily": DAILY,
+                                "claude_limits": {"5h": 12.0, "5h_resets": reset, "week": 30.4}})
+    assert "Gemini" in " ".join(words) and "Claude" in " ".join(words)
+    assert "1,200 tokens" in words and "3,930 tokens" in words
+    assert any(w.startswith("5-hour window: 12% used (resets ") and "Week: 30% used" in w for w in words)
+    assert "Total" in words
+
+
+def test_plan_limits_show_even_before_mint_used_claude(monkeypatch):
+    rows = [{"model": "gemini-4-live", "requests": 1, "input": 10, "output": 2, "thinking": 0}]
+    words = _page(monkeypatch, {"rows": rows, "daily": DAILY, "claude_limits": {"week": 5.0}})
+    assert "Plan limits" in words and any(w.startswith("Week: 5% used") for w in words)
+
+
+def test_the_usage_page_redraws_itself_when_counts_change(monkeypatch):
+    win = settings_window.SettingsWindow({"audio_status": lambda: "ok"})
+    drawn = []
+    monkeypatch.setattr(win, "refresh", lambda keep_scroll=False: drawn.append(keep_scroll))
+    win.window = type("W", (), {"isVisible": lambda self: True})()
+    win.page_key = "usage"
+    win._usage_seen = usage.VERSION[0]
+    win._usage_check()
+    assert drawn == []                                       # nothing new: no redraw
+    usage.VERSION[0] += 1
+    win._usage_check()
+    win._usage_check()                                       # within USAGE_EVERY: once only
+    assert drawn == [True]
+    win.page_key = "general"
+    usage.VERSION[0] += 1
+    win._usage_drawn = 0.0
+    win._usage_check()
+    assert drawn == [True]                                   # another page: never
+
+
+def test_claude_rows_in_models_carry_claudes_logo(monkeypatch):
+    calls = []
+
+    class Win:
+        def _row_buttons(self, page, title, buttons, hint="", icon=""):
+            calls.append(icon)
+    settings_models._claude_buttons(Win(), None, "Claude Code", [], hint="x")
+    assert calls == ["anthropic"]

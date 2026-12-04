@@ -130,13 +130,21 @@ class Chunks:
         print(f"  [scene] {self.name} ({len([k for k in self.marks if k.startswith('chunk')])} chunks)", flush=True)
 
 
-def scene(name, seconds):
+def scene(name, seconds, hide_pointer=False):
     def wrap(fn):
         def run(p):
             if ONLY and name not in ONLY:
                 return
-            with Recording(name, seconds):
-                fn(p)
+            if hide_pointer:                       # the real pointer would show wherever the user left it
+                import Quartz as _Q
+                ms.main_sync(lambda: _Q.CGDisplayHideCursor(_Q.CGMainDisplayID()))
+            try:
+                with Recording(name, seconds):
+                    fn(p)
+            finally:
+                if hide_pointer:
+                    import Quartz as _Q
+                    ms.main_sync(lambda: _Q.CGDisplayShowCursor(_Q.CGMainDisplayID()))
             time.sleep(1.2)
         return run
     return wrap
@@ -927,6 +935,189 @@ def clipboard_preview_scene(p):
     finally:
         CW.AppKit = real
         ms.main_sync(lambda: _Q.CGDisplayShowCursor(_Q.CGMainDisplayID()))
+
+
+@scene("clipboard-save", 15, hide_pointer=True)
+def clipboard_save_scene(p):
+    """Copying something again moves it back to the top (no second row), then two clips picked and Save: files in
+    Downloads (here a temporary folder - the note is the real one)."""
+    import tempfile
+    from mint.tools import clipboard as C
+    from mint.ui import clipboard_window as CW
+    media = Path(__file__).resolve().parent / "media"
+    C.STORE = Path(tempfile.mkdtemp()) / "clipboard"
+    C._loaded = True
+    out = Path(tempfile.mkdtemp())
+    real_save = C.save_clips
+    C.save_clips = lambda clips, folder=None: real_save(clips, out)
+    now = time.time()
+
+    def pic(name):
+        return C._png_file(C._as_png(media / name))
+    C.HISTORY[:] = [
+        {"id": "c1", "kind": "text", "text": "Looks good to me. Let's ship it on Thursday.", "label": "Looks good",
+         "source": "you", "at": now - 40},
+        {"id": "c2", "kind": "image", "image": pic("island-schedule.jpg"), "label": "screenshot 5 · screen",
+         "source": "screenshot", "at": now - 120},
+        {"id": "c3", "kind": "text", "text": "https://hey-mint.pages.dev/docs#clipboard", "label": "link",
+         "source": "you", "at": now - 600},
+        {"id": "c4", "kind": "text", "label": "Meeting notes", "source": "you", "at": now - 2400,
+         "text": "Meeting notes - onboarding review\n\n- New checklist ships Monday\n- Sam owns the welcome email\n"
+                 "- Follow up with design on the empty states"},
+        {"id": "c5", "kind": "text", "text": "Invoice #INV-2044 - due 12 October", "label": "Invoice",
+         "source": "you", "at": now - 8000}]
+    for h in C.HISTORY:
+        h["key"] = C.content_key(h)
+    C.VERSION[0] += 1
+    w = CW.window
+    try:
+        time.sleep(0.6)
+        ms.main_sync(w.show)
+        time.sleep(2.0)
+        # The meeting notes copied again: the same row comes back to the top, not a second copy.
+        C._remember({"kind": "text", "text": C.HISTORY[3]["text"], "label": "Meeting notes", "source": "you"})
+        ms.main_sync(lambda: w.tick(True))
+        time.sleep(2.2)
+        for chosen, add in (("c4", False), ("c2", True)):
+            ms.main_sync(lambda c=chosen, a=add: w.click(c, a, False))
+            time.sleep(0.8)
+        time.sleep(1.0)
+        save = next(b for b in w.actions if "Save" in str(b.title()))
+        ms.main_sync(lambda: save.highlight_(True))
+        time.sleep(0.25)
+        ms.main_sync(lambda: (save.highlight_(False), w.save_selection()))
+        time.sleep(3.0)
+        print("  saved:", sorted(f.name for f in out.iterdir()), flush=True)
+        ms.main_sync(w.close)
+        time.sleep(1.0)
+    finally:
+        C.save_clips = real_save
+
+
+DEMO_ANSWER = """Five issues are in progress for you. The login fix is overdue, and two are waiting on review.
+
+| Issue | Status | Priority | Due |
+|---|---|---|---|
+| [MNT-142](https://linear.app/acme/issue/MNT-142) Fix the login loop on Safari | `In Progress` | `Urgent` | `Overdue` |
+| [MNT-151](https://linear.app/acme/issue/MNT-151) Onboarding checklist v2 | `In Progress` | `High` | Fri 6 Dec |
+| [MNT-158](https://linear.app/acme/issue/MNT-158) Export answers as CSV | `In Progress` | `Medium` | Tue 10 Dec |
+| [MNT-131](https://linear.app/acme/issue/MNT-131) Welcome email copy | `In Review` | `Medium` | Mon 9 Dec |
+| [MNT-137](https://linear.app/acme/issue/MNT-137) Empty states for Projects | `In Review` | `Low` | - |
+
+## What to look at first
+- **MNT-142** is two days past due; Sam asked for a fix before Friday's release.
+- **MNT-131** and **MNT-137** wait on a reviewer - Jordan is assigned to both."""
+
+
+@scene("apps-answer", 21, hide_pointer=True)
+def apps_answer_scene(p):
+    """A deep answer from a connected app: Mint reading its apps, then the answer panel
+    (data_view.py, the real one) and the spoken summary. Made-up Linear data; the real last-answer file is left
+    alone."""
+    import tempfile
+    import AppKit
+    from mint.ui import data_view
+    data_view.LAST_FILE = Path(tempfile.mkdtemp()) / "last.json"
+    say(p, "user_said", "what's in progress for me in Linear?", gap=0.12)
+    time.sleep(0.4)
+    p.set_state("thinking")
+    time.sleep(0.8)
+    args = {"question": "what's in progress for me in Linear?"}
+    p.set_state("working", phrase("ask_apps", args))
+    p.activity_start("ask_apps", args)
+    time.sleep(6.5)                                   # (a real answer takes 10-20 s)
+    p.activity_end("ask_apps", True)
+    time.sleep(0.3)
+    view = data_view.clean({"title": "In progress for you", "app": "Linear", "markdown": DEMO_ANSWER,
+                            "domains": ["linear.app"]})
+
+    def present():
+        data_view._present(view)
+        panel = data_view._panel
+        panel.setLevel_(AppKit.NSFloatingWindowLevel + 1)              # over the backdrop
+        panel.setFrame_display_(AppKit.NSMakeRect(470, 150, 690, 600), True)   # clear of the orb and the probes
+    ms.main_sync(present)
+    time.sleep(0.8)
+    p.set_state("speaking")
+    say(p, "assistant_said", "Five issues are in progress for you. The login fix is overdue, and two are waiting "
+                             "on review.", gap=0.1)
+    time.sleep(4.5)
+    p.set_state("awake")
+    time.sleep(1.0)
+    ms.main_sync(lambda: data_view._panel.orderOut_(None))
+    time.sleep(0.6)
+
+
+@scene("claude-plan", 13, hide_pointer=True)
+def claude_plan_scene(p):
+    """Settings ▸ Models & agents ▸ Claude (your plan): Think with Claude on, Haiku, Mint's own Claude login.
+    The sign-in shown is a demo one (Acme · Team plan); the Gemini key is a made-up one."""
+    import AppKit
+    from mint.core import gemini_keys
+    from mint.ui import settings_models as SM
+    from mint.ui import settings as SW
+    for env in gemini_keys.ENVS:
+        os.environ.pop(env, None)
+    os.environ["GEMINI_API_KEY"] = "AIzaDemoKeyForTheGuideMint"
+    gemini_keys.status = lambda: {}
+    SM._claude_facts = lambda: {"installed": True, "running": True, "paused": False,
+                                "status": {"loggedIn": True, "orgName": "Acme", "subscriptionType": "team",
+                                           "authMethod": "claude.ai"}}
+    real_facts = SM.facts
+
+    def facts():                                       # no real key's last four characters on screen
+        f = real_facts()
+        f["keys"] = {provider: "" for provider in f.get("keys") or {}}
+        f["custom"] = {}
+        return f
+    SM.facts = facts
+    sw = ms.main_sync(lambda: SW.SettingsWindow({"train_voice": lambda: None, "forget_voice": lambda: None,
+                                                "audio_status": lambda: "Built-in microphone"}))
+
+    def front(self):
+        self.window.setLevel_(AppKit.NSFloatingWindowLevel + 1)
+        self.window.setFrameOrigin_(AppKit.NSMakePoint((ms.SW - self.window.frame().size.width) / 2, 70))
+        self.window.orderFrontRegardless()
+    SW.SettingsWindow._front = front
+
+    def doc_card(hidden):
+        for w in AppKit.NSApp().windows():
+            if w.frame().size.width >= ms.SW - 1 and w.level() == AppKit.NSFloatingWindowLevel:
+                for view in list(w.contentView().subviews() or [])[:1]:
+                    view.setHidden_(hidden)
+    ms.main_sync(lambda: doc_card(True))
+    ms.main_sync(lambda: sw.show("models"))
+    time.sleep(1.0)
+    ms.main_sync(sw.refresh)
+    f = ms.main_sync(sw.window.frame)
+    print("  settings frame (quartz)", f.origin.x, ms.SH - f.origin.y - f.size.height, f.size.width, f.size.height,
+          flush=True)
+    time.sleep(2.4)
+
+    def scroll_view():
+        def walk(v):
+            for s in v.subviews() or []:
+                if isinstance(s, AppKit.NSScrollView) and s.frame().origin.x > 100:
+                    return s
+                found = walk(s)
+                if found is not None:
+                    return found
+            return None
+        return walk(sw.window.contentView())
+    scroll = ms.main_sync(scroll_view)
+    clip = scroll.contentView()
+    stop = float(os.environ.get("CLAUDE_SCROLL", "200"))   # down to the Claude section
+    start = ms.main_sync(lambda: clip.bounds().origin.y)
+    steps = 48
+    for i in range(1, steps + 1):
+        t = i / steps
+        y = start + (stop - start) * (t * t * (3 - 2 * t))
+        AppHelper.callAfter(lambda y=y: (clip.scrollToPoint_((0, y)), scroll.reflectScrolledClipView_(clip)))
+        time.sleep(1 / 60)
+    time.sleep(5.5)
+    ms.main_sync(lambda: sw.window.orderOut_(None))
+    ms.main_sync(lambda: doc_card(False))
+    time.sleep(0.6)
 
 
 @scene("image-card", 44)
@@ -2330,7 +2521,8 @@ def tour(p):
                      island_teach, island_video, island_download, island_schedule, island_area, island_tutor,
                      island_trackers, island_cards, translate_scene,
                      dictation_scene, drop_scene, convert_scene, video_edit_scene,
-                     clipboard_scene, clipboard_window_scene, clipboard_preview_scene, image_card_scene,
+                     clipboard_scene, clipboard_window_scene, clipboard_preview_scene, clipboard_save_scene, image_card_scene,
+                     apps_answer_scene, claude_plan_scene,
                      badge_scene, poke_scene, glow_scene, settings_look_scene)
         for step in steps:
             step(p)
@@ -2347,7 +2539,7 @@ def _demo_prefs():
     from mint.core import prefs
     real_get = prefs.get
     fixed = {"position": "bottom-right", "origin": None, "meeting_offer": True, "face": True, "notch_mode": False,
-             "ui_sounds": False, "wander": False, "motion": "full", "status_badge": True, "poke_play": True,
+             "ui_sounds": False, "claude_brain": True, "claude_brain_model": "claude-haiku-5-5", "wander": False, "motion": "full", "status_badge": True, "poke_play": True,
              "window_glow": True}
     prefs.get = lambda key: fixed[key] if key in fixed else real_get(key)
     prefs.set = lambda key, value: fixed.__setitem__(key, value)            # never saved: the real settings file

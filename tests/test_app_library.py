@@ -319,8 +319,161 @@ def test_the_test_button_on_a_really_connected_app_checks_its_connector(monkeypa
         from mint import hub
     _fake(installed={"com.linear"})
     monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
+    monkeypatch.setattr(hub, "status", lambda s: "connected")
     monkeypatch.setattr(hub, "test", lambda cid: (cid == "linear", "90 things it can do. Checked: get_workspace"))
     app_library.invalidate()
     row = app_library.get("linear", app_library.all_rows(fresh=True))
     assert row["detail"] == "Connected (its data)"
     assert app_library.check("linear").startswith("✓ Linear works: 90 things")
+
+
+def test_a_failing_test_takes_the_row_out_of_connected(monkeypatch):
+    """Never "Connected" next to a Test that fails: the row moves out until a Test passes."""
+    try:
+        from mint.tools import hub
+    except ImportError:
+        from mint import hub
+    _fake(installed={"com.linear"})
+    monkeypatch.setattr(app_library, "installed_bundles", lambda: {"com.linear": "/Applications/Linear.app"})
+    monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
+    result = {"ok": False, "status": "connected"}
+    monkeypatch.setattr(hub, "status", lambda s: result["status"])
+
+    def fake_test(cid):                         # as hub.test: a failing check marks the connection failing
+        result["status"] = "connected" if result["ok"] else "failing"
+        return result["ok"], "90 things" if result["ok"] else "token refused"
+    monkeypatch.setattr(hub, "test", fake_test)
+    monkeypatch.setattr(app_library, "_failed_checks", {})
+    app_library.all_rows(fresh=True)            # (invalidate is a no-op here: the fake Mac stays)
+    assert app_library.check("linear").startswith("✗ Linear: token refused")
+    row = app_library.get("linear", app_library.all_rows(fresh=True))
+    assert row["state"] != "connected" and row["detail"] == app_library.FAILED_WORDS
+    assert row not in app_library.sort_groups(app_library.all_rows())["connected"]
+    result["ok"] = True
+    assert app_library.check("linear").startswith("✓ Linear works")
+    assert app_library.get("linear", app_library.all_rows(fresh=True))["state"] == "connected"
+
+
+def test_a_connector_whose_last_check_failed_is_not_shown_connected(monkeypatch):
+    try:
+        from mint.tools import hub
+    except ImportError:
+        from mint import hub
+    _fake(installed={"com.linear"})
+    monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
+    monkeypatch.setattr(app_library, "installed_bundles", lambda: {"com.linear": "/Applications/Linear.app"})
+    monkeypatch.setattr(hub, "status", lambda s: "failing")
+    row = app_library.get("linear", app_library.all_rows(fresh=True))
+    assert row["state"] != "connected" and row["detail"] == app_library.FAILED_WORDS
+
+
+def test_pressing_connect_on_a_failed_row_does_not_make_it_connected_without_a_passing_check(monkeypatch):
+    """Audit: connect() forgot the failed Test first, so the row showed Ready ✓ again with nothing passing."""
+    lib = connectors.BY_ID["reminders"]
+    monkeypatch.setattr(lib, "do_test", lambda c: "Didn't work: no access")
+    monkeypatch.setattr(lib, "do_connect", lambda c: "Opened Privacy & Security.")
+    monkeypatch.setattr(app_library, "_failed_checks", {})
+    rows = _fake(states={"reminders": {"state": "connected", "detail": "Allowed"}})
+    rid = next(r["id"] for r in rows if r.get("connector") == "reminders")
+    assert app_library.check(rid).startswith("✗")
+    app_library.apply_checks(app_library._cache["rows"])
+    words = app_library.connect(rid)
+    assert "Didn't work" in words or "✗" in words
+    rows = app_library.build({}, {"reminders": {"state": "connected", "detail": "Allowed"}}, {}, [], [])
+    app_library.apply_checks(rows)
+    assert next(r for r in rows if r["id"] == rid)["state"] != "connected"
+
+
+def test_a_row_for_a_real_connector_follows_the_hub_not_an_old_failed_test(monkeypatch):
+    """Audit: a Test on the row failed, then the connector passed elsewhere (Settings ▸ Connectors, a real read):
+    the row kept saying "Didn't work last check"."""
+    try:
+        from mint.tools import hub
+    except ImportError:
+        from mint import hub
+    _fake(installed={"com.linear"})
+    monkeypatch.setattr(app_library, "installed_bundles", lambda: {"com.linear": "/Applications/Linear.app"})
+    monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
+    status = {"now": "failing"}
+    monkeypatch.setattr(hub, "status", lambda s: status["now"])
+    monkeypatch.setattr(hub, "test", lambda cid: (False, "token refused"))
+    monkeypatch.setattr(app_library, "_failed_checks", {})
+    app_library.all_rows(fresh=True)
+    app_library.check("linear")
+    status["now"] = "connected"                 # passed in Settings ▸ Connectors
+    row = app_library.get("linear", app_library.all_rows(fresh=True))
+    assert row["state"] == "connected" and row["detail"] == "Connected (its data)"
+
+
+def test_connect_by_name_on_a_failed_row_checks_it_again(monkeypatch):
+    """Audit round 2: called by the app's name, connect() missed the failed row (kept by its id)."""
+    lib = connectors.BY_ID["reminders"]
+    monkeypatch.setattr(lib, "do_test", lambda c: "Didn't work: no access")
+    monkeypatch.setattr(lib, "do_connect", lambda c: "Opened Privacy & Security.")
+    rows = _fake(states={"reminders": {"state": "connected", "detail": "Allowed"}})
+    row = next(r for r in rows if r.get("connector") == "reminders")
+    monkeypatch.setattr(app_library, "_failed_checks", {row["id"]: "no access"})
+    app_library.apply_checks(app_library._cache["rows"])
+    words = app_library.connect(row["name"])
+    assert "✗" in words
+
+
+def test_a_users_connector_test_moves_its_apps_row(monkeypatch):
+    rows = _fake(extras=[{"bundle_id": "com.acme.Tasks", "name": "Acme Tasks", "path": "/Applications/Acme.app"}])
+    row = next(r for r in rows if r.get("bundle_id") == "com.acme.Tasks")
+    monkeypatch.setattr(app_library, "_failed_checks", {})
+    app_library.record_custom_check({"bundle_id": "com.acme.Tasks"}, False, "Acme didn't answer")
+    assert app_library._failed_checks == {row["id"]: "Acme didn't answer"}
+    app_library.record_custom_check({"bundle_id": "com.acme.Tasks"}, True, "ok")
+    assert app_library._failed_checks == {}
+
+
+def test_a_users_connector_for_an_app_not_on_this_mac_still_moves_its_row(monkeypatch):
+    """Audit round 3: matched by bundle id only, a failed Test left the row (with no bundle id) Connected."""
+    app = next(a for a in app_library.CATALOG if a.kind == "app" and a.bundles and a.web)
+    custom = {"id": app.id, "name": app.name, "bundle_id": app.bundles[0], "actions": [{"id": "x"}]}
+    rows = _fake(customs=[custom])
+    row = next(r for r in rows if r["id"] == app.id)
+    assert row["state"] == "connected" and not row["bundle_id"]
+    monkeypatch.setattr(app_library, "_failed_checks", {})
+    app_library.record_custom_check(custom, False, "the app is gone")
+    assert app_library.custom_failed(custom)
+    rows = app_library.build({}, {}, {}, [custom], [])
+    app_library.apply_checks(rows)
+    assert next(r for r in rows if r["id"] == app.id)["state"] != "connected"
+
+
+def test_the_badge_follows_the_last_check_from_any_place(monkeypatch):
+    """Audit round 4: a Test from another place passed, the badge still said it failed."""
+    app = next(a for a in app_library.CATALOG if a.kind == "app" and a.bundles and a.web)
+    custom = {"id": app.id, "name": app.name, "bundle_id": app.bundles[0], "actions": [{"id": "x"}]}
+    _fake(customs=[custom])
+    monkeypatch.setattr(app_library, "_failed_checks", {})
+    assert app_library.custom_failed(custom) is False
+    app_library.record_custom_check(custom, False, "nope")
+    assert app_library.custom_failed(custom) is True
+    app_library.record_custom_check(custom, True, "ok")
+    assert app_library.custom_failed(custom) is False
+    assert app_library.custom_failed({"id": "zz", "name": "Nothing Like It", "bundle_id": "com.none.zz"}) is None
+
+
+def test_a_row_with_a_real_connector_tests_that_connector_first(monkeypatch):
+    """Audit round 5: a user-made connector for the same app was tested instead, so the views disagreed."""
+    try:
+        from mint.tools import connector_maker, hub
+    except ImportError:
+        from mint import connector_maker, hub
+    custom = {"id": "linear", "name": "Linear", "bundle_id": "com.linear", "actions": [{"id": "x"}]}
+    _fake(installed={"com.linear"})
+    monkeypatch.setattr(app_library, "installed_bundles", lambda: {"com.linear": "/Applications/Linear.app"})
+    monkeypatch.setattr(connectors, "custom_connectors", lambda: [custom])
+    monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
+    monkeypatch.setattr(hub, "status", lambda s: "failing")
+    rows = app_library.all_rows(fresh=True)
+    row = app_library.get("linear", rows)
+    if not row.get("real"):                     # a custom connector makes the row "Your connector" (connected)
+        row["real"] = "linear"
+    called = []
+    monkeypatch.setattr(hub, "test", lambda cid: called.append(cid) or (False, "token refused"))
+    monkeypatch.setattr(connector_maker, "test", lambda c: (True, "custom ok"))
+    assert app_library.check("linear").startswith("✗ Linear: token refused") and called == ["linear"]

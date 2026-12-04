@@ -31,8 +31,9 @@ def start(name: str, open_page: bool = True) -> str:
         return f"NOT DONE: no connector called '{name}'. connector action=build name={name} can make one."
     if not s.fields:
         return f"{s.name} needs no setup: connector action=connect name={s.id} opens the browser to sign in."
-    if s.manifest:
-        _copy(s.manifest)
+    text, what = hub.to_copy(s)
+    if text:
+        _copy(text)
     if open_page and s.setup_url:
         from mint.tools.connectors import open_url
         open_url(s.setup_url)
@@ -42,7 +43,7 @@ def start(name: str, open_page: bool = True) -> str:
     except Exception:
         log.exception("setup form")
         return f"FAILED: couldn't open the setup form. Settings ▸ Accounts & connections ▸ {s.name} ▸ Set up has it."
-    copied = " The app manifest is copied - paste it where Slack asks." if s.manifest else ""
+    copied = f" {what} is copied - paste it where the steps say." if text else ""
     return (f"STARTED: opened {s.name}'s setup page and Mint's form.{copied} Tell the user, briefly: {steps_text(s)} "
             "They paste the values into Mint's form (never into the chat); Mint connects when they press Connect.")
 
@@ -71,7 +72,8 @@ def show(s: hub.Service, after=None) -> None:
     AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
     alert = AppKit.NSAlert.alloc().init()
     alert.setMessageText_(f"Set up {s.name}")
-    alert.setInformativeText_(steps_text(s) + ("\n\nThe app manifest is on your clipboard." if s.manifest else ""))
+    _text, what = hub.to_copy(s)
+    alert.setInformativeText_(steps_text(s) + (f"\n\n{what} is on your clipboard." if what else ""))
     width, row = 380, 30
     box = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, width, row * len(s.fields) * 2))
     fields = {}

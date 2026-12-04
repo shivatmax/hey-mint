@@ -63,7 +63,8 @@ def path(cid: str) -> Path:
 
 def tools_of(cid: str) -> dict[str, list[dict]]:
     from mint.tools import hub
-    return dict(hub.state(cid).get("tools") or {})
+    s = hub.get(cid)
+    return hub.saved_tools(s) if s is not None else dict(hub.state(cid).get("tools") or {})
 
 
 def tools_hash(tools: dict[str, list[dict]]) -> str:

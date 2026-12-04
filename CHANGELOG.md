@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.1 (2026-12-04)
+
+- **Usage shows Gemini and Claude apart:** Settings ▸ Usage groups tokens by provider, each with its logo, and
+  counts Think with Claude's turns too (they weren't counted). Claude's 5-hour and weekly plan limits show there,
+  with when they were last reported. The page updates by itself while it's open.
+- **Claude is easy to spot in Settings ▸ Models:** Claude's logo on its rows and section.
+- **Connectors check with a real read for every app:** Notion, Jira and Confluence, Todoist, Sentry, Canva,
+  Trello, Cal.com, Airtable, Google, GitHub, Linear and Slack each check their connection with a read that needs
+  no details (who you are, your organisations, your bases...). Google could never pass its check before (Sheets
+  has no such read), and Trello's reads were taken for changes.
+- **Honest status:** a connection whose last check failed shows "Didn't work" with Test and Reconnect, never
+  "Connected". The same for apps on this Mac: a Test that fails takes the row out of Connected, and Calendar,
+  Reminders, Contacts and Google-in-Calendar say "Didn't work" when Mint has no access.
+- **Google setup:** a Web application client with a fixed redirect URI Mint copies for you (Google's own setup
+  for AI agents). If one Google part (Tasks...) isn't turned on, the others still work.
+- **GitHub setup:** the steps say a token sees one owner's repositories - pick your organization for work repos.
+  Answers say "none that Mint can see" instead of "none".
+- **Safer app actions:** a tool that changes something (e.g. "get or create a label", "find and replace") is no
+  longer taken for a read because of a word in its name: Mint asks before it runs, and never uses it as a check.
+
 ## 0.8.0 (2026-12-04)
 
 - **Clipboard: Save.** Select clips and press Save (or ⌘S), or say "save the last copy": text becomes a
@@ -35,6 +55,9 @@
   Slack matches the port. Slack now always uses http://localhost:47651/callback, which the app manifest lists (an
   app made before this: add that address under OAuth & Permissions ▸ Redirect URLs). A stray visit to that
   address no longer cancels a sign-in.
+- **Fixed:** Slack connected but its check failed: Mint's manifest now turns on Slack's MCP server access
+  (an older app: Agents & AI Apps ▸ Model Context Protocol), the check reads your own profile instead of an
+  empty search, and an app server's error is said in plain words instead of raw JSON.
 - **Agents stay in the notch:** with Mint in the notch, its helpers and background jobs show as small faces in
   the notch's wing with what they're doing, instead of a toy box and critters on the desktop.
 

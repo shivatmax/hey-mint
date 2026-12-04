@@ -50,6 +50,9 @@ CUTS = {
     "clipboard":       ("clipboard", 200, 128, 1240, 738, 0, None),
     "clipboard-window": ("clipboard-window", 1028, 334, 412, 532, 0, None),
     "clipboard-preview": ("clipboard-preview", 660, 334, 780, 532, 0, None),
+    "clipboard-save":  ("clipboard-save", 1028, 334, 412, 532, 0, None),
+    "apps-answer":     ("apps-answer", 450, 150, 990, 720, 0, 18.2),     # the answer panel and the orb
+    "claude-plan":     ("claude-plan", 290, 244, 860, 626, 0, 10.1),     # the Settings window (until it closes)
     "image-card":      ("image-card", 1028, 232, 412, 634, 0, None),
     # Notch mode: the top middle of the screen, the (demo) menu bar included.
     "notch":           ("notch", 440, 0, 560, 140, 0, None),

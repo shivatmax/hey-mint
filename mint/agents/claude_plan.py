@@ -422,6 +422,11 @@ class _Session:
             if event.get("type") != "result":
                 continue
             self.used = time.monotonic()
+            try:
+                from mint.core import usage
+                usage.from_claude_code(self.model, event.get("usage"))
+            except Exception:
+                pass
             reply = str(event.get("result") or "")
             if event.get("is_error") or event.get("subtype", "success") != "success":
                 raise _classify(reply or str(event.get("subtype")))

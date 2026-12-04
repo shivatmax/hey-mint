@@ -273,6 +273,21 @@ DONE_PAGE = """<!doctype html><meta charset=utf-8><title>{title}</title>
 <div style="font-size:44px">{icon}</div><h2>{title}</h2><p>{text}</p></body>"""
 
 
+def _said(body: bytes) -> str:
+    """An error answer in plain words: a JSON-RPC or OAuth error's own message when there is one (Slack: "App is
+    not enabled for Slack MCP server access. Please enable it here: https://..."), else the start of the body."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        error = data.get("error")
+        words = error.get("message") if isinstance(error, dict) else data.get("error_description") or error
+        if isinstance(words, str) and words.strip():
+            return " ".join(words.split())[:300]
+    return body[:200].decode("utf-8", "replace")
+
+
 class Loopback:
     """A one-shot web server on 127.0.0.1 that takes the browser's redirect back after sign-in."""
 
@@ -600,7 +615,7 @@ class Client:
         if reply.status == 202:
             return None
         if reply.status >= 400:
-            raise McpError(f"the app's server answered {reply.status}: {reply.body[:200].decode('utf-8', 'replace')}")
+            raise McpError(f"the app's server answered {reply.status}: {_said(reply.body)}")
         if reply.header("mcp-session-id"):
             self.session_id = reply.header("mcp-session-id")
         if "id" not in message:
