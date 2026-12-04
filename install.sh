@@ -129,9 +129,14 @@ if [[ -f "$ROOT/models/campplus.onnx" ]]; then
   cp "$ROOT/models/campplus.onnx" "$RUNTIME/models/campplus.onnx"
 elif [[ ! -f "$RUNTIME/models/campplus.onnx" ]]; then
   echo "Downloading the voice lock model (28 MB)…"
-  curl -fsSL --max-time 300 -o "$RUNTIME/models/campplus.onnx" \
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx" \
-    || echo "Warning: voice lock model not downloaded; the voice lock stays off." >&2
+  # Pinned copy first: the upstream file was replaced in Dec 2026 with one that fails the checksum below.
+  for url in "https://github.com/shivatmax/hey-mint/releases/download/models-v1/campplus.onnx" \
+             "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"; do
+    curl -fsSL --max-time 300 -o "$RUNTIME/models/campplus.onnx" "$url" && \
+      [[ "$(shasum -a 256 "$RUNTIME/models/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] && break
+    rm -f "$RUNTIME/models/campplus.onnx"
+  done
+  [[ -f "$RUNTIME/models/campplus.onnx" ]] || echo "Warning: voice lock model not downloaded; the voice lock stays off." >&2
 fi
 if [[ -f "$RUNTIME/models/campplus.onnx" ]] && \
    [[ "$(shasum -a 256 "$RUNTIME/models/campplus.onnx" | cut -d' ' -f1)" != "$CAMPP_SHA" ]]; then

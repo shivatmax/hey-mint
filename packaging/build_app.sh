@@ -28,7 +28,10 @@ PY_RELEASE=20260924
 PY_VERSION=3.12.14
 PY_FILE="cpython-${PY_VERSION}+${PY_RELEASE}-aarch64-apple-darwin-install_only_stripped.tar.gz"
 PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PY_RELEASE}/${PY_FILE/+/%2B}"
-CAMPP_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+# The voice lock's speaker model, pinned: our own copy first (the upstream file was replaced in Dec 2026 with a
+# different one, which broke every build here), then upstream in case it is ever put back. Same checksum either way.
+CAMPP_URLS=("https://github.com/shivatmax/hey-mint/releases/download/models-v1/campplus.onnx"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx")
 CAMPP_SHA=aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2
 IDENTIFIER="io.github.shivatmax.heymint"
 MIN_MACOS=14.2
@@ -100,10 +103,12 @@ for name, sha in MODELS.items():
         os.remove(path)
         raise SystemExit(f"wake word model {name}: checksum mismatch")
 PY
-if [[ ! -f "$CACHE/campplus.onnx" ]]; then
-  curl -fsSL -o "$CACHE/campplus.onnx" "$CAMPP_URL"
-fi
-[[ "$(shasum -a 256 "$CACHE/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] || { echo "voice lock model checksum mismatch" >&2; exit 1; }
+for url in "${CAMPP_URLS[@]}"; do
+  [[ -f "$CACHE/campplus.onnx" && "$(shasum -a 256 "$CACHE/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] && break
+  rm -f "$CACHE/campplus.onnx"
+  curl -fsSL -o "$CACHE/campplus.onnx" "$url" || rm -f "$CACHE/campplus.onnx"
+done
+[[ -f "$CACHE/campplus.onnx" && "$(shasum -a 256 "$CACHE/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] || { echo "voice lock model checksum mismatch (every source)" >&2; exit 1; }
 cp "$CACHE/campplus.onnx" models/hey_mint.json models/hey_mint_data.npz "$RES/app/models/"
 
 # What must never come back into the app by way of a dependency (with them the app was 632 MB).
