@@ -402,6 +402,19 @@ def save_now(plan_id: str) -> str:
     if p.get("spec"):
         data["spec"] = p["spec"]
         data["test"] = [p["id"], p["spec"].get("test", "")]
+    from mint.tools import connector_finder
+    server = (p.get("servers") or [["", ""]])[0][1]
+    if not connector_finder.free_for(p["id"], server):    # another connector has this name: a new one for this
+        new = connector_finder._new_id(p["name"], server)
+        p = dict(p, id=new, servers=[[new, u] for _sub, u in p.get("servers") or []])
+        data.update(id=new, servers=p["servers"])
+        if data.get("test"):
+            data["test"] = [new] + list(data["test"][1:])
+        with _lock:
+            _plans[new] = p
+    problem = connector_finder.make_room(p["id"], server)
+    if problem:                                  # another server's sign-in is under this name and couldn't go
+        return f"NOT DONE: {problem}."
     hub.BUILT_DIR.mkdir(parents=True, exist_ok=True)
     (hub.BUILT_DIR / f"{p['id']}.json").write_text(json.dumps(data, indent=1))
     if data["fields"]:

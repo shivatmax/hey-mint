@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.3 (2026-12-05)
+
+- **Add any connector in plain words:** Settings has a new **Connectors** page (Accounts keeps Mint's own keys,
+  Google, Telegram and Email). Type an app the way you'd say it - "Zepto", "connect my Swiggy Instamart" - or say
+  it, and a small window finds the app's official MCP server (Mint's list, the MCP Registry, then a web search with
+  Claude Haiku or Gemini), checks it answers, shows who runs it and how you sign in, and connects on your Connect.
+- **Add by link:** paste any MCP server link (like a custom connector in Claude or ChatGPT). Servers that sign in
+  in the browser, take a key, or need nothing at all all work; added ones have Test and Remove.
+- **Sign-ins that refused Mint now work:** some sign-in servers (Zepto) refused a registration naming 127.0.0.1;
+  Mint tries "localhost" once more. Errors from a web page read as words, not HTML.
+
 ## 0.8.2 (2026-12-04)
 
 - **Lighter listening:** the voice lock and wake word do less work per sound, and with the notch (on Macs with a

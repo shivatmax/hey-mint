@@ -35,13 +35,13 @@ TTL = 5.0                     # seconds a status is reused
 
 # Settings pages (settings_window.PAGES) by key, used when that module can't be read.
 PAGE_TITLES = {"general": "General", "voice": "Microphone & voice", "speaking": "Speaking",
-               "looks": "Appearance & Sound", "shortcuts": "Shortcuts", "accounts": "Accounts & connections",
-               "models": "Models & agents", "brain": "Skills & Memory", "storage": "Permissions & Privacy",
+               "looks": "Appearance & Sound", "shortcuts": "Shortcuts", "accounts": "Accounts",
+               "connectors": "Connectors", "models": "Models & agents", "brain": "Skills & Memory", "storage": "Permissions & Privacy",
                "usage": "Usage", "help": "Updates & Help"}
 # Parts of a page a feature would like to scroll to, but Settings has no anchor for (yet): the page opens at
 # the top. {feature: (page, anchor wanted)}.
 ANCHORS_WANTED = {"google": ("accounts", "google"), "google_meet": ("accounts", "meet"),
-                  "claude_code": ("models", "claude_code"), "apps": ("accounts", "connectors"),
+                  "claude_code": ("models", "claude_code"), "apps": ("connectors", "add"),
                   "voice_training": ("voice", "voice"), "typesafe_key": ("accounts", "keys")}
 
 READY, PARTIAL, MISSING, UNAVAILABLE, UNKNOWN = "ready", "partial", "missing", "unavailable", "unknown"
@@ -305,9 +305,9 @@ FEATURES: list[Feature] = [
             _always("Set (you can change them)")),
     Feature("apps", "Apps and services", ("connectors", "apps and services", "integrations", "connected apps",
                                           "my apps"),
-            "accounts", "", "Scroll down to Apps and services: each one says what it needs, with a Connect "
-                            "button.",
-            "Mail, Calendar, Notes, Music, Slack and other apps {name} works with.", "", _apps),
+            "connectors", "", "Type an app's name (or paste an MCP link) under Add a connector and press Find - "
+                              "or press Connect next to one that is ready.",
+            "Zepto, Linear, Slack, Notion, any MCP server, and the apps on this Mac {name} works with.", "", _apps),
     Feature("permissions", "Permissions", ("permissions", "permission", "access", "privacy", "what access"),
             "storage", "permissions", "Click Allow next to each one that isn't allowed.",
             "What macOS lets {name} do: hear you, click and type, see the screen, read your calendar.",
@@ -458,7 +458,7 @@ def refresh() -> None:
 
 
 def where(result: dict) -> str:
-    """'Settings ▸ Accounts & connections ▸ Telegram'."""
+    """'Settings ▸ Accounts ▸ Telegram'."""
     parts = ["Settings", page_title(result["page"])]
     feature = _BY_ID.get(result["id"])
     if result.get("anchor") and feature is not None and result["anchor"] not in ("permissions",):

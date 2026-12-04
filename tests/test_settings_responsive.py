@@ -163,14 +163,16 @@ def test_try_again_starts_a_new_read(monkeypatch):
 # --- fewer pages, basic and advanced ----------------------------------------------------------------
 
 def test_merged_pages_keep_their_old_keys():
-    """Voice & wake word + Audio, Shortcuts + Apple Shortcuts, Accounts & keys + Connectors are one page each now;
-    show("audio") and the connectors' Settings… buttons (settings_page="apple_shortcuts") still land there."""
+    """Voice & wake word + Audio, Shortcuts + Apple Shortcuts are one page each; Accounts (Mint's own) and
+    Connectors (apps and MCP servers) are apart again (5 Dec). show("audio") and the connectors' Settings… buttons
+    (settings_page="apple_shortcuts") still land there."""
     keys = [key for key, _, _ in settings_window.PAGES]
-    assert not {"audio", "apple_shortcuts", "connectors"} & set(keys)
+    assert not {"audio", "apple_shortcuts"} & set(keys)
     assert dict((k, t) for k, t, _ in settings_window.PAGES)["voice"] == "Microphone & voice"
-    assert dict((k, t) for k, t, _ in settings_window.PAGES)["accounts"] == "Accounts & connections"
+    assert dict((k, t) for k, t, _ in settings_window.PAGES)["accounts"] == "Accounts"
+    assert dict((k, t) for k, t, _ in settings_window.PAGES)["connectors"] == "Connectors"
     assert dict((k, t) for k, t, _ in settings_window.PAGES)["storage"] == "Permissions & Privacy"
-    for old, new in {"audio": "voice", "apple_shortcuts": "shortcuts", "connectors": "accounts", "voice": "voice",
+    for old, new in {"audio": "voice", "apple_shortcuts": "shortcuts", "connectors": "connectors", "apps": "connectors", "voice": "voice",
                      "models": "models", "": "general", "gone": "general", "permissions": "storage",
                      "privacy": "storage"}.items():
         assert settings_window.page_for(old) == new, old
@@ -358,8 +360,9 @@ def test_setup_guide_anchors_exist(fresh_prefs, monkeypatch):
         if page_key == "models":                  # connecting Claude Code is in the basic view
             assert "Connect" in [str(b.title()) for b in _buttons(doc)]
     source = inspect.getsource(settings_window.SettingsWindow._page_accounts)
-    for anchor in ("keys", "google", "meet", "connectors", "telegram", "email"):
+    for anchor in ("keys", "google", "meet", "telegram", "email"):
         assert f'self._anchor(page, "{anchor}")' in source, anchor
+    assert 'self._anchor(page, "add")' in inspect.getsource(settings_window.SettingsWindow._page_connectors)
 
 
 # --- settings listeners run off the main thread -----------------------------------------------------

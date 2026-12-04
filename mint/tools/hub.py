@@ -11,7 +11,9 @@ How each service connects (SERVICES, best first):
     own_client  the app wants a sign-in client the user makes once (Google: "personal mode"; Slack: an internal
                 app from the manifest Mint gives). Mint shows the steps; the user pastes the client ID (and secret)
                 into Mint's own form (hub_setup.py), never into the chat
-    token       a personal access token the user makes on the app's site (GitHub)
+    token       a personal access token the user makes on the app's site (GitHub), or a key an added server
+                wants (in its own header when it says so)
+    open        an MCP server that needs no sign-in at all (one the user added by its address)
     spec        a connector the AI builder made from the app's API docs (hub_builder.py, api_spec.py)
 
 A connector counts as connected only after a live read worked (`test`). Sign-ins are kept encrypted (vault.py);
@@ -71,6 +73,9 @@ class Service:
     verified: str = ""                      # what was checked, and when
     manifest: str = ""                      # own_client: a ready app manifest (Slack)
     redirect_port: int = 0                  # a fixed sign-in return port (0: any free one)
+    token_header: str = ""                  # token: the header the key goes in ("" = Authorization)
+    token_prefix: str = "Bearer "           # token: what comes before the key in that header
+    source: str = ""                        # added ones: "link" (the user's own address), "found" (the finder)...
 
 
 G = "https://www.googleapis.com/auth/"
@@ -228,7 +233,10 @@ def built() -> list[Service]:
                                tuple(data.get("fields") or ()), data.get("scopes", ""),
                                bool(data.get("send_resource", True)), data.get("redirect_host", "127.0.0.1"),
                                tuple(tuple(x.items()) if isinstance(x, dict) else x for x in data.get("test") or ()),
-                               data.get("verified", "")))
+                               data.get("verified", ""), redirect_port=int(data.get("redirect_port") or 0),
+                               token_header=str(data.get("token_header") or ""),
+                               token_prefix=str(data.get("token_prefix", "Bearer ")),
+                               source=str(data.get("source") or "")))
         except Exception:
             log.warning("skipping a broken connector file %s", path.name)
     return out
@@ -251,15 +259,21 @@ def _norm(text: str) -> str:
 
 
 def get(name: str) -> Service | None:
-    """By id, name, alias or a sub-server ("sheets" -> google)."""
+    """By id, name, alias or a sub-server ("sheets" -> google). An exact id always wins (an added connector's id
+    "linear_mcp" is that one, never Mint's Linear by its first word)."""
+    exact = str(name or "").strip()
     want = _norm(name)
     if not want:
         return None
-    for s in services():
+    every = services()
+    for s in every:
+        if s.id == exact:
+            return s
+    for s in every:
         if want in (s.id, _norm(s.name)) or want in (_norm(a) for a in s.aliases) or \
                 want in (sub for sub, _ in s.servers):
             return s
-    for s in services():
+    for s in every:
         if want.split()[0] in (s.id, _norm(s.name).split()[0]):
             return s
     return None
@@ -408,10 +422,13 @@ KEYCHAIN_WORDS = "the Keychain is locked or didn't answer - unlock the Mac and t
 
 def _auth(s: Service, opener=None):
     pasted = vault.secrets(s.id) if s.fields else {}
+    if s.kind == "open":
+        return None
     if s.kind == "token":
         if not pasted.get("token"):
             raise mcp_client.AuthNeeded("no token yet")
-        return mcp_client.Token(pasted["token"])
+        return mcp_client.Token(pasted["token"], s.token_header or "Authorization",
+                                s.token_prefix if s.token_header else "Bearer ")
     client = {k: pasted.get(k, "") for k in ("client_id", "client_secret")} if s.kind == "own_client" else None
     auth = mcp_client.OAuth(s.servers[0][1], vault.slot(s.id), client=client,
                             client_metadata_url=CIMD_URL if s.kind == "oauth" else "",
@@ -1102,7 +1119,8 @@ def list_text() -> str:
         out.append("Ready to connect (browser sign-in): " + ", ".join(ready) + ".")
     if setup:
         out.append("Need a one-time setup first: " + ", ".join(setup) + ".")
-    out.append("Any other app: connector action=build name=<app> researches it and makes a connector.")
+    out.append("Any other app or MCP server: connector action=connect name=<app> opens Mint's Add a connector "
+               "window, which finds it.")
     return " ".join(out)
 
 
@@ -1139,7 +1157,8 @@ PROMPT = """Connectors - real connections to apps' own data (Linear, Notion, Jir
 Sheets/Calendar, Slack, GitHub, Airtable...), no window needed. "Connect Linear" -> connector action=connect \
 name=linear (opens the browser; the user clicks Allow; tell them that). One-time setups (Google, Slack, GitHub) -> action=setup name=<it>: Mint shows the steps and its own form - NEVER ask the user to say or type a \
 client secret, token or key in the chat. "Which apps are connected?" -> action=list. An app not listed -> \
-action=build name=<app>: Mint researches it and makes a connector (it checks it live before saving). Using a \
+action=connect name=<app> (e.g. "connect my Zepto", "add the Swiggy MCP"): Mint's Add a connector window opens, \
+finds the app's official MCP server and checks it; the user presses Connect there. Using a \
 connected app: find_tools with the app and the job, then use_tool with the tool's full name (e.g. \
 linear.list_issues). Reading runs at once; anything that changes, sends or deletes needs the user's request to \
 ask for it - otherwise say what it would do and ask. action=disconnect only when the user asks. The apps on this \
@@ -1152,8 +1171,10 @@ def declarations():
     return [types.FunctionDeclaration(
         name="connector",
         description=("Real connectors to apps' data (Linear, Notion, Jira, Todoist, Google, Slack, GitHub, Airtable, "
-                     "or any app via build): list, status, connect (browser sign-in), setup (steps + Mint's own form "
-                     "for a client ID or token), test, disconnect, build (research an app and make a connector)."),
+                     "or ANY other app or MCP server, e.g. Zepto, Swiggy): list, status, connect (browser sign-in; an "
+                     "app Mint has no ready connector for opens Mint's Add a connector window, which finds its "
+                     "official MCP server), setup (steps + Mint's own form for a client ID or token), test, "
+                     "disconnect, build (same window as connect for a new app)."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "action": types.Schema(type=S, enum=["list", "status", "connect", "setup", "test", "disconnect",
                                                  "build", "save_built"]),
@@ -1179,6 +1200,10 @@ def tool(args: dict) -> str:
         if action == "status":
             return status_text(name) if name else list_text()
         if action == "connect":
+            if name and not _exactly(name):      # not one of Mint's: the finder (official MCP server, by research)
+                opened = _open_finder(name)
+                if opened:
+                    return opened
             return _connect_in_background(name)
         if action == "setup":
             from mint.ui import hub_setup
@@ -1194,6 +1219,9 @@ def tool(args: dict) -> str:
                 return "NOT DONE: the user didn't ask to disconnect it. Ask first."
             return disconnect(name)
         if action == "build":
+            opened = _open_finder(name) if name and not _exactly(name) else ""
+            if opened:
+                return opened
             from mint.tools import hub_builder
             return hub_builder.build(name)
         if action == "save_built":
@@ -1203,6 +1231,32 @@ def tool(args: dict) -> str:
     except Exception as error:
         log.exception("connector")
         return f"FAILED: {error}"
+
+
+def _exactly(name: str) -> Service | None:
+    """One of Mint's connectors by its own id, name, alias or part - not get()'s first-word guess ("Google Maps"
+    is not Google, "Slack Huddles" not Slack)."""
+    s = get(name)
+    want = _norm(name)
+    if s is None or not want:
+        return None
+    names = {s.id, _norm(s.name), _norm(s.name).split(" (")[0]} | {_norm(a) for a in s.aliases} | {
+        sub for sub, _u in s.servers}
+    return s if want in names or want in {n.split()[0] for n in names if n} and len(want.split()) == 1 else None
+
+
+def _open_finder(name: str) -> str:
+    """Mint's "Add a connector" window, looking for `name` (connector_popup.py): the user sees what was found and
+    presses Connect there - nothing is saved or signed in before. "" when the window can't open (no screen)."""
+    try:
+        from mint.ui import connector_popup
+        connector_popup.open(name)
+    except Exception:
+        log.debug("finder window", exc_info=True)
+        return ""
+    return (f"OPENED: Mint's Add a connector window is finding {name}'s official connector (its MCP server) and "
+            "checking that it works. Tell the user, in one short sentence, to look at the window and press Connect "
+            "there - nothing connects until they do.")
 
 
 def _connect_in_background(name: str) -> str:

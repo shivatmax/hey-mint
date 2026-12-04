@@ -42,7 +42,7 @@ def start(name: str, open_page: bool = True) -> str:
         AppHelper.callAfter(show, s)
     except Exception:
         log.exception("setup form")
-        return f"FAILED: couldn't open the setup form. Settings ▸ Accounts & connections ▸ {s.name} ▸ Set up has it."
+        return f"FAILED: couldn't open the setup form. Settings ▸ Connectors ▸ {s.name} ▸ Set up has it."
     copied = f" {what} is copied - paste it where the steps say." if text else ""
     return (f"STARTED: opened {s.name}'s setup page and Mint's form.{copied} Tell the user, briefly: {steps_text(s)} "
             "They paste the values into Mint's form (never into the chat); Mint connects when they press Connect.")

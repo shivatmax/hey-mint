@@ -1,14 +1,17 @@
-"""Settings ▸ Accounts & connections, the lower half: real connectors first (hub.py), then the apps on this Mac
-(the app map: app_library.py over connectors.py), and teaching Mint an app's own actions (connector_maker.py).
+"""Settings ▸ Connectors: real connectors first (hub.py), then the apps on this Mac (the app map: app_library.py
+over connectors.py), and teaching Mint an app's own actions (connector_maker.py).
 
-    Connectors           real connections to an app's data (Linear, Notion, Google, Slack...): Connect signs in
-                         in the browser; Set up… opens the steps and Mint's own form (hub_setup.py); Test,
-                         Disconnect. "Connect another app": the AI builder (hub_builder.py) researches it.
+    Add a connector      one box: an app's name in plain words or an MCP link; Find opens the popup
+                         (connector_popup.py), which finds the official server, checks it, and connects on Connect.
+                         Add by link…: a name and a server link, like a custom connector in Claude or ChatGPT
+    Connected            connected ones (Test, Disconnect; added ones: Remove)
+    Ready to connect     Mint's checked catalog (Linear, Notion, Google, Slack...): Connect signs in in the
+                         browser; Set up… opens the steps and Mint's own form (hub_setup.py)
     Apps Mint can use    what works on this Mac now: compact rows, the app's icon and a ✓ badge (+N more opens
                          the app library window)
     On your Mac          installed apps Mint can work with after a one-time OK (the first few; Show all)
     Suggested for you    common apps that aren't on this Mac: Get it, and Use in browser when Mint can
-    Accounts             Google, iCloud, Microsoft, Telegram - only while one isn't set up
+    Accounts on this Mac iCloud, Microsoft (Internet Accounts) - only while one isn't set up
     Browse all apps…     the app library window (library_window.py), with search and categories
     Your app actions     advanced: scripted actions made from plain words: Test, Remove
     Teach an app         advanced: "Things": Plan it (read back here), then Create
@@ -315,9 +318,9 @@ def page(win, page, facts: dict) -> None:
                  "you are signed in.")
 
     # --- Accounts not set up ---
-    accounts = list(groups.get("accounts") or [])
+    accounts = [r for r in groups.get("accounts") or [] if r.get("id") != "telegram"]   # (Telegram: Accounts page)
     if accounts:
-        page.section("Accounts", icon=("person.crop.circle.fill", (0.55, 0.45, 0.95)))
+        page.section("Accounts on this Mac", icon=("person.crop.circle.fill", (0.55, 0.45, 0.95)))
         for item in map(dict, accounts):
             row(item, [(f"{item.get('button') or 'Set up'}…", 100, lambda i=item: connect(i), True)],
                 item.get("detail") or "Not set up")
@@ -402,7 +405,7 @@ def page(win, page, facts: dict) -> None:
         page.section("Teach Mint an app's actions")
         page.text(f"Name an app on this Mac. {name} reads what the app can be told to do (its scripting "
                   "dictionary and links) and plans a few actions; nothing is saved until Create. For an app's data "
-                  "(Linear, Notion…), use Connectors above.",
+                  "(Linear, Notion, Zepto…), use Add a connector above.",
                   size=12, alpha=0.7)
         card, top, x, h = page.row("", height=52, control_w=page.width - 32)
         field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 14, page.width - 32 - 212, 24))
@@ -455,9 +458,12 @@ _REAL_TONES = {"connected": "ok", "failing": "warn", "needs_signin": "warn", "se
 def _real_connectors(win, page, state, facts, row, say, later, refresh, background, name) -> None:
     from mint.tools import hub
     real = facts.get("real") or []
-    page.section("Connectors", icon=("bolt.horizontal.circle.fill", (0.1, 0.72, 0.5)))
-    page.text(f"Real connections to your apps' data: {name} reads and updates them without opening anything. "
-              "Connect signs in once in your browser; nothing to paste for most apps.", size=12, alpha=0.7)
+
+    def changed() -> None:                       # the popup connected or removed something: redraw
+        state["fresh"] = True
+        later(refresh)
+
+    _add_section(win, page, state, changed, name)
 
     def connect(item: dict, again: bool = False) -> None:
         say(item, "Opening your browser - sign in there and press Allow…")
@@ -511,90 +517,120 @@ def _real_connectors(win, page, state, facts, row, say, later, refresh, backgrou
             later(refresh)
         background(run, "hub-disconnect")
 
+    def remove(item: dict) -> None:
+        """An added connector (the popup, the AI builder): signed out and its file removed."""
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(f"Remove {item['name']}?")
+        alert.setInformativeText_("Its sign-in is deleted from this Mac and it leaves your connectors. You can add "
+                                  "it again any time.")
+        alert.addButtonWithTitle_("Remove")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+        say(item, "Removing…")
+
+        def run() -> None:
+            from mint.tools import connector_finder
+            words = connector_finder.remove(item["hub"])
+            if words != "removed":
+                say(item, f"Not removed: {words}")
+            state["fresh"] = True
+            later(refresh)
+        background(run, "hub-remove")
+
+    own = {s.id for s in hub.SERVICES}
     order = {"connected": 0, "failing": 1, "needs_signin": 1, "off": 2, "setup": 3}
+    items = []
     for entry in sorted(real, key=lambda e: (order.get(e["status"], 9), e["service"].name.lower())):
         s, st = entry["service"], entry["status"]
+        added = s.id not in own
         item = {"id": "hub:" + s.id, "hub": s.id, "name": s.name, "what": s.what, "slug": s.slug,
                 "state": "connected" if st == "connected" else "setup" if st in ("needs_signin", "failing")
                 else "ready" if st == "setup" else "off",
                 "bundle_id": "", "color": (0.3, 0.6, 0.5)}
+        extra = [("Remove", 84, lambda i=item: remove(i))] if added else []
         if st == "connected":
-            buttons = [("Test", 64, lambda i=item: test(i)), ("Disconnect", 100, lambda i=item: disconnect(i))]
+            buttons = [("Test", 64, lambda i=item: test(i))] + (extra or [("Disconnect", 100,
+                                                                           lambda i=item: disconnect(i))])
             detail = "Connected"
         elif st == "failing":                    # signed in, but the last check read failed: say so, offer both fixes
-            buttons = [("Test", 64, lambda i=item: test(i)), ("Reconnect", 100, lambda i=item: connect(i, True), True),
-                       ("Disconnect", 100, lambda i=item: disconnect(i))]
+            buttons = [("Test", 64, lambda i=item: test(i)), ("Reconnect", 100, lambda i=item: connect(i, True), True)
+                       ] + (extra or [("Disconnect", 100, lambda i=item: disconnect(i))])
             detail = "Didn't work"
             if entry["state"].get("last_error"):     # its hint line (not a kept message: it goes when it works)
-                item["what"] = "Last check: " + " ".join(entry["state"]["last_error"].split())[:160]
+                item["what"] = "Last check: " + _no_html(entry["state"]["last_error"])
         elif st == "needs_signin":
-            buttons = [("Sign in", 84, lambda i=item: connect(i), True)]
+            buttons = [("Sign in", 84, lambda i=item: connect(i), True)] + extra
             detail = "Sign in again"
         elif st == "setup":
-            buttons = [("Set up…", 92, lambda i=item: setup(i), True)]
+            buttons = [("Set up…", 92, lambda i=item: setup(i), True)] + extra
             detail = "One-time setup"
         else:
-            buttons = [("Connect", 92, lambda i=item: connect(i), True)]
-            detail = "Built by Mint" if s.verified.startswith("built") else ""
+            buttons = [("Connect", 92, lambda i=item: connect(i), True)] + extra
+            detail = "Added by you" if added else ""
+            if added and entry["state"].get("last_error"):
+                item["what"] = "Last try: " + _no_html(entry["state"]["last_error"])
+        items.append((st, item, buttons, detail))
+
+    mine = [x for x in items if x[0] in ("connected", "failing", "needs_signin")]
+    page.section("Connected", icon=("checkmark.circle.fill", (0.2, 0.75, 0.4)))
+    if not mine:
+        page.text(f"Nothing yet. Add one above - or pick one below. Once connected, just ask: {name} reads it "
+                  "without opening anything.", size=12, alpha=0.7)
+    for st, item, buttons, detail in mine:
         row(item, buttons, detail, compact=st == "connected")
-    _builder_row(win, page, state, say, later, refresh, background)
-    page.end("Sign-ins are kept encrypted on this Mac (the key is in your Keychain). Anything that changes, sends "
-             "or deletes in an app only happens when you ask for it.")
+    page.end("Sign-ins are kept encrypted on this Mac (the key is in your Keychain). Anything that changes, sends, "
+             "orders or deletes in an app only happens when you ask for it.")
+
+    rest = [x for x in items if x[0] not in ("connected", "failing", "needs_signin")]
+    if rest:
+        page.section("Ready to connect", icon=("bolt.horizontal.circle.fill", (0.1, 0.72, 0.5)))
+        page.text("Checked to work with Mint. Connect signs in once in your browser; most need nothing pasted.",
+                  size=12, alpha=0.7)
+        for _st, item, buttons, detail in rest:
+            row(item, buttons, detail)
+        page.end()
 
 
-def _builder_row(win, page, state, say, later, refresh, background) -> None:
-    """Connect another app: the AI builder researches it and reads the plan back; Set it up saves it."""
-    from mint.tools import hub_builder
-    views = {}
-    card, top, x, h = page.row("", height=52, control_w=page.width - 32)
-    field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 14, page.width - 32 - 232, 24))
+def _no_html(text: str) -> str:
+    """An error saved with a web page in it (an nginx 403) in plain words: its title, not its tags."""
+    import html
+    import re
+    title = re.search(r"<title>(.*?)</title>", text or "", re.I | re.S)
+    if title:
+        text = re.sub(r"<html.*", title.group(1) + ")" if text.rstrip().endswith(")") else title.group(1), text,
+                      flags=re.I | re.S)
+    text = re.sub(r"<[^>]+>", " ", text or "")
+    return " ".join(html.unescape(text).split())[:160]
+
+
+def _add_section(win, page, state, changed, name) -> None:
+    """Add a connector: one box for plain words or a link; Find opens the popup (connector_popup.py), which
+    finds the official connector, shows it, and connects on the user's Connect."""
+    from mint.ui import connector_popup
+    page.section("Add a connector", icon=("plus.circle.fill", (0.2, 0.6, 1.0)))
+    page.text(f"Type any app or service - “Zepto”, “connect my Swiggy”, “Notion” - or paste an MCP server link. "
+              f"{name} finds its official connector, checks it works, and shows you before anything is connected.",
+              size=12, alpha=0.7)
+    card, top, x, h = page.row("", height=56, control_w=page.width - 32)
+    field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 15, page.width - 32 - 232, 26))
     field.setStringValue_(state.get("build_name", ""))
-    field.setPlaceholderString_("Connect another app, e.g. Cal.com")
+    field.setPlaceholderString_("An app, e.g. Zepto - or https://…/mcp")
     field.setBezelStyle_(AppKit.NSTextFieldRoundedBezel)
     field.cell().setUsesSingleLineMode_(True)
+    field.cell().setScrollable_(True)
     field.setDelegate_(win.target)
     win._handlers[objc.pyobjc_id(field)] = lambda c: state.update(build_name=str(c.stringValue()))
     card.addSubview_(field)
-    views["field"] = field
 
     def find() -> None:
-        wanted = str(views["field"].stringValue() or "").strip()
-        if not wanted:
-            return
-        state.update(build_name=wanted, build_plan=None, build_status=f"Researching {wanted}…")
-        refresh()
+        wanted = str(field.stringValue() or "").strip()
+        state["build_name"] = ""
+        connector_popup.open(wanted, after=changed)
 
-        def run() -> None:
-            try:
-                p = hub_builder.plan(wanted)
-                with hub_builder._lock:
-                    hub_builder._plans[p["id"]] = p
-                state.update(build_plan=p, build_status="")
-            except Exception as error:
-                state.update(build_status=f"Couldn't research it: {error}")
-            later(refresh)
-        background(run, "hub-build")
+    def by_link() -> None:
+        connector_popup.open(link=True, after=changed)
 
-    def save() -> None:
-        p = state.get("build_plan")
-        if not p or p.get("error"):
-            return
-        state.update(build_status="Saving…")
-        hub_builder._plans[p["id"]] = p
-
-        def run() -> None:
-            words = hub_builder.save_now(p["id"])
-            state.update(build_status=words.split(": ", 1)[-1], build_plan=None, fresh=True)
-            later(refresh)
-        background(run, "hub-save")
-
-    win._button(card, "Find a way", page.width - 16 - 216, top + 12, 104, find, primary=True)
-    ready = bool(state.get("build_plan") and not state["build_plan"].get("error"))
-    go = win._button(card, "Set it up", page.width - 16 - 104, top + 12, 104, save)
-    go.setEnabled_(ready)
-    p = state.get("build_plan")
-    if p:
-        page.text(hub_builder.plan_words(p).split(" Read this back")[0].removeprefix("NOT DONE: "), size=12,
-                  alpha=0.85)
-    if state.get("build_status"):
-        page.text(state["build_status"], size=11, alpha=0.6)
+    win._button(card, "Find", page.width - 16 - 220, top + 14, 90, find, primary=True)
+    win._button(card, "Add by link…", page.width - 16 - 122, top + 14, 122, by_link)
+    page.end()

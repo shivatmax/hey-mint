@@ -136,7 +136,10 @@ def scene(name, seconds, hide_pointer=False):
             if ONLY and name not in ONLY:
                 return
             if hide_pointer:                       # the real pointer would show wherever the user left it
+                import AppKit as _AK
                 import Quartz as _Q
+                ms.main_sync(lambda: _AK.NSApp.activateIgnoringOtherApps_(True))   # (hiding needs the front)
+                time.sleep(0.3)
                 ms.main_sync(lambda: _Q.CGDisplayHideCursor(_Q.CGMainDisplayID()))
             try:
                 with Recording(name, seconds):
@@ -1120,6 +1123,121 @@ def claude_plan_scene(p):
     time.sleep(0.6)
 
 
+def _demo_settings(page):
+    """A real Settings window on `page`, over the backdrop and low on the screen (as settings-look). -> (window,
+    scroll(stop, seconds), close())."""
+    import AppKit
+    from mint.ui import settings as SW
+    sw = ms.main_sync(lambda: SW.SettingsWindow({"train_voice": lambda: None, "forget_voice": lambda: None,
+                                                "audio_status": lambda: "Built-in microphone"}))
+
+    def front(self):
+        self.window.setLevel_(AppKit.NSFloatingWindowLevel + 1)
+        self.window.setFrameOrigin_(AppKit.NSMakePoint((ms.SW - self.window.frame().size.width) / 2, 70))
+        self.window.orderFrontRegardless()
+    SW.SettingsWindow._front = front
+
+    def doc_card(hidden):
+        for w in AppKit.NSApp().windows():
+            if w.frame().size.width >= ms.SW - 1 and w.level() == AppKit.NSFloatingWindowLevel:
+                for view in list(w.contentView().subviews() or [])[:1]:
+                    view.setHidden_(hidden)
+    ms.main_sync(lambda: doc_card(True))
+    ms.main_sync(lambda: sw.show(page))
+    time.sleep(1.0)
+    ms.main_sync(sw.refresh)
+    f = ms.main_sync(sw.window.frame)
+    print("  settings frame (quartz)", f.origin.x, ms.SH - f.origin.y - f.size.height, f.size.width, f.size.height,
+          flush=True)
+
+    def scroll_to(stop, seconds=0.8):
+        def find(v):
+            for sub in v.subviews() or []:
+                if isinstance(sub, AppKit.NSScrollView) and sub.frame().origin.x > 100:
+                    return sub
+                got = find(sub)
+                if got is not None:
+                    return got
+            return None
+        scroll = ms.main_sync(lambda: find(sw.window.contentView()))
+        clip = scroll.contentView()
+        start = ms.main_sync(lambda: clip.bounds().origin.y)
+        steps = int(seconds * 60)
+        for i in range(1, steps + 1):
+            t = i / steps
+            y = start + (stop - start) * (t * t * (3 - 2 * t))
+            AppHelper.callAfter(lambda y=y: (clip.scrollToPoint_((0, y)), scroll.reflectScrolledClipView_(clip)))
+            time.sleep(1 / 60)
+
+    def close():
+        ms.main_sync(lambda: sw.window.orderOut_(None))
+        ms.main_sync(lambda: doc_card(False))
+    return sw, scroll_to, close
+
+
+@scene("usage", 13, hide_pointer=True)
+def usage_scene(p):
+    """Settings ▸ Usage: Gemini and Claude apart, each with its logo, and Claude's plan limits. Made-up counts."""
+    import datetime
+    from mint.ui import settings as SW
+    now = time.time()
+    rows = [{"model": "gemini-3.8-live", "requests": 214, "input": 1_284_310, "output": 96_420, "thinking": 0},
+            {"model": "gemini-3.6-flash", "requests": 87, "input": 402_118, "output": 31_907, "thinking": 0},
+            {"model": "gemini-3.5-flash-lite", "requests": 41, "input": 58_230, "output": 6_114, "thinking": 0},
+            {"model": "claude-haiku-5-5", "requests": 36, "input": 612_540, "output": 18_233, "thinking": 0},
+            {"model": "claude-sonnet-5-5", "requests": 4, "input": 88_902, "output": 5_410, "thinking": 0}]
+    today = datetime.date.today()
+    daily = [((today - datetime.timedelta(days=13 - i)).isoformat(), t) for i, t in
+             enumerate((820_000, 1_140_000, 610_000, 0, 0, 930_000, 1_310_000, 1_020_000, 1_480_000, 760_000, 0,
+                        1_190_000, 1_660_000, 2_604_000))]
+    limits = {"5h": 18, "5h_resets": now + 2.6 * 3600, "week": 34, "week_resets": now + 3.4 * 86400, "at": now - 240}
+    SW.SettingsWindow._facts_usage = lambda self: {"rows": rows, "daily": daily, "claude_limits": limits}
+    sw, scroll_to, close = _demo_settings("usage")
+    time.sleep(3.0)
+    scroll_to(float(os.environ.get("USAGE_SCROLL", "330")), 1.0)
+    time.sleep(4.5)
+    close()
+    time.sleep(0.6)
+
+
+FORGET_TITLE = "Forget your conversations and what Mint remembers?"          # as main.py's forget()
+FORGET_TEXT = ("This deletes everything you and Mint said on this Mac, its search index, Mint's notes, and the facts "
+               "it remembered about you. Your settings, skills and voice training stay. This can't be undone.")
+
+
+@scene("forget", 8, hide_pointer=True)
+def forget_scene(p):
+    """Menu ▸ Forget conversations and memories…: the question Mint asks first (shown, not answered)."""
+    import AppKit
+    box = {}
+
+    def show():
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(FORGET_TITLE)
+        alert.setInformativeText_(FORGET_TEXT)
+        alert.addButtonWithTitle_("Forget")
+        alert.addButtonWithTitle_("Cancel")
+        app = "/Applications/Hey Mint.app"                   # the app's icon (this demo process is plain Python)
+        if Path(app).exists():
+            alert.setIcon_(AppKit.NSWorkspace.sharedWorkspace().iconForFile_(app))
+        alert.layout()
+        w = alert.window()
+        w.setLevel_(AppKit.NSFloatingWindowLevel + 1)
+        size = w.frame().size
+        w.setFrameOrigin_(AppKit.NSMakePoint((ms.SW - size.width) / 2, (ms.SH - size.height) / 2 + 60))
+        AppKit.NSApp.activateIgnoringOtherApps_(True)
+        w.makeKeyAndOrderFront_(None)                       # key, as when Mint asks: Forget in the accent colour
+        box["w"] = w
+        f = w.frame()
+        print("  alert frame (quartz)", f.origin.x, ms.SH - f.origin.y - f.size.height, f.size.width, f.size.height,
+              flush=True)
+    time.sleep(0.8)
+    ms.main_sync(show)
+    time.sleep(5.5)
+    ms.main_sync(lambda: box["w"].orderOut_(None))
+    time.sleep(0.6)
+
+
 @scene("image-card", 44)
 def image_card_scene(p):
     """A real picture from Image Playground on the card, then a typed change redraws it."""
@@ -1970,6 +2088,33 @@ def notch_progress(p):
     time.sleep(1.2); p.set_state("sleeping"); time.sleep(1.6)
 
 
+@scene("notch-ask-apps", 19, hide_pointer=True)
+def notch_ask_apps(p):
+    """A question about a connected app in notch mode: the line beside the orb says what Mint is reading, step by
+    step (connector_agent's progress lines, made-up reads), then the short answer."""
+    _notch_rest()
+    time.sleep(1.0)
+    question = "what's in progress for me in Linear?"
+    say(p, "user_said", question, gap=0.12)
+    p.set_state("thinking"); time.sleep(0.7)
+    args = {"question": question}
+    p.set_state("working", phrase("ask_apps", args))
+    p.activity_start("ask_apps", args)
+    key = p.hud._action_seq if p.hud is not None else None
+    time.sleep(0.6)
+    for line, rest in (("Reading the Linear guide", 1.4), ("Linear · planning the reads", 1.8),
+                       ("Reading Linear · list issues", 1.6), ("Linear · checking 1 read", 1.5),
+                       ("Reading Linear · opening 3 issues", 1.6), ("Linear · checking 4 reads", 1.4),
+                       ("Writing the answer", 1.6)):
+        p.activity_note("ask_apps", line, key)
+        time.sleep(rest)
+    p.activity_end("ask_apps", True); time.sleep(0.5)
+    p.set_state("speaking")
+    threading.Thread(target=_speak_bars, args=(p, 3.4), daemon=True).start()
+    say(p, "assistant_said", "Five issues are in progress. The login fix is overdue.", gap=0.16)
+    time.sleep(1.6); p.set_state("sleeping"); time.sleep(1.2)
+
+
 @scene("notch-compose", 15)
 def notch_compose(p):
     """The "+" in the open notch: type a request right there, Enter sends it, and the notch shows Mint at work."""
@@ -2516,13 +2661,13 @@ def tour(p):
         _fakes()
         steps = (notch_talk, notch_hover, notch_home, notch_music, notch_words, notch_search_scene,
                  notch_agents_scene, notch_checks_scene, notch_jobs_scene, notch_guard_scene, notch_meet_scene, notch_switch,
-                 notch_greet, notch_error, notch_drop, notch_progress, notch_compose, notch_rim, notch_pals,
+                 notch_greet, notch_error, notch_drop, notch_progress, notch_ask_apps, notch_compose, notch_rim, notch_pals,
                  telegram_scene, notch_mail_scene) if NOTCH else (talk, doing, work, marks_scene, show, tricks, faces, moods, agent, chat, island_meeting,
                      island_teach, island_video, island_download, island_schedule, island_area, island_tutor,
                      island_trackers, island_cards, translate_scene,
                      dictation_scene, drop_scene, convert_scene, video_edit_scene,
                      clipboard_scene, clipboard_window_scene, clipboard_preview_scene, clipboard_save_scene, image_card_scene,
-                     apps_answer_scene, claude_plan_scene,
+                     apps_answer_scene, claude_plan_scene, usage_scene, forget_scene,
                      badge_scene, poke_scene, glow_scene, settings_look_scene)
         for step in steps:
             step(p)

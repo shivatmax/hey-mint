@@ -13,7 +13,9 @@ Pages
   Speaking                which of the 30 Gemini voices, speaking style, language, captions
   Appearance & Sound      where Mint lives, theme, animation level, effects, sounds and volume
   Shortcuts               keys for the chat, talking, dictation, the clipboard; Apple Shortcuts below
-  Accounts & connections  API keys, Google, Telegram, Email control; then the apps Mint works with
+  Accounts                Mint's own keys and accounts: API keys, Google, Telegram, Email control
+  Connectors              add any app or MCP server from plain words or a link (connector_popup.py), the
+                          connected ones, the ready ones, the apps on this Mac (settings_connectors.py)
   Models & agents         Gemini keys, the agents (providers and backups when advanced)
   Skills & Memory         counts, and the window to edit them
   Permissions & Privacy   every macOS permission (Allowed / Not allowed, Allow…), the Mint folder, meetings,
@@ -22,7 +24,7 @@ Pages
   Updates & Help          version, updates, the guide, reporting a problem, restarting Mint
 
 Old page keys still work (ALIASES): "audio" opens Microphone & voice, "apple_shortcuts" Shortcuts,
-"connectors" Accounts & connections, "permissions" and "privacy" Permissions & Privacy (key "storage").
+"apps"/"plugins"/"mcp" Connectors, "permissions" and "privacy" Permissions & Privacy (key "storage").
 
 Basic and advanced: each page shows what most people change; the technical rows (a custom wake phrase,
 echo cancellation, model providers, guard levels…) are built only when the "settings_advanced" pref is on
@@ -74,7 +76,7 @@ from mint.ui.brands import brand_image as _brand_image
 log = logging.getLogger("mint.settings")
 
 W, H = 840, 600
-SIDEBAR = 230                 # room for "Accounts & connections"
+SIDEBAR = 230                 # room for "Permissions & Privacy"
 PAD = 28                      # the page's side margins
 ROW = 44
 LOAD_WAIT = 0.25              # the main thread waits this long for a page's facts, then shows "Loading…"
@@ -182,16 +184,18 @@ PAGES = [("general", "General", "gearshape"), ("voice", "Microphone & voice", "m
          ("speech", "Dictation", "waveform"),
          ("speaking", "Speaking", "person.wave.2"),
          ("looks", "Appearance & Sound", "paintpalette"), ("shortcuts", "Shortcuts", "command"),
-         ("accounts", "Accounts & connections", "person.crop.circle"),
+         ("accounts", "Accounts", "person.crop.circle"),
+         ("connectors", "Connectors", "puzzlepiece.extension"),
          ("models", "Models & agents", "cpu"),
          ("brain", "Skills & Memory", "brain"),
          ("storage", "Permissions & Privacy", "hand.raised"), ("usage", "Usage", "chart.bar"),
          ("help", "Updates & Help", "questionmark.circle")]
 # Pages that were merged into another: show("audio") opens Microphone & voice, and so on.
-ALIASES = {"dictation": "speech", "transcription": "speech", "audio": "voice", "apple_shortcuts": "shortcuts", "connectors": "accounts", "permissions": "storage",
+ALIASES = {"dictation": "speech", "transcription": "speech", "audio": "voice", "apple_shortcuts": "shortcuts", "apps": "connectors", "integrations": "connectors",
+           "plugins": "connectors", "mcp": "connectors", "permissions": "storage",
            "privacy": "storage"}
 # Pages with rows that only "All settings" shows: they get the Essentials | All settings switch at the top.
-ADVANCED_PAGES = {"general", "voice", "looks", "shortcuts", "accounts", "models", "help"}
+ADVANCED_PAGES = {"general", "voice", "looks", "shortcuts", "accounts", "connectors", "models", "help"}
 # Pages that show permissions: read again every PERM_EVERY seconds while one is on screen.
 PERM_PAGES = {"general": "important", "storage": "all"}
 PERM_EVERY = 3.0
@@ -1858,9 +1862,9 @@ class SettingsWindow:
         return facts
 
     def _page_accounts(self, page, facts: dict) -> None:
-        """Accounts & connections: keys and accounts first, then the apps and services Mint works with."""
+        """Accounts: Mint's own keys and accounts - Google, Telegram and Email control. The apps and services
+        Mint connects to are on their own page (Connectors)."""
         from mint.tools import accounts
-        from mint.ui import settings_connectors
         advanced = self._advanced()
         name = prefs.name()
         self._anchor(page, "keys")                   # the setup guide's keys (TypeSafe…)
@@ -1933,11 +1937,18 @@ class SettingsWindow:
         self._note_link(page, f"What macOS lets {name} do (Microphone, Accessibility, Calendars…) is on its own page.",
                         "Permissions ▸", lambda: self.select("storage", anchor="permissions"))
 
-        # The apps and services (settings_connectors): their own read, so the accounts above never wait for it.
-        self._anchor(page, "connectors")             # the setup guide's "apps"
-        self._part(page, "connectors", lambda p, f: settings_connectors.page(self, p, f), "Apps and services")
-        self._more_section(page, "The OpenAI key, Meet screen sharing, email rules, making connectors for any app, "
-                                 "and apps not on this Mac yet.")
+        self._note_link(page, f"Apps and services {name} connects to (Zepto, Linear, Slack, any MCP server, the "
+                              "apps on this Mac) are on their own page.", "Connectors ▸",
+                        lambda: self.select("connectors"))
+        self._more_section(page, "The OpenAI key, Meet screen sharing and email rules.")
+
+    def _page_connectors(self, page, facts: dict) -> None:
+        """Connectors: add one from plain words or a link (connector_popup.py), the connected ones, the ready ones,
+        and the apps on this Mac (settings_connectors)."""
+        from mint.ui import settings_connectors
+        self._anchor(page, "add")                    # the setup guide's "apps"
+        settings_connectors.page(self, page, facts)
+        self._more_section(page, "teaching Mint an app's own actions, and your app actions.")
 
     def _telegram_card(self, page, state: dict) -> None:
         """Telegram remote control: the bot token, the switches, and pairing with one phone. `state` is the

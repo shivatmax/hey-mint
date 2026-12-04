@@ -40,7 +40,7 @@ TIPS = (
     ("reminders", "checklist", (0.3, 0.86, 0.55), "Reminders",
      "Connect Reminders: I'll read and add your reminders."),
     ("phone", "iphone", (0.2, 0.8, 0.72), "Phone remote",
-     "Control me from your phone, by Telegram or email (Settings ▸ Accounts & connections)."),
+     "Control me from your phone, by Telegram or email (Settings ▸ Accounts)."),
 )
 PERMISSION_TIPS = ("calendar", "accessibility", "screen", "reminders")
 _asked: set = set()           # permissions asked for from here (a second click opens System Settings)

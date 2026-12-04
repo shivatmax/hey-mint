@@ -509,7 +509,7 @@ class Connector:
         return list(self.uses) + [t for t in self.optional_tools if t in have]
 
 
-_PAGE_TITLES = {"accounts": "Accounts & connections", "models": "Models & agents", "apple_shortcuts": "Shortcuts"}
+_PAGE_TITLES = {"accounts": "Accounts", "connectors": "Connectors", "models": "Models & agents", "apple_shortcuts": "Shortcuts"}
 
 
 # Connectors whose check passed in this run (Connect / Test, or its links seen opening it): id -> when. In memory:

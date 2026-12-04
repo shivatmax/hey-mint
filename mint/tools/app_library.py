@@ -1,6 +1,6 @@
 """The app library: every app Mint can work with, which of them are on this Mac, and what to offer next.
 
-Settings ▸ Accounts & connections and the library window (library_window.py) show it in plain words:
+Settings ▸ Connectors and the library window (library_window.py) show it in plain words:
 
     Connected      working now: a built-in connector that is set up, a connector the user made
                    (connector_maker.py), or an app the user connected here

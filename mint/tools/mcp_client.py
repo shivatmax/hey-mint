@@ -280,10 +280,13 @@ def probe(server_url: str) -> dict:
     except McpError:
         return out
     out["reachable"] = True
+    out["status"] = reply.status
+    out["mcp"] = _speaks_mcp(reply)
     hint = resource_metadata_url(reply.header("www-authenticate")) if reply.status == 401 else ""
     prm = protected_resource(server_url, hint) or legacy_resource(server_url)
     if not prm:
-        out["auth"] = "none" if reply.status == 200 else "unknown"
+        # No sign-in metadata: "none" only for a real JSON-RPC answer; "unknown" (a key, maybe) only for a 401.
+        out["auth"] = "none" if reply.status == 200 and out["mcp"] else "unknown"
         return out
     out["auth"] = "oauth"
     out["resource"] = prm.get("resource") or server_url
@@ -293,6 +296,19 @@ def probe(server_url: str) -> dict:
     out["dcr"] = bool(meta.get("registration_endpoint"))
     out["cimd"] = bool(meta.get("client_id_metadata_document_supported"))
     return out
+
+
+def _speaks_mcp(reply: Reply) -> bool:
+    """The answer to `initialize` is JSON-RPC (plain JSON or an event stream), not a web page."""
+    try:
+        if "event-stream" in reply.header("content-type"):
+            messages = sse_messages(reply.body)
+        else:
+            messages = [reply.json()]
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return any(isinstance(m, dict) and m.get("jsonrpc") == "2.0" and ("result" in m or "error" in m)
+               for m in messages)
 
 
 # --- the sign-in -----------------------------------------------------------------------------------------------
@@ -321,6 +337,19 @@ def _said(body: bytes) -> str:
         if isinstance(words, str) and words.strip():
             return " ".join(words.split())[:300]
     return body[:200].decode("utf-8", "replace")
+
+
+class RegistrationRefused(McpError):
+    """The sign-in server refused Mint's client registration (DCR)."""
+
+
+def _plain(body: bytes) -> str:
+    """An error page's words without its HTML ("403 Forbidden", not <html><head>...)."""
+    text = _said(body)
+    if "<" in text and ">" in text:
+        title = re.search(r"<title>(.*?)</title>", text, re.I | re.S)
+        text = title.group(1) if title else re.sub(r"<[^>]+>", " ", text)
+    return " ".join(html.unescape(text).split())[:160]
 
 
 class Loopback:
@@ -553,7 +582,15 @@ class OAuth:
             raise McpError(f"the sign-in return port {self.redirect_port} is busy - another sign-in may still be "
                            "open; close it and try again") from None
         try:
-            client = self._client(meta, loop.redirect_uri)
+            try:
+                client = self._client(meta, loop.redirect_uri)
+            except RegistrationRefused:
+                # Some sign-in servers' firewalls refuse a registration naming 127.0.0.1 (Zepto: a bare nginx 403,
+                # 5 Dec 2026) and take the same one with "localhost" - which reaches the same return listener.
+                if "://127.0.0.1:" not in loop.redirect_uri:
+                    raise
+                loop.redirect_uri = loop.redirect_uri.replace("://127.0.0.1:", "://localhost:", 1)
+                client = self._client(meta, loop.redirect_uri)
             verifier, challenge = pkce()
             state = secrets.token_urlsafe(24)
             params = {"response_type": "code", "client_id": client["client_id"], "redirect_uri": loop.redirect_uri,
@@ -607,8 +644,7 @@ class OAuth:
                            "token_endpoint_auth_method": "none", "application_type": "native"}).encode()
         reply = request("POST", endpoint, {"Content-Type": "application/json", "Accept": "application/json"}, body)
         if reply.status not in (200, 201):
-            raise McpError(f"the app didn't accept Mint as a client ({reply.status}: "
-                           f"{reply.body[:160].decode('utf-8', 'replace')})")
+            raise RegistrationRefused(f"the app didn't accept Mint as a client ({reply.status}: {_plain(reply.body)})")
         data = reply.json()
         if not data.get("client_id"):
             raise McpError("the app registered Mint but sent no client id")

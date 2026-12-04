@@ -130,7 +130,7 @@ def test_without_an_opener_it_says_where(fake):
     setup_guide.set_opener(None)
     set_("google_meet", "missing", "Not signed in yet")
     said = setup_guide.open_setup({"feature": "google meet", "reason": "set up google meet"})
-    assert said.startswith("NOT OPENED") and "Accounts & connections" in said and "Open sign-in" in said
+    assert said.startswith("NOT OPENED") and "Settings ▸ Accounts" in said and "Open sign-in" in said
 
 
 def test_status_tool_one_feature_and_all(fake):
