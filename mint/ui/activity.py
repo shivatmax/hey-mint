@@ -327,13 +327,21 @@ def phrase(name: str, args: dict) -> str:
             verb = "Dragging into" if str(a.get("how") or "") == "drag" else "Giving to"
             return f"{verb} {_quote(a.get('app') or 'the app', 24)}"
         case "connector":
-            return {"list": "Checking connectors", "status": f"Checking {_quote(a.get('name') or '', 24)}",
-                    "connect": f"Connecting {_quote(a.get('name') or '', 24)}",
-                    "make": f"Planning a connector · {_quote(a.get('name') or '', 26)}",
-                    "create": "Saving the connector",
-                    "run": f"{_quote(a.get('connector') or '', 18)} · {_quote(a.get('do') or '', 20)}",
-                    "test": "Testing a connector", "remove": "Removing a connector"}.get(
+            who = _quote(a.get("name") or "", 24)
+            return {"list": "Checking connectors", "status": f"Checking {who}", "connect": f"Connecting {who}",
+                    "setup": f"Setting up {who}", "test": f"Testing {who}", "disconnect": f"Disconnecting {who}",
+                    "build": f"Researching a connector · {who}", "save_built": "Saving the connector"}.get(
                 str(a.get("action") or "list"), "Connectors").rstrip(" ·")
+        case "app_data":
+            app, _, what = str(a.get("tool") or "").partition(".")
+            return f"{_quote(app.title(), 16)} · {_quote(what.replace('_', ' '), 26)}".rstrip(" ·")
+        case "apps":
+            return {"list": "Checking your apps", "map": "Mapping the apps on this Mac",
+                    "find": f"Looking for {_quote(a.get('name') or '', 24)}",
+                    "make": f"Planning actions · {_quote(a.get('name') or '', 26)}", "create": "Saving the actions",
+                    "run": f"{_quote(a.get('name') or '', 18)} · {_quote(a.get('do') or '', 20)}",
+                    "test": "Testing app actions", "remove": "Removing app actions"}.get(
+                str(a.get("action") or "list"), "Apps").rstrip(" ·")
     try:
         from mint.tools import apple_apps
         if name in apple_apps.HANDLERS:

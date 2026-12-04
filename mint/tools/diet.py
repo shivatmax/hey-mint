@@ -202,11 +202,17 @@ FAMILIES: dict[str, dict] = {
         "tools": ("dictation",),
         "words": "dictation dictate type what i say voice typing",
         "prompts": ("dictation",)},
-    "connectors to apps and services": {
+    "connectors to apps' data (Linear, Notion, Google, Slack...)": {
         "label": "connectors",
-        "tools": ("connector",),
-        "words": "connector connect integration integrate service app notion things setup status",
-        "prompts": ("connector_maker",)},
+        "tools": ("connector", "app_data"),
+        "words": ("connector connect integration integrate service account sign in linear notion jira confluence "
+                  "todoist airtable sentry canva google gmail drive docs sheets calendar slack github build"),
+        "prompts": ("hub",)},
+    "apps on this Mac (the app map)": {
+        "label": "apps",
+        "tools": ("apps",),
+        "words": "apps installed app map mac scan remap actions applescript scripting things textedit keka",
+        "prompts": ("app_map",)},
     "delegating to sub-agents (Astra, Luna, Sage, Codex)": {
         "label": "sub-agents",
         "tools": ("delegate_task",),
@@ -488,6 +494,7 @@ def clip(text: str, limit: int, more: str = "") -> str:
 def _sources() -> dict:
     """The modules whose prompt sections the families carry (imported here so the export can move them)."""
     from mint.tools import agentapps
+    from mint.tools import app_map
     from mint.tools import apple_apps
     from mint.tools import shortcuts as apple_shortcuts
     from mint.tools import automations
@@ -497,6 +504,7 @@ def _sources() -> dict:
     from mint.tools import clipboard as clip_tools
     from mint.tools import connector_maker
     from mint.tools import convert
+    from mint.tools import hub
     from mint.voice import dictation
     from mint.tools import extra as extra_tools
     from mint.core import guides
@@ -667,6 +675,16 @@ def find(query: str, budget: int = BUDGET) -> str:
         return (f"{own} is already one of your tools - call it directly, not through use_tool. Its full notes: "
                 f"{_named(decl.description or '')}\n  args: {_schema(decl)}")[:budget]
     best = rank(query)
+    # A connected app's own tools (hub.py) come first when the request names the app ("my linear issues") or
+    # nothing of Mint's matches; a word one of its tools happens to have ("grocery note" vs Linear's
+    # get_release_note) only gets a little room after Mint's own. Either way the whole answer fits `budget`.
+    first = not best or _names_connected_app(query)
+    connected = _connected_tools(query, budget if not best else (budget - 600 if first else budget // 4))
+    if connected and not best:
+        return connected[:budget]
+    total = budget
+    if connected:
+        budget = max(0, budget - len(connected) - 2)
     core_hits = [n for n in CORE if n in _all() and (n == query.lower() or set(_words(n)) & set(_words(query))
                                                     and n.replace("_", " ") in query.lower())]
     asked = set(_words(query))         # declared tools of a family the query is about ("connect telegram": setup)
@@ -707,7 +725,30 @@ def find(query: str, budget: int = BUDGET) -> str:
         out.append(f"\nHow to use them:\n{text[:room]}" + ("…" if len(text) > room else ""))
     if core_hits:
         out.append(f"\n(Already in your tools: {', '.join(core_hits)}.)")
+    if connected and first:
+        return (connected + "\n\n" + "".join(out)[:budget])[:total]
+    if connected:
+        return ("".join(out)[:budget] + "\n\n" + connected)[:total]
     return "".join(out)[:budget]
+
+
+def _connected_tools(query: str, budget: int = 4000) -> str:
+    if budget < 200:
+        return ""
+    try:
+        from mint.tools import hub
+        return hub.find_text(query, budget=budget)
+    except Exception:
+        log.debug("connected tools", exc_info=True)
+        return ""
+
+
+def _names_connected_app(query: str) -> bool:
+    try:
+        from mint.tools import hub
+        return hub.names_app(query)
+    except Exception:
+        return False
 
 
 # --- the request's toolkit (router.py picks the groups) --------------------------------------------------------
@@ -852,6 +893,10 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
     if inner in BRIDGE:
         return name, args, f"use_tool runs a tool; call {inner} directly."
     known = _all()
+    if inner not in known and "." in inner:
+        app_tool = _connected_call(inner, raw)
+        if app_tool is not None:
+            return app_tool
     if inner not in known:
         near = difflib.get_close_matches(inner, list(known), n=3, cutoff=0.6)
         return name, args, (f"There is no tool called '{inner}'."
@@ -883,6 +928,33 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
         return name, args, (f"NOT RUN yet - first read how {inner} is used, then call use_tool again with "
                             f"the right args:\n{guide(family)[:GUIDE_MAX]}\nIts arguments: {_schema(known[inner])}")
     return inner, inner_args, ""
+
+
+def _connected_call(inner: str, raw) -> tuple[str, dict, str] | None:
+    """use_tool name="linear.list_issues": a connected app's tool, run through app_data (hub.call)."""
+    try:
+        from mint.tools import hub
+        found = hub.find_tool(inner)
+    except Exception:
+        return None
+    if found is None:
+        return None
+    if isinstance(raw, dict):
+        args = raw
+    else:
+        text = str(raw or "").strip()
+        try:
+            args = json.loads(text) if text else {}
+        except ValueError:
+            return "use_tool", {"name": inner}, (f"NOT RUN: `args` for {inner} is not valid JSON. Its arguments: "
+                                                 f"{json.dumps(found['schema'])[:900]}")
+        if not isinstance(args, dict):
+            return "use_tool", {"name": inner}, f"NOT RUN: `args` must be a JSON object for {inner}."
+    missing = [r for r in (found["schema"].get("required") or []) if args.get(r) in (None, "")]
+    if missing:
+        return "use_tool", {"name": inner}, (f"NOT RUN: {inner} needs {', '.join(missing)}. Its arguments: "
+                                             f"{json.dumps(found['schema'])[:900]}")
+    return "app_data", {"tool": found["full"], "args": args}, ""
 
 
 # --- big results -------------------------------------------------------------------------------------------

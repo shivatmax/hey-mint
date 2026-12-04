@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.7.0 (2026-12-04)
+
+- **Hold-to-talk you can see:** while fn+⌃ is held, the notch glows and its bars move with your voice, also with the
+  mic off (it showed the crossed-out mic, and a connection waking up mid-hold switched the glow off). Letting go
+  shows "thinking" at once, and with the mic off Mint goes back to rest about a second after answering instead of
+  looking like it listened for 6 more seconds. Pressing fn a moment before ⌃ no longer flashes the dictation bar.
+- **Pauses while holding:** a long pause mid-sentence no longer cuts the request in half ("Tell me the capital…
+  of Japan" was answered as "Tell me the capital").
+- **Hidden until needed** (Settings ▸ General): just the plain notch until you point at it, hold the talk keys or
+  Mint answers; ⌃⌥H now remembers its choice across restarts. Mint's on-screen work roughly halves while hidden.
+- **Notch hover:** the controls show sooner (0.15 s) and the full notch opens after half a second (was 0.8 s). When
+  you move away, the shape folds right after its countdown - the empty black shape stayed up to 5 s longer.
+- **Microphones:** hold-to-talk with the mic off uses the mic chosen in Settings, skips a Bluetooth headset's mic
+  like Mint's listening does (AirPods keep their full sound), and opens the mic again if it disappears mid-hold.
+  A microphone that gives pure silence (no permission) is named in the log.
+
+- **Connector check fixed:** after signing in, Linear could show "reading from it didn't work": Mint's check picked a
+  Linear tool that needs an issue. It now picks a plain read (like the workspace) and tries a few before failing.
+  With many connected tools, asking for Mint's own things ("add bread to my grocery note") no longer gets the
+  app's tools first.
+- **Real connectors:** Mint now connects to your apps' own data, the way MCP clients do. "What's assigned to me in
+  Linear?", "add a row to the budget sheet" or "find the onboarding page in Notion" are answered from the app
+  itself, without opening anything.
+  - **Just sign in, nothing to paste:** Linear, Notion, Jira and Confluence, Todoist, Airtable, Sentry and Canva.
+    "Connect Linear" opens your browser; press Allow.
+  - **One-time setup, guided:** Google (Gmail, Drive, Docs, Sheets, Calendar, Tasks) with your own Google client
+    ("personal mode"), Slack with an internal app made from the manifest Mint copies for you, and GitHub with a
+    token. Mint shows the steps and its own form for what to paste; secrets never go through the chat.
+  - **Any other app:** "connect Cal.com" makes Mint research the app (the official MCP Registry, then the app's own
+    docs) and plan a connector. Only servers and APIs on the app's own website are used, and nothing counts as
+    connected until a live read works.
+  - Reading runs at once; anything that changes, sends or deletes needs your request to ask for it.
+  - Sign-ins are kept encrypted on this Mac (the key is in your Keychain); Disconnect revokes and deletes them.
+- **Apps vs connectors:** the apps Mint drives on this Mac (through their windows, links and scripting) are now
+  listed as "Apps on this Mac" and never as connected. Old "connectors" that only opened a web page were moved to
+  the Trash once. Mint maps your apps when it starts for the first time, again when an app folder changes, and
+  when you say "map my apps again".
+- **A much smaller app:** about 258 MB instead of 632 MB (the download about 96 MB instead of 258 MB).
+  - Wake-word training uses plain numpy: scikit-learn and SciPy are gone.
+  - Video downloads fetch their tools (yt-dlp, ffmpeg, Deno) the first time you ask for one: a one-time add-on of
+    about 75 MB.
+  - Python's library files are compiled on first use instead of shipped twice.
+
 ## 0.6.28 (2026-12-04)
 
 - The coding-agent watcher, with no Claude Code or Codex process running, still follows the sessions it already

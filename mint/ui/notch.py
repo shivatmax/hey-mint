@@ -53,11 +53,11 @@ PAD_X = 16             # text inset from the shape's sides
 BTN, STEP = 30, 37     # hover controls: button size, spacing
 PLAYER_W, PLAYER_H = 360, 110      # the music player inside the open notch
 PAUSED_WINGS = 12.0    # a paused song keeps the notch's wings this long, then the little Mint returns
-INNER_OPEN = 0.8                     # resting on the small row's plain part opens the full notch after this
+INNER_OPEN = 0.5                     # resting on the small row's plain part opens the full notch after this
                                      # (Settings: notch_open_after)
 AFTER_LEAVE = 1.0                    # an opened notch folds this long after the pointer leaves it (notch_close_after);
                                      # the countdown line runs the whole time, from the moment the pointer leaves
-PEEK_AFTER = 0.3                     # a short rest peeks the controls (notch_state: an opened notch folds 8 s
+PEEK_AFTER = 0.15                    # a short rest peeks the controls (notch_state: an opened notch folds 8 s
                                      # after the pointer leaves, or after a quiet minute under it)
 CLOSE_LEAD = 0.12                    # folding: the content goes first, the shape follows this much later
 PANE_FACE = 2.2                      # the little Mint grown into the home tab's Mint pane (shared element)
@@ -303,6 +303,11 @@ def _white(alpha=1.0):
 
 # --- the island at the notch --------------------------------------------------------------------
 
+
+
+def _holding(hud) -> bool:
+    """The hold-to-talk keys are down (session.hold_to_talk: state "awake", note "hold")."""
+    return getattr(hud, "_note", "") == "hold" and getattr(hud, "_state", "") == "awake"
 
 
 def _mouse_down() -> bool:
@@ -1095,7 +1100,7 @@ class Notch:
             mode = "bar"                        # Mint idle, agents at work: their lead's step under the camera
             width, height = max(compact_w, self._bar_width(bar_info) + 16), self.nh + 30
         elif (prefs.get("notch_idle_face") is False or getattr(hud, "hidden", False)) \
-                and state in ("sleeping", "awake", "paused") and not activity:
+                and state in ("sleeping", "awake", "paused") and not activity and not _holding(hud):
             mode = "plain"                      # just the notch until something happens
             width, height = self.nw + 8, self.nh    # a hair wider, so the black covers the hardware edge
         else:
@@ -1150,12 +1155,16 @@ class Notch:
         # The little Mint, a shared element: grown into the Mint pane while it shows, back in the wing otherwise.
         self._place_face("pane" if mode == "home" and getattr(self, "_mint_pane_on", False) else "wing")
         self._mic_badge(showing_face and self._face_where == "wing" and not prefs.get("mic") and activity is None
-                        and state not in ("speaking", "thinking", "working"))
+                        and state not in ("speaking", "thinking", "working") and not _holding(hud))
         self._show_status(state, activity, alert, mode)
         self._countdown(now, mode)
-        self._calm = (mode in ("compact", "plain") and not music and not activity and not caption and not guests
+        # (Not calm while the shape still has to fold: the content went first and the shape waits CLOSE_LEAD - a
+        # calm look skipped the fold, and the empty black shape hung there until the next full look, ~5 s, 4 Dec.)
+        self._calm = (mode in ("compact", "plain") and not self._hold_until and not music and not activity and not caption and not guests
                       and not shown_island and not agent_push and not pushed and not self.progress
                       and not st.is_open and not st.hover and state in ("sleeping", "paused", "offline"))
+        if getattr(self.orb, "_parked", False) == showing_face:
+            self.orb.park(not showing_face)     # hidden or covered: the little Mint doesn't turn behind the black
         if (self.face_host.opacity() > 0.5) != showing_face:
             Quartz.CATransaction.begin()
             # Gone at once when something else takes the wing (the battery's words were drawn under a
@@ -1181,7 +1190,8 @@ class Notch:
         is caught by the full look every FULL_EVERY seconds, or at once by a kick (words, the pointer, a song,
         an agent's news)."""
         island = self._island()
-        sign = (getattr(hud, "_state", ""), getattr(hud, "_activity", None) is not None, getattr(hud, "hidden", False),
+        sign = (getattr(hud, "_state", ""), _holding(hud), getattr(hud, "_activity", None) is not None,
+                getattr(hud, "hidden", False),
                 bool(getattr(getattr(hud, "chat", None), "is_open", False)), self._inside(mouse), self.progress,
                 self.battery_peek_until, self.search_until, self.drag_until, self.music_peek_until,
                 bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"))
@@ -2702,6 +2712,8 @@ class Notch:
             kind = "task:" + activity.get("kind", "")
         elif state in ("thinking", "working"):
             kind = "spin"
+        elif _holding(self.hud):
+            kind = "bars"                       # the hold-to-talk keys are down: listening, the mic setting aside
         elif not prefs.get("mic") and state in ("paused", "sleeping", "awake"):
             kind = "mic-off"
         elif state in ("sleeping", "paused", "offline"):
@@ -2709,7 +2721,8 @@ class Notch:
         else:
             kind = "bars"
         agent = None
-        if kind in ("bars", "sleep", "mic-off") and state != "speaking" and self._agents_hooked:
+        if kind in ("bars", "sleep", "mic-off") and state != "speaking" and self._agents_hooked \
+                and not _holding(self.hud):
             mod = self._agents_mod()
             try:
                 agent = mod.wing() if mod is not None else None
@@ -2717,7 +2730,7 @@ class Notch:
                 agent = None
             if agent:
                 kind = f"agent:{agent['state']}:{agent['app']}"   # Mint is idle: the wing tells how the agent is doing
-        if kind in ("bars", "sleep", "mic-off") and state != "speaking" and _in_call():
+        if kind in ("bars", "sleep", "mic-off") and state != "speaking" and _in_call() and not _holding(self.hud):
             kind = "meet"                           # on a Google Meet call with the user: a red camera, beating
         accent = gfx.accent()
         if kind != self._ind:
@@ -2992,6 +3005,8 @@ class Notch:
             pass                                        # hidden: just the notch
         elif (alert is not None and alert.kind == "need") or a_state in ("waiting", "asking"):
             kind, rgb = "waiting", AMBER
+        elif _holding(self.hud):
+            kind, rgb = "listen", gfx.accent()          # the talk keys are down: Mint glows while it listens
         elif alert is not None and alert.kind == "error":
             kind, rgb = "error", gfx.RED
         elif alert is not None and alert.kind == "done":

@@ -451,8 +451,7 @@ def plan(words: str, bundle_id: str = "", web: bool = False) -> dict:
         target["schemes"] = schemes
         domain = next((d for k, (d, _) in WEB.items() if k == what.lower() or k == app["name"].lower()), "")
         target["domain"] = domain
-        kinds = "|".join(k for k, on in (("applescript", sdef), ("url", schemes), ("web", domain), ("files", True))
-                         if on)
+        kinds = "|".join(k for k, on in (("applescript", sdef), ("url", schemes), ("files", True)) if on)
         about = ((f"Its scripting dictionary:\n{summarize_sdef(sdef)}\n" if sdef else "It has no AppleScript "
                   "dictionary: use " + ("URL and " if schemes else "") + "files actions only (files it is given); if "
                   "it doesn't work on files either, answer only {\"refuse\": \"<why>\"}.\n")
@@ -465,18 +464,11 @@ def plan(words: str, bundle_id: str = "", web: bool = False) -> dict:
                       path=app["path"],
                       how="scripting" if sdef else "url")
     else:
-        key = what.lower()
-        domain, home = WEB.get(key, ("", ""))
-        prompt = _PLAN.format(target=f"the web service {what} in the user's browser", kinds="web", app_name="-",
-                              schemes="none", domain=domain or "the service's own domain",
-                              extra=("- This is a web service, not a Mac app: every action is kind web - an https "
-                                     "page to open (search pages, new-item pages, dashboards). Also give "
-                                     "\"domain\" (e.g. notion.so) and \"home\" (its https home page). If it is "
-                                     "really a desktop app (not usable in a browser), answer only {\"refuse\": "
-                                     "\"<name> isn't installed on this Mac\"}.\n"),
-                              request=request[:300], about="")
-        target = {"name": what, "domain": domain}
-        result.update(kind="web", app="", bundle_id="", path="", how="browser", domain=domain, site=home)
+        # A web service is not a Mac app: opening its pages is not a connector (removed 4 Dec 2026). Its data comes
+        # through a real connector (hub.py), or Mint just opens it in the browser.
+        return {**result, "kind": "none", "how": "browser",
+                "error": (f"{what} isn't an app on this Mac. For its data, a real connector: connector action=connect "
+                          f"name={what} (or action=build when there is none). To just open it: open_url.")}
     try:
         answer = _ask_planner(prompt)
     except Exception as error:
@@ -961,7 +953,7 @@ def prompt_addendum() -> str:
     items = connectors.custom_connectors()
     if not items:
         return ""
-    return "The user's connectors (connector action=run connector=<id> do=<action>): " + "; ".join(
+    return "Actions the user made for Mac apps (apps action=run name=<id> do=<action>): " + "; ".join(
         f"{i['name']} [{i['id']}]: " + ", ".join(a["id"] for a in i["actions"]) for i in items) + "."
 
 
@@ -978,27 +970,11 @@ Reminders, Notes, Slack, Spotify and the other built-in ones keep using their ow
 
 
 def declarations():
-    from google.genai import types
-    S = types.Type.STRING
-    return [types.FunctionDeclaration(
-        name="connector",
-        description=("Connectors: list the apps and services Mint can work with and their status, set one up "
-                     "(connect), make a new connector for any Mac app or web service from plain words (make = plan "
-                     "and read back; create = save after the user agrees), run an action of a saved connector, "
-                     "test or remove one."),
-        parameters=types.Schema(type=types.Type.OBJECT, properties={
-            "action": types.Schema(type=S, enum=["list", "status", "connect", "make", "create", "run", "test",
-                                                 "remove"]),
-            "name": types.Schema(type=S, description="status/connect/test/remove: the connector; make: the app or "
-                                                     "service in the user's words"),
-            "plan_id": types.Schema(type=S, description="create: the id from make (empty = the last plan)"),
-            "connector": types.Schema(type=S, description="run: the saved connector's id"),
-            "do": types.Schema(type=S, description="run: the action id"),
-            "args": types.Schema(type=S, description="run: the action's values as JSON, e.g. {\"title\": \"milk\"}")},
-            required=["action"]))]
+    """None of its own: the apps tool (app_map.py) runs make / create / run / test / remove."""
+    return []
 
 
-HANDLERS = {"connector": tool}
+HANDLERS: dict = {}
 
 
 if __name__ == "__main__":

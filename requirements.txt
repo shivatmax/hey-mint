@@ -5,14 +5,14 @@ mss>=9.0.1
 pyobjc-framework-Cocoa>=10.0
 pyobjc-framework-Quartz>=10.0
 pyobjc-framework-ApplicationServices>=10.0
-openwakeword>=0.6.0
+openwakeword>=0.6.0   # the app installs it with --no-deps: scipy + scikit-learn are for its training code, which Mint never runs
 onnxruntime>=1.17
 numpy>=1.26
 pyobjc-framework-EventKit>=10.0
 pyobjc-framework-Vision>=10.0
 pyobjc-framework-AVFoundation>=10.0
 kaldi-native-fbank>=1.20
-yt-dlp[default,deno,curl-cffi]>=2026.8.19   # + yt-dlp-ejs, pycryptodomex (AES HLS), Deno (YouTube's player), curl_cffi (sites that check the browser)
-imageio-ffmpeg>=0.6             # a static ffmpeg in the app: joins picture + sound, HLS to .mp4
 openpyxl>=3.1
 anthropic>=1.9
+cryptography>=42              # (google-auth already brings it) encrypted connector tokens
+# Video downloads (yt-dlp, Deno, ffmpeg) are not here: mint/core/extras.py fetches them the first time they are needed.

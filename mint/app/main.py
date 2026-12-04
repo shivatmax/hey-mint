@@ -297,6 +297,19 @@ def main() -> int:
     from mint.screen import ocr
     threading.Thread(target=ocr.warm_up, name="ocr-warm-up", daemon=True).start()
 
+    def app_map_start() -> None:
+        """Once: link-only "connectors" go to the Trash; the app map is made on the first run and re-made when an
+        app folder changed (a few stat calls)."""
+        time.sleep(20)                                     # after the session is up: no competition at start
+        try:
+            from mint.tools import app_map
+            app_map.cleanup_links()
+            if not app_map.MAP_FILE.exists() or app_map.changed():
+                logging.getLogger("mint.tools.app_map").info("app map: %s", app_map.rebuild("start"))
+        except Exception:
+            logging.getLogger("mint.tools.app_map").exception("app map at start")
+    threading.Thread(target=app_map_start, name="app-map-start", daemon=True).start()
+
     from mint.tools import fastinput
     if not args.text and not fastinput.has_accessibility():
         print("Note: no Accessibility permission yet, so clicking, typing, scrolling and key presses in\n"

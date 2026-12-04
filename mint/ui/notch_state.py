@@ -42,7 +42,7 @@ import math
 from dataclasses import dataclass, field
 
 TIMING = {
-    "peek": 0.3,            # resting on the notch this long shows the small row
+    "peek": 0.3,           # resting on the notch this long shows the small row
     "restless": 6.0,        # the pointer moving farther than this (points) starts the rest over
     "leave_grace": 0.1,     # away this long, the pointer has left (crossing a gap doesn't count)
     "done": 5.0,            # a "done" alert shows this long

@@ -139,8 +139,8 @@ def _updating(status, requested, ready) -> bool:
     return bool(requested) and not ready and status not in ("error", "ready", "installed", "current", "blocked")
 
 
-NOTCH_OPEN_AFTER = [(0.5, "Half a second", ("hare.fill", _GREEN)), (0.8, "Under a second", ("timer", _BLUE),
-                                                                            "Default"),
+NOTCH_OPEN_AFTER = [(0.3, "At once", ("hare.fill", _GREEN)),
+                    (0.5, "Half a second", ("hare.fill", _GREEN), "Default"), (0.8, "Under a second", ("timer", _BLUE)),
                     (1.2, "About a second", ("timer", _BLUE)), (2.0, "Two seconds", ("tortoise.fill", _ORANGE))]
 NOTCH_CLOSE_AFTER = [(1.0, "1 second", ("hare.fill", _GREEN), "Default"), (2.0, "2 seconds", ("timer", _BLUE)),
                      (3.0, "3 seconds", ("timer", _BLUE)), (5.0, "5 seconds", ("timer", _BLUE)),
@@ -873,6 +873,13 @@ class SettingsWindow:
                      lambda on: self._background("login", lambda: power.set_start_at_login(on)))
         self._row_switch(page, "listen_while_working", "Keep listening while it works",
                          "Say “stop” any time to cut it off.")
+        talk_key = (prefs.get("shortcuts") or {}).get("talk_hold") or ""
+        from mint.core import hotkeys
+        self._row_switch(page, "stay_hidden", "Hidden until needed",
+                         ("Just the plain notch until you point at it, hold "
+                          if prefs.get("notch_mode") else "No orb on screen until you hold ")
+                         + (hotkeys.display(talk_key) if talk_key else "the talk keys")
+                         + f" to talk, or {name} answers. Lightest on the battery.")
         if advanced:
             self._row_switch(page, "share_visible", "Visible in screen sharing",
                              "Shows in Meet, Zoom and screenshots. Off hides Mint from them (the eye button does "

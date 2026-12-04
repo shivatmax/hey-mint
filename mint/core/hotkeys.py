@@ -273,6 +273,7 @@ class ModifierHold:
     is down cancels. Needs Accessibility, like any app watching keys (Mint has it)."""
 
     HOLD = 0.28           # held this long with nothing else pressed: it is a hold
+    SHARED_WAIT = 0.27    # the key also starts a chord (fn of fn+⌃): on_hold waits this much more for the other key
     DOUBLE = 0.42         # two taps within this: a double tap
 
     def __init__(self, name: str, on_hold, on_release, on_double_tap=None, on_cancel=None, on_down=None,
@@ -286,6 +287,8 @@ class ModifierHold:
         self.down_at = 0.0
         self.last_tap = 0.0
         self.holding = False
+        self.started = False                # on_hold was called for this hold
+        self.wait = 0.0                     # SHARED_WAIT when the key also starts a chord (ui._register_dictation)
         self.spoiled = False
         self.monitors = []
 
@@ -318,6 +321,9 @@ class ModifierHold:
         if self.down_at:
             if not self.spoiled and not self.holding:
                 self._call(self.on_drop)
+            elif self.holding and not self.started:
+                self.holding = False         # a key in the chord's wait (fn+arrow): a shortcut, nothing shown yet
+                self._call(self.on_drop)
             self.spoiled = True              # a key with it: typing, not a hold
 
     def _flags(self, event) -> None:
@@ -331,7 +337,8 @@ class ModifierHold:
                 self.spoiled = True          # another modifier joined: a shortcut, not ours
                 if self.holding:
                     self.holding = False     # ...after the hold began: undo it (fn held, then ⌃ = talk to Mint)
-                    self._call(self.on_cancel)
+                    # Not shown yet (the chord's wait): nothing to take back, just drop the quiet recording.
+                    self._call(self.on_cancel if self.started else self.on_drop)
             return
         flags = int(event.modifierFlags())
         down = bool(flags & self.flag)
@@ -339,19 +346,34 @@ class ModifierHold:
         if down and not self.down_at:
             # Pressed while another modifier is down (⌃ then fn): a chord, not this key alone.
             self.down_at, self.spoiled = now, bool(flags & _ALL_MODS & ~self.flag)
+            self.started = False
             stamp = now
             if not self.spoiled:
                 self._call(self.on_down)
 
+            def begin():
+                if self.down_at == stamp and self.holding and not self.started:
+                    self.started = True
+                    self._call(self.on_hold)
+
             def check():
                 if self.down_at == stamp and not self.spoiled:
                     self.holding = True
-                    self._call(self.on_hold)
+                    if self.wait:
+                        # fn of fn+⌃: a hand reaching for ⌃ a moment later showed the dictation bar, then took it
+                        # away (4 Dec). It is a hold already (the recording runs since key-down); it shows a little
+                        # later, unless ⌃ joins first.
+                        AppHelper.callLater(self.wait, begin)
+                    else:
+                        begin()
             AppHelper.callLater(self.HOLD, check)
         elif not down and self.down_at:
             held, self.down_at = now - self.down_at, 0.0
             if self.holding:
                 self.holding = False
+                if not self.started:
+                    self.started = True
+                    self._call(self.on_hold)     # let go inside the wait: still a (short) dictation
                 self._call(self.on_release)
                 return
             if not self.spoiled:

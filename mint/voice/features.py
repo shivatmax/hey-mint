@@ -8,7 +8,10 @@ path, reimplemented on the same model files and checked to give the same
 numbers (tests/checks/wake_features.py). It also keeps the last 10 s of audio as a
 numpy ring instead of a deque of Python ints copied into a list every 80 ms.
 
-Training a wake word (rare, in the background) still uses openWakeWord itself.
+Training a wake word uses this too (wake.train is plain numpy), so nothing in the app imports openWakeWord's
+code: the app installs the package with --no-deps (packaging/build_app.sh), for its two model files only, and
+ships without scipy and scikit-learn. Only wake.WakeWord - openWakeWord's own built-in words, a developer
+option - needs the full package.
 """
 
 from __future__ import annotations

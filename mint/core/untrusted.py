@@ -48,7 +48,9 @@ OUTSIDE: dict[str, frozenset | None] = {
     "mail": frozenset({"triage", "draft_reply"}),
     "notifications": frozenset({"summary", "list"}),
     "clipboard": frozenset({"get", "history", "pins"}),
-    "connector": frozenset({"run", "test"}),
+    "connector": frozenset({"test"}),
+    "apps": frozenset({"run", "test"}),
+    "app_data": None,
     "meeting": frozenset({"so_far", "list"}),
     "safari": frozenset({"current", "bookmarks"}),
 }

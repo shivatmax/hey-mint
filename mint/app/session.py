@@ -56,6 +56,7 @@ _carry_over = ""
 _STARTED = time.time()           # this run's first session: compaction reads the history from here on
 ANSWER_NUDGE = 1.2      # the user's voice stopped and nothing came back: close their audio for the voice service
 ANSWER_RESEND = 5.0     # and still nothing: send their words (said right after "Hey Mint") as text
+PTT_FOLLOW_UP = 1.0     # a hold-to-talk answer with the mic off: back to rest this soon after it is done
 
 
 def _permissions_note() -> str:
@@ -560,24 +561,38 @@ class Mint:
         saw no server activity for minutes) and, paused, the restarting audio engine heard nothing."""
         from mint.voice import dictation
         if down:
+            dictation.talk.on_level = self.ui.set_level     # the bars move with the voice, the mic off or not
+            self._ptt_sent_at = 0.0
             dictation.talk.begin()              # (already on since the keys went down: keeps what it has)
             self._ptt = True
             self.stir()                         # resting: connect while the user is still talking
             if self.audio.playing or not self.audio_in.empty():
                 self._flush_playback()          # talking over Mint: the user has the floor
             self._print("[listening while the keys are held]")
-            self._state("awake")                # the orb shows it is listening
+            # The notch glows and its bars listen while the keys are held - also with the mic off, where "awake"
+            # alone showed the crossed-out mic and the keys looked like they did nothing (4 Dec).
+            self._state("awake", "hold")
             return
         if not getattr(self, "_ptt", False):
             return
         self._ptt = False
+        dictation.talk.on_level = None
         pcm = dictation.talk.end()
         seconds = len(pcm) / 2 / dictation.RATE
         if not dictation._spoken(pcm):
-            self._print(f"[hold to talk: nothing heard in {seconds:.1f}s ({dictation.talk.describe(pcm)})]")
+            said = dictation.talk.describe(pcm)
+            hint = ""
+            if pcm and getattr(dictation.talk, "used_plain", False) and not any(pcm[len(pcm) // 4:]):
+                # Pure zeros from a plain mic: macOS gives silence to an app without microphone permission.
+                hint = " - the microphone gave pure silence: is Hey Mint allowed in Privacy & Security ▸ Microphone?"
+                self.ui.flash_face("error")
+            self._print(f"[hold to talk: nothing heard in {seconds:.1f}s ({said}){hint}]")
             self._state(self._idle_state())
             return
-        self._print(f"[keys let go: {seconds:.1f}s of words - working on it]")
+        pcm = dictation.tighten(pcm)            # no silence to wait through, no mid-sentence pause to cut it short
+        self._print(f"[keys let go: {seconds:.1f}s held, {len(pcm) / 2 / dictation.RATE:.1f}s of words - "
+                    f"working on it]")
+        self._ptt_sent_at = time.monotonic()    # for "[first sound ...]"
         if self.paused:
             # The microphone stays off: the words held are the whole request, as with a typed one. Unpausing here
             # restarted the audio engine with echo cancellation and streamed the room after the words, so the
@@ -590,14 +605,26 @@ class Mint:
             self._next_kind = "asked"
         self._window.woke(time.monotonic())      # time for the words' verdict; a request keeps it open
         self._server_at = time.monotonic()       # (the stale-request clock starts now, not at the last reply)
+        self._state("thinking")                  # at once: the keys are up, the words are on their way
         session = self.session
         waited = time.monotonic()
         while session is None and time.monotonic() - waited < 10:
             await asyncio.sleep(0.05)            # a resting connection being made again: the words wait for it
             session = self.session
         if session is None:
+            self._ptt_sent_at = 0.0
+            self._print("[hold to talk: no connection to the voice model in 10s - the words were not sent]")
+            self.ui.flash_face("error")
+            if getattr(self, "_ptt_turn", False):
+                self.go_to_sleep("no connection")
+            else:
+                self._state(self._idle_state())
             return
-        step = 3200                              # 0.1 s chunks
+        if self._ptt_sent_at:
+            waited = time.monotonic() - waited
+            if waited > 0.2:
+                self._print(f"[hold to talk: connected {waited:.1f}s after the keys went up]")
+        step = 16000                             # 0.5 s chunks: few sends, sent as fast as the socket takes them
         try:
             for at in range(0, len(pcm), step):
                 await session.send_realtime_input(
@@ -627,21 +654,27 @@ class Mint:
         self._ever_awake, self._hush, self._farewell_bytes, self._woke_at = True, False, -1, 0.0
         self._next_kind = "asked"
         self._suppress_turn = False
-        self._window.follow_up = listening.follow_up_seconds()
+        # No follow-up window: the microphone is off, so nothing can be heard in it - and the notch said
+        # "listening" for 6 s after every answer (4 Dec). A follow-up is the keys again.
+        self._window.follow_up = PTT_FOLLOW_UP
         self.ui.new_exchange()
         log.info("awake (%s)", reason)
         self._print(f"[awake: {reason}]")
         self._state("awake")
 
     def go_to_sleep(self, reason: str = "quiet") -> None:
-        if self.asleep or not self.hands_free or self.meet is not None:
-            return
-        if getattr(self, "_ptt_turn", False):
-            self._ptt_turn = False              # the hold-to-talk request is done: paused as before, nothing to stop
-            self.asleep = True
+        if getattr(self, "_ptt_turn", False) and not self.asleep:
+            # The hold-to-talk request is done: paused as before, nothing to stop. (Before the checks below: in a
+            # call or without hands-free they returned early and the notch stayed on "thinking" - audit, 4 Dec.)
+            self._ptt_turn = False
+            from mint.voice import listening
+            self._window.follow_up = listening.follow_up_seconds()    # the next wake gets the usual window
+            self.asleep = self.hands_free       # (without hands-free there is no sleep: asleep stays False)
             self._next_kind = "follow"
             self._print(f"[done: {reason} - the microphone stays off]")
             self._state(self._idle_state())
+            return
+        if self.asleep or not self.hands_free or self.meet is not None:
             return
         if getattr(self, "_ptt_repause", False):
             self._ptt_repause = False           # woken by the hold-to-talk keys while paused: paused again
@@ -1626,6 +1659,7 @@ class Mint:
         if time.monotonic() - getattr(self, "_rested_at", 0.0) > 600:
             self._resume_handle = None            # after a long rest Google may have let it go: a fresh session
         self._print(f"[connecting again: {why}]")
+        self._stirred_at = time.monotonic()
 
     async def _rest_watch(self) -> None:
         """Paused (the microphone off) with nothing happening for REST_AFTER: close the Gemini connection until
@@ -2727,6 +2761,9 @@ class Mint:
     def _play_reply(self, data: bytes) -> None:
         """Mint's voice, to the speaker (or, silent, just the state)."""
         self._last_voice = time.monotonic()
+        if getattr(self, "_ptt_sent_at", 0.0):
+            self._print(f"[first sound {self._last_voice - self._ptt_sent_at:.1f}s after the keys went up]")
+            self._ptt_sent_at = 0.0
         if not self.voice_on and self.meet is None:
             # Silent: the words still arrive as a transcript and are shown.
             if not self._silent_reply:
@@ -3607,7 +3644,15 @@ class Mint:
                               f'Say "{word}".{typing}\n', flush=True)
                     else:
                         print(f"\nMint is listening (connected to {config.MODEL}).{typing}\n", flush=True)
-                    self._state(self._idle_state())
+                    if getattr(self, "_stirred_at", 0.0):
+                        self._print(f"[connected in {time.monotonic() - self._stirred_at:.1f}s]")
+                        self._stirred_at = 0.0
+                    if getattr(self, "_ptt", False):
+                        # Connected while the hold-to-talk keys are down (a rest ends at key-down): still listening.
+                        # Setting the idle state here turned the glow off mid-hold - "it switches on, then off" (4 Dec).
+                        self._state("awake", "hold")
+                    elif not getattr(self, "_ptt_turn", False):
+                        self._state(self._idle_state())     # (a held request on its way keeps "thinking")
                     self._unanswered = self._unanswered or self._lost_words()
                     self._heard = self._said = ""
                     if self._unanswered and self._unanswered not in self._pending_text:

@@ -242,6 +242,13 @@ class Presence:
             self._dictation_hold = hotkeys.ModifierHold(key, dictation.start, dictation.finish, dictation.toggle,
                                                         on_cancel=dictation.cancel, on_down=dictation.prime,
                                                         on_drop=dictation.unprime)
+            talk = str(keys.get("talk_hold") or "")
+            if hotkeys.is_chord(talk) and hotkeys.MODIFIER_KEYS[key][1] & hotkeys.chord_mask(talk):
+                # fn is also the start of hold-to-talk (fn+⌃): a hand reaching for ⌃ a moment after fn showed the
+                # dictation bar, then took it away - Mint looked like it switched on and off (4 Dec). The bar waits a
+                # moment longer for ⌃ (ModifierHold.wait); the recording runs from the key-down, a short hold still
+                # dictates.
+                self._dictation_hold.wait = hotkeys.ModifierHold.SHARED_WAIT
             self._dictation_hold.start()
             print(f"  [shortcut: hold {hotkeys.display(key)} to dictate, tap it twice for hands-free]", flush=True)
         elif key and self._hotkeys.register(key, dictation.start, on_release=dictation.finish):

@@ -56,6 +56,8 @@ class Capture:
         self.stream = None
         self.began = 0.0
         self.lock = threading.RLock()
+        self.on_level = None               # called with each plain-mic frame's loudness (0..1): the notch's bars
+        self.device = ""                   # the plain microphone's name, for the log
 
     def begin(self) -> bool:
         """Start (again: nothing). False if it was already on."""
@@ -64,9 +66,11 @@ class Capture:
                 return False
             self.on, self.stream, self.real_at = True, None, 0.0
             self.used_plain, self.mic_error = False, ""
+            self.gen = getattr(self, "gen", 0) + 1     # a plain-mic thread from an earlier hold stops feeding
             self.began = time.monotonic()
             self.chunks = list(_ring)
-        threading.Thread(target=self._plain_mic_if_needed, daemon=True, name=f"{self.name}-mic").start()
+        threading.Thread(target=self._plain_mic_if_needed, args=(self.gen,), daemon=True,
+                         name=f"{self.name}-mic").start()
         return True
 
     def feed(self, pcm: bytes, plain: bool = False) -> None:
@@ -91,7 +95,8 @@ class Capture:
         """For the log: where the sound came from and how loud it was (a silent capture is otherwise a mystery)."""
         import numpy as np
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768 if pcm else np.zeros(1, np.float32)
-        source = "plain mic" if getattr(self, "used_plain", False) else ("Mint's engine" if self.real_at else "none")
+        source = (f"plain mic {self.device}".rstrip() if getattr(self, "used_plain", False)
+                  else ("Mint's engine" if self.real_at else "none"))
         return (f"source {source}, peak {float(np.abs(samples).max()):.3f}, "
                 f"rms {float(np.sqrt(np.mean(samples * samples))):.4f}{getattr(self, 'mic_error', '')}")
 
@@ -99,54 +104,126 @@ class Capture:
         with self.lock:
             return sum(map(len, self.chunks)) / 2 / RATE
 
-    def _plain_mic_if_needed(self) -> None:
+    def _plain_mic_if_needed(self, gen: int | None = None) -> None:
         time.sleep(0.1)
+        if gen is None:
+            gen = getattr(self, "gen", 0)
+        mine = lambda: self.on and getattr(self, "gen", 0) == gen    # noqa: E731 - this hold, still going
         with self.lock:
-            if not self.on or self.real_at:
+            if not mine() or self.real_at:
                 return                     # Mint's engine is feeding real sound
         try:
             import pyaudio
-            audio = pyaudio.PyAudio()
-            stream, read = _open_plain(audio, pyaudio)
         except Exception as error:
-            log.info("%s microphone: %s", self.name, error)
             self.mic_error = f", the plain mic failed: {error}"
             return
-        with self.lock:
-            if not self.on or self.real_at:
-                stream.close()
-                audio.terminate()
+        reopened = 0
+        while True:
+            audio = stream = None
+            try:
+                audio = pyaudio.PyAudio()            # a fresh PortAudio each time: it lists the devices of now
+                stream, read, self.device = _open_plain(audio, pyaudio)
+            except Exception as error:
+                log.info("%s microphone: %s", self.name, error)
+                self.mic_error = f", the plain mic failed: {error}"
+                if audio is not None:
+                    audio.terminate()
                 return
-            self.stream = stream
-            self.used_plain = True
-            self.chunks = [c for c in self.chunks if any(c)]
-        log.info("%s: plain microphone (Mint's audio engine is off or starting)", self.name)
+            with self.lock:
+                if not mine() or self.real_at:
+                    stream.close()
+                    audio.terminate()
+                    return
+                self.stream = stream
+                self.used_plain = True
+                self.chunks = [c for c in self.chunks if any(c)]
+            log.info("%s: plain microphone %s (Mint's audio engine is off or starting)", self.name, self.device)
+            failed = None
+            try:
+                while mine():
+                    pcm = read()
+                    if not mine():
+                        break                      # let go (and maybe held again) during the read
+                    self.feed(pcm, plain=True)
+                    if self is _rec:
+                        _level(pcm)
+                    if self.on_level is not None:
+                        self._tell_level(pcm)
+            except Exception as error:
+                failed = error                  # the device went away mid-hold (unplugged, AirPods out, switched)
+            finally:
+                try:
+                    stream.stop_stream()
+                    stream.close()
+                except Exception:
+                    pass
+                audio.terminate()
+            if failed is None or not mine() or reopened >= 2:
+                if failed is not None and mine():
+                    self.mic_error = f", the microphone stopped: {failed}"
+                return
+            reopened += 1
+            log.info("%s microphone stopped (%s): opening the default one again", self.name, failed)
+            time.sleep(0.15)
+
+    def _tell_level(self, pcm: bytes) -> None:
+        import numpy as np
+        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+        if samples.size:
+            try:
+                # The raw mic is ~6x quieter than Mint's processed stream (level_up): the bars move as they do there.
+                self.on_level(min(1.0, float(np.sqrt(np.mean(samples * samples))) * 6))
+            except Exception:
+                pass
+
+
+def _plain_input(audio) -> dict:
+    """PortAudio's info for the microphone to record with, by the rule Mint's own engine follows
+    (audio_vp._devices): the mic chosen in Settings when it is connected; otherwise the system default - except a
+    Bluetooth headset's, which turns everything it plays mono and muddy while open and drops the first second while
+    it switches (Settings: bluetooth_mic to use it anyway, for a closed lid). Raises when there is no input at all."""
+    default = audio.get_default_input_device_info()
+    want = ""
+    try:
+        from mint.voice import devices as audio_devices
+        from mint.core import prefs
+        uid = str(prefs.get("input_device") or "")
+        chosen = audio_devices.device_by_uid(uid) if uid else None
+        if chosen is None:
+            current = audio_devices.describe(audio_devices.default_device(output=False))
+            if current and current.get("transport") == "Bluetooth" and not prefs.get("bluetooth_mic"):
+                chosen = audio_devices.builtin_mic()
+        want = str(chosen["name"]) if chosen else ""
+    except Exception:
+        log.debug("choosing the microphone failed", exc_info=True)
+    if want and want != default.get("name"):
         try:
-            while self.on:
-                pcm = read()
-                self.feed(pcm, plain=True)
-                if self is _rec:
-                    _level(pcm)
-        finally:
-            stream.stop_stream()
-            stream.close()
-            audio.terminate()
+            for index in range(audio.get_device_count()):
+                info = audio.get_device_info_by_index(index)
+                if info.get("name") == want and int(info.get("maxInputChannels") or 0) > 0:
+                    return info
+        except Exception:
+            log.debug("listing the microphones failed", exc_info=True)
+    return default
 
 
 def _open_plain(audio, pyaudio):
-    """The default input as it is: all its channels at its own rate, mixed to 16 kHz mono here. A MacBook's
-    built-in mic is three raw capsules at 48 kHz; opened as 1 channel at 16 kHz it gave one capsule, so quiet that
-    real speech counted as "nothing heard" (4 Dec: four tries in a row). -> (stream, read() -> 0.05 s of PCM)."""
+    """The microphone (_plain_input) as it is: all its channels at its own rate, mixed to 16 kHz mono here. A
+    MacBook's built-in mic is three raw capsules at 48 kHz; opened as 1 channel at 16 kHz it gave one capsule, so
+    quiet that real speech counted as "nothing heard" (4 Dec: four tries in a row).
+    -> (stream, read() -> 0.05 s of PCM, the device's name)."""
     import numpy as np
+    info = _plain_input(audio)
+    name = str(info.get("name") or "")
     try:
-        info = audio.get_default_input_device_info()
         channels = max(1, min(int(info.get("maxInputChannels") or 1), 8))
         rate = int(info.get("defaultSampleRate") or 48000)
         stream = audio.open(format=pyaudio.paFloat32, channels=channels, rate=rate, input=True,
                             frames_per_buffer=rate // 20, input_device_index=int(info["index"]))
     except Exception:
-        stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, frames_per_buffer=800)
-        return stream, lambda: stream.read(800, exception_on_overflow=False)
+        stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True, frames_per_buffer=800,
+                            input_device_index=int(info["index"]))
+        return stream, lambda: stream.read(800, exception_on_overflow=False), name
 
     def read() -> bytes:
         block = np.frombuffer(stream.read(rate // 20, exception_on_overflow=False), dtype=np.float32)
@@ -157,7 +234,7 @@ def _open_plain(audio, pyaudio):
         else:
             mono = np.interp(np.arange(0, mono.size, rate / RATE), np.arange(mono.size), mono)
         return (np.clip(mono, -1, 1) * 32767).astype(np.int16).tobytes()
-    return stream, read
+    return stream, read, name
 
 
 TARGET_LEVEL = 0.08                       # the loudness speech is brought to (rms of its loud tenths of a second)
@@ -182,6 +259,39 @@ def level_up(pcm: bytes) -> bytes:
     if gain <= 1.0:
         return pcm
     return (np.clip(samples * gain, -1, 1) * 32767).astype(np.int16).tobytes()
+
+
+def tighten(pcm: bytes, longest: float = 0.6) -> bytes:
+    """A held clip made ready to send at once: a pause between words longer than `longest` seconds is shortened to
+    it. The server's voice detection reads the audio, not the clock: holding the keys through a 2.5 s pause, it
+    ended the turn there - "Tell me the capital" was answered and "of Japan" lost (4 Dec, live). The quiet before
+    the first word and after the last stays as it was: cut, the server heard no speech start and never answered."""
+    import numpy as np
+    samples = np.frombuffer(pcm, dtype=np.int16)
+    frame = 320                                        # 20 ms
+    count = samples.size // frame
+    if count < 10:
+        return pcm
+    frames = samples[: count * frame].reshape(count, frame)
+    as_float = frames.astype(np.float32) / 32768
+    loud = np.sqrt(np.mean(as_float * as_float, axis=1))
+    floor = float(np.percentile(loud, 10))
+    speech = float(np.percentile(loud, 90))
+    if speech <= max(0.01, floor * 3):
+        return pcm                                     # no words over the room: left for the "nothing heard" check
+    # Only real quiet counts as a pause: near the room's own level and far under the speech. Softer words in the
+    # middle (an aside, a trailing-off) are never cut (audit, 4 Dec: a 3x-floor rule dropped 0.9 s of them).
+    voiced = (loud > floor * 1.5 + 0.002) | (loud > speech * 0.25)
+    first, last = int(np.argmax(voiced)), int(count - 1 - np.argmax(voiced[::-1]))
+    gap = int(longest * 50)
+    keep, quiet = np.ones(count, dtype=bool), 0
+    for index in range(first, last + 1):
+        quiet = 0 if voiced[index] else quiet + 1
+        if quiet > gap:
+            keep[index] = False
+    if keep.all():
+        return pcm
+    return frames[keep].tobytes() + samples[count * frame:].tobytes()
 
 
 _ring: list[bytes] = []

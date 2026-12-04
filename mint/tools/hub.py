@@ -1,0 +1,889 @@
+"""Real connectors: Mint reads and changes data in Linear, Notion, Google Sheets... through their own servers.
+
+These are not the app map (app_map.py: which apps are on this Mac and how Mint drives their windows). A
+connector here signs in once and then answers from the app's data without opening anything: "what's assigned
+to me in Linear?", "add a row to the budget sheet", "find the onboarding page in Notion".
+
+How each service connects (SERVICES, best first):
+
+    oauth       the app's own MCP server with open registration: Connect opens the browser, the user clicks
+                Allow, nothing to paste (Linear, Notion, Atlassian, Trello, Sentry, Todoist, Canva, Airtable, Cal.com)
+    own_client  the app wants a sign-in client the user makes once (Google: "personal mode"; Slack: an internal
+                app from the manifest Mint gives). Mint shows the steps; the user pastes the client ID (and secret)
+                into Mint's own form (hub_setup.py), never into the chat
+    token       a personal access token the user makes on the app's site (GitHub)
+    spec        a connector the AI builder made from the app's API docs (hub_builder.py, api_spec.py)
+
+A connector counts as connected only after a live read worked (`test`). Sign-ins are kept encrypted (vault.py);
+what is not secret (state, the tool list) is in ~/Library/Application Support/Mint/connections/state.json.
+
+The model reaches connector tools through find_tools / use_tool (tool_diet.py): find_tools("linear issues")
+lists `linear.list_issues` with its arguments, and use_tool runs it here (call()). Reading runs at once;
+changing needs the user's request to ask for it, and sending, deleting or paying needs those very words or a
+yes after Mint asked (the rules of connector_maker). Every result is outside text (untrusted.py).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass
+
+from mint.tools import mcp_client
+from mint.core import vault
+
+log = logging.getLogger("mint.tools.hub")
+
+DIR = vault.DIR
+STATE = DIR / "state.json"
+BUILT_DIR = DIR / "built"
+# Mint's Client ID Metadata Document (an https URL that is the client id). Empty until one is hosted and a real
+# sign-in with it has been checked: until then every keyless server is joined by Dynamic Client Registration,
+# which all of them offer (checked 4 Dec 2026).
+CIMD_URL = ""
+IDLE_CLOSE = 600.0           # forget an MCP session after this long unused (no socket is kept anyway)
+RESULT_MAX = 60_000
+
+
+@dataclass(frozen=True)
+class Service:
+    id: str
+    name: str
+    what: str                               # one line: what Mint can do with it
+    kind: str                               # oauth | own_client | token | spec
+    servers: tuple = ()                     # ((sub id, MCP URL), ...); tool names are "<sub>.<tool>"
+    slug: str = ""                          # brands.py logo
+    examples: tuple = ()
+    bundles: tuple = ()                     # its Mac app, for suggestions from the app map
+    domains: tuple = ()                     # its web app
+    aliases: tuple = ()
+    setup: tuple = ()                       # own_client / token: the steps, in plain words
+    setup_url: str = ""                     # where those steps start
+    fields: tuple = ()                      # what the user pastes: client_id, client_secret, token
+    scopes: str = ""                        # OAuth scopes to ask for ("" = what the server lists)
+    send_resource: bool = True              # RFC 8707 `resource` (Google's sign-in doesn't take it)
+    redirect_host: str = "127.0.0.1"        # Slack matches "localhost" redirects only
+    test: tuple = ()                        # (tool, args): a small read that proves the connection
+    verified: str = ""                      # what was checked, and when
+    manifest: str = ""                      # own_client: a ready app manifest (Slack)
+
+
+G = "https://www.googleapis.com/auth/"
+GOOGLE_SCOPES = " ".join(G + s for s in (
+    "gmail.readonly", "gmail.compose", "drive.readonly", "drive.file", "documents", "spreadsheets",
+    "calendar.calendarlist.readonly", "calendar.events", "tasks", "userinfo.profile"))
+
+SLACK_SCOPES = ("search:read.public search:read.private search:read.mpim search:read.im search:read.files "
+                "search:read.users files:read channels:history groups:history mpim:history im:history "
+                "channels:read groups:read im:read mpim:read users:read users:read.email chat:write "
+                "reactions:read reactions:write canvases:read")
+
+SLACK_MANIFEST = json.dumps({
+    "display_information": {"name": "Hey Mint", "description": "Lets Hey Mint on my Mac read and search my Slack."},
+    "oauth_config": {"redirect_urls": ["http://localhost/callback"], "pkce_enabled": True,
+                     "scopes": {"user": SLACK_SCOPES.split()}},
+    "settings": {"org_deploy_enabled": False, "socket_mode_enabled": False, "token_rotation_enabled": False},
+}, indent=2)
+
+SERVICES: tuple[Service, ...] = (
+    Service("linear", "Linear", "Find, read, create and update issues, projects and comments.", "oauth",
+            (("linear", "https://mcp.linear.app/mcp"),), "linear",
+            ("what's assigned to me in Linear?", "make a Linear issue: fix the notch glow"),
+            ("com.linear",), ("linear.app",), verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("notion", "Notion", "Search, read and write pages and databases.", "oauth",
+            (("notion", "https://mcp.notion.com/mcp"),), "notion",
+            ("find the onboarding page in Notion", "add these notes to my Notion roadmap"),
+            ("notion.id",), ("notion.so", "notion.com"), verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("atlassian", "Jira and Confluence", "Search and update Jira issues; read and write Confluence pages.",
+            "oauth", (("atlassian", "https://mcp.atlassian.com/v2/mcp"),), "atlassian",
+            ("what are my open Jira tickets?", "find the release checklist in Confluence"),
+            (), ("atlassian.net", "atlassian.com"), aliases=("jira", "confluence", "atlassian"),
+            scopes=("read:me read:account offline_access read:jira:agent-interface write:jira:agent-interface "
+                    "search:jira:agent-interface read:confluence:agent-interface write:confluence:agent-interface "
+                    "search:confluence:agent-interface search:rovo:agent-interface"),
+            verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("todoist", "Todoist", "Add, find and complete tasks and projects.", "oauth",
+            (("todoist", "https://ai.todoist.net/mcp"),), "todoist",
+            ("add 'send invoice' to Todoist for Friday", "what's due today in Todoist?"),
+            ("com.todoist.mac.Todoist",), ("todoist.com",), verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("sentry", "Sentry", "Look up errors, issues and releases.", "oauth",
+            (("sentry", "https://mcp.sentry.dev/mcp"),), "sentry",
+            ("any new Sentry errors today?",), (), ("sentry.io",), verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("canva", "Canva", "Find and make designs.", "oauth", (("canva", "https://mcp.canva.com/mcp"),), "canva",
+            ("find my last Canva presentation",), ("com.canva.CanvaDesktop",), ("canva.com",),
+            verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("trello", "Trello", "Read and update boards, lists and cards.", "oauth",
+            (("trello", "https://mcp.trello.com/v1"),), "trello",
+            ("what's on my Launch board?", "add a card 'write the FAQ' to To do"), ("com.atlassian.trello",),
+            ("trello.com",), verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("calcom", "Cal.com", "See and manage your bookings and availability.", "oauth",
+            (("calcom", "https://mcp.cal.com/mcp"),), "caldotcom",
+            ("what meetings are booked tomorrow?",), (), ("cal.com",), aliases=("cal com", "cal"),
+            verified="DCR + CIMD; registration and sign-in page checked 2026-12-04"),
+    Service("google", "Google (Gmail, Drive, Sheets…)",
+            "Search and read Gmail and draft replies; find Drive files; read and edit Docs and Sheets; plan in "
+            "Google Calendar - straight from Google, without opening anything.", "own_client",
+            (("gmail", "https://gmailmcp.googleapis.com/mcp/v1"), ("drive", "https://drivemcp.googleapis.com/mcp/v1"),
+             ("docs", "https://docsmcp.googleapis.com/mcp/v1"), ("sheets", "https://sheetsmcp.googleapis.com/mcp/v1"),
+             ("calendar", "https://calendarmcp.googleapis.com/mcp/v1"),
+             ("tasks", "https://tasksmcp.googleapis.com/mcp/v1")), "google",
+            ("add a row to my budget sheet", "what did Sam email me about the contract?", "find the Q3 deck in Drive"),
+            (), ("docs.google.com", "sheets.google.com", "mail.google.com", "drive.google.com", "calendar.google.com"),
+            ("gmail", "google sheets", "sheets", "google docs", "drive", "google drive", "google calendar"),
+            setup=("Open Google Cloud's Personal mode setup (Mint opens it) and sign in with the Google account to "
+                   "connect.",
+                   "Pick or create a project (any name, for example 'Hey Mint').",
+                   "Client type: Desktop app. Name it 'Hey Mint'. Keep 'Use this client for an AI-powered agent' "
+                   "ticked.",
+                   "Accept the policy and press Continue: Google turns on Gmail, Drive, Docs, Sheets, Calendar and "
+                   "Tasks for you.",
+                   "Copy the Client ID and the Client secret into Mint's form, then press Connect and allow access "
+                   "in the browser."),
+            setup_url="https://console.cloud.google.com/auth/clients",
+            fields=("client_id", "client_secret"), scopes=GOOGLE_SCOPES, send_resource=False,
+            test=("sheets", ""), verified="servers answer; sign-in needs the user's own client (checked 2026-12-04)"),
+    Service("slack", "Slack", "Search messages and files, read channels and threads, and send a message when you "
+            "ask.", "own_client", (("slack", "https://mcp.slack.com/mcp"),), "slack",
+            ("what did the team say in #launch today?", "search Slack for the invoice thread"),
+            ("com.tinyspeck.slackmacgap",), ("slack.com",),
+            setup=("Open Slack's app page (Mint opens it) and choose Create New App, then From a manifest.",
+                   "Pick your workspace, paste the manifest Mint copied for you, and press Create.",
+                   "Press Install to Workspace (your admin may have to approve it).",
+                   "Open Basic Information, copy the Client ID into Mint's form, then press Connect and allow "
+                   "access in the browser."),
+            setup_url="https://api.slack.com/apps?new_app=1", fields=("client_id",), scopes=SLACK_SCOPES,
+            send_resource=False, redirect_host="localhost", manifest=SLACK_MANIFEST,
+            verified="server needs an internal or directory app (Slack docs, 2026-12-04)"),
+    Service("github", "GitHub", "Issues, pull requests, code search and repositories.", "token",
+            (("github", "https://api.githubcopilot.com/mcp/"),), "github",
+            ("what PRs are waiting for my review?", "open issues on hey-mint"), ("com.github.GitHubClient",),
+            ("github.com",), setup=("Open GitHub's token page (Mint opens it).",
+                                    "Make a fine-grained token: pick the repositories, and give Issues, Pull requests "
+                                    "and Contents read access (write too if Mint should change them).",
+                                    "Copy the token into Mint's form."),
+            setup_url="https://github.com/settings/personal-access-tokens/new", fields=("token",),
+            verified="server answers 401 without a token (probed 2026-12-04)"),
+    Service("airtable", "Airtable", "Read and update bases, tables and records.", "oauth",
+            (("airtable", "https://mcp.airtable.com/mcp"),), "airtable",
+            ("add a lead to the CRM base", "what's in the content calendar this week?"), (), ("airtable.com",),
+            verified="DCR; registration and sign-in page checked 2026-12-04"),
+)
+
+_lock = threading.RLock()
+_clients: dict[tuple[str, str], tuple[mcp_client.Client, float]] = {}
+_state: dict | None = None
+_busy: dict[str, str] = {}                  # id -> what is happening ("signing in")
+
+
+# --- the registry ---------------------------------------------------------------------------------------------
+
+def built() -> list[Service]:
+    """Connectors the AI builder made (hub_builder.py): a Service per file in connections/built/."""
+    out = []
+    if not BUILT_DIR.exists():
+        return out
+    for path in sorted(BUILT_DIR.glob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+            servers = tuple(tuple(s) for s in data.get("servers") or ())
+            out.append(Service(data["id"], data["name"], data.get("what", ""), data.get("kind", "spec"), servers,
+                               data.get("slug", ""), tuple(data.get("examples") or ()), (),
+                               tuple(data.get("domains") or ()), tuple(data.get("aliases") or ()),
+                               tuple(data.get("setup") or ()), data.get("setup_url", ""),
+                               tuple(data.get("fields") or ()), data.get("scopes", ""),
+                               bool(data.get("send_resource", True)), data.get("redirect_host", "127.0.0.1"),
+                               tuple(data.get("test") or ()), data.get("verified", "")))
+        except Exception:
+            log.warning("skipping a broken connector file %s", path.name)
+    return out
+
+
+def _spec(cid: str) -> dict:
+    try:
+        return json.loads((BUILT_DIR / f"{cid}.json").read_text()).get("spec") or {}
+    except Exception:
+        return {}
+
+
+def services() -> list[Service]:
+    own = {s.id for s in SERVICES}
+    return list(SERVICES) + [s for s in built() if s.id not in own]
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split())
+
+
+def get(name: str) -> Service | None:
+    """By id, name, alias or a sub-server ("sheets" -> google)."""
+    want = _norm(name)
+    if not want:
+        return None
+    for s in services():
+        if want in (s.id, _norm(s.name)) or want in (_norm(a) for a in s.aliases) or \
+                want in (sub for sub, _ in s.servers):
+            return s
+    for s in services():
+        if want.split()[0] in (s.id, _norm(s.name).split()[0]):
+            return s
+    return None
+
+
+# --- state (no secrets) ---------------------------------------------------------------------------------------
+
+def _load() -> dict:
+    global _state
+    if _state is None:
+        try:
+            _state = json.loads(STATE.read_text()) if STATE.exists() else {}
+        except Exception:
+            _state = {}
+    return _state
+
+
+def _save() -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(_load(), indent=1))
+    tmp.replace(STATE)
+
+
+def state(cid: str) -> dict:
+    with _lock:
+        return dict(_load().get(cid) or {})
+
+
+def _update(cid: str, **values) -> None:
+    with _lock:
+        entry = dict(_load().get(cid) or {})
+        entry.update(values)
+        _load()[cid] = entry
+        _save()
+
+
+def _drop_state(cid: str) -> None:
+    with _lock:
+        if _load().pop(cid, None) is not None:
+            _save()
+
+
+def reset() -> None:
+    """Tests."""
+    global _state
+    with _lock:
+        _state = None
+        _clients.clear()
+        _busy.clear()
+
+
+def status(s: Service) -> str:
+    """connected | needs_signin | setup | off"""
+    st = state(s.id)
+    if st.get("connected"):
+        return "connected" if not st.get("signed_out") else "needs_signin"
+    if s.fields and not _pasted_ok(s):
+        return "setup"
+    return "off"
+
+
+def connected() -> list[Service]:
+    return [s for s in services() if status(s) == "connected"]
+
+
+def _pasted_ok(s: Service) -> bool:
+    try:
+        have = vault.secrets(s.id) if s.fields else {}
+    except vault.VaultError:
+        return False
+    return all(have.get(f) for f in s.fields)
+
+
+KEYCHAIN_WORDS = "the Keychain is locked or didn't answer - unlock the Mac and try again"
+
+
+# --- clients --------------------------------------------------------------------------------------------------
+
+def _auth(s: Service, opener=None):
+    pasted = vault.secrets(s.id) if s.fields else {}
+    if s.kind == "token":
+        if not pasted.get("token"):
+            raise mcp_client.AuthNeeded("no token yet")
+        return mcp_client.Token(pasted["token"])
+    client = {k: pasted.get(k, "") for k in ("client_id", "client_secret")} if s.kind == "own_client" else None
+    auth = mcp_client.OAuth(s.servers[0][1], vault.slot(s.id), client=client,
+                            client_metadata_url=CIMD_URL if s.kind == "oauth" else "",
+                            scopes=s.scopes, **({"opener": opener} if opener else {}))
+    auth.send_resource = s.send_resource
+    auth.redirect_host = s.redirect_host
+    return auth
+
+
+def client(s: Service, sub: str = ""):
+    """An MCP client for one part of the service (or the REST runner for a spec connector)."""
+    if s.kind == "spec":
+        from mint.tools import api_spec
+        pasted = vault.secrets(s.id) if s.fields else {}
+        return api_spec.Client(_spec(s.id), pasted.get("token", ""), pasted.get("account", ""))
+    sub = sub or s.servers[0][0]
+    url = dict(s.servers).get(sub)
+    if not url:
+        raise mcp_client.McpError(f"{s.name} has no part called '{sub}'")
+    key = (s.id, sub)
+    with _lock:
+        found = _clients.get(key)
+        if found and time.time() - found[1] < IDLE_CLOSE:
+            _clients[key] = (found[0], time.time())
+            return found[0]
+        made = mcp_client.Client(url, auth=_auth(s))
+        _clients[key] = (made, time.time())
+        return made
+
+
+def _forget_clients(cid: str) -> None:
+    with _lock:
+        for key in [k for k in _clients if k[0] == cid]:
+            _clients.pop(key, None)
+
+
+# --- connect, test, disconnect --------------------------------------------------------------------------------
+
+def connect(name: str, say=None, opener=None) -> str:
+    """Sign in (the browser) and prove it with a live read. Plain words back; DONE / NOT DONE / FAILED first."""
+    s = get(name)
+    if s is None:
+        return (f"NOT DONE: no ready connector for '{name}'. connector action=build name={name} researches the app "
+                "and makes one.")
+    say = say or (lambda _t: None)
+    if s.fields and not _pasted_ok(s):
+        return (f"NOT DONE: {s.name} needs a one-time setup first. connector action=setup name={s.id} shows the "
+                f"steps and Mint's form to paste the {' and '.join(f.replace('_', ' ') for f in s.fields)} into.")
+    with _lock:
+        if _busy.get(s.id):
+            return f"NOT DONE: {s.name} is already {_busy[s.id]} - finish it in the browser."
+        _busy[s.id] = "signing in"
+    try:
+        if s.kind in ("oauth", "own_client"):
+            auth = _auth(s, opener)
+            if not auth.connected() or state(s.id).get("signed_out"):
+                say(f"Opening your browser to connect {s.name}…")
+                auth.sign_in(status=say)
+        _forget_clients(s.id)
+        ok, words = test(s.id)
+        if not ok:
+            return f"FAILED: {s.name} signed in, but reading from it didn't work: {words}"
+        return f"DONE: Connected to {s.name}. {words}"
+    except mcp_client.McpError as error:
+        _update(s.id, last_error=str(error)[:300])
+        return f"FAILED: {s.name} isn't connected: {error}"
+    except vault.VaultError:
+        return f"FAILED: {s.name} isn't connected: {KEYCHAIN_WORDS}."
+    finally:
+        with _lock:
+            _busy.pop(s.id, None)
+
+
+def _pick_tests(s: Service, sub: str, tools: list[dict]) -> list[tuple[str, dict]]:
+    """Small reads to check a connection with, best first. Matched on whole name words, never on fragments
+    ("me" must not pick list_comments)."""
+    if s.test and s.test[0] == sub and s.test[1]:
+        return [(s.test[1], {})]
+    reads = [t for t in tools if _read_only(t) and not (t.get("inputSchema") or {}).get("required")]
+    preferred = (("whoami",), ("get", "me"), ("me",), ("get", "viewer"), ("get", "current", "user"),
+                 ("get", "workspace"), ("list", "teams"), ("list", "projects"), ("list", "users"), ("list",),
+                 ("search",), ("get",))
+    out: list[tuple[str, dict]] = []
+    for want in preferred:
+        for t in reads:
+            words = tuple(name_words(t["name"]))
+            if (words == want or (len(want) == 1 and words[:1] == want)) and (t["name"], {}) not in out:
+                out.append((t["name"], {}))
+    out += [(t["name"], {}) for t in reads if (t["name"], {}) not in out]
+    return out
+
+
+TEST_TRIES = 3
+
+
+def test(name: str) -> tuple[bool, str]:
+    """List the tools of every part and run one small read. Saves the state either way."""
+    s = get(name)
+    if s is None:
+        return False, f"no connector called '{name}'"
+    found, notes = {}, []
+    try:
+        for sub, _url in s.servers:
+            c = client(s, sub)
+            tools = c.tools(fresh=True)
+            found[sub] = [_slim(t) for t in tools]
+        sub = (s.test[0] if s.test else "") or s.servers[0][0]
+        picks = _pick_tests(s, sub, [t["raw"] for t in found.get(sub, [])])[:TEST_TRIES]
+        failed = ""
+        for pick in picks:                       # one tool wanting an argument it didn't say it needs is no failure
+            result = client(s, sub).call(*pick)
+            if not result.is_error:
+                notes.append(f"Checked: {pick[0]} answered.")
+                failed = ""
+                break
+            failed = failed or (result.text[:200] or "the test read failed")
+        if failed:
+            raise mcp_client.McpError(failed)
+        total = sum(len(v) for v in found.values())
+        _update(s.id, connected=True, signed_out=False, tested_at=time.time(), last_error="",
+                tools={sub: [{k: v for k, v in t.items() if k != "raw"} for t in ts] for sub, ts in found.items()})
+        return True, f"{total} things it can do. " + " ".join(notes)
+    except mcp_client.AuthNeeded as error:
+        _update(s.id, signed_out=True, last_error=str(error)[:300])
+        return False, "the sign-in is missing or expired - connect it again"
+    except mcp_client.McpError as error:
+        _update(s.id, last_error=str(error)[:300])
+        return False, str(error)
+    except vault.VaultError:
+        return False, KEYCHAIN_WORDS
+
+
+def disconnect(name: str) -> str:
+    s = get(name)
+    if s is None:
+        return f"NOT DONE: no connector called '{name}'."
+    if not vault.available():                    # nothing revoked at the app if Mint can't also delete it here
+        return f"NOT DONE: {s.name} is still connected: {KEYCHAIN_WORDS}."
+    try:
+        if s.kind in ("oauth", "own_client"):
+            _auth(s).forget()
+    except Exception:
+        log.debug("revoke", exc_info=True)
+    try:
+        vault.forget(s.id)
+    except vault.VaultError:
+        return f"NOT DONE: {s.name} is still connected: {KEYCHAIN_WORDS}."
+    _forget_clients(s.id)
+    _drop_state(s.id)
+    return f"DONE: {s.name} is disconnected and its sign-in is deleted from this Mac."
+
+
+def save_pasted(name: str, values: dict) -> str:
+    """From Mint's own form (hub_setup.py): never through the model."""
+    s = get(name)
+    if s is None:
+        return "no such connector"
+    try:
+        return _save_pasted(s, values)
+    except vault.VaultError:
+        return f"not saved: {KEYCHAIN_WORDS}"
+
+
+def _save_pasted(s: Service, values: dict) -> str:
+    for f in s.fields:
+        value = "".join(str(values.get(f) or "").split())
+        if f == "account":
+            value = value.lower().split("://")[-1].split(".")[0]
+        if value:
+            vault.set_secret(s.id, f, value)
+    vault.Slot(s.id, "auth").drop()            # a new client: the old sign-in doesn't belong to it
+    _forget_clients(s.id)
+    return "saved" if _pasted_ok(s) else "missing: " + ", ".join(f for f in s.fields if not vault.secrets(s.id).get(f))
+
+
+# --- tools of connected apps ----------------------------------------------------------------------------------
+
+def name_words(name: str) -> list[str]:
+    """createIssue / save_issue / list-teams -> lower-case words (camelCase split before lowering)."""
+    return [w.lower() for w in re.split(r"[_\-.\s]+|(?<=[a-z0-9])(?=[A-Z])", name or "") if w]
+
+
+def _read_only(tool: dict) -> bool:
+    notes = tool.get("annotations") or {}
+    if notes.get("readOnlyHint") is True:
+        return True
+    if notes.get("readOnlyHint") is False or notes.get("destructiveHint"):
+        return False
+    words = name_words(tool.get("name", ""))
+    first = words[0] if words else ""
+    return first in {"get", "list", "search", "read", "find", "fetch", "query", "view", "show", "describe", "whoami",
+                     "lookup", "count", "check", "download", "export", "retrieve", "browse"}
+
+
+def _risk(tool: dict) -> list[str]:
+    words = set(name_words(tool.get("name", "")))
+    out = []
+    if (tool.get("annotations") or {}).get("destructiveHint") or words & {"delete", "remove", "archive", "trash",
+                                                                          "purge", "erase"}:
+        out.append("deletes")
+    if words & {"send", "post", "reply", "forward", "publish", "share", "invite", "message", "email", "comment"}:
+        out.append("sends")
+    if words & {"pay", "charge", "refund", "transfer", "purchase", "buy", "order", "invoice"}:
+        out.append("pays")
+    return out
+
+
+def _slim(tool: dict) -> dict:
+    return {"name": tool["name"], "description": " ".join(str(tool.get("description") or "").split())[:600],
+            "schema": tool.get("inputSchema") or {"type": "object"}, "read": _read_only(tool), "risk": _risk(tool),
+            "raw": tool}
+
+
+def tool_list() -> list[dict]:
+    """Every tool of every connected app: {"full": "linear.list_issues", "service", "sub", ...}."""
+    out = []
+    for s in connected():
+        for sub, ts in (state(s.id).get("tools") or {}).items():
+            for t in ts:
+                out.append(dict(t, full=f"{sub}.{t['name']}", service=s.id, sub=sub, app=s.name))
+    return out
+
+
+def find_tool(full: str) -> dict | None:
+    full = (full or "").strip()
+    for t in tool_list():
+        if t["full"] == full:
+            return t
+    sub, _, name = full.partition(".")
+    for t in tool_list():
+        if t["sub"] == sub and t["name"].lower() == name.lower():
+            return t
+    return None
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", (text or "").lower()) if len(w) > 2}
+
+
+def search(query: str, limit: int = 6) -> list[dict]:
+    """Connected tools for a request ("linear issues assigned to me"), best first."""
+    want = _words(query)
+    if not want:
+        return []
+    scored = []
+    for t in tool_list():
+        s = get(t["service"])
+        app_words = _words(f"{t['service']} {t['sub']} {t['app']} {' '.join(s.aliases if s else ())}")
+        name_words = _words(t["name"].replace("_", " "))
+        score = 3.0 * len(want & app_words) + 2.0 * len(want & name_words) + 0.5 * len(want & _words(t["description"]))
+        if want & app_words:
+            score += 2
+        if score > 0:
+            scored.append((score, t))
+    scored.sort(key=lambda p: -p[0])
+    if not scored:
+        return []
+    floor = scored[0][0] * 0.3
+    return [t for sc, t in scored if sc >= floor][:limit]
+
+
+def names_app(query: str) -> bool:
+    """The request names a connected app ("my linear issues"), not just a word one of its tools has ("note")."""
+    want = _words(query)
+    for s in connected():
+        subs = " ".join(sub for sub, _url in s.servers)
+        if want & _words(f"{s.id} {s.name} {subs} {' '.join(s.aliases)}"):
+            return True
+    return False
+
+
+def find_text(query: str, budget: int = 4000) -> str:
+    """For find_tools: matching connector tools with their arguments ('' when none)."""
+    hits = search(query)
+    if not hits:
+        return ""
+    out = ["Connected apps (outside data; run with use_tool name=<app.tool> args=<JSON>):"]
+    used = len(out[0])
+    for t in hits:
+        line = (f"\n- {t['full']}: {t['description'][:300]}{'' if t['read'] else ' [changes things]'}"
+                f"\n  args: {json.dumps(t['schema'], separators=(',', ':'))[:900]}")
+        if used + len(line) > budget:            # no room for its arguments: name it (find_tools <name> gives them)
+            line = f"\n- {t['full']}: {t['description'][:100]}"
+            if used + len(line) > budget:
+                break
+        out.append(line)
+        used += len(line)
+    return "".join(out) if len(out) > 1 else ""
+
+
+def _request() -> str:
+    try:
+        from mint.app import live
+        return " ".join((live.request() or "").lower().replace("’", "'").split())
+    except Exception:
+        return ""
+
+
+_pending: dict = {}
+COMMENT = ("comment", "reply", "note", "say", "tell", "add")
+
+
+def allowed(t: dict, args: dict, request: str | None = None) -> str:
+    """'' when the tool may run now; else what to say (the connector_maker rules, for MCP tools)."""
+    if t["read"]:
+        return ""
+    from mint.tools.connector_maker import _SYNONYMS, _VERBS, _YES, RISK_WORDS
+    from mint.tools.harness import _asked
+    request = _request() if request is None else request
+    key = (t["full"], json.dumps(args, sort_keys=True, default=str))
+    if _pending.get("key") == key and request and request != _pending.get("asked") and _YES.match(request):
+        _pending.clear()
+        return ""
+
+    def says(word: str) -> bool:
+        return bool(re.search(r"\b" + re.escape(word) + r"\b", request)) and _asked(request, word)
+
+    if t["risk"]:
+        needed = [w for r in t["risk"] for w in RISK_WORDS.get(r, ())] + (list(COMMENT) if "comment" in t["name"]
+                                                                          else [])
+        ok = bool(request) and any(says(w) for w in needed)
+    else:
+        parts = name_words(t["name"])
+        verbs = {p for p in parts if p in _VERBS | {"upsert"}} or ({parts[0]} if parts else set())
+        verbs |= {w for v in list(verbs) for w in _SYNONYMS.get(v, ())}
+        verbs |= {"update", "change", "edit", "set", "add", "create", "make", "new", "move", "assign", "mark",
+                  "close", "complete", "rename", "write", "put", "fill", "append", "insert"} \
+            if verbs & {"update", "create", "set", "edit", "add", "make", "write", "insert", "append", "save",
+                        "upsert", "new"} else set()
+        ok = bool(request) and any(says(w) for w in verbs)
+    if ok:
+        return ""
+    _pending.update(key=key, asked=request)
+    what = " and ".join(t["risk"]) or "changes things"
+    return (f"NOT DONE: {t['full']} {what} in {t['app']}, and the user's request didn't ask for that. Say what it "
+            "would do, ask, and run it again only after their yes.")
+
+
+def call(full: str, args: dict | None = None) -> str:
+    """Run one connector tool (use_tool routes here). DONE/FAILED/NOT DONE first; results are outside data."""
+    args = dict(args or {})
+    t = find_tool(full)
+    if t is None:
+        apps = ", ".join(s.name for s in connected()) or "none yet"
+        return (f"FAILED: no connected tool called '{full}'. Connected apps: {apps}. find_tools with the job "
+                "(e.g. 'linear issues') lists their tools.")
+    blocked = allowed(t, args)
+    if blocked:
+        return blocked
+    s = get(t["service"])
+    try:
+        result = client(s, t["sub"]).call(t["name"], args)
+    except mcp_client.AuthNeeded:
+        _update(s.id, signed_out=True)
+        return f"FAILED: the {s.name} sign-in expired. Ask the user to say 'connect {s.name}' (it opens the browser)."
+    except mcp_client.McpError as error:
+        if "not found" in str(error).lower() or "unknown tool" in str(error).lower():
+            test(s.id)                          # the app changed its tools: read them again
+        return f"FAILED: {s.name} · {t['name']}: {_outside(str(error))}"
+    except vault.VaultError:
+        return f"FAILED: {s.name}: {KEYCHAIN_WORDS}."
+    except (ValueError, OSError) as error:
+        return f"FAILED: {s.name} · {t['name']}: {_outside(str(error))}"
+    text = result.text[:RESULT_MAX] or "(no text)"
+    if result.is_error:
+        return f"FAILED: {s.name} · {t['name']}: {_outside(text[:1500])}"
+    return f"{s.name} · {t['name']}:\n{text}"
+
+
+# --- words for the model and the user -------------------------------------------------------------------------
+
+def _outside(text: str) -> str:
+    """The app's own words inside Mint's FAILED line: fenced as outside data (a FAILED line isn't fenced)."""
+    try:
+        from mint.core import untrusted
+        return untrusted.wrap("app_data", text) if len(text) >= untrusted.MIN_CHARS else text
+    except Exception:
+        return text
+
+
+def prompt_line() -> str:
+    on = connected()
+    if not on:
+        return ""
+    return ("Connected apps (real data, no window needed): " + ", ".join(s.name for s in on)
+            + ". For their data: find_tools with the app and the job ('linear my issues', 'sheets add row'), then "
+              "use_tool. Prefer these over opening the app.")
+
+
+def list_text() -> str:
+    rows, setup, ready = [], [], []
+    for s in services():
+        st = status(s)
+        if st == "connected":
+            rows.append(f"{s.name} (connected)")
+        elif st == "needs_signin":
+            rows.append(f"{s.name} (sign-in expired: connect again)")
+        elif st == "off":
+            ready.append(s.name)
+        else:
+            setup.append(s.name)
+    out = []
+    if rows:
+        out.append("Connected: " + "; ".join(rows) + ".")
+    if ready:
+        out.append("Ready to connect (browser sign-in): " + ", ".join(ready) + ".")
+    if setup:
+        out.append("Need a one-time setup first: " + ", ".join(setup) + ".")
+    out.append("Any other app: connector action=build name=<app> researches it and makes a connector.")
+    return " ".join(out)
+
+
+def status_text(name: str) -> str:
+    s = get(name)
+    if s is None:
+        return f"No connector called '{name}'. " + list_text()
+    st, info = status(s), state(s.id)
+    words = {"connected": "connected", "needs_signin": "connected before, but the sign-in expired",
+             "setup": "needs a one-time setup", "off": "not connected"}[st]
+    extra = ""
+    if info.get("tools"):
+        extra = f" {sum(len(v) for v in info['tools'].values())} tools."
+    if info.get("last_error") and st != "connected":
+        extra += f" Last problem: {info['last_error'][:160]}"
+    return f"{s.name}: {words}. {s.what}{extra}"
+
+
+def suggestions(installed_bundles: set[str] | None = None) -> list[Service]:
+    """Connectors worth offering: their Mac app is installed, or always for the big ones."""
+    out = []
+    for s in services():
+        if status(s) == "connected":
+            continue
+        if installed_bundles and set(s.bundles) & installed_bundles:
+            out.append(s)
+    return out
+
+
+# --- the tool -------------------------------------------------------------------------------------------------
+
+PROMPT = """Connectors - real connections to apps' own data (Linear, Notion, Jira, Todoist, Google Gmail/Drive/Docs/\
+Sheets/Calendar, Slack, GitHub, Airtable...), no window needed. "Connect Linear" -> connector action=connect \
+name=linear (opens the browser; the user clicks Allow; tell them that). One-time setups (Google, Slack, GitHub) -> action=setup name=<it>: Mint shows the steps and its own form - NEVER ask the user to say or type a \
+client secret, token or key in the chat. "Which apps are connected?" -> action=list. An app not listed -> \
+action=build name=<app>: Mint researches it and makes a connector (it checks it live before saving). Using a \
+connected app: find_tools with the app and the job, then use_tool with the tool's full name (e.g. \
+linear.list_issues). Reading runs at once; anything that changes, sends or deletes needs the user's request to \
+ask for it - otherwise say what it would do and ask. action=disconnect only when the user asks. The apps on this \
+Mac and how Mint drives their windows are a different thing: the apps tool."""
+
+
+def declarations():
+    from google.genai import types
+    S = types.Type.STRING
+    return [types.FunctionDeclaration(
+        name="connector",
+        description=("Real connectors to apps' data (Linear, Notion, Jira, Todoist, Google, Slack, GitHub, Airtable, "
+                     "or any app via build): list, status, connect (browser sign-in), setup (steps + Mint's own form "
+                     "for a client ID or token), test, disconnect, build (research an app and make a connector)."),
+        parameters=types.Schema(type=types.Type.OBJECT, properties={
+            "action": types.Schema(type=S, enum=["list", "status", "connect", "setup", "test", "disconnect",
+                                                 "build", "save_built"]),
+            "name": types.Schema(type=S, description="The app or service, in the user's words."),
+            "plan_id": types.Schema(type=S, description="save_built: the id build gave (after the user's yes)")},
+            required=["action"])),
+        types.FunctionDeclaration(
+            name="app_data",
+            description=("Run a connected app's own tool (Linear, Notion, Google...): its full name as find_tools "
+                         "lists it (e.g. linear.list_issues) and its arguments. Usually reached through use_tool."),
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "tool": types.Schema(type=S, description="The tool's full name, app.tool."),
+                "args": types.Schema(type=S, description="Its arguments as a JSON object.")},
+                required=["tool"]))]
+
+
+def tool(args: dict) -> str:
+    action = str(args.get("action") or "list").lower()
+    name = str(args.get("name") or "").strip()
+    try:
+        if action == "list":
+            return list_text()
+        if action == "status":
+            return status_text(name) if name else list_text()
+        if action == "connect":
+            return _connect_in_background(name)
+        if action == "setup":
+            from mint.ui import hub_setup
+            return hub_setup.start(name)
+        if action == "test":
+            ok, words = test(name)
+            return ("DONE: " if ok else "FAILED: ") + words
+        if action == "disconnect":
+            from mint.tools.harness import _asked
+            request = _request()
+            if not request or not any(_asked(request, w) for w in ("disconnect", "remove", "delete", "forget",
+                                                                     "sign out", "log out", "unlink", "turn off")):
+                return "NOT DONE: the user didn't ask to disconnect it. Ask first."
+            return disconnect(name)
+        if action == "build":
+            from mint.tools import hub_builder
+            return hub_builder.build(name)
+        if action == "save_built":
+            from mint.tools import hub_builder
+            return hub_builder.save(str(args.get("plan_id") or ""))
+        return f"FAILED: connector has no action '{action}'."
+    except Exception as error:
+        log.exception("connector")
+        return f"FAILED: {error}"
+
+
+def _connect_in_background(name: str) -> str:
+    """The browser sign-in can take minutes: start it, answer now, and say the outcome when it is done."""
+    s = get(name)
+    if s is None or s.fields and not _pasted_ok(s):
+        return connect(name)                     # an instant answer (not found / needs setup)
+    if status(s) == "connected" and not state(s.id).get("signed_out"):
+        ok, words = test(s.id)
+        if ok:
+            return f"DONE: {s.name} is already connected. {words}"
+
+    def run():
+        try:
+            words = connect(s.id)                # progress stays quiet: only the outcome is told, once
+        except Exception as error:
+            log.exception("connect %s", s.id)
+            words = f"FAILED: {s.name} isn't connected: {error}"
+        _tell(words.split(": ", 1)[-1] if words.startswith("DONE") else words.replace("FAILED: ", ""))
+
+    threading.Thread(target=run, name=f"connect-{s.id}", daemon=True).start()
+    return (f"STARTED: Mint opened the browser to connect {s.name}. Tell the user to sign in there and press Allow; "
+            "Mint says when it is connected.")
+
+
+def _tell(text: str) -> None:
+    """The outcome of a sign-in that finished after the turn: a notification, and Mint says it."""
+    try:
+        from mint.tools import everyday as skills
+        skills.notify("Connectors", text[:200])
+    except Exception:
+        pass
+    try:
+        from mint.tools.work import _notify_mint
+        _notify_mint(f"(Mint's connector sign-in, not the user.) {text} Tell the user now, in one short sentence.")
+    except Exception:
+        log.info("connector: %s", text)
+
+
+HANDLERS = {"connector": tool, "app_data": lambda a: call(str(a.get("tool") or a.get("name") or ""),
+                                                          _json_args(a.get("args")))}
+
+
+def _json_args(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        value = json.loads(str(raw or "").strip() or "{}")
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
+def health() -> dict:
+    """For the doctor / settings: {id: status}."""
+    return {s.id: status(s) for s in services()}
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "probe":
+        for s in services():
+            for sub, url in s.servers:
+                print(s.id, sub, mcp_client.probe(url))
+    else:
+        print(list_text())
+

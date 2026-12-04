@@ -105,7 +105,7 @@ def test_web_apps_are_offered_in_the_browser_not_as_a_download():
     assert linear["state"] == "web" and linear["button"] == "Use in browser"
     installed = app_library.groups(installed={"com.linear": "/Applications/Linear.app"})
     row = next(r for r in installed["on_mac"] if r["id"] == "linear")
-    assert row["button"] == "Connect" and row["how_words"] == "Works in your browser"
+    assert row["button"] == "Set up" and row["how_words"] == "Works in your browser"
 
 
 def test_suggestions_say_when_they_work_in_the_browser():
@@ -123,7 +123,7 @@ def test_installed_apps_need_connect_until_connected():
                            states={"calendar": {"state": "setup", "detail": "Allow Calendars once"},
                                    "spotify": {"state": "connected", "detail": "Ready"}})
     on_mac = {r["id"]: r for r in g["on_mac"]}
-    assert on_mac["figma"]["button"] == "Connect" and on_mac["figma"]["installed"]
+    assert on_mac["figma"]["button"] == "Set up" and on_mac["figma"]["installed"]
     assert on_mac["calendar"]["detail"] == "Allow Calendars once"
     assert [r["id"] for r in g["connected"]] == ["spotify"]
     assert on_mac["figma"]["path"] == "/Applications/com.figma.Desktop.app"
@@ -201,34 +201,24 @@ def _web_plan(name="Trello"):
             "actions": [{"title": "Open my boards", "risk": [], "changes": False}]}
 
 
-def test_use_in_browser_makes_a_checked_web_connector(_private, monkeypatch):
+def test_use_in_browser_opens_it_and_makes_no_connector(_private, monkeypatch):
+    """Opening a web app is not a connector (4 Dec 2026): it opens, it is remembered as used in the browser, and
+    when the app has a real connector Mint says so."""
     try:
         from mint.tools import connector_maker
     except ImportError:
         from mint import connector_maker
     _fake()
-    asked = []
-    monkeypatch.setattr(connector_maker, "plan", lambda words, bundle_id="", web=False: asked.append((words, web))
-                        or _web_plan())
-    monkeypatch.setattr(connector_maker, "create",
-                        lambda pid: "DONE: saved the Trello connector. Checked: all 1 pages on trello.com are there.")
-    assert app_library.use_in_browser("trello", confirm=lambda plan: False) == "Not connected."
-    assert _private == []                                 # nothing opens before the user says yes
-    words = app_library.use_in_browser("trello", confirm=lambda plan: True)
-    assert asked == [("integrate Trello", True)] * 2
-    assert words.startswith("Connected Trello in your browser: Mint opens it") and "trello.com are there" in words
-    assert _private == ["https://trello.com/"]
 
-
-def test_use_in_browser_that_cannot_be_planned_is_not_connected(_private, monkeypatch):
-    try:
-        from mint.tools import connector_maker
-    except ImportError:
-        from mint import connector_maker
-    _fake()
-    monkeypatch.setattr(connector_maker, "plan", lambda words, bundle_id="", web=False: {"error": "no site"})
-    assert app_library.use_in_browser("trello") == "Couldn't connect Trello: no site"
-    assert _private == [] and app_library.load_mine() == {}
+    def no_plan(*a, **k):
+        raise AssertionError("no web connector is planned")
+    monkeypatch.setattr(connector_maker, "plan", no_plan)
+    words = app_library.use_in_browser("asana")
+    assert words.startswith("Opened Asana in your browser") and "for real" not in words
+    assert _private == ["https://app.asana.com/"]
+    assert app_library.load_mine()["asana"]["how"] == "browser"
+    words = app_library.use_in_browser("linear")
+    assert "connect Linear for real" in words
 
 
 def test_web_connectors_belong_to_their_own_entry():
@@ -279,25 +269,37 @@ def test_prompt_names_connected_apps(_private):
     assert "Trello (https://trello.com/)" in app_library.prompt_text()
 
 
-def test_connect_plans_a_connector_and_asks_first(monkeypatch):
+def test_connect_plans_app_actions_and_asks_first(monkeypatch):
     try:
         from mint.tools import connector_maker
     except ImportError:
         from mint import connector_maker
-    _fake(installed={"com.linear"})
-    plan = {"id": "p1", "name": "Linear", "app": "Linear", "summary": "Open issues.",
-            "actions": [{"title": "Open my issues", "risk": [], "changes": False},
-                        {"title": "New issue", "risk": [], "changes": True}]}
+    _fake(installed={"org.videolan.vlc"})
+    plan = {"id": "p1", "name": "VLC", "app": "VLC", "summary": "Videos.",
+            "actions": [{"title": "Show Today", "risk": [], "changes": False},
+                        {"title": "New to-do", "risk": [], "changes": True}]}
     monkeypatch.setattr(connector_maker, "plan", lambda words, bundle_id="", web=False: plan)
     created = []
     monkeypatch.setattr(connector_maker, "create", lambda pid: created.append(pid) or "DONE: saved")
     asked = []
-    assert app_library.connect("linear", confirm=lambda p: asked.append(p) or False) == "Not connected."
+    assert app_library.connect("vlc", confirm=lambda p: asked.append(p) or False) == "Not connected."
     assert asked == [plan] and created == []
-    assert app_library.connect("linear", confirm=lambda p: True).startswith("Connected Linear")
+    assert app_library.connect("vlc", confirm=lambda p: True).startswith("Connected VLC")
     assert created == ["p1"]
     title, body = app_library.plan_summary(plan)
-    assert title == "Connect Linear?" and "• New issue (changes things)" in body and "• Open my issues\n" in body
+    assert title == "Connect VLC?" and "• New to-do (changes things)" in body and "• Show Today\n" in body
+
+
+def test_installed_app_with_a_real_connector_connects_that(monkeypatch):
+    try:
+        from mint.tools import hub
+    except ImportError:
+        from mint import hub
+    _fake(installed={"com.linear"})
+    started = []
+    monkeypatch.setattr(hub, "_connect_in_background", lambda cid: started.append(cid) or "STARTED: opened")
+    words = app_library.connect("linear")
+    assert started == ["linear"] and words.startswith("Opening your browser to connect Linear")
 
 
 def test_groups_from_this_mac_are_fast_when_warm():

@@ -1,6 +1,6 @@
 # Real connectors for Mint: plan
 
-Status: plan only, nothing built yet (2026-12-04).
+Status: phases 0-6 built 2026-12-04 overnight (not released). See memory.md for what was verified; a real browser sign-in by the user is still the open check.
 
 ## 1. The problem
 

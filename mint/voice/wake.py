@@ -22,7 +22,11 @@ FRAME_SAMPLES = 1280
 class WakeWord:
     def __init__(self, name: str = "alexa", threshold: float = 0.5,
                  refractory: float = 2.0) -> None:
-        from openwakeword.model import Model
+        try:
+            from openwakeword.model import Model
+        except ImportError as error:        # the app installs openwakeword without scipy/scikit-learn
+            raise RuntimeError(f"the wake word {name!r} is one of openWakeWord's own; it needs the full openwakeword "
+                               "package (pip install openwakeword) - the app comes with Hey Mint only") from error
 
         self.name = name
         self.threshold = threshold
@@ -463,19 +467,87 @@ def clip_windows(features, audio: np.ndarray, positive: bool, stride: int = 2,
     return [w for w in out[16::stride] if w is not None]
 
 
-def train(positives: list[np.ndarray], negatives: list[np.ndarray], threshold: float, C: float = 0.01) -> dict:
-    """Logistic regression on feature windows -> the JSON MintWake loads."""
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.preprocessing import StandardScaler
+def standardize(X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(mean, scale) per column, as scikit-learn's StandardScaler computes them: float64 sums, population
+    standard deviation, and 1.0 for a column that is constant (to rounding)."""
+    X64 = np.asarray(X, dtype=np.float64)
+    mean = X64.mean(axis=0)
+    var = X64.var(axis=0)
+    n = X64.shape[0]
+    eps = np.finfo(np.float64).eps
+    constant = var <= n * eps * var + (n * mean * eps) ** 2
+    scale = np.sqrt(var)
+    scale[constant] = 1.0
+    return mean, scale
 
+
+def fit_logistic(X: np.ndarray, y: np.ndarray, C: float, max_iter: int = 100) -> tuple[np.ndarray, float]:
+    """L2-regularised logistic regression with both classes weighted equally -> (coef, intercept).
+
+    The same model as scikit-learn's LogisticRegression(C=C, class_weight="balanced"): it minimises
+    C * sum(weight_i * logloss_i) + |coef|^2 / 2 (the intercept is not penalised), with weight n / (2 * count of
+    that class). That function has one minimum; this finds it with Newton's method (a line search keeps every
+    step downhill), which needs no scipy. tests/test_wake_numpy.py checks it against scikit-learn."""
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    n, d = X.shape
+    positive = y == 1
+    count = int(positive.sum())
+    if count == 0 or count == n:
+        raise ValueError("training needs examples of both the wake word and other sounds")
+    weight = C * np.where(positive, n / (2.0 * count), n / (2.0 * (n - count)))
+    w, b = np.zeros(d), 0.0
+
+    def objective(w, b):
+        z = X @ w + b
+        loss = np.logaddexp(0.0, z) - y * z                # log(1 + e^z) - y z, without overflow
+        return float(weight @ loss + 0.5 * (w @ w)), z
+
+    f, z = objective(w, b)
+    for _ in range(max_iter):
+        p = 0.5 * (1.0 + np.tanh(0.5 * z))                 # the sigmoid, without overflow
+        r = weight * (p - y)
+        grad = np.concatenate([X.T @ r + w, [r.sum()]])
+        h = weight * p * (1.0 - p)
+        hessian = np.empty((d + 1, d + 1))
+        hessian[:d, :d] = X.T @ (X * h[:, None])
+        hessian[:d, :d][np.diag_indices(d)] += 1.0
+        hessian[:d, d] = hessian[d, :d] = X.T @ h
+        hessian[d, d] = h.sum() + 1e-12
+        try:
+            step = -np.linalg.solve(hessian, grad)
+        except np.linalg.LinAlgError:
+            step = -np.linalg.lstsq(hessian, grad, rcond=None)[0]
+        slope = float(grad @ step)                         # -(Newton decrement)^2: how far from the minimum
+        if -slope <= 1e-15 * max(1.0, abs(f)):
+            break
+        t = 1.0
+        while t > 1e-10:
+            new_w, new_b = w + t * step[:d], b + t * step[d]
+            new_f, new_z = objective(new_w, new_b)
+            if new_f <= f + 1e-4 * t * slope:
+                break
+            t *= 0.5
+        else:
+            break                                          # no step lowers it any more: as close as rounding allows
+        w, b, f, z = new_w, new_b, new_f, new_z
+    return w, float(b)
+
+
+def train(positives: list[np.ndarray], negatives: list[np.ndarray], threshold: float, C: float = 0.01) -> dict:
+    """Logistic regression on feature windows -> the JSON MintWake loads. Plain numpy (scikit-learn and scipy
+    were 100 MB of the app for this one fit): standardize() + fit_logistic(), the same numbers."""
     X = np.vstack(positives + negatives).astype(np.float32)
     y = np.array([1] * len(positives) + [0] * len(negatives))
-    scaler = StandardScaler().fit(X)
-    model = LogisticRegression(C=C, max_iter=3000, class_weight="balanced").fit(scaler.transform(X), y)
-    return {"mean": [round(float(v), 5) for v in scaler.mean_],
-            "scale": [round(float(v), 5) for v in scaler.scale_],
-            "coef": [round(float(v), 6) for v in model.coef_[0]],
-            "intercept": float(model.intercept_[0]), "threshold": threshold, "need": 2}
+    mean, scale = standardize(X)
+    scaled = X.copy()                                       # float32, as StandardScaler.transform gives it
+    scaled -= mean.astype(np.float32)
+    scaled /= scale.astype(np.float32)
+    coef, intercept = fit_logistic(scaled, y, C)
+    return {"mean": [round(float(v), 5) for v in mean],
+            "scale": [round(float(v), 5) for v in scale],
+            "coef": [round(float(v), 6) for v in coef],
+            "intercept": float(intercept), "threshold": threshold, "need": 2}
 
 
 class PreRoll:

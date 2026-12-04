@@ -56,6 +56,15 @@ TITLES = {
 SCREEN_KINDS = {"click", "type", "scroll", "open", "web", "switch"}
 
 
+def _follow_hidden_pref(hud):
+    """Settings' "Hidden until needed" switch, applied to the running Mint (prefs listeners run on a worker)."""
+    def changed(key, value) -> None:
+        # (Out for a moment while the switch goes off: shown for good - a peek would hide it again, audit 4 Dec.)
+        if key == "stay_hidden" and (bool(value) != hud.hidden or getattr(hud, "_peeking", False)):
+            AppHelper.callAfter(lambda: hud.set_hidden(bool(value)))
+    return changed
+
+
 def _ease(name=Quartz.kCAMediaTimingFunctionEaseInEaseOut):
     return Quartz.CAMediaTimingFunction.functionWithName_(name)
 
@@ -292,6 +301,13 @@ class HUD:
         except Exception:
             import logging
             logging.getLogger("mint.ui.hud").exception("notch mode failed")
+        # Settings: hidden until needed - from the start, as left last time. (After the notch: in notch mode only
+        # its face and icons go; before it, the orb window was ordered out as if Mint lived on screen.)
+        if prefs.get("stay_hidden"):
+            self.set_hidden(True)
+        if not getattr(self, "_hidden_pref_watched", False):
+            self._hidden_pref_watched = True
+            prefs.on_change(_follow_hidden_pref(self))
         # Extension point: expressions (emotes.py) attach here, if present.
         try:
             from mint.ui import emotes
@@ -484,6 +500,8 @@ class HUD:
         gfx.kick()                               # shown or hidden: redrawn now, not at the next calm look
         on = bool(on)
         self._peeking = bool(peek and not on)
+        if not peek and bool(prefs.get("stay_hidden")) != on:
+            prefs.set("stay_hidden", on)         # hiding is remembered: Mint starts hidden next time too
         if on == self.hidden:
             return
         self.hidden = on
@@ -509,7 +527,8 @@ class HUD:
 
     def _hide_again(self) -> None:
         """REHIDE_AFTER after Mint fell asleep from a peek: hidden again, unless it woke meanwhile or the user showed it."""
-        if getattr(self, "_peeking", False) and not self.hidden and self._state == "sleeping":
+        if getattr(self, "_peeking", False) and not self.hidden and self._state in ("sleeping", "paused") \
+                and prefs.get("stay_hidden"):
             self.set_hidden(True)
 
     def toggle_hidden(self) -> None:
@@ -518,10 +537,11 @@ class HUD:
     def set_state(self, state: str, note: str = "") -> None:
         def apply():
             previous = self._state
+            self._note = note                    # "hold": the hold-to-talk keys are down (notch: glow, bars)
             woke = state == "awake" and previous in ("sleeping", "paused", "starting", "offline")
             if self.hidden and (woke or (state in ("thinking", "working", "speaking") and previous != state)):
                 self.set_hidden(False, peek=True)    # woken, or it has something to say or do: back in sight, for now
-            elif state == "sleeping" and getattr(self, "_peeking", False) and not self.hidden:
+            elif state in ("sleeping", "paused") and getattr(self, "_peeking", False) and not self.hidden:
                 AppHelper.callLater(REHIDE_AFTER, self._hide_again)     # done: back out of sight, as the user left it
             self._state = state
             self._touch()

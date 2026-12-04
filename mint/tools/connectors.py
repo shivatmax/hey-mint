@@ -1045,7 +1045,12 @@ def remove_custom(cid: str) -> str:
     item = custom(cid)
     if item is None:
         return f"There is no connector called '{cid}'."
-    path = Path(item["file"])
+    trash_file(Path(item["file"]))
+    return f"Removed the {item['name']} connector."
+
+
+def trash_file(path: Path) -> None:
+    """To the Trash, so it can be put back (else renamed *.removed). Raises OSError when neither worked."""
     try:                                                     # to the Trash, so it can be put back
         import AppKit
         ok, _ = AppKit.NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
@@ -1054,7 +1059,6 @@ def remove_custom(cid: str) -> str:
             raise OSError("trash failed")
     except Exception:
         path.rename(path.with_suffix(".removed"))
-    return f"Removed the {item['name']} connector."
 
 
 def custom_status(item: dict) -> dict:

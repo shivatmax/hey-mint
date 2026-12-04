@@ -56,7 +56,7 @@ MORE = "More on your Mac"
 CATEGORIES = (BUILT_IN, "Chat & calls", "Notes & docs", "Tasks", "Office", "Music & video", "Design", "Browsers",
               "Developer", "AI", ACCOUNTS)
 # state -> what the row's button says (and the order a search lists them in)
-STATES = {"connected": "Connected", "ready": "Connect", "setup": "Set up", "get": "Get it", "web": "Use in browser"}
+STATES = {"connected": "Ready", "ready": "Set up", "setup": "Set up", "get": "Get it", "web": "Use in browser"}
 _STATE_ORDER = {"connected": 0, "ready": 1, "setup": 2, "get": 3, "web": 4}
 # Never offered, whatever they can do: passwords, Mint itself, system utilities nobody "connects".
 NEVER = {"io.github.shivatmax.heymint", "com.1password.1password", "com.agilebits.onepassword7",
@@ -506,10 +506,27 @@ def all_rows(fresh: bool = False, deep: bool = False) -> list[dict]:
         log.info("scriptable apps: %s", error)
         extras = []
     rows = build(installed_bundles(), states, load_mine(), connectors.custom_connectors(), extras)
+    _mark_real(rows)
     with _lock:
         _cache.update(at=time.time(), rows=rows, fresh=False)
     log.debug("app library: %d rows in %.0f ms", len(rows), 1000 * (time.monotonic() - started))
     return rows
+
+
+def _mark_real(rows: list[dict]) -> None:
+    """An installed app whose real connector is connected is ready, not waiting for "Set up…"."""
+    try:
+        from mint.tools import hub
+        on = {s.id for s in hub.connected()}
+    except Exception:
+        return
+    if not on:
+        return
+    for r in rows:
+        if r["state"] == "ready" and r.get("installed"):
+            real = real_connector(r)
+            if real is not None and real.id in on:
+                r.update(state="connected", action="", button="", detail="Connected (its data)")
 
 
 def invalidate() -> None:
@@ -613,6 +630,10 @@ def connect(app_id: str, confirm: Callable[[dict], bool] | None = None,
         if row["action"] == "get":
             connectors.open_url(row["get_url"])
             return f"Opened the page to get {name}. Once it's installed, press Connect."
+        real = real_connector(row) if row["how"] == "browser" else None
+        if real is not None and row["action"] != "web":
+            # An installed app Mint only knows in the browser, with a real connector: connect that (its data).
+            return connect_real(real)
         if row["action"] == "web" or (row["how"] == "browser" and not row["connector"]):
             return use_in_browser(row["id"], confirm, say)
         lib = connectors.BY_ID.get(row["connector"]) if row["connector"] else None
@@ -670,40 +691,64 @@ def check(app_id: str) -> str:
 
 def use_in_browser(app_id: str, confirm: Callable[[dict], bool] | None = None,
                    say: Callable[[str], None] | None = None) -> str:
-    """Connect the web app: Mint plans a web connector for it (pages it can open: search, new, inbox...), every
-    page is fetched once and only the ones that are really there stay, `confirm(plan)` shows it, it is saved and
-    checked, and the web app opens so the user can sign in there once."""
-    say = say or (lambda words: None)
+    """Use the web app: Mint opens it and remembers that the user works in it in the browser (no "connector" -
+    opening pages isn't one). When the app has a real connector (hub.py), say so: that is how Mint gets its data."""
     row = get(app_id, all_rows())
     if row is None or not row.get("web_url"):
         return f"{app_id} has no web app Mint knows."
-    from mint.tools import connector_maker
     from mint.tools import connectors
     name = row["name"]
-    if row["state"] == "connected":
-        connectors.open_url(row["web_url"])
-        return f"{name} is already connected; opened it in your browser."
-    say(f"Reading what Mint can open in {name}…")
-    try:
-        plan = connector_maker.plan(f"integrate {name}", web=True)
-    except Exception as error:
-        log.info("web plan %s: %s", name, error)
-        plan = {"error": str(error)}
-    if not plan.get("actions"):
-        return f"Couldn't connect {name}: {plan.get('error') or plan.get('refuse') or 'no plan'}"
-    if confirm is not None and not confirm(plan):
-        return "Not connected."
-    say(f"Saving {name} and checking its pages…")
-    said = connector_maker.create(plan["id"])
-    invalidate()
-    if not said.startswith("DONE"):
-        return said.removeprefix("FAILED: ")
     connectors.open_url(row["web_url"])
-    checked = re.search(r"Checked: (.*?)(?= Changing actions|$)", said)
-    n = len(plan["actions"])
-    return (f"Connected {name} in your browser: " + (f"{n} pages Mint can open there" if n != 1 else
-                                                      "Mint opens it and works inside it")
-            + (f" ({checked.group(1).strip().rstrip('.')})" if checked else "") + ". Sign in there once if asked.")
+    if row["state"] != "connected":
+        _remember(row, "browser", checked=time.strftime("%Y-%m-%d"))
+        invalidate()
+    real = real_connector(row)
+    tail = (f" For its data without opening it, connect {real.name} for real (Connectors)." if real is not None
+            and _hub_status(real) != "connected" else "")
+    return f"Opened {name} in your browser; Mint uses it there. Sign in there once if asked.{tail}"
+
+
+def real_connector(row: dict):
+    """The hub.py connector for this app, if there is one: by its Mac app, its web app's host, or its exact name
+    (not an alias: Apple's Calendar is not Google)."""
+    try:
+        from mint.tools import hub
+    except Exception:
+        return None
+    import urllib.parse
+    bundle = row.get("bundle_id") or ""
+    host = (urllib.parse.urlsplit(str(row.get("web_url") or "")).hostname or "").lower()
+    name = str(row.get("name") or "").strip().lower()
+    for s in hub.services():
+        if bundle and bundle in s.bundles:
+            return s
+        if host and any(host == d or host.endswith("." + d) for d in s.domains):
+            return s
+        if name and name in (s.id, s.name.lower()):
+            return s
+    return None
+
+
+def connect_real(real) -> str:
+    """A row's button for an app with a real connector: the setup form when something must be pasted, else the
+    browser sign-in. Words for the user (Settings shows them)."""
+    from mint.tools import hub
+    if real.fields and not hub._pasted_ok(real):
+        from mint.ui import hub_setup
+        hub_setup.start(real.id)
+        return f"Opened {real.name}'s setup steps and Mint's form."
+    if hub.status(real) == "connected":
+        return f"{real.name} is connected."
+    hub._connect_in_background(real.id)
+    return f"Opening your browser to connect {real.name} - sign in there and press Allow."
+
+
+def _hub_status(service) -> str:
+    try:
+        from mint.tools import hub
+        return hub.status(service)
+    except Exception:
+        return "off"
 
 
 def disconnect(app_id: str) -> str:
@@ -721,16 +766,16 @@ def disconnect(app_id: str) -> str:
 def summary_text() -> str:
     """For a voice tool: the groups in a few lines."""
     g = groups()
-    lines = ["Connected: " + (", ".join(r["name"] for r in g["connected"]) or "nothing yet")]
+    lines = ["Mint can use: " + (", ".join(r["name"] for r in g["connected"]) or "nothing yet")]
     if g["on_mac"]:
-        lines.append("On this Mac, ready to connect: " + ", ".join(r["name"] for r in g["on_mac"]))
+        lines.append("On this Mac, needs your OK once: " + ", ".join(r["name"] for r in g["on_mac"]))
     if g["suggested"]:
         lines.append("Popular apps Mint works with, not installed: " + ", ".join(
             r["name"] + (" (also in the browser)" if r["browser_ok"] else "") for r in g["suggested"]))
     if g["accounts"]:
         lines.append("Accounts not set up: " + ", ".join(r["name"] for r in g["accounts"]))
     if g["more_on_mac"]:
-        lines.append(f"Other apps Mint can be connected to ({len(g['more_on_mac'])}): "
+        lines.append(f"Other apps Mint can learn actions for ({len(g['more_on_mac'])}): "
                      + ", ".join(r["name"] for r in g["more_on_mac"][:20]))
     return "\n".join(lines)
 

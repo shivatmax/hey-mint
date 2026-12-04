@@ -99,6 +99,37 @@ def test_find_tools_stays_within_budget_and_brings_the_guidance(full):
     assert "No hidden tool matches" in tool_diet.find("qwxz")
 
 
+@pytest.fixture
+def linear_connected(monkeypatch):
+    """Linear really connected, with tools like its own (90 of them; one is get_release_note)."""
+    try:
+        from mint.tools import hub
+    except ImportError:
+        from mint import hub
+    linear = hub.get("linear")
+    names = ["get_release_note", "list_release_notes", "list_issues", "get_issue", "save_issue", "list_teams",
+             "list_comments", "save_comment", "list_projects", "get_workspace"]
+    tools_ = [dict(full=f"linear.{n}", name=n, service="linear", sub="linear", app="Linear", read=not
+                   n.startswith("save"), description=f"{n.replace('_', ' ')} in Linear. " + "Details. " * 30,
+                   schema={"type": "object", "properties": {f"field{i}": {"type": "string",
+                                                                          "description": "x" * 40}
+                                                            for i in range(8)}}) for n in names]
+    monkeypatch.setattr(hub, "tool_list", lambda: tools_)
+    monkeypatch.setattr(hub, "connected", lambda: [linear])
+    return hub
+
+
+def test_a_connected_app_never_crowds_out_mints_own_tools(full, linear_connected):
+    tool_diet.live_tools(full)
+    for budget in (tool_diet.BUDGET, 1200):
+        text = tool_diet.find("add bread to my grocery note", budget=budget)
+        assert len(text) <= budget
+        assert "- notes:" in text
+        assert text.index("- notes:") < text.find("linear.") if "linear." in text else True
+    named = tool_diet.find("show my linear issues", budget=1200)
+    assert len(named) <= 1200 and named.startswith("Connected apps") and "linear.list_issues" in named
+
+
 def test_descriptions_point_to_hidden_tools_through_use_tool(full):
     tool_diet.live_tools(full)
     decl = types.FunctionDeclaration(name="x", description="To change it in place use edit_selection.")

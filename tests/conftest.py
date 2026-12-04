@@ -72,6 +72,56 @@ def _private_tool_log(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_addon_downloads(tmp_path, monkeypatch):
+    """Add-ons (mint/core/extras.py: the video add-on, ~75 MB from PyPI) are never fetched by a test, and never
+    looked for in the user's real ~/Library/Application Support/Hey Mint/extras. Tests of extras itself call
+    the real ensure (test_extras.py keeps a reference to it)."""
+    try:
+        from mint.core import extras
+    except ImportError:
+        try:
+            from mint import extras
+        except ImportError:
+            yield
+            return
+    monkeypatch.setenv("MINT_EXTRAS_DIR", str(tmp_path / "extras"))
+    monkeypatch.setattr(extras, "ensure", lambda pack, say=None: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _private_connectors(tmp_path, monkeypatch):
+    """Connectors (hub.py), their vault and the app map are read from tmp, never from the user's real
+    ~/Library/Application Support/Mint/connections: with Linear really connected there, a test of "an app with
+    a real connector" saw it connected and a find_tools test got Linear's 90 tools (4 Dec). No Keychain either:
+    the vault key is a throwaway one (tests of the Keychain calls fake `security` themselves)."""
+    try:
+        from mint.core import vault
+        from mint.tools import app_map, hub
+    except ImportError:
+        try:
+            from mint import app_map, hub, vault
+        except ImportError:
+            yield
+            return
+    from cryptography.fernet import Fernet
+    base = tmp_path / "mint-connections"
+    monkeypatch.setattr(vault, "DIR", base)
+    monkeypatch.setattr(vault, "FILE", base / "vault.bin")
+    monkeypatch.setattr(vault, "_cache", None)
+    monkeypatch.setattr(vault, "_cache_at", 0)
+    monkeypatch.setattr(vault, "_key_cache", Fernet.generate_key())
+    monkeypatch.setattr(hub, "DIR", base)
+    monkeypatch.setattr(hub, "STATE", base / "state.json")
+    monkeypatch.setattr(hub, "BUILT_DIR", base / "built")
+    monkeypatch.setattr(app_map, "MAP_FILE", tmp_path / "app-map.json")
+    monkeypatch.setattr(app_map, "CLEANUP_FLAG", base / "cleanup-v1.json")
+    hub.reset()
+    yield
+    hub.reset()
+
+
 def pytest_unconfigure(config):
     """The run is over and its result is known: end the process now, without the native libraries' own shutdown
     (ONNX Runtime, CoreAudio, AppKit threads). Once in a while one of them aborted the interpreter on its way out

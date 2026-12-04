@@ -349,10 +349,27 @@ def _room(audio: np.ndarray, rng) -> np.ndarray:
 
 def _hum(size: int, level: float, rng) -> np.ndarray:
     """Low rumble (fans, traffic, an air conditioner): white noise, low-passed."""
-    from scipy.signal import lfilter
-    out = lfilter([1.0], [1.0, -0.98], rng.normal(0, 1, size))
+    out = one_pole(rng.normal(0, 1, size), 0.98)
     out -= out.mean()
     return out / (out.std() or 1.0) * level
+
+
+def one_pole(x: np.ndarray, a: float, block: int = 256) -> np.ndarray:
+    """y[n] = x[n] + a * y[n-1] (scipy.signal.lfilter([1], [1, -a], x), without scipy), a block of samples at a
+    time: inside a block y[s+j] = a^j * (a * y[s-1] + sum_{i<=j} x[s+i] / a^i). 256-sample blocks keep a^-i
+    small (0.98^-255 is about 170), so it stays as exact as the plain loop."""
+    x = np.asarray(x, dtype=np.float64)
+    out = np.empty_like(x)
+    powers = a ** np.arange(block)
+    inverse = 1.0 / powers
+    prev = 0.0
+    for start in range(0, x.size, block):
+        part = x[start:start + block]
+        m = part.size
+        y = powers[:m] * (a * prev + np.cumsum(part * inverse[:m]))
+        out[start:start + m] = y
+        prev = y[-1]
+    return out
 
 
 def _variants(clip: np.ndarray, rng, many: bool) -> list[tuple[np.ndarray, float, float]]:

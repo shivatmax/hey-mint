@@ -69,6 +69,7 @@ DEFAULTS: dict = {
     "notch_words": True,        # notch mode: the words show in the notch as they are spoken
     "notch_controls": True,     # notch mode: controls when the pointer rests on the notch
     "notch_idle_face": True,    # notch mode: the little Mint beside the camera when idle (off: a plain notch)
+    "stay_hidden": False,       # hidden until needed: a plain notch (no orb) until hover, the talk keys or a reply (⌃⌥H)
     "notch_playful": True,      # notch mode: bouncy springs, hops, breathing with the voice
     "notch_music": True,        # notch mode: what's playing in the notch (artwork, bars, the player on hover)
     "notch_shelf": True,        # notch mode: a file shelf (drag files to the notch; AirDrop, share)
@@ -90,7 +91,7 @@ DEFAULTS: dict = {
     "sounds_play": True,        # sounds: pokes, dizzy, the morning hello
     "wander": True,             # the orb takes a little trip near home now and then (motion.py)
     "motion": "full",           # animation: full (bouncy, playful) / calm (gentle, fewer extras) / minimal (fades only)
-    "notch_open_after": 0.8,    # notch mode: resting on the small row this long (s) opens the full notch
+    "notch_open_after": 0.5,    # notch mode: resting on the small row this long (s) opens the full notch
     "notch_close_after": 1.0,   # notch mode: an opened notch folds this long (s) after the pointer leaves it
     "notch_open_to": "auto",    # notch mode: the tab the open notch shows first - auto / home / search / shelf / agents
     "menubar_face": True,       # the menu bar icon is Mint's face and shows its state

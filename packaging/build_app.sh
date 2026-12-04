@@ -63,7 +63,14 @@ PY="$PYHOME/bin/python3"
 ln -sf python3 "$PYHOME/bin/python"                   # the launcher runs .venv/bin/python
 
 echo "Installing Mint's libraries…"
-"$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r requirements.txt
+# openWakeWord only for its two feature models (mint/voice/features.py): without its dependencies, which are
+# scipy and scikit-learn (~105 MB) for training code the app never runs. Video downloads (yt-dlp, Deno, ffmpeg,
+# ~75 MB download) aren't in requirements.txt at all: Mint fetches them the first time (mint/core/extras.py).
+mkdir -p "$ROOT/build"
+grep -v -E '^[[:space:]]*openwakeword' requirements.txt > "$ROOT/build/requirements-app.txt"
+OWW_SPEC=$(grep -E '^[[:space:]]*openwakeword' requirements.txt | sed 's/#.*//' | tr -d '[:space:]')
+"$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r "$ROOT/build/requirements-app.txt"
+"$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check --no-deps "${OWW_SPEC:-openwakeword}"
 
 # Libraries linked from outside the app (portaudio) are copied in and relinked.
 TOOLS="$ROOT/build/tools"
@@ -73,18 +80,25 @@ SITE=$("$PY" -c 'import site; print(site.getsitepackages()[0])')
 
 echo "Fetching models…"
 "$PY" - <<'PY'
-import socket
+import hashlib, importlib.util, os, socket, urllib.request
 socket.setdefaulttimeout(60)
-import os
-import openwakeword, openwakeword.utils as u
-# Only the two shared feature models Mint's own detector uses. openWakeWord's prebuilt
-# wake word models carry a non-commercial licence and are not needed.
-target = os.path.join(os.path.dirname(openwakeword.__file__), "resources", "models")
+# Only the two shared feature models Mint's own detector uses (not `import openwakeword`: installed without its
+# dependencies, it can't be imported). openWakeWord's prebuilt wake word models carry a non-commercial licence
+# and are not needed.
+BASE = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
+MODELS = {"melspectrogram.onnx": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+          "embedding_model.onnx": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f"}
+spec = importlib.util.find_spec("openwakeword")
+target = os.path.join(list(spec.submodule_search_locations)[0], "resources", "models")
 os.makedirs(target, exist_ok=True)
-for model in openwakeword.FEATURE_MODELS.values():
-    for url in (model["download_url"], model["download_url"].replace(".tflite", ".onnx")):
-        if url.endswith(".onnx") and not os.path.exists(os.path.join(target, url.split("/")[-1])):
-            u.download_file(url, target)
+for name, sha in MODELS.items():
+    path = os.path.join(target, name)
+    if not os.path.exists(path):
+        urllib.request.urlretrieve(BASE + name, path + ".part")
+        os.replace(path + ".part", path)
+    if hashlib.sha256(open(path, "rb").read()).hexdigest() != sha:
+        os.remove(path)
+        raise SystemExit(f"wake word model {name}: checksum mismatch")
 PY
 if [[ ! -f "$CACHE/campplus.onnx" ]]; then
   curl -fsSL -o "$CACHE/campplus.onnx" "$CAMPP_URL"
@@ -92,19 +106,49 @@ fi
 [[ "$(shasum -a 256 "$CACHE/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] || { echo "voice lock model checksum mismatch" >&2; exit 1; }
 cp "$CACHE/campplus.onnx" models/hey_mint.json models/hey_mint_data.npz "$RES/app/models/"
 
+# What must never come back into the app by way of a dependency (with them the app was 632 MB).
+for heavy in scipy sklearn yt_dlp imageio_ffmpeg Cryptodome curl_cffi; do
+  [[ ! -e "$SITE/$heavy" ]] || { echo "$heavy is in the app again (a new dependency brought it?): ~100 MB" >&2; exit 1; }
+done
+[[ ! -e "$PYHOME/bin/deno" ]] || { echo "Deno (80 MB) is in the app again: it belongs to the video add-on" >&2; exit 1; }
+
 # Slim the runtime: tests, headers, pip and the parts of the standard library Mint never uses.
 rm -rf "$PYHOME/include" "$PYHOME/share" "$PYHOME/lib/pkgconfig"
+# The python3.12 binary has the interpreter built in; the shared library (17 MB) is only for embedding it.
+rm -f "$PYHOME/lib/libpython3.12.dylib" "$PYHOME/bin/python3.12-config" "$PYHOME/bin/python3-config"
 STD="$PYHOME/lib/python3.12"
-rm -rf "$STD/test" "$STD/idlelib" "$STD/tkinter" "$STD/turtledemo" "$STD/ensurepip" "$STD/lib2to3"
+# ensurepip stays for its pip wheel (2 MB): mint/core/extras.py installs add-ons with it (pip itself is removed).
+rm -rf "$STD/test" "$STD/idlelib" "$STD/tkinter" "$STD/turtledemo" "$STD/lib2to3" "$STD/pydoc_data"
+ls "$STD"/ensurepip/_bundled/pip-*.whl >/dev/null || { echo "Python came without ensurepip's pip wheel" >&2; exit 1; }
 find "$SITE" -type d \( -name tests -o -name test \) -prune -exec rm -rf {} +
 rm -rf "$SITE/PyObjCTest" "$PYHOME"/lib/libtcl* "$PYHOME"/lib/libtk* "$PYHOME"/lib/tcl* "$PYHOME"/lib/tk* "$PYHOME"/lib/itcl* "$PYHOME"/lib/thread*
+# onnxruntime's model-conversion tools (not the runtime), and sources, headers and type stubs no one reads here.
+rm -rf "$SITE/onnxruntime/transformers" "$SITE/onnxruntime/quantization" "$SITE/onnxruntime/tools"
+find "$SITE" -type f \( -name '*.pyi' -o -name '*.pyx' -o -name '*.pxd' -o -name '*.h' -o -name '*.c' \
+  -o -name '*.cpp' \) -delete
 "$PY" -m pip uninstall --quiet --yes pip >/dev/null 2>&1 || true
 find "$PYHOME" -name '__pycache__' -type d -prune -exec rm -rf {} +
-"$PY" -m compileall -q -j 0 "$STD" "$SITE" >/dev/null || true
+# The standard library is compiled here; the libraries (~95 MB of .pyc) are compiled on first use instead, into
+# ~/Library/Caches/Hey Mint/pycache (sitecustomize.py below) - never inside the app, whose signature covers it.
+# unchecked-hash: Python never compares them with the sources, so it never tries to rewrite one inside the app.
+"$PY" -E -m compileall -q -j 0 --invalidation-mode unchecked-hash -x 'site-packages' "$STD" >/dev/null || true
+cat > "$SITE/sitecustomize.py" <<'PY'
+# Hey Mint: this Python is inside the signed app and ships no .pyc files for its libraries (95 MB smaller).
+# Python compiles them on first use and keeps them in the user's cache folder, never inside the app.
+import os
+import sys
+
+if not sys.pycache_prefix:
+    sys.pycache_prefix = os.path.join(os.path.expanduser("~"), "Library", "Caches", "Hey Mint", "pycache")
+PY
+# sitecustomize itself (and the other top-level modules) is imported before it can set that: compiled here,
+# or Python would write its .pyc into the app on first start and break the app's signature. -S: without running it.
+"$PY" -E -S -m compileall -q -l --invalidation-mode unchecked-hash "$SITE" >/dev/null
 
 # --- Mint's code ----------------------------------------------------------------------------
 rsync -a --exclude '__pycache__' mint "$RES/app/"
-[[ -d media/tour ]] && rsync -a media "$RES/app/"          # the welcome tour's clips (media/tour)
+# Not media/tour: the launcher never copies it out of the app, so the welcome tour has always played its clips
+# from the guide site (mint/ui/onboarding.py _media); the 7.5 MB in the app went unused.
 cp custom.example.json .env.example "$RES/app/"
 echo "$VERSION-$(git rev-parse --short HEAD 2>/dev/null || date +%s)" > "$RES/app/BUILD_ID"
 

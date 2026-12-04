@@ -45,6 +45,8 @@ def open_app(name: str) -> str:
         elif skillbook.app_key(name) != name.lower():
             done = subprocess.run(["open", "-a", skillbook.app_key(name)], capture_output=True, text=True,
                                   check=False)
+    if done.returncode != 0 and _remap_once(name):
+        return open_app(name)
     if done.returncode != 0:
         detail = (done.stderr or "").strip()
         return f"Could not open '{name}'. {detail or 'No application by that name.'}"
@@ -55,6 +57,28 @@ def open_app(name: str) -> str:
         return (f"FAILED: {name} opened but macOS kept another app in front, so anything typed now "
                 f"would go to the wrong app. Try ui_act with app='{name}', or ask the user to click it.")
     return f"Opened {name} and it is in front"
+
+
+_remapped: set[str] = set()
+
+
+def _remap_once(name: str) -> bool:
+    """An app Mint can't find: maybe it was just installed. Scan the app folders again (once per name) and say
+    whether the name now resolves."""
+    key = name.strip().lower()
+    if key in _remapped:
+        return False
+    _remapped.add(key)
+    try:
+        from mint.tools import app_map
+        from mint.tools import appfinder
+        if not app_map.changed():
+            return False
+        app_map.rebuild(f"couldn't find {name}")
+        real, _ = appfinder.resolve(name)
+        return bool(real)
+    except Exception:
+        return False
 
 
 APP_LINKS = {"tg": "Telegram", "slack": "Slack", "whatsapp": "WhatsApp", "discord": "Discord", "spotify": "Spotify",

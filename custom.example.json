@@ -7,8 +7,7 @@
   "slack_workspaces": {
     "work": "Acme",
     "acme": "Acme",
-    "experts": "Acme Experts",
-    "egocentric": "Egocentric Video Collection"
+    "community": "Open Source Community"
   },
   "aliases": {
     "on call": "on-call",

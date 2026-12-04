@@ -312,12 +312,19 @@
 
 <section id="connectors" data-group="Using Mint">
   <h2>Connectors</h2>
-  <p class="lead">Settings ▸ Connectors shows everything Mint can work with - your Google and iCloud accounts, Mail, Calendar, Notes, Spotify, Slack, Chrome, the ChatGPT and Claude apps and more - which are connected, and what each one lets you ask.</p>
-  <figure class="clip"><div class="frame" style="--w:560px"><video src="../media/connectors.mp4" poster="../media/connectors.jpg" width="820" height="700" style="--ar:820/700" preload="none" muted loop playsinline aria-label="Settings ▸ Connectors on this Mac: iCloud, Mail, Reminders, Notes, Messages, FaceTime, Safari, Chrome, Finder, Music and Spotify."></video></div><figcaption>Settings ▸ Connectors on this Mac: iCloud, Mail, Reminders, Notes, Messages, FaceTime, Safari, Chrome, Finder, Music and Spotify.</figcaption></figure>
-  <ul class="say"><li><q>what can you connect to?</q></li><li><q>integrate TextEdit</q></li><li><q>connect Notion</q></li><li><q>is Spotify connected?</q></li></ul>
-  <p><strong>Connect any app.</strong> Say “integrate Things” (or type it in Connectors ▸ Connect any app): Mint reads what the app lets other apps do, plans a small connector - a handful of actions like “add a to-do” or “list today's items” - tests one safely, and after your yes saves it. It then shows under Your connectors, with Test and Remove. Apps with only web links, and web services, get a link or browser connector instead.</p>
-  <p>For apps that work on files you give them (archivers, viewers, converters), a connector hands the files over like Finder's Open With rather than scripting the app - Keka's own “compress” command, for one, does nothing when a script sends it. An action that changes things runs when your request asks for it (“compress”, “zip”, “extract”…), otherwise Mint asks first.</p>
-  <p class="note">Connectors only talk to their own app, never run shell commands or send, delete or pay without you asking in that same request, and everything they do happens on your Mac.</p>
+  <p class="lead">A connector links Mint to an app's own data - Linear, Notion, Jira, Trello, Google Sheets, Gmail, Slack and more - so you can ask about it or change it without opening anything. Settings ▸ Accounts &amp; connections ▸ Connectors lists them.</p>
+  <ul class="say"><li><q>connect Linear</q></li><li><q>what's assigned to me in Linear?</q></li><li><q>add a row to my budget sheet</q></li><li><q>find the onboarding page in Notion</q></li><li><q>connect Cal.com</q></li><li><q>which apps are connected?</q></li></ul>
+  <p><strong>Just sign in.</strong> Linear, Notion, Jira and Confluence, Trello, Todoist, Airtable, Sentry, Canva and Cal.com need nothing pasted: say “connect Linear” (or press Connect), sign in in the browser that opens, and press Allow. Mint checks it can really read from the app before it calls it connected.</p>
+  <p><strong>A one-time setup.</strong> A few apps want a sign-in client of your own. Mint opens the right page, lists the steps, and gives you its own form for what to paste - never the chat:</p>
+  <ul>
+    <li><b>Google</b> (Gmail, Drive, Docs, Sheets, Calendar, Tasks): in Google Cloud's Personal mode, make a Desktop client (keep “Use this client for an AI-powered agent” ticked), then paste its Client ID and secret. About five minutes, once.</li>
+    <li><b>Slack</b>: Mint copies an app manifest for you; create the app from it in your workspace, install it, and paste its Client ID. Your workspace admin may have to approve it.</li>
+    <li><b>GitHub</b>: make a fine-grained token for the repositories Mint may use, and paste it.</li>
+  </ul>
+  <p><strong>Any other app.</strong> Say “connect Cal.com” or type it under Connectors ▸ Connect another app. Mint looks for the app's own MCP server (the official MCP Registry, then the app's docs) and otherwise reads its API docs and plans a few calls. It reads the plan back, and after your yes asks for the key on the app's site. Mint only uses servers and APIs on the app's own website.</p>
+  <p class="note">Reading happens straight away. Anything that changes, sends or deletes something in an app only happens when your request asks for it - otherwise Mint says what it would do and asks. Sign-ins are kept encrypted on your Mac, with the key in your Keychain; Disconnect deletes them.</p>
+  <h3>Apps on this Mac</h3>
+  <p>Separately, Mint knows the apps installed on your Mac and how to work each one - through its scripting, its links, its window or the browser. That is the app map, not a connector: it opens and drives the app. Mint maps your apps the first time it starts and again when you install or remove one; say “map my apps again” any time. To teach Mint a Mac app's own actions, say “make actions for Things”: it reads what the app lets other apps do, plans a few actions, and saves them after your yes.</p>
 </section>
 
 <section id="apple-shortcuts" data-group="Using Mint">

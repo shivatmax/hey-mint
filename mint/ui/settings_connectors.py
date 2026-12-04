@@ -1,19 +1,19 @@
-"""Settings ▸ Accounts & connections, the lower half: the apps Mint works with (app_library.py over connectors.py),
-and making new connectors (connector_maker.py). (It was its own page, Connectors; show("connectors") lands here.)
+"""Settings ▸ Accounts & connections, the lower half: real connectors first (hub.py), then the apps on this Mac
+(the app map: app_library.py over connectors.py), and teaching Mint an app's own actions (connector_maker.py).
 
-    Connected            what works now: compact rows, the app's icon and a ✓ badge (the first few; +N more opens
+    Connectors           real connections to an app's data (Linear, Notion, Google, Slack...): Connect signs in
+                         in the browser; Set up… opens the steps and Mint's own form (hub_setup.py); Test,
+                         Disconnect. "Connect another app": the AI builder (hub_builder.py) researches it.
+    Apps Mint can use    what works on this Mac now: compact rows, the app's icon and a ✓ badge (+N more opens
                          the app library window)
-    On your Mac          installed apps Mint can work with, not connected yet: what it does, Connect… (the first
-                         few; Show all opens the library at "On your Mac")
+    On your Mac          installed apps Mint can work with after a one-time OK (the first few; Show all)
     Suggested for you    common apps that aren't on this Mac: Get it, and Use in browser when Mint can
     Accounts             Google, iCloud, Microsoft, Telegram - only while one isn't set up
     Browse all apps…     the app library window (library_window.py), with search and categories
-    Your connectors      advanced: made from plain words: Test, Remove
-    Connect any app      advanced: "Integrate an app, e.g. Things": Plan it (read back here), then Create
+    Your app actions     advanced: scripted actions made from plain words: Test, Remove
+    Teach an app         advanced: "Things": Plan it (read back here), then Create
 
-The page is built from app_library.groups(), read off the main thread by `facts` (Settings shows "Loading…" until
-it is there); the scan for every scriptable app runs in the background (app_library.warm) and refreshes the page
-once. Icons: the installed app's own icon, else its brand (brands.py), else a letter tile - as in the library.
+The page is built from app_library.groups() and hub's state, read off the main thread by `facts`.
 """
 
 from __future__ import annotations
@@ -77,7 +77,12 @@ def facts(win) -> dict:
     if fresh:
         app_library.invalidate()
     snap = connectors.snapshot(deep=False, max_age=0 if fresh else 120)
-    return {"snap": snap, "groups": app_library.groups()}
+    try:
+        from mint.tools import hub
+        real = [{"service": s, "status": hub.status(s), "state": hub.state(s.id)} for s in hub.services()]
+    except Exception:
+        real = []
+    return {"snap": snap, "groups": app_library.groups(), "real": real}
 
 
 def page(win, page, facts: dict) -> None:
@@ -239,11 +244,13 @@ def page(win, page, facts: dict) -> None:
     def more_row(words: str, button: str, handler) -> None:
         win._row_buttons(page, "", [(button, max(110, 22 + 7.5 * len(button)), handler)], hint=words)
 
-    # --- Connected ---
+    _real_connectors(win, page, state, facts, row, say, later, refresh, background, name)
+
+    # --- Apps Mint can use on this Mac ---
     connected = list(groups.get("connected") or [])
-    page.section("Connected apps")
-    page.text(f"Apps and services {name} can use right now - all on this Mac, through macOS accounts, app "
-              "scripting and links, with no server in between.", size=12, alpha=0.7)
+    page.section("Apps on this Mac")
+    page.text(f"Apps {name} can use right now on this Mac - through macOS accounts, app scripting, links and "
+              "their windows. (Not data connectors: these open and drive the app.)", size=12, alpha=0.7)
     def check(item: dict) -> None:
         from mint.tools import app_library
         say(item, "Testing…")
@@ -269,15 +276,15 @@ def page(win, page, facts: dict) -> None:
     on_mac = list(groups.get("on_mac") or [])
     page.section("On your Mac", icon=("desktopcomputer", (0.2, 0.6, 1.0)))
     if not on_mac:
-        page.text("Everything Mint knows on this Mac is connected." if not state["deep_busy"] else
+        page.text("Everything Mint knows on this Mac is ready." if not state["deep_busy"] else
                   "Checking your apps…", size=12, alpha=0.7)
     for item in map(dict, on_mac[:FIRST]):
-        row(item, [(f"{item.get('button') or 'Connect'}…", 100, lambda i=item: connect(i), True)],
+        row(item, [(f"{item.get('button') or 'Set up'}…", 100, lambda i=item: connect(i), True)],
             item.get("how_words") or "")
     if len(on_mac) > FIRST:
         more_row(f"{len(on_mac) - FIRST} more apps on this Mac Mint can work with.", f"Show all {len(on_mac)}",
                  lambda: library("mac"))
-    page.end("Connect asks macOS once, or shows what Mint will be able to do before anything is saved.")
+    page.end("Set up asks macOS once, or shows what Mint will be able to do before anything is saved.")
 
     # --- Suggested for you ---
     suggested = list(groups.get("suggested") or [])
@@ -360,7 +367,7 @@ def page(win, page, facts: dict) -> None:
 
     # --- Your connectors ---
     if making:
-        page.section("Your connectors")
+        page.section("Your app actions")
         if not snap["custom"]:
             page.text(f"None yet. Make one below - {name} reads the app's scripting dictionary and plans a few "
                       "actions for you to check.", size=12, alpha=0.7)
@@ -375,14 +382,15 @@ def page(win, page, facts: dict) -> None:
     # --- Connect any app ---
     if making:
         state["jump_y"] = max(0.0, page.y - 40)
-        page.section("Connect any app")
-        page.text(f"Name an app on this Mac or a web service. {name} reads what the app can be told to do (its "
-                  "scripting dictionary and links) and plans a small connector; nothing is saved until Create.",
+        page.section("Teach Mint an app's actions")
+        page.text(f"Name an app on this Mac. {name} reads what the app can be told to do (its scripting "
+                  "dictionary and links) and plans a few actions; nothing is saved until Create. For an app's data "
+                  "(Linear, Notion…), use Connectors above.",
                   size=12, alpha=0.7)
         card, top, x, h = page.row("", height=52, control_w=page.width - 32)
         field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 14, page.width - 32 - 212, 24))
         field.setStringValue_(state["desc"])
-        field.setPlaceholderString_("Integrate an app, e.g. Things")
+        field.setPlaceholderString_("An app on this Mac, e.g. Things")
         field.setBezelStyle_(AppKit.NSTextFieldRoundedBezel)
         field.cell().setUsesSingleLineMode_(True)
         field.cell().setScrollable_(True)
@@ -409,3 +417,148 @@ def page(win, page, facts: dict) -> None:
                                                          "Not saved yet." if ready else " "), size=11, alpha=0.6)
         page.end("Actions that change things only run when you ask for them. Mint leaves out anything that could "
                  "delete for good, run shell commands that change the system, or type into other apps.")
+
+
+# --- Connectors (hub.py) ----------------------------------------------------------------------------------------
+
+_REAL_WORDS = {"connected": "Connected", "needs_signin": "Sign in again", "setup": "Needs setup", "off": ""}
+_REAL_TONES = {"connected": "ok", "needs_signin": "warn", "setup": "info", "off": "off"}
+
+
+def _real_connectors(win, page, state, facts, row, say, later, refresh, background, name) -> None:
+    from mint.tools import hub
+    real = facts.get("real") or []
+    page.section("Connectors", icon=("bolt.horizontal.circle.fill", (0.1, 0.72, 0.5)))
+    page.text(f"Real connections to your apps' data: {name} reads and updates them without opening anything. "
+              "Connect signs in once in your browser; nothing to paste for most apps.", size=12, alpha=0.7)
+
+    def connect(item: dict) -> None:
+        say(item, "Opening your browser - sign in there and press Allow…")
+
+        def run() -> None:
+            words = hub.connect(item["hub"], say=lambda w: say(item, w))
+            say(item, words.split(": ", 1)[-1])
+            state["fresh"] = True
+            later(refresh)
+        background(run, "hub-connect")
+
+    def setup(item: dict) -> None:
+        from mint.ui import hub_setup
+        s = hub.get(item["hub"])
+        if s.manifest:
+            hub_setup._copy(s.manifest)
+        if s.setup_url:
+            connectors.open_url(s.setup_url)
+        say(item, "Follow the steps in the form…")
+
+        def done(text: str) -> None:
+            say(item, text)
+            state["fresh"] = True
+            later(refresh)
+        AppHelper.callAfter(lambda: hub_setup.show(s, after=done))
+
+    def test(item: dict) -> None:
+        say(item, "Testing…")
+
+        def run() -> None:
+            ok, words = hub.test(item["hub"])
+            say(item, ("Works: " if ok else "Didn't work: ") + words)
+            later(refresh)
+        background(run, "hub-test")
+
+    def disconnect(item: dict) -> None:
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(f"Disconnect {item['name']}?")
+        alert.setInformativeText_("Its sign-in is deleted from this Mac. You can connect it again any time.")
+        alert.addButtonWithTitle_("Disconnect")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+        say(item, "Disconnecting…")
+
+        def run() -> None:
+            say(item, hub.disconnect(item["hub"]).removeprefix("DONE: "))
+            state["fresh"] = True
+            later(refresh)
+        background(run, "hub-disconnect")
+
+    order = {"connected": 0, "needs_signin": 1, "off": 2, "setup": 3}
+    for entry in sorted(real, key=lambda e: (order.get(e["status"], 9), e["service"].name.lower())):
+        s, st = entry["service"], entry["status"]
+        item = {"id": "hub:" + s.id, "hub": s.id, "name": s.name, "what": s.what, "slug": s.slug, "state": "connected" if st == "connected"
+                else "setup" if st == "needs_signin" else "ready" if st == "setup" else "off",
+                "bundle_id": "", "color": (0.3, 0.6, 0.5)}
+        if st == "connected":
+            buttons = [("Test", 64, lambda i=item: test(i)), ("Disconnect", 100, lambda i=item: disconnect(i))]
+            detail = "Connected"
+        elif st == "needs_signin":
+            buttons = [("Sign in", 84, lambda i=item: connect(i), True)]
+            detail = "Sign in again"
+        elif st == "setup":
+            buttons = [("Set up…", 92, lambda i=item: setup(i), True)]
+            detail = "One-time setup"
+        else:
+            buttons = [("Connect", 92, lambda i=item: connect(i), True)]
+            detail = "Built by Mint" if s.verified.startswith("built") else ""
+        row(item, buttons, detail, compact=st == "connected")
+    _builder_row(win, page, state, say, later, refresh, background)
+    page.end("Sign-ins are kept encrypted on this Mac (the key is in your Keychain). Anything that changes, sends "
+             "or deletes in an app only happens when you ask for it.")
+
+
+def _builder_row(win, page, state, say, later, refresh, background) -> None:
+    """Connect another app: the AI builder researches it and reads the plan back; Set it up saves it."""
+    from mint.tools import hub_builder
+    views = {}
+    card, top, x, h = page.row("", height=52, control_w=page.width - 32)
+    field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 14, page.width - 32 - 232, 24))
+    field.setStringValue_(state.get("build_name", ""))
+    field.setPlaceholderString_("Connect another app, e.g. Cal.com")
+    field.setBezelStyle_(AppKit.NSTextFieldRoundedBezel)
+    field.cell().setUsesSingleLineMode_(True)
+    field.setDelegate_(win.target)
+    win._handlers[objc.pyobjc_id(field)] = lambda c: state.update(build_name=str(c.stringValue()))
+    card.addSubview_(field)
+    views["field"] = field
+
+    def find() -> None:
+        wanted = str(views["field"].stringValue() or "").strip()
+        if not wanted:
+            return
+        state.update(build_name=wanted, build_plan=None, build_status=f"Researching {wanted}…")
+        refresh()
+
+        def run() -> None:
+            try:
+                p = hub_builder.plan(wanted)
+                with hub_builder._lock:
+                    hub_builder._plans[p["id"]] = p
+                state.update(build_plan=p, build_status="")
+            except Exception as error:
+                state.update(build_status=f"Couldn't research it: {error}")
+            later(refresh)
+        background(run, "hub-build")
+
+    def save() -> None:
+        p = state.get("build_plan")
+        if not p or p.get("error"):
+            return
+        state.update(build_status="Saving…")
+        hub_builder._plans[p["id"]] = p
+
+        def run() -> None:
+            words = hub_builder.save_now(p["id"])
+            state.update(build_status=words.split(": ", 1)[-1], build_plan=None, fresh=True)
+            later(refresh)
+        background(run, "hub-save")
+
+    win._button(card, "Find a way", page.width - 16 - 216, top + 12, 104, find, primary=True)
+    ready = bool(state.get("build_plan") and not state["build_plan"].get("error"))
+    go = win._button(card, "Set it up", page.width - 16 - 104, top + 12, 104, save)
+    go.setEnabled_(ready)
+    p = state.get("build_plan")
+    if p:
+        page.text(hub_builder.plan_words(p).split(" Read this back")[0].removeprefix("NOT DONE: "), size=12,
+                  alpha=0.85)
+    if state.get("build_status"):
+        page.text(state["build_status"], size=11, alpha=0.6)

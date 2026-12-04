@@ -2,8 +2,9 @@
 
 1. A link yt-dlp knows (YouTube and about 1,800 other sites - Vimeo, X, Instagram, TikTok, Loom, Reddit...): yt-dlp
    fetches it in the best quality QuickTime plays (H.264 + AAC in an .mp4, up to 1080p; "4K" asks for any codec).
-   YouTube's player needs a JavaScript runtime for every quality: Mint finds node, deno or bun on this Mac (the
-   yt-dlp-ejs package brings the solver, so nothing is downloaded at run time).
+   YouTube's player needs a JavaScript runtime for every quality: Mint's own Deno, else node, deno or bun on this
+   Mac (the yt-dlp-ejs package brings the solver). yt-dlp, Deno and ffmpeg are the video add-on (mint/core/extras.py):
+   not in the app, fetched once by the first download, which says so.
 2. Any other page - a landing page, a course, a blog with an embedded player: Mint opens it in its own background
    Chrome (no window), starts the player muted, and watches what the page itself loads, as a browser's video-grabber
    extension does: HLS (.m3u8) and DASH (.mpd) playlists, plain video files, and players from other sites in frames
@@ -78,9 +79,11 @@ def _bin(name: str) -> str | None:
 
 
 def js_runtime() -> dict:
-    """yt-dlp's js_runtimes option: Mint's own Deno (the `deno` package, installed with Mint), else deno, node (22+)
+    """yt-dlp's js_runtimes option: Mint's own Deno (the `deno` package, in the video add-on), else deno, node (22+)
     or bun on this Mac ({} if none). The app isn't started from a shell, so nvm/volta/fnm/asdf folders count too."""
     try:
+        from mint.core import extras
+        extras.activate(extras.VIDEO)
         import deno
         path = deno.find_deno_bin()
         if path and os.access(path, os.X_OK):
@@ -116,11 +119,13 @@ def _node_ok(path: str) -> bool:
 
 
 def _ffmpeg() -> str | None:
-    """Homebrew's ffmpeg if there is one, else the static one that comes with Mint (imageio-ffmpeg)."""
+    """Homebrew's ffmpeg if there is one, else the static one in Mint's video add-on (imageio-ffmpeg)."""
     found = _bin("ffmpeg")
     if found:
         return found
     try:
+        from mint.core import extras
+        extras.activate(extras.VIDEO)
         import imageio_ffmpeg
         path = imageio_ffmpeg.get_ffmpeg_exe()
         return path if path and os.access(path, os.X_OK) else None
@@ -186,11 +191,24 @@ def _format(quality: str, has_ffmpeg: bool) -> str:
 # --- yt-dlp --------------------------------------------------------------------------------------------------
 
 def _ytdlp():
+    """yt-dlp, or None while the video add-on isn't installed (nothing is fetched here: see _tools)."""
     try:
+        from mint.core import extras
+        extras.activate(extras.VIDEO)
         import yt_dlp
         return yt_dlp
     except ImportError:
         return None
+
+
+def _tools(state: dict) -> None:
+    """yt-dlp, Deno and ffmpeg come as a one-time add-on (extras.VIDEO), fetched by the first download - the
+    island and the reply say so. Raises extras.Unavailable with the reason."""
+    from mint.core import extras
+
+    def say(text):
+        state["step"] = text
+    extras.ensure(extras.VIDEO, say)
 
 
 def _cookie_file(cookies: list[dict]) -> str:
@@ -294,7 +312,7 @@ def _ytdlp_fetch(url: str, folder: Path, quality: str, state: dict, headers: dic
     """Download with yt-dlp -> {"path", "title", "height", "duration", "via"}. Raises with yt-dlp's reason."""
     yt_dlp = _ytdlp()
     if yt_dlp is None:
-        raise RuntimeError("yt-dlp isn't installed in Mint's Python")
+        raise RuntimeError("yt-dlp isn't installed (the video add-on is missing)")
     folder.mkdir(parents=True, exist_ok=True)
     opts = _options(folder, quality, state, headers, name, cookiefile)
     state["step"] = "Looking at the video"
@@ -1134,6 +1152,7 @@ def download(url: str, quality: str = "best", folder: Path | None = None, state:
     url = url.strip()
     if not re.match(r"https?://", url):
         url = "https://" + url
+    _tools(state)                               # the first download fetches the video add-on
     first_error = None
     direct = bool(MEDIA_EXT.search(url.split("?")[0]))
     if not direct:
@@ -1280,6 +1299,10 @@ def write_script(video: Path, media: str, headers: dict, quality: str = "best") 
     import sys
     python = os.path.join(sys.prefix, "bin", "python3")
     runner = [python if os.path.exists(python) else sys.executable, "-m", "yt_dlp"]    # Mint's own yt-dlp
+    from mint.core import extras
+    addon = extras.folder(extras.VIDEO)
+    if (addon / ".complete").is_file():         # ... from the video add-on's folder
+        lines.append(f"export PYTHONPATH={shlex.quote(str(addon))}")
     args = runner + ["--no-playlist", "-f", _format(quality, True), "--merge-output-format", "mp4"]
     for k, v in headers.items():
         if k.lower() == "cookie":
@@ -1372,6 +1395,7 @@ def download_video(args: dict) -> str:
             folder = target.parent
         except Exception:
             log.debug("save_to", exc_info=True)
+    from mint.core import extras
     state: dict = {"step": "Starting", "started": time.time(), "url": url,
                    "playlist": bool(args.get("playlist")), "subtitles": args.get("subtitles") or "",
                    "phone": _from_telegram()}
@@ -1399,6 +1423,8 @@ def download_video(args: dict) -> str:
         except DRMProtected as error:
             state["result"] = (f"FAILED: not downloaded - {error}. Mint doesn't get around copy protection (Netflix, "
                                "Prime Video, paid streams).")
+        except extras.Unavailable as error:
+            state["result"] = f"FAILED: not downloaded - {error}."
         except Exception as error:
             if state.get("cancel") or isinstance(error, Stopped) or "stopped" in str(error).lower():
                 _clean_partial(folder, state["started"])

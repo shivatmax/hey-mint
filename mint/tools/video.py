@@ -203,7 +203,10 @@ def _key(kind: str, where: str) -> str:
 # --- Fetching a web video -----------------------------------------------------------------
 
 def _ytdlp():
+    """yt-dlp from the video add-on (mint/core/extras.py), or None while it isn't installed."""
     try:
+        from mint.core import extras
+        extras.activate(extras.VIDEO)
         import yt_dlp
         return yt_dlp
     except ImportError:
@@ -749,8 +752,10 @@ def analyse(kind: str, where: str, question: str = "", frames: int = 12, progres
     local = where if kind == "file" else ""
     captions: list[dict] = []
     if kind == "url":
-        say("Getting the video's details")
         try:
+            from mint.core import extras
+            extras.ensure(extras.VIDEO, say)        # the first web video fetches the video add-on (yt-dlp)
+            say("Getting the video's details")
             info = _info(where)
             meta.update(title=info.get("title"), duration=info.get("duration"), uploader=info.get("uploader"),
                         upload_date=info.get("upload_date"), description=info.get("description"),

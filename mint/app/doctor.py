@@ -325,10 +325,13 @@ def check_mcp():
 
 
 def check_downloads():
+    from mint.core import extras
     from mint.tools import video_download as vd
+    if not extras.ready(extras.VIDEO):
+        return OK, "the video add-on comes the first time you download a video (about 75 MB, once)", ""
     yt = vd._ytdlp()
     if yt is None:
-        return BAD, "yt-dlp is missing", "reinstall Mint"
+        return WARN, "the video add-on doesn't load", "ask Mint to download a video: it fetches the add-on again"
     runtime = vd.js_runtime()
     ffmpeg = vd._ffmpeg()
     parts = [f"yt-dlp {yt.version.__version__}"]
@@ -336,11 +339,22 @@ def check_downloads():
     parts.append("ffmpeg" if ffmpeg else "no ffmpeg")
     if runtime and ffmpeg:
         return OK, ", ".join(parts), ""
-    return WARN, ", ".join(parts), ("YouTube in full quality and joined picture + sound need both; reinstall Mint "
-                                     "(they come with it)")
+    return WARN, ", ".join(parts), ("YouTube in full quality and joined picture + sound need both; they come with "
+                                     "the video add-on - delete it in Mint's extras folder and download a video again")
 
 
 # --- remote control ---------------------------------------------------------------------------------------
+
+def check_connectors():
+    from mint.tools import hub
+    on = hub.connected()
+    expired = [s.name for s in hub.services() if hub.status(s) == "needs_signin"]
+    if expired:
+        return WARN, f"sign-in expired: {', '.join(expired)}", "say 'connect " + expired[0] + "' (it opens the browser)"
+    if not on:
+        return OK, "none connected (optional: Settings ▸ Accounts & connections ▸ Connectors)", ""
+    return OK, "connected: " + ", ".join(s.name for s in on), ""
+
 
 def check_telegram():
     from mint.core import prefs
@@ -399,6 +413,7 @@ CHECKS = (
     ("Codex", check_codex),
     ("Agents ask Mint", check_mcp),
     ("Video downloads", check_downloads),
+    ("Connectors", check_connectors),
     ("Telegram", check_telegram),
     ("Email control", check_email),
     ("Disk", check_disk),
