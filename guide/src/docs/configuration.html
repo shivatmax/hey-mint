@@ -122,6 +122,16 @@
     {{setting shortcuts.clipboard | Opens the <a href="#clipboard">clipboard</a> history.}}
     {{setting shortcuts.hide | Hides or shows Mint.}}
     {{setting dictation_words | Words dictation should spell exactly (names, jargon), separated by commas.}}
+    {{setting dictation_engine | Who writes dictation down: <code>auto</code> (a speech model on this Mac once one is downloaded, else Gemini), <code>local</code> or <code>gemini</code>.}}
+    {{setting speech_model | The speech model on this Mac (Settings ▸ Dictation), e.g. <code>parakeet-unified-en-0.6b</code>.}}
+    {{setting speech_language | The language you speak to the model on this Mac: <code>auto</code> or a code like <code>hi</code>.}}
+    {{setting speech_fillers | Drop “um”, “uh”… from what the model on this Mac heard.}}
+    {{setting dictation_ai_tidy | Dictation on this Mac: also Gemini's clean-up (the text is sent, not your voice).}}
+    {{setting dictation_keep_audio | Keep each dictation's recording in the history (to transcribe it again).}}
+    {{setting dictation_history_keep | How many dictations the history keeps (0 = none).}}
+    {{setting meeting_transcriber | Meeting transcripts: <code>auto</code>, <code>local</code> (on this Mac) or <code>gemini</code>.}}
+    {{setting stay_hidden | Hidden until needed: a plain notch until you point at it, hold the talk keys or Mint answers.}}
+    {{setting bluetooth_mic | Listen with a Bluetooth headset's own mic instead of the Mac's (for a closed lid).}}
     {{setting screenshot_to | Where screenshots go: <code>both</code> (a file and the clipboard), <code>clipboard</code> or <code>file</code>.}}
     {{setting shortcuts_blocked | Apple Shortcuts Mint may not run, by name. Empty = all allowed.}}
   </table></div>

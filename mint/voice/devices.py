@@ -185,3 +185,26 @@ def unduck(device: int | None = None) -> bool:
     except Exception as error:
         log.debug("unduck failed: %s", error)
         return False
+
+
+_lid = {"at": 0.0, "closed": False}
+
+
+def lid_closed() -> bool:
+    """A MacBook's lid is shut (clamshell, on an external display): its own microphone hears nothing then, so a
+    headset's mic must be used even where Mint prefers the Mac's (Handy's clamshell rule: ioreg AppleClamshellState).
+    Cached for 5 s; False on a Mac without a lid or when ioreg can't tell."""
+    import subprocess
+    import time
+    now = time.monotonic()
+    if now - _lid["at"] < 5.0:
+        return _lid["closed"]
+    closed = False
+    try:
+        out = subprocess.run(["ioreg", "-r", "-k", "AppleClamshellState", "-d", "4"], capture_output=True,
+                             text=True, timeout=2).stdout
+        closed = '"AppleClamshellState" = Yes' in out
+    except Exception:
+        log.debug("clamshell state", exc_info=True)
+    _lid.update(at=now, closed=closed)
+    return closed

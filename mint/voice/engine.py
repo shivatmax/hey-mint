@@ -141,7 +141,7 @@ class VoiceAudio:
             # "Hey Mint" uses the Mac's own microphone instead, so the earbuds keep their full sound. (Settings:
             # bluetooth_mic, for a closed lid where the Mac's mic hears nothing; a chosen mic is always used.)
             chosen = audio_devices.describe(in_id)
-            if chosen and chosen.get("transport") == "Bluetooth":
+            if chosen and chosen.get("transport") == "Bluetooth" and not audio_devices.lid_closed():
                 own = audio_devices.builtin_mic()
                 if own:
                     in_id = self.input_override = own["id"]

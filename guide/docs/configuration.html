@@ -116,7 +116,7 @@
     <tr id="set-notch-idle-face"><td><code>notch_idle_face</code></td><td>on</td><td>The little Mint beside the camera when idle (off: a plain notch).</td></tr>
     <tr id="set-notch-playful"><td><code>notch_playful</code></td><td>on</td><td>Bouncy springs, hops, and breathing with the voice.</td></tr>
     <tr id="set-notch-composer"><td><code>notch_composer</code></td><td>on</td><td>Type to Mint right in the notch.</td></tr>
-    <tr id="set-notch-open-after"><td><code>notch_open_after</code></td><td><code>0.8</code></td><td>Resting on the small row of controls this long (seconds) opens the full notch.</td></tr>
+    <tr id="set-notch-open-after"><td><code>notch_open_after</code></td><td><code>0.5</code></td><td>Resting on the small row of controls this long (seconds) opens the full notch.</td></tr>
     <tr id="set-notch-close-after"><td><code>notch_close_after</code></td><td><code>1.0</code></td><td>An opened notch folds this long (seconds) after the pointer leaves it; a thin line shows the time left.</td></tr>
     <tr id="set-notch-open-to"><td><code>notch_open_to</code></td><td><code>auto</code></td><td>The tab the open notch shows first: <code>auto</code>, <code>home</code>, <code>search</code>, <code>shelf</code> or <code>agents</code>.</td></tr>
     <tr id="set-notch-agents-bar"><td><code>notch_agents_bar</code></td><td>on</td><td>A slim bar under the notch with what your coding agents are doing.</td></tr>
@@ -140,6 +140,16 @@
     <tr id="set-shortcuts-clipboard"><td><code>shortcuts.clipboard</code></td><td><code>ctrl+option+v</code></td><td>Opens the <a href="using#clipboard">clipboard</a> history.</td></tr>
     <tr id="set-shortcuts-hide"><td><code>shortcuts.hide</code></td><td><code>ctrl+option+h</code></td><td>Hides or shows Mint.</td></tr>
     <tr id="set-dictation-words"><td><code>dictation_words</code></td><td><i>empty</i></td><td>Words dictation should spell exactly (names, jargon), separated by commas.</td></tr>
+    <tr id="set-dictation-engine"><td><code>dictation_engine</code></td><td><code>auto</code></td><td>Who writes dictation down: <code>auto</code> (a speech model on this Mac once one is downloaded, else Gemini), <code>local</code> or <code>gemini</code>.</td></tr>
+    <tr id="set-speech-model"><td><code>speech_model</code></td><td><code>parakeet-unified-en-0.6b</code></td><td>The speech model on this Mac (Settings ▸ Dictation), e.g. <code>parakeet-unified-en-0.6b</code>.</td></tr>
+    <tr id="set-speech-language"><td><code>speech_language</code></td><td><code>auto</code></td><td>The language you speak to the model on this Mac: <code>auto</code> or a code like <code>hi</code>.</td></tr>
+    <tr id="set-speech-fillers"><td><code>speech_fillers</code></td><td>on</td><td>Drop “um”, “uh”… from what the model on this Mac heard.</td></tr>
+    <tr id="set-dictation-ai-tidy"><td><code>dictation_ai_tidy</code></td><td>off</td><td>Dictation on this Mac: also Gemini's clean-up (the text is sent, not your voice).</td></tr>
+    <tr id="set-dictation-keep-audio"><td><code>dictation_keep_audio</code></td><td>on</td><td>Keep each dictation's recording in the history (to transcribe it again).</td></tr>
+    <tr id="set-dictation-history-keep"><td><code>dictation_history_keep</code></td><td><code>50</code></td><td>How many dictations the history keeps (0 = none).</td></tr>
+    <tr id="set-meeting-transcriber"><td><code>meeting_transcriber</code></td><td><code>auto</code></td><td>Meeting transcripts: <code>auto</code>, <code>local</code> (on this Mac) or <code>gemini</code>.</td></tr>
+    <tr id="set-stay-hidden"><td><code>stay_hidden</code></td><td>off</td><td>Hidden until needed: a plain notch until you point at it, hold the talk keys or Mint answers.</td></tr>
+    <tr id="set-bluetooth-mic"><td><code>bluetooth_mic</code></td><td>off</td><td>Listen with a Bluetooth headset's own mic instead of the Mac's (for a closed lid).</td></tr>
     <tr id="set-screenshot-to"><td><code>screenshot_to</code></td><td><code>both</code></td><td>Where screenshots go: <code>both</code> (a file and the clipboard), <code>clipboard</code> or <code>file</code>.</td></tr>
     <tr id="set-shortcuts-blocked"><td><code>shortcuts_blocked</code></td><td><i>empty</i></td><td>Apple Shortcuts Mint may not run, by name. Empty = all allowed.</td></tr>
   </table></div>

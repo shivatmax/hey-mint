@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.1 (2026-12-04)
+
+- **Dictation on this Mac:** dictation (and, if you like, meeting transcripts) can now be written down by open speech
+  models running on your Mac - nothing you say leaves it, and it works offline. It uses the engine and models of the
+  open-source dictation app [Handy](https://github.com/cjpais/Handy) (transcribe.cpp, on the Mac's GPU): 7 seconds of
+  speech is text in about a tenth of a second.
+  - Settings ▸ **Dictation** (new page): choose who writes it down (Automatic, On this Mac, Gemini), the language,
+    and download models: **Parakeet Unified** (English, the most accurate and fastest, the default), **Nemotron 3.5**
+    (32 languages, the best for Hindi), **Parakeet V3** (25 European languages), **Qwen3-ASR** (Asian languages and
+    Hindi), **Whisper Large v3 Turbo** and **Whisper Small** (about 100 languages). Each shows its size, accuracy and
+    speed; downloads resume and are checked before use. A model the Handy app already downloaded is used as it is -
+    never downloaded twice.
+  - Like Handy: your own words spelled right ("Charge B" -> "ChargeBee"), filler words removed ("um", "uh"), a word
+    stuttered three times kept once. Optional: the AI clean-up on top (sends the text, not your voice). Handy's
+    custom words can be added with one click.
+  - **History** of dictations with their recordings: copy, transcribe again with another model, delete, keep the
+    last 5-200 or none.
+  - **Meetings** recorded by Mint can be transcribed on this Mac too, with the call's voices told apart ("Speaker 1",
+    "Speaker 2") by the Sortformer speaker model.
+  - The model is loaded when you press the dictation key and let go of after 5 idle minutes.
+- **Microphone with the lid closed:** with a MacBook shut on an external display, Mint now listens with the headset's
+  mic instead of the Mac's own (which hears nothing then).
+
 ## 0.7.0 (2026-12-04)
 
 - **Hold-to-talk you can see:** while fn+⌃ is held, the notch glows and its bars move with your voice, also with the

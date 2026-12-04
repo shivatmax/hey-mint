@@ -126,6 +126,16 @@ DEFAULTS: dict = {
                   "hide": "ctrl+option+h"},
     # Words dictation should spell exactly (names, jargon), comma-separated.
     "dictation_words": "",
+    # Speech to text on this Mac (local_speech.py, Handy's engine). dictation_engine: "auto" (a downloaded model,
+    # else Gemini), "local" or "gemini". speech_model: a local_speech.CATALOG id. speech_language: "auto" or a code.
+    "dictation_engine": "auto",
+    "speech_model": "parakeet-unified-en-0.6b",
+    "speech_language": "auto",
+    "speech_fillers": True,         # drop "um", "uh"... from what the local model heard
+    "dictation_ai_tidy": False,     # local dictation: also the AI clean-up (Gemini) - punctuation style, corrections
+    "dictation_keep_audio": True,   # keep each dictation's recording (history: play, transcribe again)
+    "dictation_history_keep": 50,   # dictations kept in the history (0 = none)
+    "meeting_transcriber": "auto",  # meetings: "auto" (on this Mac when a model is there), "local" or "gemini"
     # Where screenshots go: "both" (a file and the clipboard), "clipboard" or "file".
     "screenshot_to": "both",
     # Keep hearing the user while a task runs; "stop" (any of stop_words) cuts it off.

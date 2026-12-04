@@ -322,8 +322,12 @@ def test_the_plain_mic_skips_a_bluetooth_headset_like_mints_engine(monkeypatch):
                                                                           if v["uid"] == uid), None))
     values = {"input_device": "", "bluetooth_mic": False}
     monkeypatch.setattr(prefs, "get", lambda key: values.get(key))
+    monkeypatch.setattr(audio_devices, "lid_closed", lambda: False)
     audio = _FakeAudio(airpods, [mac, usb])
     assert d._plain_input(audio)["name"] == "MacBook Air Microphone"     # AirPods keep their full sound
+    monkeypatch.setattr(audio_devices, "lid_closed", lambda: True)
+    assert d._plain_input(audio)["name"] == "AirPods Pro"                # lid shut: the Mac's mic hears nothing
+    monkeypatch.setattr(audio_devices, "lid_closed", lambda: False)
     values["bluetooth_mic"] = True
     assert d._plain_input(audio)["name"] == "AirPods Pro"                # asked for: the headset's own mic
     values["input_device"] = "yeti"

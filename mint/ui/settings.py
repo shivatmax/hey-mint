@@ -179,6 +179,7 @@ KEYS = [("GEMINI_API_KEY", "Gemini", "Required - free at aistudio.google.com/api
         ("OPENAI_API_KEY", "OpenAI", "Optional - background agents. Other model providers (Claude, Groq, "
                                      "Ollama…) are in Models & agents.", True)]
 PAGES = [("general", "General", "gearshape"), ("voice", "Microphone & voice", "mic"),
+         ("speech", "Dictation", "waveform"),
          ("speaking", "Speaking", "person.wave.2"),
          ("looks", "Appearance & Sound", "paintpalette"), ("shortcuts", "Shortcuts", "command"),
          ("accounts", "Accounts & connections", "person.crop.circle"),
@@ -187,7 +188,7 @@ PAGES = [("general", "General", "gearshape"), ("voice", "Microphone & voice", "m
          ("storage", "Permissions & Privacy", "hand.raised"), ("usage", "Usage", "chart.bar"),
          ("help", "Updates & Help", "questionmark.circle")]
 # Pages that were merged into another: show("audio") opens Microphone & voice, and so on.
-ALIASES = {"audio": "voice", "apple_shortcuts": "shortcuts", "connectors": "accounts", "permissions": "storage",
+ALIASES = {"dictation": "speech", "transcription": "speech", "audio": "voice", "apple_shortcuts": "shortcuts", "connectors": "accounts", "permissions": "storage",
            "privacy": "storage"}
 # Pages with rows that only "All settings" shows: they get the Essentials | All settings switch at the top.
 ADVANCED_PAGES = {"general", "voice", "looks", "shortcuts", "accounts", "models", "help"}
@@ -205,6 +206,9 @@ SECTION_ICONS = {
     "Language": ("globe", (0.2, 0.6, 1.0)), "Replies": ("text.bubble.fill", (0.55, 0.45, 0.95)),
     "View": ("macwindow", (0.2, 0.6, 1.0)), "Sounds": ("speaker.wave.2.fill", (1.0, 0.45, 0.3)),
     "Keyboard shortcuts": ("command", (0.45, 0.5, 0.62)), "Dictation": ("mic.fill", (1.0, 0.42, 0.62)),
+    "How it hears you": ("waveform", (1.0, 0.42, 0.62)), "Models on this Mac": ("laptopcomputer", (0.2, 0.75, 0.55)),
+    "Helpers": ("puzzlepiece.extension.fill", (0.55, 0.45, 0.95)),
+    "Words to spell exactly": ("textformat.abc", (1.0, 0.6, 0.1)), "History": ("clock.fill", (0.2, 0.6, 1.0)),
     "API keys": ("key.fill", (0.95, 0.68, 0.0)), "Google: Gmail, Calendar and Meet": ("g.circle.fill", (0.26, 0.52, 0.96)),
     "Telegram remote control": ("paperplane.fill", (0.16, 0.62, 0.93)), "Email control": ("at", (1.0, 0.55, 0.1)),
     "Gemini": ("sparkles", (0.4, 0.45, 0.98)), "AI models for your agents": ("cpu.fill", (0.55, 0.45, 0.95)),
@@ -1573,7 +1577,8 @@ class SettingsWindow:
         page.text("Hold the dictate key, talk, let go: your words are typed where the cursor is, cleaned up. Tap it "
                   "twice to dictate hands-free, once more to finish. One key on its own works too: Right ⌥, Right ⌘, "
                   "Right ⌃, Right ⇧ or fn.", size=12, alpha=0.7)
-        self._row_text(page, "dictation_words", "Words to spell exactly", "names, product words, jargon", w=280)
+        self._row_buttons(page, "How it's written down", [("Dictation settings…", 150, lambda: self.show("speech"))],
+                          "On this Mac (private, instant) or Gemini; models, words to spell exactly, history.")
         page.end()
 
         # Apple Shortcuts (the Shortcuts app): `shortcuts list` can be slow, so the keys above never wait for it.
@@ -2139,6 +2144,14 @@ class SettingsWindow:
         from mint.ui import settings_models
         brands.warm()
         return settings_models.facts()
+
+    def _facts_speech(self) -> dict:
+        from mint.ui import settings_speech
+        return settings_speech.facts()
+
+    def _page_speech(self, page, facts: dict) -> None:
+        from mint.ui import settings_speech
+        settings_speech.page(self, page, facts)
 
     def _page_models(self, page, facts: dict) -> None:
         from mint.ui import settings_models

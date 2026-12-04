@@ -926,6 +926,85 @@ def _place(rows: list[dict], segments: list[tuple[float, float]], length: float)
     return [float(t or 0) for t in times]
 
 
+def local_transcriber() -> bool:
+    """Meetings transcribed on this Mac (local_speech.py): setting meeting_transcriber "local", or "auto" (default)
+    once a speech model is downloaded. Gemini otherwise."""
+    from mint.voice import local_speech
+    from mint.core import prefs
+    choice = str(prefs.get("meeting_transcriber") or "auto")
+    if choice == "local":
+        return True                     # chosen: the call audio never goes to Gemini
+    return choice == "auto" and local_speech.ready() and local_speech.speaks(prefs.get("speech_language"))
+
+
+def _local_only() -> bool:
+    from mint.core import prefs
+    return str(prefs.get("meeting_transcriber") or "auto") == "local"
+
+
+WINDOW = 20.0          # local meetings: speech is sent in stretches of at most this many seconds, cut at pauses
+
+
+def _windows(segments: list[tuple[float, float]], longest: float = WINDOW, gap: float = 1.2) -> list[tuple[float, float]]:
+    """Speech segments joined into stretches: a pause over `gap` or a stretch over `longest` starts a new one."""
+    out: list[list[float]] = []
+    for a, b in segments:
+        if out and a - out[-1][1] < gap and b - out[-1][0] <= longest:
+            out[-1][1] = b
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def _samples(wav: Path):
+    import wave as wavelib
+
+    import numpy as np
+    with wavelib.open(str(wav)) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), np.int16)
+
+
+def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None) -> list[dict]:
+    """One track on this Mac -> rows {"s", "who", "text", "piece"}: its speech, in stretches up to WINDOW seconds,
+    through the chosen model and Handy's tidy-up; the call track's voices told apart by Sortformer when that helper
+    is downloaded ("Speaker 1"...; the same labels through the whole meeting)."""
+    from mint.voice import local_speech
+    from mint.core import prefs
+    from mint.voice import speech_text
+    samples = _samples(wav)
+    words = speech_text.words_from(prefs.get("dictation_words"))
+    language = str(prefs.get("speech_language") or "auto")
+    if not local_speech.ready():
+        raise FileNotFoundError("no speech model is downloaded (Settings ▸ Dictation)")
+    turns = local_speech.diarize(samples) if diarized else []
+    windows = _windows(speech_segments(samples))
+    rows = []
+    failures = 0
+    for index, (a, b) in enumerate(windows):
+        begin, end = max(0, int((a - 0.2) * 16000)), min(len(samples), int((b + 0.2) * 16000))
+        try:
+            heard = local_speech.transcribe(samples[begin:end], language=language, vocabulary=words)
+        except Exception as error:
+            log.info("local piece at %s: %s", _stamp(a), error)
+            failures += 1
+            if failures == index + 1 and failures >= min(3, len(windows)):
+                raise                           # nothing works (the model, the engine): the caller decides
+            rows.append({"s": a, "who": "", "piece": 0, "failed": True,
+                         "text": f"[{_stamp(a)}-{_stamp(b)} could not be transcribed]"})
+            continue
+        finally:
+            if on_piece:
+                on_piece(len(windows))
+        text = speech_text.clean(heard["text"], words, heard.get("language") or
+                                 (language if language != "auto" else ""), prefs.get("speech_fillers") is not False)
+        text = " ".join(text.split())                # one line per row (the transcript joins rows into turns)
+        if not text:
+            continue
+        who = local_speech.speaker_at(turns, a, b) if turns else None
+        rows.append({"s": a, "who": f"Speaker {who + 1}" if who is not None else "", "text": text, "piece": 0})
+    return rows
+
+
 def _transcribe_track(wav: Path, prompt: str, on_piece=None) -> list[dict]:
     """One track -> rows {"s", "who", "text", "piece"}, in 2-minute pieces, silent ones skipped."""
     import numpy as np
@@ -1063,6 +1142,7 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
             if progress:
                 progress(done[0], total[0])
 
+    local = local_transcriber()
     for name, _label, path in todo:
         total[0] += max(1, int((path.stat().st_size - 44) / 32000 / 120) + 1) if path.suffix == ".wav" else 1
     from mint.core import llm
@@ -1072,11 +1152,37 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
     try:
         wavs = {name: _as_wav(path, scratch) for name, _label, path in todo}
         cut = max([_beyond_limit(wav) for wav in wavs.values()] or [0.0])
-        with ThreadPoolExecutor(2) as pool:
-            futures = {name: pool.submit(_transcribe_track, wav, _YOU_PROMPT if name == "you" else _OTHERS_PROMPT,
-                                         on_piece)
-                       for name, wav in wavs.items()}
-            tracks = {name: f.result() for name, f in futures.items()}
+        if local:
+            # On this Mac: one track after the other (one model, one GPU); progress counts stretches, not pieces.
+            # Progress counts the stretches of both tracks, known up front (it went backwards per track).
+            try:
+                total[0] = sum(len(_windows(speech_segments(_samples(wav)))) for wav in wavs.values()) or 1
+            except Exception:
+                log.debug("counting the stretches", exc_info=True)    # (the estimate above stays)
+            tracks, engines = {}, set()
+            for name, wav in wavs.items():
+                try:
+                    tracks[name] = _transcribe_track_local(wav, diarized=(name == "others"), on_piece=on_piece)
+                    engines.add("local")
+                except Exception as error:
+                    if _local_only():
+                        log.info("local transcription of %s failed (%s) - set to this Mac only", name, error)
+                        tracks[name] = [{"s": 0.0, "who": "", "piece": 0, "failed": True,
+                                         "text": f"[could not be transcribed on this Mac: {str(error)[:120]}]"}]
+                        continue
+                    log.info("local transcription of %s failed (%s): Gemini", name, error)
+                    total[0] += max(1, int((wav.stat().st_size - 44) / 32000 / 120) + 1)
+                    tracks[name] = _transcribe_track(wav, _YOU_PROMPT if name == "you" else _OTHERS_PROMPT,
+                                                     on_piece)
+                    engines.add("gemini")
+            if report is not None:
+                report["engine"] = "+".join(sorted(engines)) or "local"
+        else:
+            with ThreadPoolExecutor(2) as pool:
+                futures = {name: pool.submit(_transcribe_track, wav, _YOU_PROMPT if name == "you" else
+                                             _OTHERS_PROMPT, on_piece)
+                           for name, wav in wavs.items()}
+                tracks = {name: f.result() for name, f in futures.items()}
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if report is not None:

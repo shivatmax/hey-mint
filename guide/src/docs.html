@@ -270,8 +270,16 @@ open ~/Applications/Mint.app</pre>
     <li><kbd>⌘J</kbd> <b>Open or close the chat.</b></li>
     <li><kbd>⌃⌥V</kbd> <b>Open the <a href="#clipboard">clipboard</a>.</b></li>
   </ul>
-  <p>Change any of them in Settings ▸ Shortcuts: click one and press the keys you want. Dictation can be one key on its own (fn, Right ⌥, Right ⌘, Right ⌃ or Right ⇧) or a combination; hold-to-talk can be two keys held together (fn ⌃) or a combination. If the fn key opens the emoji picker, set System Settings ▸ Keyboard ▸ “Press 🌐 key to” to Do Nothing. It writes what you meant: punctuation, no “um”s, your corrections applied, lists as lists, Hindi, English or both in the script you'd type. It knows the app you're in, so a chat gets a chat message and Mail gets an email. Add names and jargon under “Words to spell exactly”.</p>
+  <p>Change any of them in Settings ▸ Shortcuts: click one and press the keys you want. Dictation can be one key on its own (fn, Right ⌥, Right ⌘, Right ⌃ or Right ⇧) or a combination; hold-to-talk can be two keys held together (fn ⌃) or a combination. If the fn key opens the emoji picker, set System Settings ▸ Keyboard ▸ “Press 🌐 key to” to Do Nothing. It writes what you meant: punctuation, no “um”s, your corrections applied, lists as lists, Hindi, English or both in the script you'd type. It knows the app you're in, so a chat gets a chat message and Mail gets an email. Add names and jargon under “Words to spell exactly” (Settings ▸ Dictation).</p>
   <p class="note">While you dictate, Mint doesn't listen or answer. Your clipboard is put back after the paste. “Paste my last dictation” brings back the last one if it landed nowhere.</p>
+  <h3 id="dictation-on-this-mac">Dictation on this Mac</h3>
+  <p>Dictation can be written down by an open speech model running on your Mac instead of Gemini: nothing you say leaves the Mac, it works offline, and 7 seconds of speech is text in about a tenth of a second. Mint uses the engine and models of the open-source dictation app <a href="https://github.com/cjpais/Handy">Handy</a>. Open <b>Settings ▸ Dictation</b> and download a model; with <em>Dictation is written by: Automatic</em> Mint switches to it as soon as it's there (and back to Gemini if it ever fails).</p>
+  <ul>
+    <li><b>Parakeet Unified</b> - English, the most accurate and fastest (the default). Hinglish comes out in Latin letters.</li>
+    <li><b>Nemotron 3.5</b> - 32 languages, the best for Hindi (written in Devanagari).</li>
+    <li><b>Parakeet V3</b> - 25 European languages. <b>Qwen3-ASR</b> - Chinese, Japanese, Korean and other Asian languages, with Hindi. <b>Whisper Large v3 Turbo</b> / <b>Whisper Small</b> - about 100 languages.</li>
+  </ul>
+  <p>Each model shows its download size, how many words in 100 it gets wrong and how fast it is. If you already use Handy, the model it downloaded is used as it is, and <em>Add them</em> brings over Handy's custom words. Like Handy, Mint spells your words right (“Charge B” → “ChargeBee”), drops “um” and “uh”, and keeps a stuttered word once; <em>Also clean it up with AI</em> adds Gemini's tidy-up on top (it sends the text, not your voice). The <b>History</b> keeps your last dictations with their recordings: copy one, transcribe it again with another model, or delete it. <em>Meeting transcripts: On this Mac</em> does the same for recorded meetings, and with the <em>Speaker labels</em> helper the call's voices are told apart.</p>
 </section>
 
 <section id="island" data-group="Using Mint">

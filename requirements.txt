@@ -15,4 +15,5 @@ kaldi-native-fbank>=1.20
 openpyxl>=3.1
 anthropic>=1.9
 cryptography>=42              # (google-auth already brings it) encrypted connector tokens
+transcribe-cpp>=0.5.2,<0.6    # speech to text on this Mac (Handy's engine, ~9 MB with Metal); models download on demand
 # Video downloads (yt-dlp, Deno, ffmpeg) are not here: mint/core/extras.py fetches them the first time they are needed.

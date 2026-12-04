@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import logging
 import threading
 import time
@@ -191,7 +192,8 @@ def _plain_input(audio) -> dict:
         chosen = audio_devices.device_by_uid(uid) if uid else None
         if chosen is None:
             current = audio_devices.describe(audio_devices.default_device(output=False))
-            if current and current.get("transport") == "Bluetooth" and not prefs.get("bluetooth_mic"):
+            if current and current.get("transport") == "Bluetooth" and not prefs.get("bluetooth_mic") \
+                    and not audio_devices.lid_closed():          # lid shut: the Mac's own mic hears nothing
                 chosen = audio_devices.builtin_mic()
         want = str(chosen["name"]) if chosen else ""
     except Exception:
@@ -358,6 +360,12 @@ def prime() -> None:
     if _rec.begin():
         with _lock:
             _levels.clear()
+        try:
+            from mint.voice import local_speech
+            if engine() == "local" and local_speech._engine.model_id != local_speech.selected():
+                local_speech.warm()            # loaded while the user talks (~0.5 s the first time)
+        except Exception:
+            log.debug("warming the speech model", exc_info=True)
 
 
 def unprime() -> None:
@@ -511,6 +519,65 @@ def _paste(text: str) -> bool:
     return True
 
 
+def local_speech_ready() -> bool:
+    from mint.voice import local_speech
+    return local_speech.ready()
+
+
+def prefs_get(key: str):
+    from mint.core import prefs
+    return prefs.get(key)
+
+
+def engine() -> str:
+    """Who writes dictation down: "local" (a speech model on this Mac, local_speech.py - Handy's engine) or
+    "gemini". Setting dictation_engine: "auto" (default) = local once a model is downloaded, "local", "gemini"."""
+    from mint.voice import local_speech
+    from mint.core import prefs
+    choice = str(prefs.get("dictation_engine") or "auto")
+    if choice == "gemini":
+        return "gemini"
+    if choice == "local":
+        return "local"                  # chosen: never Gemini, even with no model yet (it says so instead)
+    # Automatic: on this Mac when a model is there that speaks the language set (an English-only model
+    # wrote Hindi as nonsense - audit, Dec 2026).
+    return "local" if local_speech.ready() and local_speech.speaks(prefs.get("speech_language")) else "gemini"
+
+
+PAD_TO = 20000                          # samples: Handy pads clips under ~1 s with silence - short words land better
+
+
+def transcribe_local(pcm: bytes, app: str = "", model_id: str | None = None) -> tuple[str, dict]:
+    """On this Mac: the speech model, then Handy's tidy-up (your words, fillers, stutters) and, if asked for in
+    Settings, the same AI clean-up as Gemini dictation. -> (text, {"engine", "model", "raw", "ms", "language"})."""
+    from mint.voice import local_speech
+    from mint.core import prefs
+    from mint.voice import speech_text
+    words = speech_text.words_from(prefs.get("dictation_words"))
+    audio = pcm if len(pcm) >= PAD_TO * 2 else pcm + bytes(PAD_TO * 2 - len(pcm))
+    language = str(prefs.get("speech_language") or "auto")
+    result = local_speech.transcribe(audio, language=language, vocabulary=words, model_id=model_id)
+    raw = result["text"]
+    model = local_speech.entry(result["model"]) or {}
+    spoken = result.get("language") or (language if language != "auto" else "") or \
+        (model.get("languages", [""])[0] if len(model.get("languages", [])) == 1 else "")
+    text = speech_text.clean(raw, words, spoken, fillers=prefs.get("speech_fillers") is not False)
+    info = {"engine": "local", "model": result["model"], "raw": raw, "ms": int(result["seconds"] * 1000),
+            "language": spoken}
+    if text and prefs.get("dictation_ai_tidy"):
+        try:
+            from mint.core import llm
+            name = prefs.get("user_name") or ""
+            hint = f" Words they use, spelled exactly: {', '.join(words[:60])}." if words else ""
+            extra = (f" The speaker is {name}." if name else "") + hint + (f" They are typing into {app}." if app else "")
+            tidy, _ = llm.generate(_TIDY.format(style=_style(app), extra=extra, text=text), TIDY)
+            text = tidy.strip().strip('"').strip() or text
+            info["tidied"] = True
+        except Exception as error:
+            log.info("dictation tidy (local): %s", error)
+    return text, info
+
+
 def _write(pcm: bytes) -> None:
     seconds = len(pcm) / 2 / RATE
     if pcm and not any(pcm):
@@ -527,39 +594,188 @@ def _write(pcm: bytes) -> None:
               "sent to Gemini]", flush=True)
         return
     started = time.monotonic()
-    try:
-        text = transcribe(pcm, _state.get("app", ""))
-    except Exception as error:
-        log.exception("dictation")
-        _end("failed", error="Couldn't reach Gemini")
-        print(f"  [dictation failed: {str(error)[:120]}]", flush=True)
-        return
+    info: dict = {"engine": "gemini"}
+    text = None
+    if engine() == "local":
+        try:
+            if not local_speech_ready():
+                raise FileNotFoundError("no speech model is downloaded (Settings ▸ Dictation)")
+            text, info = transcribe_local(pcm, _state.get("app", ""))
+        except Exception as error:
+            log.exception("local dictation")
+            if str(prefs_get("dictation_engine") or "auto") == "local":
+                # Chosen "On this Mac": the voice never goes to Gemini, even when the model fails.
+                print(f"  [dictation: the model on this Mac failed ({str(error)[:100]})]", flush=True)
+                _end("failed", error="The model on this Mac failed")
+                _remember("", seconds, pcm, {"engine": "local", "error": str(error)[:120]})
+                return
+            print(f"  [dictation: the model on this Mac failed ({str(error)[:100]}) - asking Gemini]", flush=True)
+            text, info = None, {"engine": "gemini", "fallback": str(error)[:120]}
+    if text is None:
+        try:
+            text = transcribe(pcm, _state.get("app", ""))
+        except Exception as error:
+            log.exception("dictation")
+            _end("failed", error="Couldn't reach Gemini")
+            print(f"  [dictation failed: {str(error)[:120]}]", flush=True)
+            _remember("", seconds, pcm, dict(info, error=str(error)[:120]))
+            return
     if not text:
         _end("failed", error="Didn't catch that")
+        _remember("", seconds, pcm, info)
         return
     pasted = _paste(text)
-    _remember(text, seconds)
+    _remember(text, seconds, pcm, info)
     _end("done", text=text, pasted=pasted)
+    how = (f"{info.get('model')} {info.get('ms')} ms" if info.get("engine") == "local" else "Gemini")
     print(f"  {time.strftime('%H:%M:%S')} [dictation: {seconds:.1f}s -> {len(text)} chars in "
-          f"{time.monotonic() - started:.1f}s{'' if pasted else ', NOT pasted (no Accessibility)'}]", flush=True)
+          f"{time.monotonic() - started:.1f}s ({how}){'' if pasted else ', NOT pasted (no Accessibility)'}]",
+          flush=True)
 
 
-def _remember(text: str, seconds: float) -> None:
+RECORDINGS = HISTORY.parent / "dictations"
+
+
+def _keep() -> int:
+    from mint.core import prefs
     try:
-        HISTORY.parent.mkdir(parents=True, exist_ok=True)
-        rows = HISTORY.read_text().splitlines()[-49:] if HISTORY.exists() else []
-        rows.append(json.dumps({"at": time.time(), "seconds": round(seconds, 1), "text": text}, ensure_ascii=False))
-        HISTORY.write_text("\n".join(rows) + "\n")
-        HISTORY.chmod(0o600)
+        return max(0, min(1000, int(prefs.get("dictation_history_keep") if prefs.get("dictation_history_keep")
+                                    is not None else 50)))
+    except (TypeError, ValueError):
+        return 50
+
+
+def _rows() -> list[dict]:
+    """Every readable entry; a damaged line is skipped, not the whole history (audit, Dec 2026: one cut-off line
+    made the next save keep only the new entry and delete every recording)."""
+    try:
+        lines = HISTORY.read_text().split("\n")     # not splitlines(): U+2028 and friends inside a text are text
     except OSError:
-        pass
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line) if line.strip() else None
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _private_write(path: Path, data: bytes) -> None:
+    """Written with owner-only permissions from the first byte (no moment readable by others)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)                          # (an older file keeps its mode through O_TRUNC)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+def _save_rows(rows: list[dict], known: set | None = None) -> None:
+    """Keep the newest `dictation_history_keep` (starred ones too, beyond it), and only their recordings."""
+    keep = _keep()
+    starred = [r for r in rows if r.get("starred")]
+    plain = [r for r in rows if not r.get("starred")]
+    kept_plain = plain[-keep:] if keep else []
+    rows = sorted(starred + kept_plain, key=lambda r: r.get("at", 0))
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    tmp = HISTORY.with_suffix(".tmp")
+    _private_write(tmp, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode())
+    os.replace(tmp, HISTORY)
+    wanted = {r.get("audio") for r in rows if r.get("audio")}
+    # Only recordings of entries that were read and let go are deleted: one belonging to a line that couldn't be
+    # read stays on disk (audit, Dec 2026). forget(None) clears the folder itself.
+    for name in (known or set()) - wanted:
+        try:
+            (RECORDINGS / name).unlink()
+        except OSError:
+            pass
+
+
+def _remember(text: str, seconds: float, pcm: bytes = b"", info: dict | None = None) -> None:
+    """History (Settings ▸ Dictation): the text, how it was heard and - unless switched off - the recording, so it
+    can be transcribed again with another model. Kept: the newest `dictation_history_keep` (50)."""
+    from mint.core import prefs
+    with _lock:
+        try:
+            row = {"at": time.time(), "seconds": round(seconds, 1), "text": text}
+            row.update({k: v for k, v in (info or {}).items() if k in ("engine", "model", "raw", "ms", "language",
+                                                                        "error", "tidied", "fallback")})
+            if pcm and prefs.get("dictation_keep_audio") is not False and _keep():
+                RECORDINGS.mkdir(parents=True, exist_ok=True)
+                name = f"dictation-{int(row['at'] * 1000)}.wav"
+                _private_write(RECORDINGS / name, _wav(pcm))
+                row["audio"] = name
+            current = _rows()
+            _save_rows(current + [row], _audio_of(current + [row]))
+        except OSError:
+            log.debug("dictation history", exc_info=True)
+
+
+def history(count: int = 100) -> list[dict]:
+    """Newest first."""
+    return list(reversed(_rows()))[:count]
+
+
+def _audio_of(rows: list[dict]) -> set:
+    return {r["audio"] for r in rows if r.get("audio")}
+
+
+def forget(at: float | None = None) -> None:
+    """One entry (by its time), or all of them with their recordings."""
+    with _lock:
+        rows = _rows()
+        known = _audio_of(rows)
+        rows = [r for r in rows if at is not None and abs(r.get("at", 0) - at) > 1e-6]
+        _save_rows(rows, known)
+        if at is None:
+            try:
+                for file in RECORDINGS.glob("*.wav"):
+                    file.unlink()
+            except OSError:
+                pass
+
+
+def star(at: float, on: bool = True) -> None:
+    with _lock:
+        rows = _rows()
+        for row in rows:
+            if abs(row.get("at", 0) - at) < 1e-6:
+                row["starred"] = bool(on)
+        _save_rows(rows, _audio_of(rows))
+
+
+def again(at: float, model_id: str | None = None) -> str:
+    """Transcribe a kept recording again with the model on this Mac (another one if given): its text is replaced.
+    -> the new text, or what went wrong."""
+    rows = _rows()
+    row = next((r for r in rows if abs(r.get("at", 0) - at) < 1e-6), None)
+    if row is None or not row.get("audio") or not (RECORDINGS / row["audio"]).exists():
+        return "That recording isn't kept any more."
+    import wave as wavelib
+    try:
+        with wavelib.open(str(RECORDINGS / row["audio"])) as w:
+            pcm = w.readframes(w.getnframes())
+        text, info = transcribe_local(pcm, model_id=model_id)
+    except Exception as error:
+        log.info("transcribing again: %s", error)
+        return f"Couldn't transcribe it again: {str(error)[:120]}"
+    if not text:
+        return "Nothing recognised this time - the text is kept as it was."
+    with _lock:
+        rows = _rows()
+        for r in rows:
+            if abs(r.get("at", 0) - at) < 1e-6:
+                for stale in ("error", "tidied", "fallback"):
+                    r.pop(stale, None)
+                r.update({k: v for k, v in info.items() if k in ("engine", "model", "raw", "ms", "language",
+                                                                  "tidied")}, text=text)
+        _save_rows(rows, _audio_of(rows))
+    return text or "(nothing recognised)"
 
 
 def last(n: int = 1) -> list[dict]:
-    try:
-        rows = [json.loads(line) for line in HISTORY.read_text().splitlines() if line.strip()]
-    except (OSError, ValueError):
-        return []
+    rows = [r for r in _rows() if r.get("text")]
     return rows[-n:]
 
 
