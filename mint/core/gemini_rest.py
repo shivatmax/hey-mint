@@ -99,3 +99,17 @@ def generate(parts: list, models: list[str]) -> tuple[str, str]:
                 continue                                    # the other key, for this model
             break
     raise GeminiError(final_kind(kinds), f"no Gemini model answered: {str(last)[:160]}")
+
+
+def peek(parts: list, model: str, timeout: float = 6.0) -> str:
+    """ONE request with the key that is preferred now, for display-only previews: no retry, no second key, and it never
+    touches the keys' state (no gemini_keys.failed / bench), so an error here can't affect the real transcription.
+    Raises on any error."""
+    _, key = gemini_keys.pick("llm", model)                   # (a read: nothing is changed)
+    request = urllib.request.Request(f"{BASE}{model}:generateContent", data=_body(parts), method="POST", headers={
+        "Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return _text(json.loads(reply.read().decode()))
+    except urllib.error.HTTPError as error:
+        raise GeminiError("busy" if error.code == 429 else "other", f"{error.code} {error.reason}") from None

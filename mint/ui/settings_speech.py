@@ -67,12 +67,57 @@ def _size(n: int) -> str:
     return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
 
 
+_fn = {"state": ""}                # "" | "working" | "fixed" | "relogin" | "failed": the fn / Emoji row, after its button was clicked
+
+
+def _fix_fn(win) -> None:
+    """The one-click fix (only ever from the button): both commands run off the main thread, then the row updates."""
+    from mint.voice import fn_key
+    _fn["state"] = "working"
+
+    def done(state: str) -> None:
+        _fn["state"] = state                                     # fixed | relogin | failed
+        AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+    fn_key.fix(done)
+    win.refresh(keep_scroll=True)
+
+
+def _fn_wanted() -> bool:
+    from mint.voice import fn_key
+    key = (prefs.get("shortcuts") or {}).get("dictate")
+    return key == "fn" and (_fn["state"] in ("fixed", "relogin", "working", "failed") or fn_key.needs_fix(key))
+
+
+def _fn_row(win, page) -> None:
+    """fn is the dictation key but macOS also opens Emoji & Symbols on it: say so, with a Fix it button."""
+    state = _fn["state"]
+    if state == "fixed":
+        win._row_badge(page, "fn is only for dictation", "Fixed ✓", "ok", "macOS no longer opens Emoji & Symbols on fn.", w=120)
+        return
+    if state == "relogin":
+        win._row_badge(page, "fn is only for dictation", "Fixed", "ok",
+                       "Fixed - takes effect after you log out and in.", w=120)
+        return
+    hint = ("Use fn only for dictation (macOS also opens emoji on fn): a tap of fn can open the emoji picker and the "
+            "text goes in there instead.")
+    if state == "failed":
+        hint = "That didn't work: set System Settings ▸ Keyboard ▸ “Press 🌐 key to” to Do Nothing."
+    working = state == "working"
+    win._row_buttons(page, "fn also opens Emoji & Symbols",
+                     [("Fixing…" if working else "Fix it", 100, (lambda: None) if working else (lambda: _fix_fn(win)), True)], hint)
+
+
 def page(win, page, facts: dict) -> None:
     from mint.voice import local_speech
     name = prefs.name()
 
     def changed():
         win.refresh(keep_scroll=True)
+
+    if _fn_wanted():
+        page.section("The fn key")
+        _fn_row(win, page)
+        page.end()
 
     page.section("How it hears you")
     now = facts.get("engine_now")
@@ -91,8 +136,8 @@ def page(win, page, facts: dict) -> None:
     win._row_switch(page, "speech_fillers", "Remove filler words", "“um”, “uh”, “hmm” - and a word said three times "
                     "in a row becomes one.")
     win._row_switch(page, "dictation_live_text", "Show the words as you speak",
-                    "A small panel under the notch shows what's heard while you hold the key (on this Mac's model "
-                    "only; nothing is sent). ✕ or Esc throws it away.")
+                    "A small panel under the notch shows what's heard while you talk. With Gemini as the writer, a "
+                    "short clip goes to Gemini about once a second for it. ✕ or Esc throws it away.")
     win._row_switch(page, "dictation_ai_tidy", "Also clean it up with AI",
                     "On this Mac's text: Gemini fixes punctuation and your corrections (“Friday - no, Thursday”). "
                     "Sends the text, not your voice.")

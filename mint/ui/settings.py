@@ -1587,7 +1587,7 @@ class SettingsWindow:
         meter_w, gap = (150 if len(windows) <= 2 else 112), 16
         card, top, left, h = page.row(title, when, height=58,
                                       control_w=len(windows) * meter_w + (len(windows) - 1) * gap)
-        name = {"claude": "Claude", "codex": "Codex"}[app] if not app_block else "Claude app"
+        name = {"claude": "Claude", "codex": "Codex", "chatgpt": "ChatGPT"}[app] if not app_block else "Claude app"
         for i, (label, used, resets) in enumerate(windows):
             meter = settings_art.usage_meter(
                 AppKit.NSMakeRect(left + i * (meter_w + gap), top + (h - 40) / 2 + 1, meter_w, 40),

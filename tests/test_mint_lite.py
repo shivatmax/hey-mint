@@ -601,9 +601,9 @@ def test_the_pill_is_shown_without_live_words_only_in_lite(monkeypatch):
     calls = []
     monkeypatch.setattr(dictation, "_live_view", lambda call, *a: calls.append(call))
     monkeypatch.setattr(dictation, "engine", lambda: "gemini")
-    monkeypatch.setattr(dictation, "prefs_get", lambda key: None)
+    monkeypatch.setattr(dictation, "prefs_get", lambda key: False if key == "dictation_live_text" else None)
     dictation._live_start()
-    assert calls == ["skip"], "the full Mint: the island shows it"
+    assert calls == ["skip"], "the full Mint, live words off: the island shows it"
     calls.clear()
     monkeypatch.setattr(dictation, "PILL_ALWAYS", True)
     dictation._live_start()
@@ -990,19 +990,14 @@ def test_a_failed_dictation_tells_the_user_why_in_the_pill(monkeypatch):
     assert [c[0] for c in calls] == ["cancel"]
     # the view: the reason replaces the hint for ~3.5 s, then it folds
     view = dictation_live._View()
-    shown = []
+    view._build()
     view.visible, view.generation = True, 1
-    view.panel = types.SimpleNamespace(orderOut_=lambda x: None)
-    view.xpanel = types.SimpleNamespace(orderOut_=lambda x: None)
-    view.hint = types.SimpleNamespace(setStringValue_=lambda t: shown.append(t), setTextColor_=lambda c: None,
-                                      sizeToFit=lambda: None)
-    view.label = types.SimpleNamespace(setStringValue_=lambda t: shown.append(("label", t)), setTextColor_=lambda c: None)
-    view._layout = lambda animated=False, start_small=False: None
     timers = []
     monkeypatch.setattr(dictation_live.threading, "Timer", lambda delay, fn: timers.append(delay) or
                         types.SimpleNamespace(start=lambda: None))
     view._failed(1, "Didn't hear anything")
-    assert "Didn't hear anything" in shown and timers == [dictation_live.ERROR_SECONDS]
+    assert view.hint.stringValue() == "Didn't hear anything" and view.mode == "failed"
+    assert timers == [dictation_live.ERROR_SECONDS]
     assert dictation_live.ERROR_SECONDS >= 3.0
 
 

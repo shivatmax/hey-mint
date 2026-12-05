@@ -118,14 +118,30 @@ THINK_SYSTEM = ("You do one piece of background work for Mint, a Mac assistant: 
 JSON_NOTE = "\n\nReply with the JSON only - no code fence, no words before or after."
 
 
-def claude_thinks(kind: str = "") -> bool:
-    """Does Think with Claude cover Mint's background thinking now (prefs claude_brain + claude_for)? Never blocks
-    on a sign-in check: unknown counts as no (and a check starts in the background)."""
+def _brain_scope() -> bool:
     try:
         from mint.core import prefs
+        return str(prefs.get("claude_for") or "everything") == "everything"
+    except Exception:
+        return False
+
+
+def claude_thinks(kind: str = "") -> bool:
+    """Does Think with Claude cover Mint's background thinking now (brain "claude" + the use-it-for choice)? Never
+    blocks on a sign-in check: unknown counts as no (and a check starts in the background)."""
+    try:
         from mint.agents import claude_plan
-        return (str(prefs.get("claude_for") or "everything") == "everything" and claude_plan.enabled()
-                and claude_plan._ready_cached())
+        return _brain_scope() and claude_plan.enabled() and claude_plan._ready_cached()
+    except Exception:
+        return False
+
+
+def chatgpt_thinks(kind: str = "") -> bool:
+    """The same for the ChatGPT plan (brain "chatgpt"). The brains exclude each other (prefs.get("brain")), so at
+    most one of claude_thinks / chatgpt_thinks is true - there is no Claude-to-ChatGPT fallback."""
+    try:
+        from mint.agents import codex_plan
+        return _brain_scope() and codex_plan.enabled() and codex_plan._ready_cached()
     except Exception:
         return False
 
@@ -192,28 +208,35 @@ def _usable_json(data) -> bool:
 
 def think(prompt: str, models: list[str] | None = None, *, json: bool = False, system: str = "",
           kind: str = "", budget: float | None = None, with_model: bool = False, errors: bool = False):
-    """Background thinking: the user's Claude plan when Think with Claude covers everything (claude_thinks), else -
-    or when Claude fails or gives an unusable answer - Gemini (`models`). Text in, text out; json=True -> the parsed
-    JSON (None if no model gave any, like ask_json; with errors=True Gemini's own error is raised instead). Text
-    only: audio and pictures stay with generate(). Off the main thread (it blocks). `kind`: what it is for, in the
-    log. with_model=True -> (answer, the model that really gave it: "claude-…" or the Gemini model)."""
+    """Background thinking: the chosen brain's plan - Claude (claude_thinks) or ChatGPT (chatgpt_thinks); only one
+    is ever on - when it covers everything, else - or when it fails or gives an unusable answer - Gemini (`models`).
+    Text in, text out; json=True -> the parsed JSON (None if no model gave any, like ask_json; with errors=True
+    Gemini's own error is raised instead). Text only: audio and pictures stay with generate(). Off the main thread (it blocks). `kind`: what it is for, in the
+    log. with_model=True -> (answer, the model that really gave it: "claude-…", "gpt-…" or the Gemini model)."""
     def done(answer, model: str):
         return (answer, model) if with_model else answer
 
-    if claude_thinks(kind):
+    for name, thinks in (("claude", claude_thinks), ("chatgpt", chatgpt_thinks)):
+        if not thinks(kind):
+            continue
+        label = "Claude" if name == "claude" else "ChatGPT"
         try:
-            from mint.agents import claude_plan
-            which = claude_plan.model()
-            text = claude_plan.think(prompt + (JSON_NOTE if json else ""), system or THINK_SYSTEM, which)
+            if name == "claude":
+                from mint.agents import claude_plan as brain
+            else:
+                from mint.agents import codex_plan as brain
+            which = brain.model()
+            text = brain.think(prompt + (JSON_NOTE if json else ""), system or THINK_SYSTEM, which)
             if json:
                 data = _json_rescue(text)
                 if _usable_json(data):
                     return done(data, which)
-                log.info("think %s: Claude's answer wasn't usable JSON; Gemini instead", kind or "")
+                log.info("think %s: %s's answer wasn't usable JSON; Gemini instead", kind or "", label)
             elif text.strip():
                 return done(text, which)
         except Exception as error:
-            log.info("think %s on Claude failed (%s); Gemini instead", kind or "", str(error)[:160])
+            log.info("think %s on %s failed (%s); Gemini instead", kind or "", label, str(error)[:160])
+        break                                  # only one brain is ever on: its failure goes to Gemini
     contents = f"{system}\n\n{prompt}" if system else prompt
     if json:
         try:

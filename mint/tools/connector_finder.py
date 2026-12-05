@@ -358,21 +358,41 @@ def _json_in(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _brain() -> str:
+    try:
+        from mint.core import prefs
+        return str(prefs.get("brain") or "gemini")
+    except Exception:
+        return "gemini"
+
+
 def research(text: str, name: str, say=None) -> dict:
-    """What the web says about `name`'s MCP server: Claude Haiku with web search on the user's Claude plan, else
+    """What the web says about `name`'s MCP server: ChatGPT with web search on the user's ChatGPT plan (when that is
+    the thinking brain), else Claude Haiku with web search on the user's Claude plan, else
     Gemini with Google Search (hub_builder.research). {} when neither found anything."""
     say = say or (lambda _t: None)
+    brain = _brain()
     try:
-        from mint.agents import claude_plan
-        if claude_plan.can_search():
-            say(f"Searching the web for {name}'s connector (Claude Haiku)…")
-            data = _json_in(claude_plan.ask_web(RESEARCH.format(text=text.replace('"', "'"), name=name),
-                                                timeout=150))
-            if data:
-                data["by"] = "Claude Haiku"
-                return data
+        if brain == "chatgpt":                       # one brain at a time: no Claude behind ChatGPT
+            from mint.agents import codex_plan
+            if codex_plan.can_search():
+                say(f"Searching the web for {name}'s connector (ChatGPT)…")
+                data = _json_in(codex_plan.ask_web(RESEARCH.format(text=text.replace('"', "'"), name=name),
+                                                   timeout=150))
+                if data:
+                    data["by"] = "ChatGPT"
+                    return data
+        elif brain == "claude":                      # Gemini chosen: straight to Gemini, whatever is signed in
+            from mint.agents import claude_plan
+            if claude_plan.can_search():
+                say(f"Searching the web for {name}'s connector (Claude Haiku)…")
+                data = _json_in(claude_plan.ask_web(RESEARCH.format(text=text.replace('"', "'"), name=name),
+                                                    timeout=150))
+                if data:
+                    data["by"] = "Claude Haiku"
+                    return data
     except Exception as error:
-        log.info("claude research %s: %s", name, str(error)[:160])
+        log.info("%s research %s: %s", "chatgpt" if brain == "chatgpt" else "claude", name, str(error)[:160])
     say(f"Searching the web for {name}'s connector (Gemini)…")
     try:
         info = hub_builder.research(name)

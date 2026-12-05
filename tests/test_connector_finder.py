@@ -175,6 +175,7 @@ def test_claude_research_reads_the_json(monkeypatch):
     except ImportError:
         pytest.skip("no claude_plan")
     asked = []
+    monkeypatch.setattr(finder, "_brain", lambda: "claude")
     monkeypatch.setattr(claude_plan, "can_search", lambda: True)
     monkeypatch.setattr(claude_plan, "ask_web", lambda prompt, timeout=0: asked.append(prompt) or
                         'Found it.\n```json\n{"app": "Zepto", "mcp_url": "https://mcp.zepto.co.in/mcp"}\n```')

@@ -204,6 +204,11 @@ def chain(agent: dict) -> list[tuple[str, str]]:
         if claude_plan.enabled():
             out.append(("claude", claude_plan.model()))
             seen.add(out[0])
+        else:                                   # one brain at a time: the ChatGPT plan only when Claude isn't it
+            from mint.agents import codex_plan
+            if codex_plan.enabled():
+                out.append(("chatgpt", codex_plan.model()))
+                seen.add(out[0])
     for ref in refs:
         provider, model = catalog.split(ref, default)
         if (provider, model) not in seen and model:
@@ -220,6 +225,9 @@ def _problem(provider: str) -> str:
     if provider == "claude":
         from mint.agents import claude_plan
         return claude_plan.problem()
+    if provider == "chatgpt":
+        from mint.agents import codex_plan
+        return codex_plan.problem()
     spec = catalog.all_providers().get(provider)
     if spec is None:
         return f"'{provider}' is not a provider Mint knows."
@@ -341,6 +349,9 @@ def _call(provider: str, model: str, system: str, messages: list[dict], tools: l
     if provider == "claude":                 # the user's Claude plan through the Claude Code CLI
         from mint.agents import claude_plan
         return claude_plan.chat(model, system, messages, tools, effort)
+    if provider == "chatgpt":                # the user's ChatGPT plan through the Codex CLI, text only
+        from mint.agents import codex_plan
+        return codex_plan.chat(model, system, messages, tools, effort)
     kind = catalog.all_providers()[provider]["kind"]
     if kind == "responses":
         return _responses(model, system, messages, tools, effort=effort)

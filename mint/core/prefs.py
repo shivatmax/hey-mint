@@ -235,11 +235,17 @@ DEFAULTS: dict = {
     # microphone - a headset mic held open switches the earbuds to call quality (everything sounds muddy).
     "bluetooth_mic": False,
     "share_mic_apps": [],              # extra bundle ids to step aside for
+    # Which model does Mint's thinking: "gemini" (default) | "claude" (the user's Claude plan, agents/claude_plan.py) |
+    # "chatgpt" (the user's ChatGPT plan, agents/codex_plan.py). ONE at a time, and no fallback between Claude and
+    # ChatGPT: whichever is chosen falls back to Gemini when it can't answer. Not stored until chosen: it is derived
+    # from the old claude_brain switch (see get()), so people who had Think with Claude on stay on Claude.
+    "brain": "gemini",
+    "chatgpt_model": "gpt-6-luna",             # gpt-6-luna | gpt-6.1-sol | gpt-6-astra (agents/codex_plan.py MODELS)
     # Think with Claude (agents/claude_plan.py): Mint's long jobs (ask_apps, background_task) run on the user's own
     # Claude plan through the Claude Code CLI, signed in separately for Mint; Gemini stays the voice and the backup.
     "claude_brain": False,
     "claude_brain_model": "claude-haiku-5-5",   # claude-haiku-5-5 | claude-sonnet-5-5 | claude-opus-5-5
-    # What Think with Claude covers: "everything" = also Mint's background thinking (meeting notes, connector research
+    # What the chosen brain (Claude or ChatGPT) covers: "everything" = also Mint's background thinking (meeting notes, connector research
     # and plans, summaries, briefings, drafts...: llm.think) / "long" = only the long jobs (ask_apps, background_task).
     # Gemini answers whenever Claude can't (signed out, over its limit, busy). Audio, pictures and quick in-turn steps
     # stay on Gemini.
@@ -341,10 +347,22 @@ def is_set(key: str) -> bool:
         return key in _values
 
 
+BRAINS = ("gemini", "claude", "chatgpt")
+
+
+def _brain(values: dict) -> str:
+    """The thinking brain: the chosen one, else (settings from before ChatGPT, or never chosen) Claude when the old
+    claude_brain switch was on, else Gemini. A bad value counts as never chosen."""
+    chosen = values.get("brain")
+    if chosen in BRAINS:
+        return chosen
+    return "claude" if values.get("claude_brain") else "gemini"
+
+
 def get(key: str):
     with _lock:
         _ensure_loaded()
-        value = _values.get(key, DEFAULTS.get(key))
+        value = _brain(_values) if key == "brain" else _values.get(key, DEFAULTS.get(key))
     if isinstance(value, dict) and isinstance(DEFAULTS.get(key), dict):
         return {**DEFAULTS[key], **value}
     return value
@@ -423,7 +441,7 @@ def write_full() -> None:
     with _lock:
         _ensure_loaded()
         for key, value in DEFAULTS.items():
-            _values.setdefault(key, value)
+            _values.setdefault(key, _brain(_values) if key == "brain" else value)
         _save()
 
 
@@ -444,7 +462,7 @@ def check_file() -> None:
 
 
 def get_raw(key: str):
-    return _values.get(key, DEFAULTS.get(key))
+    return _brain(_values) if key == "brain" else _values.get(key, DEFAULTS.get(key))
 
 
 def set_of_keys() -> list:

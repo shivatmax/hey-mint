@@ -239,8 +239,9 @@ def sign_out() -> bool:
 
 
 def enabled() -> bool:
+    """Is the Claude plan the chosen thinking brain? (prefs "brain"; settings from before it count claude_brain.)"""
     from mint.core import prefs
-    return bool(prefs.get("claude_brain"))
+    return prefs.get("brain") == "claude"
 
 
 def model() -> str:
@@ -369,11 +370,15 @@ def _count_usage(alias: str, event: dict, one_shot: bool = False) -> None:
 # --- one Claude session ----------------------------------------------------------------------------------------
 
 class _Session:
-    def __init__(self, exe: str, which: str) -> None:
+    def __init__(self, exe: str, which: str, tools: str = WEB_TOOLS, system: str = PROTOCOL) -> None:
+        """A live `claude -p` stream-json session. `tools`: Claude's own tools it may use ("" = none at all - then
+        WebSearch/WebFetch are refused too); `system`: its system prompt."""
         args = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                "--model", which, "--effort", EFFORT, "--tools", WEB_TOOLS, "--allowedTools", WEB_TOOLS,
-                "--disallowedTools", _NO_LOCAL_FETCH, "--strict-mcp-config", "--disable-slash-commands",
-                "--no-session-persistence", "--setting-sources", "", "--system-prompt", PROTOCOL]
+                "--model", which, "--effort", EFFORT, "--tools", tools]
+        args += ["--allowedTools", tools, "--disallowedTools", _NO_LOCAL_FETCH] if tools else \
+            ["--disallowedTools", "WebSearch,WebFetch," + _NO_LOCAL_FETCH]
+        args += ["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--setting-sources",
+                 "", "--system-prompt", system]
         config_dir().mkdir(parents=True, exist_ok=True)
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      text=True, bufsize=1, cwd=str(work_dir()), env=_env(), start_new_session=True)
@@ -402,8 +407,9 @@ class _Session:
     def alive(self) -> bool:
         return self.proc.poll() is None
 
-    def ask(self, text: str, timeout: float) -> str:
-        """Send one user turn, wait for its result. -> Claude's reply text."""
+    def ask(self, text, timeout: float) -> str:
+        """Send one user turn - text, or a list of content blocks (text and base64 images) - and wait for its
+        result. -> Claude's reply text."""
         self.used = time.monotonic()
         message = {"type": "user", "message": {"role": "user", "content": text}}
         deadline = time.monotonic() + timeout
@@ -968,6 +974,17 @@ def _one_shot(prompt: str, system: str, which: str, tools: str, timeout: float) 
         raise _classify(said or f"claude exited {out.returncode}")
     _count_usage(which, data, one_shot=True)
     return str(data.get("result") or "")
+
+
+def seeing_session(system: str, which: str | None = None) -> _Session:
+    """A private session that sees pictures and has NO tools of its own (no web, no files): for Mint's operator,
+    which sends screenshots and gets back one action at a time. Not pooled: the caller closes it. ClaudeError when
+    Claude Code can't run here."""
+    exe = binary()
+    if not exe:
+        raise ClaudeError("Claude Code isn't installed on this Mac.", "missing")
+    config_dir().mkdir(parents=True, exist_ok=True)
+    return _Session(exe, which or model(), tools="", system=system)
 
 
 def ask_web(prompt: str, timeout: float = 120.0, which: str = DEFAULT_MODEL) -> str:

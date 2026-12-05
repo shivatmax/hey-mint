@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.3 (2026-12-05)
+
+- **Think with your ChatGPT plan:** Settings ▸ Models ▸ "Mint thinks with" now offers Gemini (default), your Claude
+  plan, or your ChatGPT plan - one at a time; Gemini stands in when the chosen plan can't answer. ChatGPT runs through
+  the Codex CLI that ships inside the ChatGPT app (or one you installed), signed in with Mint's own login (never the
+  app's). It thinks with no shell, no file access and no tools (proven against the real CLI); only connector research
+  may search the web. Its 5-hour and weekly limits show under it, read from Mint's own sign-in only. A plan without
+  Codex is told plainly and Mint uses Gemini.
+- **Dictation pill:** a tiny status line ("Listening", "Hands-free · tap fn to paste") and your words live as you
+  speak (local model every ~0.6 s; with Gemini a light model about every 1.5 s, capped), a level meter, "Writing…",
+  a check when done, the reason in orange when not. Nothing overlaps.
+- **The fn key and Emoji & Symbols:** if macOS opens the emoji picker on fn, Settings ▸ Dictation (and the welcome
+  screen) offer a one-click fix; and a picker that pops up during a dictation is closed before the paste, which goes
+  back to the app you dictated in - or stays on the clipboard ("Copied - paste with ⌘V") if that app isn't back.
+
 ## 0.9.2 (2026-12-05)
 
 - **Memory and battery: Mint's Agent MCP server** (the "mint" tools in Claude Code and Codex: check_my_work and the

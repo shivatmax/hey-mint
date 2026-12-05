@@ -57,7 +57,7 @@ def facts() -> dict:
             "custom": {cid: dict(spec, has_key=bool(catalog.key(cid)))
                        for cid, spec in catalog.custom_providers().items()},
             "agents": registry.load(), "codex_problem": _codex_problem(), "codex_models": _codex_models(),
-            "pals": _pals(), "claude": _claude_facts()}
+            "pals": _pals(), "claude": _claude_facts(), "chatgpt": _chatgpt_facts()}
 
 
 def _claude_facts() -> dict:
@@ -67,6 +67,19 @@ def _claude_facts() -> dict:
     return {"installed": have, "status": claude_plan.status() if have else {}, "running": claude_plan.running(),
             "paused": claude_plan.auth_paused(),
             "problem": _safe(claude_plan.problem) if have else ""}    # why Claude can't take a job now ("" = ready)
+
+
+def _chatgpt_facts() -> dict:
+    """The ChatGPT plan: is the Codex CLI here, who is Mint's own ChatGPT signed in as (codex_plan.status, cached),
+    and its last limits reading (never run here: the Refresh button and the page's own background check do)."""
+    from mint.agents import codex_plan
+    have = bool(codex_plan.binary())
+    state = codex_plan.status() if have else {}
+    return {"installed": have, "status": state, "paused": codex_plan.auth_paused(),
+            "blocked": codex_plan.plan_blocked(), "problem": _safe(codex_plan.problem) if have else "",
+            "limits": codex_plan.limits_cached() if state.get("loggedIn") else None,
+            "limits_age": codex_plan.limits_age(), "login_pending": codex_plan.login_pending(),
+            "login_note": codex_plan.login_note()}
 
 
 def _safe(work) -> str:
@@ -149,7 +162,7 @@ def _codex_problem() -> str:
 def page(win, page, facts: dict) -> None:
     advanced = win._advanced()
     _gemini_section(win, page, facts)
-    _claude_section(win, page, facts)
+    _thinking_section(win, page, facts)
     win._anchor(page, "model_keys")                 # the AI model providers connector's Settings…
     _providers_section(win, page, facts)
     if advanced:
@@ -203,70 +216,294 @@ def _claude_buttons(win, page, title, buttons, hint="", icon="anthropic") -> Non
     win._row_buttons(page, title, buttons, hint=hint, icon=icon or "anthropic")
 
 
-def _claude_section(win, page, facts: dict) -> None:
-    """One switch, the model, and Mint's own Claude sign-in (separate from the Claude app and the terminal)."""
+BRAINS = [("gemini", "Gemini (default)"), ("claude", "Claude plan"), ("chatgpt", "ChatGPT plan")]
+GET_CHATGPT = "https://openai.com/chatgpt/download/"
+
+
+def chatgpt_plan_words(status: dict) -> str:
+    """Which plan Mint's ChatGPT is signed in with: "Plus plan" (the account's email is shown nowhere in Settings).
+    "" when signed out; "your plan" when ChatGPT didn't say."""
+    from mint.agents import codex_plan
+    if not status or not status.get("loggedIn"):
+        return ""
+    name = codex_plan._words(status.get("plan"))
+    return f"{name} plan" if name else "your plan"
+
+
+def chatgpt_state_words(info: dict, chosen: bool = True) -> tuple[str, str]:
+    """(title, hint) of the ChatGPT row in plain words: Not installed / Sign in / Signed in as Plus plan / Problem.
+    `info`: the page's facts ("chatgpt")."""
+    from mint.agents import codex_plan
+    st = info.get("status") or {}
+    if not info.get("installed"):
+        return ("ChatGPT plan · Not installed", "Install the ChatGPT app or the Codex CLI.")
+    if info.get("login_pending"):
+        return ("ChatGPT plan · Waiting for you", "Waiting for you to sign in in the browser…")
+    if info.get("blocked"):
+        return ("ChatGPT plan · Problem", codex_plan.PLAN_WORDS)
+    if info.get("paused"):
+        return ("ChatGPT plan · Sign in again", "ChatGPT refused Mint's sign-in (it may have expired). Gemini answers "
+                                                "meanwhile.")
+    if st.get("loggedIn"):
+        if st.get("authMethod") not in (None, "", "chatgpt"):
+            return ("ChatGPT plan · Problem", "This sign-in bills API usage, not your ChatGPT plan - sign out, then "
+                                              "sign in with your ChatGPT account.")
+        extra = str(info.get("problem") or "") if chosen else ""
+        return (f"ChatGPT plan · Signed in as {chatgpt_plan_words(st)}",
+                extra or "Mint's own sign-in. The ChatGPT app and your terminal keep their own accounts.")
+    if st.get("problem") == "unknown":
+        return ("ChatGPT plan · Problem", "Codex didn't answer when Mint checked its sign-in. Gemini answers meanwhile.")
+    return ("ChatGPT plan · Sign in", str(info.get("login_note") or "") or
+            "Opens your browser: choose the ChatGPT account Mint should use.")
+
+
+def _brain_changed(win) -> None:
+    """The Thinking pop-up moved: one brain only, so the switch the older Claude row had follows it, the other
+    brain's warm sessions close, and the rows below are rebuilt for the new one."""
     from mint.core import prefs
     from mint.agents import claude_plan
-    info = facts.get("claude") or {}
-    st = info.get("status") or {}
-    page.section("Claude (your plan)")
-    card, top, x, h = page.row("Think with Claude",
-                               "Long jobs - what's in Linear or Slack, going through mail, analysing, research - run "
-                               "on your Claude plan. Gemini stays the voice and the quick replies, and takes over if "
-                               "Claude can't answer. Claude starts when you say the wake word or hold the talk keys, "
-                               "and closes after 5 minutes unused.", control_w=38, icon="anthropic")
+    from mint.agents import codex_plan
+    brain = prefs.get("brain")
+    prefs.set("claude_brain", brain == "claude")
+    if brain != "claude":
+        _in_background(claude_plan.close_idle)
+    if brain == "chatgpt":
+        _in_background(lambda: (codex_plan.status(fresh=True), codex_plan.limits(fresh=True),
+                                AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))))
+    AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
 
-    def switched(on: bool) -> None:
-        prefs.set("claude_brain", on)
-        if not on:
-            _in_background(claude_plan.close_idle)
-    win._switch(card, x, top + (h - 22) / 2, bool(prefs.get("claude_brain")), switched)
-    win._row_popup(page, "claude_brain_model", "Claude model",
-                   [("claude-haiku-5-5", "Haiku 5.5 - fast (recommended)"),
-                    ("claude-sonnet-5-5", "Sonnet 5.5 - smarter, slower"),
-                    ("claude-opus-5-5", "Opus 5.5 - best, slowest and uses your plan's limits fastest")], w=330,
-                   on_change=lambda *_: _in_background(claude_plan.close_idle))
-    if prefs.get("claude_brain"):
-        win._row_popup(page, "claude_for", "Use Claude for",
+
+def _thinking_section(win, page, facts: dict) -> None:
+    """Which model does Mint's thinking: Gemini (default), your Claude plan or your ChatGPT plan - one at a time,
+    each with its own sign-in (separate from the Claude / ChatGPT apps and the terminal)."""
+    from mint.core import prefs
+    brain = prefs.get("brain")
+    claude, chatgpt = facts.get("claude") or {}, facts.get("chatgpt") or {}
+    page.section("Thinking")
+    win._row_popup(page, "brain", "Mint thinks with", BRAINS, w=190, on_change=lambda: _brain_changed(win),
+                   hint="Long jobs - Linear or Slack, mail, research - meeting notes, drafts and connector research "
+                        "run on the one you pick. Gemini stays the voice and answers whenever it can't. Only one at a "
+                        "time.")
+    _claude_rows(win, page, claude, brain == "claude")
+    _chatgpt_rows(win, page, chatgpt, brain == "chatgpt")
+    if brain in ("claude", "chatgpt"):
+        name = "Claude" if brain == "claude" else "ChatGPT"
+        win._row_popup(page, "claude_for", "Use it for",
                        [("everything", "Everything Mint thinks about (recommended)"), ("long", "Long jobs only")],
-                       hint="Meeting notes, connector research and plans, summaries, briefings and drafts run on "
-                            "your Claude plan; Gemini answers when Claude can't. Audio, pictures and quick steps "
+                       hint=f"Meeting notes, connector research and plans, summaries, briefings and drafts run on "
+                            f"your {name} plan; Gemini answers when {name} can't. Audio, pictures and quick steps "
                             "stay on Gemini.", w=300)
+        if brain == "claude":
+            win._row_popup(page, "claude_brain_model", "Claude model",
+                           [("claude-haiku-5-5", "Haiku 5.5 - fast (recommended)"),
+                            ("claude-sonnet-5-5", "Sonnet 5.5 - smarter, slower"),
+                            ("claude-opus-5-5", "Opus 5.5 - best, slowest and uses your plan's limits fastest")],
+                           w=330, on_change=lambda *_: _in_background(_close_claude))
+        else:
+            from mint.agents import codex_plan
+            win._row_popup(page, "chatgpt_model", "ChatGPT model",
+                           [("gpt-6-luna", f"{codex_plan.MODELS['gpt-6-luna']} - fast (recommended)"),
+                            ("gpt-6.1-sol", f"{codex_plan.MODELS['gpt-6.1-sol']} - smarter, slower"),
+                            ("gpt-6-astra", f"{codex_plan.MODELS['gpt-6-astra']} - best, uses limits fastest")],
+                           w=300)
+        info = claude if brain == "claude" else chatgpt
+        if info.get("installed"):
+            _ready_row(win, page, brain, info)
+    page.text("Claude and ChatGPT answer only through their own CLI, signed in by you. When the one you pick can't "
+              "answer (signed out, over the limit), Gemini does.", size=12, alpha=0.7)
+    page.end("Nothing leaves the CLI's own sign-in: Mint never sees your password or tokens.")
+
+
+def _close_claude() -> None:
+    from mint.agents import claude_plan
+    claude_plan.close_idle()
+
+
+def _ready_row(win, page, brain: str, info: dict) -> None:
+    """Ready now? + Test (a tiny real question), and for ChatGPT its live 5-hour / weekly bars with Refresh."""
+    st = info.get("status") or {}
+    where = {}
+    if brain == "claude":
+        ready = claude_ready_words(info)
+    else:
+        ready = str(info.get("problem") or "") or "Ready - ChatGPT can take a job now."
+    if st.get("loggedIn"):
+        test = _claude_test_row if brain == "claude" else _chatgpt_test_row
+        win._row_buttons(page, "Ready now?", [("Test", 80, lambda: test(where.get("label")))], hint=ready,
+                         icon="anthropic" if brain == "claude" else "openai")
+        where["label"] = page.hint
+    else:
+        page.text(ready, size=12, alpha=0.7)
+    if brain == "chatgpt" and st.get("loggedIn") and st.get("authMethod") in (None, "", "chatgpt"):
+        _chatgpt_limits(win, page, info)
+
+
+def _chatgpt_limits(win, page, info: dict) -> None:
+    """The 5-hour and weekly bars of the account Mint's ChatGPT is signed in to (codex_plan.limits: the CLI's own
+    app-server, Mint's own CODEX_HOME), a Refresh link, and a background check when the reading is old."""
+    limits = info.get("limits")
+    if limits:
+        plan = chatgpt_plan_words(info.get("status") or {})
+        win._limit_meters(page, "chatgpt", limits, f"ChatGPT plan · {plan}" if plan else "Usage limits")
+    age = info.get("limits_age")
+    if age is None or age > 300:
+        _limits_in_background(win, auto=True)
+    win._note_link(page, ("Couldn't refresh just now - these figures may be out of date." if limits.get("stale")
+                          else "Limits of the account Mint's ChatGPT is signed in to.") if limits else
+                   "Usage limits show here once ChatGPT reports them.", "Refresh limits",
+                   lambda: _limits_in_background(win))
+
+
+_limits_busy = threading.Event()
+
+
+def _limits_in_background(win, auto: bool = False) -> None:
+    """codex_plan.limits(fresh=True) off the main thread, then the page is redrawn if the reading changed."""
+    from mint.agents import codex_plan
+    if _limits_busy.is_set():
+        return
+    _limits_busy.set()
+    before = (codex_plan.limits_cached() or {}).get("at")
+
+    def run():
+        try:
+            fresh = codex_plan.limits(fresh=not auto)
+        finally:
+            _limits_busy.clear()
+        if not auto or (fresh or {}).get("at") != before:
+            AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+    threading.Thread(target=run, daemon=True, name="chatgpt-limits").start()
+
+
+def _claude_rows(win, page, info: dict, chosen: bool) -> None:
+    """Claude Code: install, sign in (Mint's own login), sign out."""
+    st = info.get("status") or {}
     if not info.get("installed"):
-        _claude_buttons(win, page, "Claude Code", [("Get it…", 90, lambda: _open("https://claude.com/download"))],
-                         hint="Mint thinks with Claude through Claude Code, which comes with paid Claude plans "
-                              "(Pro, Max, Team). Install it, then connect it here.", icon="")
+        _claude_buttons(win, page, "Claude plan · Not installed",
+                        [("Get it…", 90, lambda: _open("https://claude.com/download"))],
+                        hint="Install Claude Code (it comes with Pro, Max and Team plans), then sign in here.")
     elif info.get("paused"):
-        _claude_buttons(win, page, "Claude Code needs connecting again",
-                         [("Reconnect…", 110, lambda: _claude_sign_in(win), True),
-                          ("Disconnect", 100, lambda: _claude_sign_out(win))],
-                         hint="Claude refused Mint's login (it may have expired). Gemini answers meanwhile.")
+        _claude_buttons(win, page, "Claude plan · Sign in again",
+                        [("Sign in…", 100, lambda: _claude_sign_in(win), True),
+                         ("Sign out", 100, lambda: _claude_sign_out(win))],
+                        hint="Claude refused Mint's sign-in (it may have expired). Gemini answers meanwhile.")
     elif st.get("loggedIn"):
         who = claude_account_words(st)
         api_billed = st.get("authMethod") not in (None, "", "claude.ai")
-        _claude_buttons(win, page, f"Connected: {who or 'Claude'}",
-                         [("Disconnect", 100, lambda: _claude_sign_out(win))],
-                         hint=("This login bills API usage, not your Claude plan - disconnect, then connect with your "
-                               "Claude account to use the plan." if api_billed else
-                               "Mint's own Claude login. Your Claude app and terminal keep their own accounts."))
+        _claude_buttons(win, page, "Claude plan · Signed in",
+                        [("Sign out", 100, lambda: _claude_sign_out(win))],
+                        hint=("Problem: this sign-in bills API usage, not your Claude plan - sign out, then sign in "
+                              "with your Claude account." if api_billed else
+                              (f"{who}. " if who else "") + "Mint's own sign-in. Your Claude app and terminal "
+                              "keep their own accounts."))
     elif st.get("problem") == "unknown":
-        _claude_buttons(win, page, "Claude Code", [("Check again", 100, lambda: _claude_recheck(win))],
-                         hint="Claude Code didn't answer when Mint checked its sign-in. Gemini answers meanwhile.")
+        _claude_buttons(win, page, "Claude plan · Problem", [("Check again", 100, lambda: _claude_recheck(win))],
+                        hint="Claude Code didn't answer when Mint checked its sign-in. Gemini answers meanwhile.")
     else:
-        _claude_buttons(win, page, "Claude Code", [("Connect Claude Code…", 170, lambda: _claude_sign_in(win), True)],
-                         hint="Opens claude.ai in your browser: choose the account Mint should use (e.g. your Team "
-                              "plan). Your Claude app and terminal keep their own accounts.")
-    if info.get("installed"):
-        where = {}
-        ready = claude_ready_words(info)
-        if st.get("loggedIn"):
-            win._row_buttons(page, "Ready now?", [("Test", 80, lambda: _claude_test_row(where.get("label")))],
-                             hint=ready, icon="anthropic")
-            where["label"] = page.hint
-        else:
-            page.text(ready, size=12, alpha=0.7)
-        page.text("When Claude can't answer (signed out, over the limit), Gemini answers.", size=12, alpha=0.7)
-    page.end("Claude runs only through Anthropic's own Claude Code, signed in by you.")
+        _claude_buttons(win, page, "Claude plan · Sign in", [("Sign in…", 100, lambda: _claude_sign_in(win), True)],
+                        hint="Opens claude.ai in your browser: choose the account Mint should use (e.g. your Team "
+                             "plan). Your Claude app and terminal keep their own accounts.")
+
+
+def _chatgpt_rows(win, page, info: dict, chosen: bool) -> None:
+    """The ChatGPT plan through Codex: install, sign in (Mint's own CODEX_HOME), sign out."""
+    st = info.get("status") or {}
+    title, hint = chatgpt_state_words(info, chosen)
+    if not info.get("installed"):
+        buttons = [("Get it…", 90, lambda: _open(GET_CHATGPT))]
+    elif info.get("login_pending"):
+        buttons = [("Cancel", 100, lambda: _chatgpt_cancel(win))]
+    elif st.get("loggedIn") or info.get("blocked"):
+        buttons = [("Sign out", 100, lambda: _chatgpt_sign_out(win))]
+        if info.get("paused"):
+            buttons.insert(0, ("Sign in…", 100, lambda: _chatgpt_sign_in(win), True))
+    elif st.get("problem") == "unknown" and not info.get("paused"):
+        buttons = [("Check again", 100, lambda: _chatgpt_recheck(win))]
+    else:
+        buttons = [("Sign in…", 100, lambda: _chatgpt_sign_in(win), True)]
+    win._row_buttons(page, title, buttons, hint=hint, icon="openai")
+
+
+def _chatgpt_test_row(label) -> None:
+    """Test: "Testing…" where the status hint is, then the result, from a background thread."""
+    if label is not None:
+        label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        label.setTextColor_(AppKit.NSColor.controlAccentColor())
+        label.setStringValue_("Testing…")
+
+    def run():
+        words = chatgpt_test()
+        if label is not None:
+            AppHelper.callAfter(label.setStringValue_, words)
+            AppHelper.callAfter(label.setToolTip_, words)
+    _in_background(run)
+
+
+def chatgpt_test() -> str:
+    """One tiny question to Mint's ChatGPT (what llm.think sends it, without Gemini's fallback, so a ChatGPT problem
+    shows instead of being covered up). Blocking: off the main thread. -> "Works - answered in 2.3 s" or the plain
+    problem."""
+    import time
+
+    from mint.core import llm
+    from mint.agents import codex_plan
+    started = time.monotonic()
+    try:
+        problem = codex_plan.problem()
+        if problem and not problem.startswith("The ChatGPT plan isn't the chosen"):
+            return problem
+        text = codex_plan.think("Reply with the single word: ok", llm.THINK_SYSTEM)
+    except Exception as error:
+        return " ".join(str(error).split())[:200] or "ChatGPT didn't answer."
+    if not str(text).strip():
+        return "ChatGPT answered with nothing."
+    return f"Works - answered in {time.monotonic() - started:.1f} s"
+
+
+def _chatgpt_sign_in(win) -> None:
+    """Sign in: the row says "Waiting for you to sign in in the browser…" (with Cancel) at once; a second click while
+    one waits does nothing new (codex_plan.sign_in hands back the waiting login); the reason shows if it fails or
+    times out after 10 minutes."""
+    from mint.agents import codex_plan
+
+    def run():
+        already = codex_plan.login_pending()
+        proc = codex_plan.sign_in()
+        AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+        if proc is not None and not already:
+            if codex_plan.wait_login(proc):
+                codex_plan.limits(fresh=True)
+            AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+    threading.Thread(target=run, daemon=True, name="chatgpt-sign-in").start()
+
+
+def _chatgpt_cancel(win) -> None:
+    from mint.agents import codex_plan
+    codex_plan.cancel_login()
+    AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+
+
+def _chatgpt_recheck(win) -> None:
+    from mint.agents import codex_plan
+
+    def run():
+        codex_plan.status(fresh=True)
+        AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+    threading.Thread(target=run, daemon=True, name="chatgpt-recheck").start()
+
+
+def _chatgpt_sign_out(win) -> None:
+    from mint.agents import codex_plan
+    if not _confirm("Sign out of ChatGPT?", "Mint's thinking goes back to Gemini until you sign in again."):
+        return
+
+    def run():
+        if not codex_plan.sign_out():
+            AppHelper.callAfter(lambda: _confirm("ChatGPT didn't sign out.",
+                                                 "Mint keeps using this account until it does. Try Sign out again "
+                                                 "in a minute, or pick Gemini under Thinking.", only_ok=True))
+        AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+    threading.Thread(target=run, daemon=True, name="chatgpt-sign-out").start()
 
 
 def _claude_test_row(label) -> None:
@@ -322,14 +559,14 @@ def _claude_recheck(win) -> None:
 
 def _claude_sign_out(win) -> None:
     from mint.agents import claude_plan
-    if not _confirm("Disconnect Claude Code?", "Mint's long jobs go back to Gemini until you connect it again."):
+    if not _confirm("Sign out of Claude?", "Mint's thinking goes back to Gemini until you sign in again."):
         return
 
     def run():
         if not claude_plan.sign_out():
             AppHelper.callAfter(lambda: _confirm("Claude Code didn't disconnect.",
                                                  "Mint keeps using this Claude account until it does. Try Sign "
-                                                 "out again in a minute, or turn Think with Claude off.",
+                                                 "out again in a minute, or pick Gemini under Thinking.",
                                                  only_ok=True))
         AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
     threading.Thread(target=run, daemon=True, name="claude-sign-out").start()

@@ -37,7 +37,7 @@ log = logging.getLogger("mint.tools.diet")
 # mid-flow - stop, the plan - stay declared).
 CORE = frozenset({
     "open_app", "open_url", "switch_to", "type_text", "press_key", "scroll", "media_key", "set_volume",
-    "ui_act", "click_text", "click_at", "look", "read_window",
+    "ui_act", "click_text", "click_at", "look", "read_window", "operate",
     "get_status", "recall", "background_task", "plan_task", "step_done", "stop_listening",
 })
 BRIDGE = ("find_tools", "use_tool")
@@ -51,9 +51,10 @@ FAMILIES: dict[str, dict] = {
         "tools": ("ui_elements", "drag", "scroll_to", "menu", "list_open", "quit_app", "open_folder", "desktop",
                   "verify_state", "wait_until_done"),
         "words": "click type button field menu dialog popup window app open folder finder quit close drag drop "
+                 "organize organise arrange desktop icons screen yourself test testing tester qa flow sign up "
                  "scroll list controls elements check verify done wait finished loading search box sidebar tab "
                  "telegram whatsapp slack chatgpt claude vs code electron canvas",
-        "prompts": ("guides.CLICKING",)},
+        "prompts": ("guides.CLICKING", "screen_operator")},
     "chat apps: finding and opening a chat in Telegram, WhatsApp, Slack, Discord, Messages": {
         "label": "chat apps",
         "tools": (),
@@ -513,6 +514,7 @@ def _sources() -> dict:
     from mint.tools import connector_maker
     from mint.tools import convert
     from mint.tools import file_ops
+    from mint.screen import operator as screen_operator
     from mint.tools import hub
     from mint.voice import dictation
     from mint.tools import extra as extra_tools

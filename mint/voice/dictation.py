@@ -406,11 +406,23 @@ def feed(pcm: bytes) -> None:
         threading.Thread(target=finish, daemon=True).start()
 
 
+_baseline: list = [None, 0.0]          # [picker windows on screen at the last key-down, when]
+
+
+def _picker_baseline() -> None:
+    try:
+        from mint.voice import fn_key
+        _baseline[0], _baseline[1] = fn_key.snapshot_pickers(), time.time()
+    except Exception:
+        _baseline[0] = None
+
+
 def prime() -> None:
     """The dictation key went down: record from now, quietly - it may still turn out to be a tap or a shortcut."""
     with _lock:
         if _state.get("mode") in ("recording", "writing"):
             return
+    _picker_baseline()
     if _rec.begin():
         with _lock:
             _levels.clear()
@@ -437,7 +449,11 @@ def start(hands_free: bool = False) -> None:
         if not _rec.on:
             _levels.clear()
         _state.clear()
-        _state.update(mode="recording", started=time.time(), hands_free=hands_free, app=_front_app())
+        _state.update(mode="recording", started=time.time(), hands_free=hands_free, app=_front_app(),
+                      app_pid=_front_pid(), picker_before=_baseline[0] if time.time() - _baseline[1] < 3.0 else "fresh")
+    if _state.get("picker_before") == "fresh":        # (no key-down just before: look now)
+        _picker_baseline()
+        _state["picker_before"] = _baseline[0]
     _rec.begin()                       # (already on since the key went down: keeps what it has)
     print(f"  {time.strftime('%H:%M:%S')} [dictation: listening{' (hands-free)' if hands_free else ''}]", flush=True)
     _live_start()
@@ -464,7 +480,15 @@ def finish() -> None:
     _live_stop()                       # previews end the instant the key is let go
     _live_view("working")
     pcm = _rec.end()
-    threading.Thread(target=_write, args=(pcm,), daemon=True, name="dictation").start()
+    view_gen = _state.get("view_gen")
+
+    def run():
+        _tls.view_gen = view_gen                # (this thread's calls belong to this dictation's pill)
+        try:
+            _write(pcm)
+        finally:
+            _tls.view_gen = None
+    threading.Thread(target=run, daemon=True, name="dictation").start()
 
 
 _rec.on_full = finish          # full at MAX_SECONDS: written down and pasted as if the key had been let go
@@ -542,10 +566,11 @@ def _end(mode: str, **extra) -> None:
         why = extra.pop("why", "")
         print(f"  {time.strftime('%H:%M:%S')} [dictation: failed - {extra.get('error') or 'unknown'}"
               f"{' (' + why + ')' if why else ''}]", flush=True)
+    note = extra.pop("note", "")              # (carried to the pill, not kept in the state)
     with _lock:
         _state.update(mode=mode, ended=time.time(), **extra)
     if mode == "done":
-        _live_view("done", extra.get("text", ""), bool(extra.get("pasted", True)))
+        _live_view("done", extra.get("text", ""), bool(extra.get("pasted", True)), *((note,) if note else ()))
     elif mode == "failed":
         _live_view("failed", str(extra.get("error") or ""))      # the pill says why
     else:
@@ -554,44 +579,84 @@ def _end(mode: str, **extra) -> None:
 
 # --- live words while the key is held (display only) ---------------------------------------------------
 
-PREVIEW_EVERY = 0.8                     # seconds between previews
+PREVIEW_EVERY = 0.6                     # seconds between previews (local model: ~0.15 s each on this Mac)
+PREVIEW_EVERY_GEMINI = 1.5              # ... through Gemini (one at a time: well under the per-minute request quota)
+PREVIEW_CAP_GEMINI_DEFAULT = 20         # ... and at most this many Gemini previews in one dictation
+PREVIEW_CAP_GEMINI = PREVIEW_CAP_GEMINI_DEFAULT
+PREVIEW_ALT_MODELS = ("gemini-2.5-flash-lite",)      # tried for previews if outside the final run's chain
+PREVIEW_SLOW_GEMINI = 2.0               # ... one call every 2 s when previews have to share the final run's model
 PREVIEW_MAX = 3.0                       # ... doubling up to this while the previews say the same thing
 PREVIEW_WINDOW = 8.0                    # seconds of the most recent speech a preview reads (bounds its cost)
+PREVIEW_WINDOW_GEMINI = 6.0             # ... sent to Gemini: the newest seconds only (small upload, fast answer)
 _live_gen = [0]
 NO_SDK = False                          # Mint Lite sets it: Gemini over plain HTTPS (gemini_rest), google.genai never loads
 PILL_ALWAYS = False                     # Mint Lite sets it: show the pill even without live words (no island there)
 
 
-def _live_enabled() -> bool:
-    """Live text only with a speech model on this Mac that is the dictation engine, and the pref not off: previews
-    are never sent to Gemini, so without a model the plain timer stays."""
+def _live_mode() -> str:
+    """Where live words come from: "local" (the model on this Mac: nothing leaves it), "gemini" (the engine is Gemini,
+    so the voice goes there anyway: one lite-model call per preview) or "" (pref off / nothing to preview with)."""
     try:
-        return bool(prefs_get("dictation_live_text") is not False and engine() == "local"
-                    and local_speech_ready())
+        if prefs_get("dictation_live_text") is False:
+            return ""
+        if engine() == "local":
+            return "local" if local_speech_ready() else ""
+        return "gemini"
     except Exception:
-        return False
+        return ""
+
+
+def _live_enabled() -> bool:
+    return bool(_live_mode())
+
+
+_tls = threading.local()               # .view_gen: the pill's generation of the dictation this thread works for
 
 
 def _live_view(call: str, *args) -> None:
-    """Calls into the view (dictation_live), which hops to the main thread itself; never raises."""
+    """Calls into the view (dictation_live), which hops to the main thread itself; never raises. Every call but show
+    belongs to THIS dictation's pill (its generation), so a late call can't land on a newer dictation."""
     try:
         from mint.voice import dictation_live
-        getattr(dictation_live, call)(*args)
+        gen = getattr(_tls, "view_gen", None)
+        if gen is None:
+            gen = _state.get("view_gen")
+        if call == "show" or gen is None:
+            getattr(dictation_live, call)(*args)
+        else:
+            with dictation_live.bound(gen):
+                getattr(dictation_live, call)(*args)
     except Exception:
         log.debug("live dictation view", exc_info=True)
+
+
+def _show_args() -> tuple:
+    """("show",) - or ("show", True) for a hands-free dictation (the pill says how to finish it)."""
+    return ("show", True) if _state.get("hands_free") else ("show",)
+
+
+def _live_show() -> int | None:
+    _live_view(*_show_args())
+    try:
+        from mint.voice import dictation_live
+        _state["view_gen"] = dictation_live.generation()
+        return _state["view_gen"]
+    except Exception:
+        return None
 
 
 def _live_start() -> None:
     _live_gen[0] += 1
     if not _live_enabled():
         if PILL_ALWAYS:
-            _live_view("show")          # Mint Lite has no island: the pill ("Listening…", then "Typed ✓") is the feedback
+            _live_show()                       # Mint Lite has no island: the pill ("Listening…", then "Typed ✓") is the feedback
         else:
             _live_view("skip")
         return
     gen = _live_gen[0]
-    _live_view("show")
-    threading.Thread(target=_live_loop, args=(gen,), daemon=True, name="dictation-preview").start()
+    mode = _live_mode()
+    view_gen = _live_show()
+    threading.Thread(target=_live_loop, args=(gen, mode, view_gen), daemon=True, name="dictation-preview").start()
 
 
 def _live_stop() -> None:
@@ -613,6 +678,34 @@ def _preview_text(pcm: bytes) -> str | None:
                              fillers=prefs.get("speech_fillers") is not False)
 
 
+def _preview_model() -> str:
+    """A model the final transcription never uses (HEAR and TIDY are its chain), so previews can't eat its per-minute
+    quota. If every candidate is in the chain: HEAR[1] (not its first choice), and _gemini_every() slows down."""
+    chain = set(HEAR) | set(TIDY)
+    for model in PREVIEW_ALT_MODELS:
+        if model not in chain:
+            return model
+    others = [m for m in HEAR if m != HEAR[0]]
+    return others[0] if others else HEAR[0]
+
+
+def _gemini_every() -> float:
+    return PREVIEW_EVERY_GEMINI if _preview_model() not in (set(HEAR) | set(TIDY)) else max(PREVIEW_EVERY_GEMINI,
+                                                                                         PREVIEW_SLOW_GEMINI)
+
+
+def _preview_gemini(pcm: bytes) -> str | None:
+    """Words in the newest seconds of `pcm`, display only: ONE call to the lightest Gemini model (no tidy-up, no
+    fallbacks, so one round trip), over plain HTTPS."""
+    from mint.core import gemini_rest
+    pcm = pcm[-int(PREVIEW_WINDOW_GEMINI * RATE) * 2:]
+    ask = ("Transcribe this speech word for word, in the language and script spoken. If nothing is said, return an "
+           "empty string. Return only the transcript.")
+    text = gemini_rest.peek([("audio/wav", _wav(pcm)), ask], _preview_model()).strip()
+    text = text.strip().strip('"').strip()
+    return None if text.lower() in ("(empty)", "empty") else text
+
+
 def _new_speech(pcm: bytes, seconds: float) -> bool:
     """Is there speech in the last `seconds` of `pcm` (what came since the previous preview)? Loudness against the
     room heard in the whole window, so a quiet hold - or silence after the words - is not worth a model run."""
@@ -627,10 +720,13 @@ def _new_speech(pcm: bytes, seconds: float) -> bool:
     return int((newest > max(0.015, min(floor * 3, 0.04))).sum()) >= 2
 
 
-def _live_loop(gen: int) -> None:
+def _live_loop(gen: int, mode: str = "local", view_gen=None) -> None:
     """Level every 0.1 s (cheap); one preview at a time, only when new speech came in, every PREVIEW_EVERY s (slower
     while it keeps saying the same), until released/cancelled."""
-    heard, last, gap, before = 0.0, time.monotonic(), PREVIEW_EVERY, None
+    every = _gemini_every() if mode == "gemini" else PREVIEW_EVERY
+    previews_off = False                # the Gemini calls stopped (cap / 429 / errors); the level updates go on
+    _tls.view_gen = view_gen
+    heard, last, gap, before, errors, sent = 0.0, time.monotonic(), every, None, 0, 0
     while _live_gen[0] == gen and _rec.on:
         time.sleep(0.1)
         if _live_gen[0] != gen or not _rec.on:
@@ -641,19 +737,32 @@ def _live_loop(gen: int) -> None:
         if time.monotonic() - last < gap:
             continue
         last = time.monotonic()
+        if previews_off:
+            continue
         pcm = _rec.peek(PREVIEW_WINDOW)
         size = _rec.seconds()
         if len(pcm) < RATE * 0.4 * 2 or size - heard < 0.3 or not _new_speech(pcm, size - heard):
             continue                    # nothing new was said: no model run
         heard = size
+        if mode == "gemini":
+            if sent >= PREVIEW_CAP_GEMINI:
+                previews_off = True                     # (enough for one dictation)
+                continue
+            sent += 1
         try:
-            text = _preview_text(pcm)
-        except Exception:
-            log.debug("dictation preview", exc_info=True)
+            text = _preview_gemini(pcm) if mode == "gemini" else _preview_text(pcm)
+        except Exception as error:
+            log.debug("dictation preview", exc_info=True)       # (dropped silently: the final run reports real errors)
+            errors += 1
+            if mode == "gemini" and (errors >= 2 or getattr(error, "kind", "") == "busy"):
+                previews_off = True                     # two in a row / a 429: no more Gemini previews in this dictation
+                continue
+            gap = min(PREVIEW_MAX, gap * 2)
             continue
+        errors = 0
         if text is None or _live_gen[0] != gen or not _rec.on:
             continue                    # busy / not loaded, or let go meanwhile: dropped
-        gap = min(PREVIEW_MAX, gap * 2) if text == before else PREVIEW_EVERY
+        gap = min(PREVIEW_MAX, gap * 2) if text == before else every
         before = text
         _live_view("update", text, min(1.0, level * 6))
 
@@ -667,6 +776,16 @@ def _front_app() -> str:
         return str(app.localizedName() or "") if app else ""
     except Exception:
         return ""
+
+
+def _front_pid() -> int:
+    """The process id of that app: the paste goes back to it if something (the emoji picker) took the front."""
+    try:
+        import AppKit
+        app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        return int(app.processIdentifier()) if app else 0
+    except Exception:
+        return 0
 
 
 def _wav(pcm: bytes) -> bytes:
@@ -774,19 +893,55 @@ def transcribe(pcm: bytes, app: str = "") -> str:
         return heard
 
 
-def _paste(text: str) -> bool:
+PASTED, COPIED, FAILED = "pasted", "copied", "failed"      # what _paste did
+
+
+def _outcome(result) -> str:
+    """_paste's result as one of the three (a plain True / False from older callers and fakes still works)."""
+    return result if result in (PASTED, COPIED, FAILED) else (PASTED if result else FAILED)
+
+
+def _paste(text: str, app_pid=None, before="state") -> str:
+    """-> PASTED; COPIED (the picker would not close / the app did not come back: the text is on the clipboard, ⌘V was
+    NOT pressed); FAILED (no Accessibility). `app_pid`: where to paste (default: the app the dictation began in);
+    `before`: the picker snapshot from the start (default: the dictation's; None for a re-paste - no fn tap of ours)."""
     import AppKit
 
     from mint.tools import fastinput
     from mint.tools import everyday as skills
     if not fastinput.has_accessibility():
-        return False
+        return FAILED
+    try:
+        # A tap of fn can open the Emoji & Symbols picker, and the paste would land in its search field.
+        from mint.voice import fn_key
+        pid = _state.get("app_pid") if app_pid is None else app_pid
+        snapshot = _state.get("picker_before") if before == "state" else before
+        stuck = fn_key.dismiss_picker(pid or None, before=snapshot) == fn_key.STUCK
+    except Exception:
+        log.debug("emoji picker guard", exc_info=True)
+        stuck = True                                    # (unsure what is in front: never paste blind)
+    if stuck:
+        # The picker won't close or the app didn't come back: ⌘V would land in the wrong place. Keep the text on the
+        # clipboard (nothing is restored) and say so.
+        try:
+            board = _general_board()
+            board.clearContents()
+            board.setString_forType_(text, AppKit.NSPasteboardTypeString)
+        except Exception:
+            log.debug("copying the text", exc_info=True)
+            return FAILED
+        return COPIED
     with skills._Clipboard() as clip:
         clip.board.clearContents()
         clip.board.setString_forType_(text, AppKit.NSPasteboardTypeString)
         fastinput.press_key("v", ["command"])
         time.sleep(0.12)
-    return True
+    return PASTED
+
+
+def _general_board():
+    import AppKit
+    return AppKit.NSPasteboard.generalPasteboard()
 
 
 def local_speech_ready() -> bool:
@@ -894,12 +1049,13 @@ def _write(pcm: bytes) -> None:
              why=f"no words came back from {info.get('model') or info.get('engine', '?')} for {seconds:.1f}s of audio")
         _remember("", seconds, pcm, info)
         return
-    pasted = _paste(text)
+    result = _outcome(_paste(text))
+    pasted = result == PASTED
     _remember(text, seconds, pcm, info)
-    _end("done", text=text, pasted=pasted)
+    _end("done", text=text, pasted=pasted, **({"note": "copied"} if result == COPIED else {}))
     how = (f"{info.get('model')} {info.get('ms')} ms" if info.get("engine") == "local" else "Gemini")
     print(f"  {time.strftime('%H:%M:%S')} [dictation: {seconds:.1f}s -> {len(text)} chars in "
-          f"{time.monotonic() - started:.1f}s ({how}){'' if pasted else ', NOT pasted (no Accessibility)'}]",
+          f"{time.monotonic() - started:.1f}s ({how}){'' if pasted else ', copied only: paste with Cmd-V' if result == COPIED else ', NOT pasted (no Accessibility)'}]",
           flush=True)
 
 
@@ -1106,7 +1262,9 @@ def tool(args: dict) -> str:
     if not rows:
         return "No dictations yet."
     if args.get("paste"):
-        return ("Pasted it again." if _paste(rows[-1]["text"]) else "Could not paste (no Accessibility).")
+        result = _outcome(_paste(rows[-1]["text"], app_pid=_front_pid(), before=None))     # (the app in front NOW)
+        return {PASTED: "Pasted it again.", COPIED: "Copied it - paste with ⌘V."}.get(
+            result, "Could not paste (no Accessibility).")
     return "Recent dictations:\n" + "\n".join(
         f"- {time.strftime('%H:%M', time.localtime(r['at']))}: {r['text']}" for r in rows)
 

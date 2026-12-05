@@ -1541,7 +1541,33 @@ class Onboarding:
             self.key_cards[key] = card
             self._paint_keys(key)
             items.append((card, 0.0, 0.95))
+        items += self._fn_offer(page)
         return items
+
+    def _fn_offer(self, page) -> list:
+        """fn is the dictation key but macOS also opens Emoji & Symbols on it (a tap would open the picker and the text
+        would land in it): offer the one-click fix, below the cards. Never changed without the click."""
+        from mint.voice import fn_key
+        if (prefs.get("shortcuts") or {}).get("dictate") != "fn" or not fn_key.needs_fix("fn"):
+            return []
+        note = self._label(page, "Use fn only for dictation (macOS also opens emoji on fn)", 80, 548, 560, size=13, rgb=DIM)
+        button = self._pill(page, "Fix it", 660, 542, 120, 32, lambda: None, primary=False, size=13)
+
+        def fix():
+            button.label.setStringValue_("Fixing…")
+
+            def done(state):
+                def show():
+                    ok = state in ("fixed", "relogin")
+                    note.setStringValue_("fn now only dictates." if state == "fixed" else
+                                         "Fixed - takes effect after you log out and in." if ok else
+                                         "Couldn't change it: System Settings ▸ Keyboard ▸ “Press 🌐 key to” ▸ Do Nothing.")
+                    button.setHidden_(ok)
+                    button.label.setStringValue_("Fix it")
+                AppHelper.callAfter(show)
+            fn_key.fix(done)
+        button.on_click = fix
+        return [note, button]
 
     def _paint_keys(self, key: str, prompt: str = "") -> None:
         card = self.key_cards[key]

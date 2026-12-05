@@ -23,7 +23,7 @@ _SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "
 APP_WRITTEN = ("heartbeat", "ear", "timeline", "agents.sock", "dictations", "clipboard", "history.jsonl",
                "claude-account.json", "claude-live-limits.json", "agent-history.json", ".app-build", "memory",
                "tools.log", "mint.log", "app.log", "stderr", "stdout", "greeted.txt", "usage.json",
-               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here")   # the running Mint Lite
+               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "operator_last")   # the running Mint Lite
 _before: dict = {}
 _fakes_before = [0]
 
@@ -111,6 +111,24 @@ def _no_live_codex(monkeypatch):
     monkeypatch.setattr(agent_watch, "LIVE", {})
     monkeypatch.setattr(agent_watch, "_live", {"wanted": 0.0, "at": -1e9, "busy": False, "failed": -1e9})
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_chatgpt(tmp_path, monkeypatch):
+    """The ChatGPT plan brain (agents/codex_plan.py): a test never starts the real Codex CLI (it is inside the
+    ChatGPT app) and never writes its folders under the real Mint folder. Tests that want a CLI bring a fake."""
+    try:
+        from mint.agents import codex_plan
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(codex_plan, "SUPPORT", tmp_path / "mint-support")
+    monkeypatch.setattr(codex_plan, "binary", lambda: "")
+    codex_plan._forget_status()
+    codex_plan.clear_pauses()
+    yield
+    codex_plan._forget_status()
+    codex_plan.clear_pauses()
 
 
 @pytest.fixture(autouse=True)

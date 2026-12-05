@@ -1,0 +1,294 @@
+"""The fn key opens the Emoji & Symbols picker (macOS "Press globe key to"): the one-click fix and the paste guard.
+Fakes only: no real windows, keys, defaults or apps."""
+import time
+
+try:
+    from mint.voice import dictation, fn_key
+except ImportError:
+    from mint import dictation, fn_key
+
+
+def _win(owner, name="", layer=0):
+    return {"kCGWindowOwnerName": owner, "kCGWindowName": name, "kCGWindowLayer": layer}
+
+
+def test_needs_fix_only_for_fn_and_not_do_nothing():
+    assert fn_key.needs_fix("fn", usage=None)          # unset: the OS default, often Emoji
+    assert fn_key.needs_fix("fn", usage=2)
+    assert fn_key.needs_fix("fn", usage=1)
+    assert not fn_key.needs_fix("fn", usage=0)
+    assert not fn_key.needs_fix("right_option", usage=2)
+    assert not fn_key.needs_fix("", usage=2)
+
+
+def test_fix_runs_both_commands_in_order_off_the_main_thread(monkeypatch):
+    import threading
+    ran, threads, done = [], [], []
+    monkeypatch.setattr(fn_key, "_run", lambda argv: ran.append(argv) or threads.append(threading.current_thread()) or True)
+    t = fn_key.fix(lambda ok: done.append(ok))
+    t.join(2)
+    assert ran[0] == ["/usr/bin/defaults", "write", "com.apple.HIToolbox", "AppleFnUsageType", "-int", "0"]
+    assert ran[1] == ["/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings", "-u"]
+    assert done == ["fixed"] and threads[0] is not threading.main_thread()
+
+
+def test_fix_reports_failure_and_skips_activate(monkeypatch):
+    ran = []
+    monkeypatch.setattr(fn_key, "_run", lambda argv: ran.append(argv) or False)
+    done = []
+    fn_key.fix(lambda ok: done.append(ok)).join(2)
+    assert done == ["failed"] and len(ran) == 1
+
+
+def _front(pid, name="", bundle=""):
+    return lambda: (pid, name, bundle)
+
+
+def test_picker_is_found_by_several_names_without_titles():
+    assert fn_key.picker_open([_win("CharacterPalette", "Emoji & Symbols", 20)])
+    assert fn_key.picker_open([_win("Character Palette")])           # (no title: Screen Recording not granted)
+    assert fn_key.picker_open([_win("Mint", "Emoji & Symbols")])
+    assert not fn_key.picker_open([_win("Safari", "Apple"), _win("Mint", "")])
+    assert not fn_key.picker_open([])
+    assert fn_key.picker_in_front((5, "TextInputUIAgent", ""))
+    assert fn_key.picker_in_front((5, "", "com.apple.CharacterPaletteIM"))
+    assert not fn_key.picker_in_front((5, "Google Chrome", "com.google.Chrome"))
+
+
+def test_esc_only_when_the_picker_is_in_front(monkeypatch):
+    """An ordinary Character Viewer left open must never get an Esc sent into Chrome / vim."""
+    calls = []
+    out = fn_key.dismiss_picker(7, front=_front(7, "Google Chrome", "com.google.Chrome"),
+                                escape=lambda: calls.append("esc"), activate=lambda pid: calls.append("act"),
+                                sleep=lambda s: None)
+    assert out is None and calls == []
+
+
+def test_one_esc_one_look_then_the_app_comes_back(monkeypatch):
+    seen = [(900, "CharacterPalette", ""), (900, "Dock", ""), (1, "Finder", ""), (42, "Notes", "")]
+    calls = []
+    out = fn_key.dismiss_picker(42, front=lambda: seen.pop(0) if len(seen) > 1 else seen[0],
+                                escape=lambda: calls.append("esc"), activate=lambda pid: calls.append(("act", pid)),
+                                sleep=lambda s: None)
+    assert out == fn_key.READY and calls == ["esc", ("act", 42)]
+
+
+def test_a_picker_that_stays_gets_one_esc_only(monkeypatch):
+    calls = []
+    out = fn_key.dismiss_picker(42, front=_front(900, "CharacterPalette"), escape=lambda: calls.append("esc"),
+                                activate=lambda pid: calls.append("act"), sleep=lambda s: None)
+    assert out == fn_key.STUCK and calls == ["esc"]               # no loop, no re-activation
+
+
+def test_never_reactivates_the_pickers_own_pid(monkeypatch):
+    seen = [(900, "CharacterPalette", ""), (900, "Dock", "")]
+    calls = []
+    out = fn_key.dismiss_picker(900, front=lambda: seen.pop(0) if len(seen) > 1 else seen[0],
+                                escape=lambda: calls.append("esc"), activate=lambda pid: calls.append("act"),
+                                sleep=lambda s: None)
+    assert out == fn_key.READY and "act" not in calls
+
+
+def test_stuck_when_the_app_never_comes_back(monkeypatch):
+    seen = [(900, "CharacterPalette", "")]
+    state = {"n": 0}
+
+    def look():
+        state["n"] += 1
+        return (900, "CharacterPalette", "") if state["n"] == 1 else (1, "Finder", "")
+    calls = []
+    out = fn_key.dismiss_picker(42, front=look, escape=lambda: calls.append("esc"),
+                                activate=lambda pid: calls.append("act"), sleep=lambda s: None)
+    assert out == fn_key.STUCK and calls == ["esc", "act"]        # waited for the app (bounded), then gave up
+
+
+def test_fix_says_relogin_when_activate_fails(monkeypatch):
+    results = iter([True, False])
+    monkeypatch.setattr(fn_key, "_run", lambda argv: next(results))
+    done = []
+    fn_key.fix(lambda state: done.append(state)).join(2)
+    assert done == ["relogin"]
+
+
+def test_paste_keeps_the_text_on_the_clipboard_when_the_app_is_not_back(monkeypatch):
+    order = []
+    monkeypatch.setattr(fn_key, "dismiss_picker", lambda pid, **k: fn_key.STUCK)
+    try:
+        from mint.tools import fastinput
+        from mint.tools import everyday as skills
+    except ImportError:
+        from mint import fastinput, everyday as skills
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(fastinput, "press_key", lambda *a, **k: order.append("press"))
+    board = []
+
+    class Board:
+        def clearContents(self): pass
+        def setString_forType_(self, text, t): board.append(text)
+    monkeypatch.setattr(dictation, "_general_board", lambda: Board())
+    dictation._state.clear()
+    dictation._state.update(mode="writing", app_pid=99)
+    assert dictation._paste("hello") == dictation.COPIED
+    assert order == [] and board == ["hello"] and "note" not in dictation._state
+    dictation._state.clear()
+
+
+def test_an_exception_in_the_guard_is_stuck_not_a_blind_paste(monkeypatch):
+    order, board = [], []
+
+    def boom(pid, **k):
+        raise RuntimeError("window list failed")
+    monkeypatch.setattr(fn_key, "dismiss_picker", boom)
+    try:
+        from mint.tools import fastinput
+    except ImportError:
+        from mint import fastinput
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(fastinput, "press_key", lambda *a, **k: order.append("press"))
+
+    class Board:
+        def clearContents(self): pass
+        def setString_forType_(self, text, t): board.append(text)
+    monkeypatch.setattr(dictation, "_general_board", lambda: Board())
+    dictation._state.clear()
+    assert dictation._paste("hello") == dictation.COPIED and order == [] and board == ["hello"]
+
+
+def test_paste_without_accessibility_is_failed(monkeypatch):
+    try:
+        from mint.tools import fastinput
+    except ImportError:
+        from mint import fastinput
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: False)
+    assert dictation._paste("x") == dictation.FAILED
+
+
+def test_re_paste_tool_uses_the_current_front_app_and_tells_the_results_apart(monkeypatch):
+    monkeypatch.setattr(dictation, "last", lambda n=1: [{"text": "old words", "at": time.time()}])
+    monkeypatch.setattr(dictation, "_front_pid", lambda: 777)
+    seen = []
+    for result, words in ((dictation.PASTED, "Pasted"), (dictation.COPIED, "paste with ⌘V"), (dictation.FAILED, "Accessibility")):
+        monkeypatch.setattr(dictation, "_paste", lambda text, app_pid=None, before=None, r=result: seen.append((app_pid, before)) or r)
+        assert words in dictation.tool({"paste": True})
+    assert seen == [(777, None)] * 3                  # the front app now, no picker baseline (no fn tap of ours)
+
+
+def _picker(wid, owner="CharacterPalette", size=300):
+    return {"kCGWindowNumber": wid, "kCGWindowOwnerName": owner, "kCGWindowLayer": 101,
+            "kCGWindowBounds": {"Width": size, "Height": size}}
+
+
+def test_a_picker_that_appeared_during_the_dictation_gets_one_esc_even_if_not_frontmost():
+    shown = [[_picker(5)], []]                       # appears, then gone after the Esc
+    before = fn_key.snapshot_pickers([])
+    calls = []
+    out = fn_key.dismiss_picker(42, before=before, front=_front(42, "Notes"),
+                                windows=lambda: shown.pop(0) if len(shown) > 1 else shown[0],
+                                escape=lambda: calls.append("esc"), activate=lambda pid: calls.append("act"),
+                                sleep=lambda s: None)
+    assert out == fn_key.READY and calls == ["esc"]   # the user's app was already in front: nothing to bring back
+
+
+def test_a_picker_already_open_before_is_left_alone():
+    windows = [_picker(5)]
+    before = fn_key.snapshot_pickers(windows)
+    calls = []
+    out = fn_key.dismiss_picker(42, before=before, front=_front(42, "Notes"), windows=lambda: windows,
+                                escape=lambda: calls.append("esc"), activate=lambda pid: None, sleep=lambda s: None)
+    assert out is None and calls == []
+
+
+def test_tiny_helper_windows_are_not_the_picker():
+    assert fn_key.snapshot_pickers([_picker(1, "TextInputUIAgent", size=20)]) == frozenset()
+    assert fn_key.snapshot_pickers([_picker(2, "TextInputUIAgent", size=300)]) == frozenset({2})
+    assert fn_key.snapshot_pickers([{"kCGWindowOwnerName": "Safari", "kCGWindowNumber": 3}]) == frozenset()
+
+
+def test_an_appeared_picker_that_stays_is_stuck_after_one_esc():
+    calls = []
+    out = fn_key.dismiss_picker(42, before=frozenset(), front=_front(42, "Notes"), windows=lambda: [_picker(5)],
+                                escape=lambda: calls.append("esc"), activate=lambda pid: None, sleep=lambda s: None)
+    assert out == fn_key.STUCK and calls == ["esc"]
+
+
+def test_dictation_takes_the_picker_baseline_when_the_key_goes_down(monkeypatch):
+    monkeypatch.setattr(fn_key, "snapshot_pickers", lambda windows=None: frozenset({9}))
+    monkeypatch.setattr(dictation._rec, "begin", lambda: False)
+    monkeypatch.setattr(dictation, "_front_app", lambda: "")
+    monkeypatch.setattr(dictation, "_front_pid", lambda: 1)
+    monkeypatch.setattr(dictation, "_live_start", lambda: None)
+    dictation._state.clear()
+    dictation.prime()
+    dictation.start()
+    assert dictation._state["picker_before"] == frozenset({9})
+    dictation._state.clear()
+
+
+def test_paste_closes_the_picker_before_the_paste(monkeypatch):
+    order = []
+    monkeypatch.setattr(fn_key, "dismiss_picker", lambda pid, **k: order.append(("dismiss", pid)) or fn_key.READY)
+    try:
+        from mint.tools import fastinput
+        from mint.tools import everyday as skills
+    except ImportError:
+        from mint import fastinput, everyday as skills
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(fastinput, "press_key", lambda *a, **k: order.append(("press",) + a))
+
+    class Board:
+        def clearContents(self): pass
+        def setString_forType_(self, *a): order.append("set")
+
+    class Clip:
+        board = Board()
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    monkeypatch.setattr(skills, "_Clipboard", Clip)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    dictation._state.clear()
+    dictation._state.update(mode="writing", app="Notes", app_pid=99)
+    assert dictation._paste("hello") == dictation.PASTED
+    assert order[0] == ("dismiss", 99)
+    assert order.index("set") > 0 and ("press", "v", ["command"]) in order
+
+
+def test_start_remembers_the_front_app_pid(monkeypatch):
+    monkeypatch.setattr(dictation, "_front_app", lambda: "Notes")
+    monkeypatch.setattr(dictation, "_front_pid", lambda: 321)
+    monkeypatch.setattr(dictation, "_live_start", lambda: None)
+    monkeypatch.setattr(dictation._rec, "begin", lambda: True)
+    dictation._state.clear()
+    dictation.start()
+    assert dictation._state["app_pid"] == 321 and dictation._state["app"] == "Notes"
+    dictation._state.clear()
+
+
+def test_settings_row_only_when_fn_needs_it_and_fix_updates_it(monkeypatch):
+    try:
+        from mint.ui import settings_speech
+        from mint.core import prefs
+    except ImportError:
+        from mint import settings_speech, prefs
+    monkeypatch.setitem(settings_speech._fn, "state", "")
+    monkeypatch.setattr(prefs, "get", lambda k, *a: {"dictate": "fn"} if k == "shortcuts" else None)
+    monkeypatch.setattr(fn_key, "current_usage", lambda: 2)
+    assert settings_speech._fn_wanted()
+    monkeypatch.setattr(fn_key, "current_usage", lambda: 0)
+    assert not settings_speech._fn_wanted()
+    monkeypatch.setattr(prefs, "get", lambda k, *a: {"dictate": "right_option"} if k == "shortcuts" else None)
+    monkeypatch.setattr(fn_key, "current_usage", lambda: 2)
+    assert not settings_speech._fn_wanted()
+    # the click: off the main thread, then the row says fixed
+    monkeypatch.setattr(prefs, "get", lambda k, *a: {"dictate": "fn"} if k == "shortcuts" else None)
+    ran = []
+    monkeypatch.setattr(fn_key, "_run", lambda argv: ran.append(argv) or True)
+    monkeypatch.setattr(settings_speech.AppHelper, "callAfter", lambda fn, *a: fn())
+    refreshed = []
+    win = type("W", (), {"refresh": lambda self, keep_scroll=False: refreshed.append(1)})()
+    settings_speech._fix_fn(win)
+    for _ in range(100):
+        if settings_speech._fn["state"] == "fixed":
+            break
+        time.sleep(0.02)
+    assert settings_speech._fn["state"] == "fixed" and len(ran) == 2 and len(refreshed) >= 2
+    settings_speech._fn["state"] = ""

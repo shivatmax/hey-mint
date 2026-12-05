@@ -142,7 +142,23 @@ def from_claude_code(model: str, used: dict | None) -> None:
            + n(used.get("cache_read_input_tokens")), n(used.get("output_tokens")), n(thinking))
 
 
-PROVIDERS = (("gemini", "Gemini", "gemini"), ("claude", "Claude", "anthropic"), ("anthropic", "Claude", "anthropic"),
+def from_codex(model: str, used: dict | None) -> None:
+    """One `codex exec --json` turn on the user's ChatGPT plan: its turn.completed `usage` (input_tokens already
+    includes the cached ones). Kept under "chatgpt/<model>" so Settings shows it apart from OpenAI API usage."""
+    name = f"chatgpt/{model}"
+    if not isinstance(used, dict):
+        record(name)
+        return
+
+    def n(value) -> int:
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    record(name, n(used.get("input_tokens")), n(used.get("output_tokens")), n(used.get("reasoning_output_tokens")))
+
+
+PROVIDERS = (("chatgpt", "ChatGPT plan", "openai"), ("gemini", "Gemini", "gemini"), ("claude", "Claude", "anthropic"), ("anthropic", "Claude", "anthropic"),
              ("sonnet", "Claude", "anthropic"), ("opus", "Claude", "anthropic"), ("haiku", "Claude", "anthropic"),
              ("gpt", "OpenAI", "openai"), ("o1", "OpenAI", "openai"), ("o3", "OpenAI", "openai"), ("o4", "OpenAI", "openai"),
              ("openai", "OpenAI", "openai"), ("grok", "xAI", "xai"))
@@ -158,12 +174,12 @@ def provider(model: str) -> tuple[str, str]:
 
 
 def by_provider(rows: list[dict]) -> list[tuple[str, str, list[dict]]]:
-    """[(provider, brand kind, its rows)] - Gemini first, then Claude, then the rest, each busiest first."""
+    """[(provider, brand kind, its rows)] - Gemini first, then Claude, then the ChatGPT plan, then the rest, each busiest first."""
     groups: dict[str, tuple[str, list]] = {}
     for row in rows:
         name, kind = provider(row["model"])
         groups.setdefault(name, (kind, []))[1].append(row)
-    order = {"Gemini": 0, "Claude": 1, "OpenAI": 2}
+    order = {"Gemini": 0, "Claude": 1, "ChatGPT plan": 2, "OpenAI": 3}
     return [(name, kind, rows) for name, (kind, rows) in sorted(groups.items(), key=lambda g: (order.get(g[0], 9), g[0]))]
 
 

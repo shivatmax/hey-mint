@@ -71,7 +71,8 @@ def _warm_claude() -> None:
 def _claude_note() -> str:
     try:
         from mint.agents import claude_plan
-        return claude_plan.voice_note()
+        from mint.agents import codex_plan
+        return claude_plan.voice_note() or codex_plan.voice_note()     # (one brain at a time: at most one speaks)
     except Exception:
         log.debug("no Claude note", exc_info=True)
         return ""

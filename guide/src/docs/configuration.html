@@ -136,7 +136,7 @@
     {{setting meeting_end_grace | Seconds after a call ends before the recording stops and the notes are written.}}
     {{setting dictation_live_text | Show the words in the notch while you dictate.}}
     {{setting agent_alerts | Notch pop-ups for coding agents: <code>important</code> (finished or asking you something) or <code>all</code>.}}
-    {{setting claude_for | What your Claude plan thinks for when connected: <code>everything</code> (Gemini only as a fallback) or less.}}
+    {{setting claude_for | What your chosen plan (Claude or ChatGPT) thinks for: <code>everything</code> (Gemini only as a fallback) or <code>long</code> (long jobs only).}}
     {{setting file_actions_on | <a href="using.html#file-actions">File actions</a>: the quick wheel, the full card and the Finder item.}}
     {{setting file_actions_kinds | Which kinds of file File actions work on (empty: none; not set: all).}}
     {{setting file_actions_ai | Show the AI file actions (Summarise, Translate, Tables to Excel).}}
@@ -162,7 +162,9 @@
     {{setting agent_compact | The Agents tab is minimized to one line.}}
     {{setting agent_telegram | Coding agents message you on Telegram: <code>away</code> (when you're away from the Mac), <code>always</code> or <code>off</code>.}}
     {{setting agent_checks | Read the agents' test runs, risky steps and changed files, and give a verdict in alerts and answers.}}
-    {{setting claude_brain | <a href="#think-with-claude">Think with Claude</a>: Mint's long jobs (deep answers from your apps, background work) run on your own Claude plan through Claude Code. Gemini stays the voice and the backup.}}
+    {{setting brain | <a href="../docs#think-with-claude">What Mint thinks with</a>: <code>gemini</code> (the default), <code>claude</code> (your Claude plan through Claude Code) or <code>chatgpt</code> (your ChatGPT plan through Codex). One at a time, with no fallback between Claude and ChatGPT; Gemini is the voice and the backup. Not set: <code>claude</code> if <code>claude_brain</code> was on, else <code>gemini</code>.}}
+    {{setting claude_brain | Older switch for Think with Claude. Only read when <code>brain</code> was never chosen; Settings keeps it in step with <code>brain</code>.}}
+    {{setting chatgpt_model | The ChatGPT model for those jobs: <code>gpt-6-luna</code> (fast, cheap), <code>gpt-6.1-sol</code> or <code>gpt-6-astra</code> (deeper, slower).}}
     {{setting claude_brain_model | The Claude model for those jobs: <code>claude-haiku-5-5</code> (fast), <code>claude-sonnet-5-5</code> or <code>claude-opus-5-5</code> (deeper, slower).}}
     {{setting agent_fix_loop | With Mint's Claude Code hooks: send Claude back to work when it stops or pushes with failing or untested tests.}}
   </table></div>

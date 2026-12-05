@@ -58,7 +58,7 @@
     <tr id="set-addressee-check"><td><code>addressee_check</code></td><td>on</td><td>Ignore follow-ups that were said to someone else in the room.</td></tr>
     <tr id="set-vocabulary"><td><code>vocabulary</code></td><td><i>empty</i></td><td>Extra names and words for Mint to expect.</td></tr>
     <tr id="set-hearing-fixes"><td><code>hearing_fixes</code></td><td><i>empty</i></td><td>Words Mint misheard and what you meant, added when you correct it: “you heard X, I said Y”.</td></tr>
-    <tr id="set-unload-after-minutes"><td><code>unload_after_minutes</code></td><td><code>0</code></td><td>Minutes asleep and idle before Mint unloads to free memory while the small Mint Ear listens for the wake word. <code>0</code> = stay loaded.</td></tr>
+    <tr id="set-unload-after-minutes"><td><code>unload_after_minutes</code></td><td><code>20</code></td><td>Minutes asleep and idle before Mint unloads to free memory while the small Mint Ear listens for the wake word. <code>0</code> = stay loaded.</td></tr>
   </table></div>
 </section>
 
@@ -135,7 +135,7 @@
     <tr id="set-shortcuts-toggle"><td><code>shortcuts.toggle</code></td><td><code>cmd+j</code></td><td>Opens the chat, and closes it again (<kbd>Esc</kbd> closes it too).</td></tr>
     <tr id="set-shortcuts-close"><td><code>shortcuts.close</code></td><td><i>empty</i></td><td>Closes the chat. Empty because <kbd>⌘H</kbd> is Hide in every app, and a global shortcut would take it from all of them.</td></tr>
     <tr id="set-shortcuts-talk"><td><code>shortcuts.talk</code></td><td><code>ctrl+option+space</code></td><td>Wakes Mint to listen, without the wake word.</td></tr>
-    <tr id="set-shortcuts-dictate"><td><code>shortcuts.dictate</code></td><td><code>fn</code></td><td>Hold it to dictate at the cursor; tap it twice for hands-free. A key combination, or one modifier on its own: <code>right_option</code>, <code>right_command</code>, <code>right_control</code>, <code>right_shift</code> or <code>fn</code>.</td></tr>
+    <tr id="set-shortcuts-dictate"><td><code>shortcuts.dictate</code></td><td><code>fn</code></td><td>Hold it to dictate at the cursor (let go to paste); tap it twice for hands-free, then tap once to paste. A key combination, or one modifier on its own: <code>right_option</code>, <code>right_command</code>, <code>right_control</code>, <code>right_shift</code> or <code>fn</code>.</td></tr>
     <tr id="set-shortcuts-dictate-toggle"><td><code>shortcuts.dictate_toggle</code></td><td><i>empty</i></td><td>Starts and stops hands-free dictation.</td></tr>
     <tr id="set-shortcuts-clipboard"><td><code>shortcuts.clipboard</code></td><td><code>ctrl+option+v</code></td><td>Opens the <a href="using#clipboard">clipboard</a> history.</td></tr>
     <tr id="set-shortcuts-files"><td><code>shortcuts.files</code></td><td><code>ctrl+option+f</code></td><td>Opens the File actions quick wheel for the files selected in Finder.</td></tr>
@@ -154,7 +154,7 @@
     <tr id="set-meeting-end-grace"><td><code>meeting_end_grace</code></td><td><code>45</code></td><td>Seconds after a call ends before the recording stops and the notes are written.</td></tr>
     <tr id="set-dictation-live-text"><td><code>dictation_live_text</code></td><td>on</td><td>Show the words in the notch while you dictate.</td></tr>
     <tr id="set-agent-alerts"><td><code>agent_alerts</code></td><td><code>important</code></td><td>Notch pop-ups for coding agents: <code>important</code> (finished or asking you something) or <code>all</code>.</td></tr>
-    <tr id="set-claude-for"><td><code>claude_for</code></td><td><code>everything</code></td><td>What your Claude plan thinks for when connected: <code>everything</code> (Gemini only as a fallback) or less.</td></tr>
+    <tr id="set-claude-for"><td><code>claude_for</code></td><td><code>everything</code></td><td>What your chosen plan (Claude or ChatGPT) thinks for: <code>everything</code> (Gemini only as a fallback) or <code>long</code> (long jobs only).</td></tr>
     <tr id="set-file-actions-on"><td><code>file_actions_on</code></td><td>on</td><td><a href="../using.html#file-actions">File actions</a>: the quick wheel, the full card and the Finder item.</td></tr>
     <tr id="set-file-actions-kinds"><td><code>file_actions_kinds</code></td><td><code>pdf</code>, <code>image</code>, <code>video</code> and 7 more</td><td>Which kinds of file File actions work on (empty: none; not set: all).</td></tr>
     <tr id="set-file-actions-ai"><td><code>file_actions_ai</code></td><td>on</td><td>Show the AI file actions (Summarise, Translate, Tables to Excel).</td></tr>
@@ -180,7 +180,9 @@
     <tr id="set-agent-compact"><td><code>agent_compact</code></td><td>off</td><td>The Agents tab is minimized to one line.</td></tr>
     <tr id="set-agent-telegram"><td><code>agent_telegram</code></td><td><code>away</code></td><td>Coding agents message you on Telegram: <code>away</code> (when you're away from the Mac), <code>always</code> or <code>off</code>.</td></tr>
     <tr id="set-agent-checks"><td><code>agent_checks</code></td><td>on</td><td>Read the agents' test runs, risky steps and changed files, and give a verdict in alerts and answers.</td></tr>
-    <tr id="set-claude-brain"><td><code>claude_brain</code></td><td>off</td><td><a href="agents#think-with-claude">Think with Claude</a>: Mint's long jobs (deep answers from your apps, background work) run on your own Claude plan through Claude Code. Gemini stays the voice and the backup.</td></tr>
+    <tr id="set-brain"><td><code>brain</code></td><td><code>gemini</code></td><td><a href="../../docs#think-with-claude">What Mint thinks with</a>: <code>gemini</code> (the default), <code>claude</code> (your Claude plan through Claude Code) or <code>chatgpt</code> (your ChatGPT plan through Codex). One at a time, with no fallback between Claude and ChatGPT; Gemini is the voice and the backup. Not set: <code>claude</code> if <code>claude_brain</code> was on, else <code>gemini</code>.</td></tr>
+    <tr id="set-claude-brain"><td><code>claude_brain</code></td><td>off</td><td>Older switch for Think with Claude. Only read when <code>brain</code> was never chosen; Settings keeps it in step with <code>brain</code>.</td></tr>
+    <tr id="set-chatgpt-model"><td><code>chatgpt_model</code></td><td><code>gpt-6-luna</code></td><td>The ChatGPT model for those jobs: <code>gpt-6-luna</code> (fast, cheap), <code>gpt-6.1-sol</code> or <code>gpt-6-astra</code> (deeper, slower).</td></tr>
     <tr id="set-claude-brain-model"><td><code>claude_brain_model</code></td><td><code>claude-haiku-5-5</code></td><td>The Claude model for those jobs: <code>claude-haiku-5-5</code> (fast), <code>claude-sonnet-5-5</code> or <code>claude-opus-5-5</code> (deeper, slower).</td></tr>
     <tr id="set-agent-fix-loop"><td><code>agent_fix_loop</code></td><td>off</td><td>With Mint's Claude Code hooks: send Claude back to work when it stops or pushes with failing or untested tests.</td></tr>
   </table></div>

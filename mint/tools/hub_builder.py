@@ -168,14 +168,20 @@ def _actions(name: str, data: dict) -> list:
 
 def _grounded_notes(name: str) -> str:
     from mint.core import llm
-    if llm.claude_thinks("connector research"):         # Claude with its own web search
+    for thinks, which in ((llm.claude_thinks, "claude"), (llm.chatgpt_thinks, "chatgpt")):
+        if not thinks("connector research"):            # the chosen brain, with its own web search
+            continue
         try:
-            from mint.agents import claude_plan
-            notes = claude_plan.ask_web(RESEARCH.format(name=name))
+            if which == "claude":
+                from mint.agents import claude_plan as brain
+            else:
+                from mint.agents import codex_plan as brain
+            notes = brain.ask_web(RESEARCH.format(name=name))
             if str(notes).strip():
                 return notes
         except Exception as error:
-            log.info("claude research %s: %s", name, str(error)[:120])
+            log.info("%s research %s: %s", which, name, str(error)[:120])
+        break
     from google.genai import types
     try:
         notes, _ = llm.generate(RESEARCH.format(name=name), MODELS[:2],

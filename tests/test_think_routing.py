@@ -258,10 +258,11 @@ def test_claude_test_shows_the_problem_without_asking_gemini(setup, monkeypatch)
 
 
 def test_settings_page_has_the_new_rows_and_model_text():
-    source = inspect.getsource(settings_models._claude_section)
-    for words in ("Use Claude for", "Everything Mint thinks about (recommended)", "Long jobs only",
+    source = (inspect.getsource(settings_models._thinking_section) + inspect.getsource(settings_models._ready_row)
+              + inspect.getsource(settings_models._claude_rows))
+    for words in ("Use it for", "Everything Mint thinks about (recommended)", "Long jobs only",
                   "Sonnet 5.5 - smarter, slower", "uses your plan's limits fastest", "Ready now?",
-                  "Gemini answers."):
+                  "Gemini answers meanwhile."):
         assert words in source
     assert "claude_plan.problem" in inspect.getsource(settings_models._claude_facts)
 
