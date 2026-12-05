@@ -126,7 +126,20 @@ DEFAULTS: dict = {
     # any key combo) and talk - no wake word - and let go: Mint works on what was said.
     "shortcuts": {"toggle": "cmd+j", "close": "", "talk": "ctrl+option+space", "dictate": "fn", "talk_hold": "fn+ctrl",
                   "dictate_toggle": "", "clipboard": "ctrl+option+v",
-                  "hide": "ctrl+option+h"},
+                  "hide": "ctrl+option+h", "files": "ctrl+option+f",
+                  "files_all": "ctrl+option+shift+f"},
+    # File Actions (file_ops.py): "Mint File Actions" in Finder's right-click ▸ Quick Actions menu.
+    "file_actions_finder": True,
+    # File Actions is its own feature (it runs in Mint Lite): on/off, which kinds of file it acts on, the wheel's
+    # actions per selection type ({"pdf": ["convert:docx", "text", ...]}; a missing type uses file_ops.WHEEL_DEFAULTS),
+    # how many wedges it shows (4-8), and whether the AI actions (Summarise, Translate, Tables) are offered.
+    "file_actions_on": True,
+    "settings_goto": "",            # a Settings page another process asked for (read once, then cleared)
+    "file_actions_kinds": ["pdf", "image", "video", "audio", "document", "sheet", "slides", "archive", "folder",
+                           "other"],
+    "file_wheel": {},
+    "file_wheel_slots": 6,
+    "file_actions_ai": True,
     # Words dictation should spell exactly (names, jargon), comma-separated.
     "dictation_words": "",
     # Speech to text on this Mac (local_speech.py, Handy's engine). dictation_engine: "auto" (a downloaded model,

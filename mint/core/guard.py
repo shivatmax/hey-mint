@@ -200,7 +200,7 @@ def protected(path) -> str:
     raw = str(path or "").strip().strip("'\"")
     if not raw:
         return ""
-    raw = re.split(r"[*?\[]", raw.replace("${HOME}", "~").replace("$HOME", "~"), 1)[0]   # a glob: its folder
+    raw = re.split(r"[*?\[]", raw.replace("${HOME}", "~").replace("$HOME", "~"), maxsplit=1)[0]   # a glob: its folder
     full = os.path.normpath(os.path.expanduser(raw))
     if not os.path.isabs(full):
         return ""

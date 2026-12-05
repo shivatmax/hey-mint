@@ -955,7 +955,7 @@ def _busy() -> bool:
         from mint.tools import screenrec
         from mint.knowledge import teach
         from mint.tools import trackers
-        return meetings.busy() or screenrec.busy() or teach.recording() or trackers.busy()
+        return meetings.busy() or meetings.remote_busy() or screenrec.busy() or teach.recording() or trackers.busy()
     except Exception:
         return False
 

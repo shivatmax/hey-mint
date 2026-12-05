@@ -93,6 +93,10 @@ GENERIC = {"app", "apps", "mail", "cloud", "api", "mcp", "server", "web", "get",
            "data", "hub", "labs", "tech", "inc", "ai", "io", "dev", "store", "shop", "pay", "chat", "docs"}
 
 
+# A vendor whose domain isn't its name, spelled the way the domain's name part is: squareup.com is Square's own.
+ALIASES = {"squareup": "square"}
+
+
 def _flat(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
 
@@ -106,6 +110,7 @@ def owns(name: str, url: str) -> bool:
     if not site or any(host == d or host.endswith("." + d) for d in SHARED_HOSTS):
         return False
     label = _flat(site.split(".")[0])
+    label = ALIASES.get(label, label)
     if not label or label in GENERIC:
         return False
     words = [_flat(w) for w in re.split(r"[\s\-_.]+", name or "") if len(_flat(w)) >= 3]
@@ -178,6 +183,19 @@ def _claims(cid: str) -> list[str]:
     return out
 
 
+def _kept_ids() -> set[str]:
+    """Ids that have a sign-in or pasted keys in the vault."""
+    from mint.core import vault
+    return set(vault.known())
+
+
+def orphans() -> list[str]:
+    """Ids with keys kept in the vault but no connector file (and not one of Mint's own): left by a file that was
+    deleted by hand. remove(<id>) cleans one up."""
+    own = {s.id for s in hub.SERVICES}
+    return [cid for cid in sorted(_kept_ids()) if cid not in own and not _claims(cid)]
+
+
 def free_for(cid: str, server: str) -> bool:
     """`cid` can be `server`'s id: nothing else claims it, and its file name isn't another connector's file."""
     exists, _url, inside = server_of(hub.BUILT_DIR / f"{cid}.json")
@@ -191,8 +209,9 @@ def make_room(cid: str, server: str) -> str:
     """Before a connector is written as `cid` for `server`: a sign-in kept under `cid` that any other server (or an
     unreadable file) could have made is deleted first, and so is the sign-in of a different connector whose file is
     about to be overwritten - a key never passes to a different server. "" when ready."""
-    if not all(url and _same(url, server) for url in _claims(cid)):
-        problem = _sign_out(cid)
+    claims = _claims(cid)
+    if not all(url and _same(url, server) for url in claims) or (not claims and cid in _kept_ids()):
+        problem = _sign_out(cid)          # (no file at all but a key kept under this id: an orphan, never inherited)
         if problem:
             return problem
     path = hub.BUILT_DIR / f"{cid}.json"
@@ -565,10 +584,23 @@ def remove(cid: str) -> str:
     # `cid` is the connector's id (Settings and hub know it by the id inside its file); a file whose name says it
     # but holds another id is that other connector, never this one.
     own = hub.BUILT_DIR / f"{cid}.json"
-    exists, _url, inside = server_of(own)
+    exists, url, inside = server_of(own)
     if exists and inside in (cid, ""):
-        return _remove_file(own)
-    found = next((f for f in sorted(hub.BUILT_DIR.glob("*.json")) if server_of(f)[2] == cid), None)
-    if found is None:
-        return f"no added connector called '{cid}'"
-    return _remove_file(found)
+        first = own
+    else:
+        first = next((f for f in sorted(hub.BUILT_DIR.glob("*.json")) if server_of(f)[2] == cid), None)
+        if first is None:
+            if cid in orphans():                # keys kept for a connector whose file is gone: the cleanup
+                problem = _sign_out(cid)
+                return problem or "removed"
+            return f"no added connector called '{cid}'"
+        _exists, url, _inside = server_of(first)
+    # Every file that is this connector (same id, same server) goes - the sign-in only with the last one.
+    same = [first] + [f for f in sorted(hub.BUILT_DIR.glob("*.json")) if f != first and server_of(f)[2] == cid
+                      and url and _same(server_of(f)[1], url)]
+    result = "removed"
+    for f in same:
+        words = _remove_file(f)
+        if words != "removed" and result == "removed":
+            result = words
+    return result

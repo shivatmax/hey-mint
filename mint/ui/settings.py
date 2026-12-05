@@ -188,6 +188,7 @@ PAGES = [("general", "General", "gearshape"), ("voice", "Microphone & voice", "m
          ("looks", "Appearance & Sound", "paintpalette"), ("shortcuts", "Shortcuts", "command"),
          ("accounts", "Accounts", "person.crop.circle"),
          ("connectors", "Connectors", "puzzlepiece.extension"),
+         ("files", "File actions", "doc.badge.gearshape"),
          ("models", "Models & agents", "cpu"),
          ("brain", "Skills & Memory", "brain"),
          ("storage", "Permissions & Privacy", "hand.raised"), ("usage", "Usage", "chart.bar"),
@@ -195,7 +196,8 @@ PAGES = [("general", "General", "gearshape"), ("voice", "Microphone & voice", "m
 # Pages that were merged into another: show("audio") opens Microphone & voice, and so on.
 ALIASES = {"dictation": "speech", "transcription": "speech", "audio": "voice", "apple_shortcuts": "shortcuts", "apps": "connectors", "integrations": "connectors",
            "plugins": "connectors", "mcp": "connectors", "permissions": "storage",
-           "privacy": "storage"}
+           "privacy": "storage", "file actions": "files", "file_actions": "files", "wheel": "files",
+           "file_wheel": "files", "file wheel": "files"}
 # Pages with rows that only "All settings" shows: they get the Essentials | All settings switch at the top.
 ADVANCED_PAGES = {"general", "voice", "looks", "shortcuts", "accounts", "connectors", "models", "help"}
 # Pages that show permissions: read again every PERM_EVERY seconds while one is on screen.
@@ -1677,7 +1679,9 @@ class SettingsWindow:
         rows = (("toggle", "Open or close the chat", False), ("talk_hold", f"Hold to talk to {name}", "chord"),
                 ("talk", f"Talk to {name} (no wake word)", False),
                 ("dictate", "Dictate at the cursor (hold)", True), ("dictate_toggle", "Dictate hands-free", False),
-                ("clipboard", "Open the clipboard", False), ("hide", f"Hide or show {name}", False))
+                ("clipboard", "Open the clipboard", False), ("hide", f"Hide or show {name}", False),
+                ("files", "File actions wheel (the files selected in Finder)", False),
+                ("files_all", "File actions card (all the actions)", False))
         for key, title, modifier_ok in rows:
             card, top, x, h = page.row(title, control_w=250)
             button = self._button(card, "", x, top + (h - 28) / 2, 170, lambda: None)
@@ -1685,6 +1689,13 @@ class SettingsWindow:
             self._button(card, "Clear", x + 178, top + (h - 28) / 2, 72,
                          lambda k=key, b=button: self._set_shortcut(k, "", b))
         page.end("Click a shortcut, then press the keys you want (Esc cancels). They work in any app.")
+
+        page.section("File actions")
+        self._row_buttons(page, "Wheel, Finder menu and AI actions", [("File actions settings…", 170,
+                                                                          lambda: self.show("files"))],
+                          "Convert, shrink, merge and zip the files selected in Finder: what the wheel offers, "
+                          "which files it works on, the Finder right-click item.")
+        page.end()
 
         page.section("Dictation")
         page.text("Hold the dictate key, talk, let go: your words are typed where the cursor is, cleaned up. Tap it "
@@ -1938,6 +1949,185 @@ class SettingsWindow:
         facts["email"]["mail_accounts"] = (accounts.mail_accounts() if facts["email"].get("backend") == "mail"
                                            else None)
         return facts
+
+    # --- File actions: its own feature (it runs in Mint Lite), its own page ----------------------------------------
+
+    FILE_KINDS = (("pdf", "PDFs"), ("image", "Pictures"), ("video", "Videos"), ("audio", "Audio"),
+                  ("document", "Documents"), ("sheet", "Sheets"), ("slides", "Slides"), ("archive", "Zip files"),
+                  ("folder", "Folders"), ("other", "Anything else"))
+
+    def _facts_files(self) -> dict:
+        """Read off the main thread (it stats ~/Library/Services): is the Finder Quick Action installed?"""
+        from mint.tools import file_ops
+        return {"installed": file_ops.quick_action_installed()}
+
+    def _page_files(self, page, facts: dict) -> None:
+        """Settings ▸ File actions: on/off, which files, the wheel (preview, Customize…, slots), the two shortcuts,
+        Finder's right-click item and the AI actions. All of it is read live by File Actions in Mint Lite."""
+        from mint.tools import file_ops
+        hotkeys_display = self._shortcut_words
+        page.section("On or off")
+        card, top, x, h = page.row("File actions", f"Right-click files in Finder or press "
+                                   f"{hotkeys_display('files')} to get a wheel of quick actions for them.", control_w=38)
+        self._switch(card, x, top + (h - 22) / 2, bool(prefs.get("file_actions_on") is not False),
+                     lambda on: prefs.set("file_actions_on", on))
+        page.end("Convert, shrink, merge, zip and more - on this Mac. Results are new files next to the originals; "
+                 "nothing is overwritten.")
+
+        page.section("Works on")
+        saved = prefs.get("file_actions_kinds")
+        kinds = set(file_ops.kinds_on(saved))
+        boxes = {}
+        card, top, x, h = page.row("Kinds of file", "A selection with a kind that is off gets \"Not on for these files\".",
+                                   control_w=130)
+        card2, top2, _x2, _h2 = page.row("", height=76)
+        top = top2 - 44
+
+        def changed(key, box):
+            saved_now = prefs.get("file_actions_kinds")
+            now = set(file_ops.kinds_on(saved_now))
+            (now.add if box.state() == AppKit.NSControlStateValueOn else now.discard)(key)
+            prefs.set("file_actions_kinds", [k for k in file_ops.KIND_KEYS if k in now] + sorted(k for k in now if k not in file_ops.KIND_KEYS))
+        col_w = (page.width - 32) / 5
+        for n, (key, title) in enumerate(self.FILE_KINDS):
+            box = AppKit.NSButton.checkboxWithTitle_target_action_(title, None, None)
+            box.setFrame_(AppKit.NSMakeRect(16 + (n % 5) * col_w, top2 + 8 + (n // 5) * 28, col_w - 6, 22))
+            box.setFont_(AppKit.NSFont.systemFontOfSize_(12))
+            box.setState_(AppKit.NSControlStateValueOn if key in kinds else AppKit.NSControlStateValueOff)
+            self._on(box, lambda c, k=key: changed(k, c))
+            card2.addSubview_(box)
+            boxes[key] = box
+
+        def every(on: bool) -> None:
+            prefs.set("file_actions_kinds", list(file_ops.KIND_KEYS) if on else [])
+            for box in boxes.values():
+                box.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
+        self._button(card, "All", page.width - 16 - 60 - 8 - 60, 12, 60, lambda: every(True))
+        self._button(card, "None", page.width - 16 - 60, 12, 60, lambda: every(False))
+        page.end()
+
+        page.section("Wheel")
+        card, top, x, h = page.row("Quick wheel", "The actions each kind of file gets - drag to choose, 4 to 8 slots.")
+        card2, top2, _x2, h2 = page.row("", height=212)
+        self._preview_card, self._preview_xy = card2, (20, top2 + 8)
+        self.preview_host = None
+        self._refresh_preview()
+        left = 250
+        mid = top2 + h2 / 2
+        self._label(card2, "Slots", left, mid - 44, 60, size=12)
+        count = self._label(card2, str(int(prefs.get("file_wheel_slots") or 6)), left + 270, mid - 44, 24, size=12, bold=True)
+        slider = AppKit.NSSlider.sliderWithValue_minValue_maxValue_target_action_(
+            float(prefs.get("file_wheel_slots") or 6), 4, 8, None, None)
+        slider.setNumberOfTickMarks_(5)
+        slider.setAllowsTickMarkValuesOnly_(True)
+        slider.setFrame_(AppKit.NSMakeRect(left + 60, mid - 48, 200, 26))
+        slider.setAccessibilityLabel_("Number of slots on the wheel")
+
+        def slots(control):
+            n = max(4, min(8, int(round(control.doubleValue()))))
+            prefs.set("file_wheel_slots", n)
+            count.setStringValue_(str(n))
+            self._refresh_preview()
+        self._on(slider, slots)
+        card2.addSubview_(slider)
+        self._button(card2, "Customize wheel…", left, mid + 2, 170, self._customize_wheel, primary=True)
+        page.end()
+
+        page.section("Shortcuts")
+        for key, title, hint in (("files", "Wheel", "Opens the quick wheel at the pointer for the files selected in Finder."),
+                                 ("files_all", "Full card", "Opens every action for those files in one window.")):
+            card, top, x, h = page.row(title, hint, control_w=250)
+            button = self._button(card, "", x, top + (h - 28) / 2, 170, lambda: None)
+            self._shortcut_button(button, key, False)
+            self._button(card, "Clear", x + 178, top + (h - 28) / 2, 72,
+                         lambda k=key, b=button: self._set_shortcut(k, "", b))
+        page.end("Click a shortcut, then press the keys you want (Esc cancels).")
+
+        page.section("In Finder")
+        card, top, x, h = page.row("Right-click menu", "Right-click files ▸ Quick Actions ▸ Mint File Actions.",
+                                   control_w=38)
+
+        def finder(on: bool) -> None:
+            prefs.set("file_actions_finder", on)
+            self._background("file-actions-finder", file_ops.install_quick_action if on
+                             else file_ops.remove_quick_action, lambda _r: None)
+        self._switch(card, x, top + (h - 22) / 2, prefs.get("file_actions_finder") is not False, finder)
+        installed = bool(facts.get("installed"))
+        self._row_badge(page, "Quick Action", "Installed ✓" if installed else "Not installed",
+                        "ok" if installed else "warn", "A small item Mint puts in ~/Library/Services.")
+        self._row_buttons(page, "Try it", [("Open the card…", 130, file_ops.hotkey_all)],
+                          "Opens the card for what is selected in Finder, or an empty one to drop files on.")
+        page.end()
+
+        page.section("AI actions")
+        card, top, x, h = page.row("Summarise, Translate and Tables to Excel",
+                                   "These use your Claude plan or Gemini. Off: they are hidden from the wheel and the card.",
+                                   control_w=38)
+        self._switch(card, x, top + (h - 22) / 2, prefs.get("file_actions_ai") is not False,
+                     lambda on: prefs.set("file_actions_ai", on))
+        page.end()
+
+    force_dark = None
+
+    def _page_dark(self) -> bool:
+        if self.force_dark is not None:
+            return bool(self.force_dark)
+        from mint.ui import look
+        return look.dark(self.window.contentView() if self.window is not None else None)
+
+    def _refresh_preview(self) -> None:
+        """(Re)build the small wheel picture: with the page's appearance and the saved slots."""
+        card = getattr(self, "_preview_card", None)
+        if card is None:
+            return
+        old = getattr(self, "preview_host", None)
+        if old is not None:
+            old.removeFromSuperview()
+        x, y = self._preview_xy
+        self.preview_host = self._wheel_preview(x, y)
+        card.addSubview_(self.preview_host)
+
+    def _wheel_preview(self, x: float, y: float):
+        """A small picture of the PDF wheel as it is now (slots and all), in the page's light or dark."""
+        from pathlib import Path
+
+        from mint.tools import file_ops
+        from mint.ui import file_wheel
+        dark = self._page_dark()
+        host = _SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(x, y, 196, 196))
+        sample = [Path("sample.pdf")]
+        items = file_ops.wheel_ops(sample)
+        host.preview_dark, host.preview_slots = dark, len(items)
+        view = file_wheel.make_view(sample, items=items, blocked=False, solid=True, dark=dark)
+        view.layoutSubtreeIfNeeded()
+        hidden = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(            # (never shown)
+            AppKit.NSMakeRect(0, 0, file_wheel.SIZE, file_wheel.SIZE), AppKit.NSWindowStyleMaskBorderless,
+            AppKit.NSBackingStoreBuffered, False)
+        hidden.setReleasedWhenClosed_(False)
+        hidden.setOpaque_(False)
+        hidden.setBackgroundColor_(AppKit.NSColor.clearColor())
+        hidden.setContentView_(view)
+        rep = view.bitmapImageRepForCachingDisplayInRect_(view.bounds())
+        view.cacheDisplayInRect_toBitmapImageRep_(view.bounds(), rep)
+        picture = AppKit.NSImage.alloc().initWithSize_(AppKit.NSMakeSize(file_wheel.SIZE, file_wheel.SIZE))
+        picture.addRepresentation_(rep)
+        hidden.setContentView_(None)
+        view.teardown()
+        shown = AppKit.NSImageView.imageViewWithImage_(picture)
+        shown.setFrame_(AppKit.NSMakeRect(0, 0, 196, 196))
+        shown.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
+        shown.setAccessibilityLabel_("The quick wheel for a PDF")
+        host.addSubview_(shown)
+        return host
+
+    def _customize_wheel(self) -> None:
+        from mint.ui import file_wheel_editor
+        file_wheel_editor.editor.on_close = self._refresh_preview
+        file_wheel_editor.open_editor(None)
+
+    def _shortcut_words(self, key: str) -> str:
+        from mint.core import hotkeys
+        return hotkeys.display((prefs.get("shortcuts") or {}).get(key, "")) or "its shortcut"
 
     def _page_accounts(self, page, facts: dict) -> None:
         """Accounts: Mint's own keys and accounts - Google, Telegram and Email control. The apps and services
@@ -2650,7 +2840,7 @@ class SettingsWindow:
         alert = AppKit.NSAlert.alloc().init()
         alert.setMessageText_("Stop sharing Claude Code's context size?" if on else "Share Claude Code's context size?")
         alert.setInformativeText_(agent_hooks.statusline_preview(not on))
-        alert.addButtonWithTitle_("Stop" if on else "Show")
+        alert.addButtonWithTitle_("Stop" if on else "Turn on")
         alert.addButtonWithTitle_("Cancel")
         if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
             return
@@ -2957,6 +3147,11 @@ class SettingsWindow:
 
     def show(self, page: str | None = None) -> None:
         """Main thread. `page`: a page key, or an old one ("audio", "apple_shortcuts", "connectors")."""
+        prefs.check_file()                         # a running Mint's cache may be stale: Lite just wrote settings_goto
+        want = str(prefs.get("settings_goto") or "")
+        if want:                                   # asked for by another process (Lite's wheel): once
+            prefs.set("settings_goto", "")
+            page = page or want
         if page:
             self.page_key = page_for(page)
         if self.window is not None:

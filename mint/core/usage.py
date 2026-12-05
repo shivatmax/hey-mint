@@ -143,6 +143,7 @@ def from_claude_code(model: str, used: dict | None) -> None:
 
 
 PROVIDERS = (("gemini", "Gemini", "gemini"), ("claude", "Claude", "anthropic"), ("anthropic", "Claude", "anthropic"),
+             ("sonnet", "Claude", "anthropic"), ("opus", "Claude", "anthropic"), ("haiku", "Claude", "anthropic"),
              ("gpt", "OpenAI", "openai"), ("o1", "OpenAI", "openai"), ("o3", "OpenAI", "openai"), ("o4", "OpenAI", "openai"),
              ("openai", "OpenAI", "openai"), ("grok", "xAI", "xai"))
 

@@ -1250,13 +1250,14 @@ def _open_finder(name: str) -> str:
     presses Connect there - nothing is saved or signed in before. "" when the window can't open (no screen)."""
     try:
         from mint.ui import connector_popup
-        connector_popup.open(name)
+        if connector_popup.open(name) is False:
+            return ""
     except Exception:
         log.debug("finder window", exc_info=True)
         return ""
-    return (f"OPENED: Mint's Add a connector window is finding {name}'s official connector (its MCP server) and "
-            "checking that it works. Tell the user, in one short sentence, to look at the window and press Connect "
-            "there - nothing connects until they do.")
+    return (f"OPENED: asked Mint's Add a connector window to open and find {name}'s official connector (its MCP "
+            "server), checking that it works. Tell the user, in one short sentence, to look for that window and "
+            "press Connect there if it shows - nothing connects until they do.")
 
 
 def _connect_in_background(name: str) -> str:

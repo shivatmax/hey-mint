@@ -222,22 +222,79 @@ def web_search(query: str, max_results: int = 6) -> str:
         rows = [(r.get("title", ""), r.get("url", ""), (r.get("content") or "")[:400]) for r in data.get("results", [])]
         answer = data.get("answer")
         return (f"Answer: {answer}\n\n" if answer else "") + _format(rows, "Tavily")
-    # No key: DuckDuckGo's HTML page.
-    response = httpx.get("https://html.duckduckgo.com/html/", params={"q": query}, timeout=20,
-                         headers={"User-Agent": UA}, follow_redirects=True)
+    # No key: DuckDuckGo's HTML page, then its lite page. (5 Dec: the HTML page answered with a bot check - HTTP
+    # 202, no results - so web_search said "No results" for everything; the lite page worked. Bing was tried and
+    # dropped: for a client like this it ignores the query and returns unrelated, even explicit, sites.)
+    problems = []
+    for search in (_ddg_html, _ddg_lite):
+        try:
+            rows = search(query, max_results)
+        except Exception as error:
+            problems.append(f"{search.__name__.strip('_')}: {str(error)[:80]}")
+            continue
+        if rows:
+            return _format(rows[:max_results], "DuckDuckGo")
+    if problems:
+        # An engine failed: "nothing exists" would be wrong - the search itself didn't work.
+        raise RuntimeError("the search engine did not answer (" + "; ".join(problems) + ") - try again shortly")
+    return _format([], "DuckDuckGo")
+
+
+def _get(url: str, **kwargs):
+    import httpx
+    method = httpx.post if "data" in kwargs else httpx.get
+    response = method(url, timeout=15, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.8"},
+                      follow_redirects=True, **kwargs)
     response.raise_for_status()
+    if response.status_code == 202:
+        # DuckDuckGo's bot check comes back as 202 with a page of no results: the search did not run.
+        raise RuntimeError("blocked by a bot check (HTTP 202)")
+    return response.text
+
+
+def _answered(text: str, marker: str) -> None:
+    """A results page with no results and no "No results" note is not an answer (a bot check, a changed page)."""
+    if marker not in text and not re.search(r"No\s+(more\s+)?results", text, re.I):
+        raise RuntimeError("the page had no results in it (a bot check or a changed page)")
+
+
+def _ddg_html(query: str, limit: int) -> list:
+    text = _get("https://html.duckduckgo.com/html/", params={"q": query})
+    _answered(text, "result__a")
     rows = []
     for match in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>(.*?)'
-                             r'(?:<a[^>]+class="result__snippet"[^>]*>(.*?)</a>)', response.text, re.S):
+                             r'(?:<a[^>]+class="result__snippet"[^>]*>(.*?)</a>)', text, re.S):
         href, title, _, snippet = match.groups()
-        if "uddg=" in href:
-            href = urllib.parse.unquote(urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0])
-        if "duckduckgo.com/y.js" in href:        # ads
+        href = _ddg_target(href)
+        if "duckduckgo.com/y.js" in href or not href.startswith("http"):        # ads, odd links
             continue
         rows.append((_strip(title), href, _strip(snippet or "")))
-        if len(rows) >= max_results:
+        if len(rows) >= limit:
             break
-    return _format(rows, "DuckDuckGo")
+    return rows
+
+
+def _ddg_lite(query: str, limit: int) -> list:
+    text = _get("https://lite.duckduckgo.com/lite/", data={"q": query})
+    _answered(text, "result-link")
+    rows = []
+    for match in re.finditer(r"<a[^>]+href=\"([^\"]+)\"[^>]*class='result-link'[^>]*>(.*?)</a>(.*?)"
+                             r"(?:class='result-snippet'[^>]*>(.*?)</td>|(?=class='result-link')|$)", text, re.S):
+        href, title, _, snippet = match.groups()
+        href = _ddg_target(href)
+        if "duckduckgo.com/y.js" in href or not href.startswith("http"):
+            continue
+        rows.append((_strip(title), href, " ".join(_strip(snippet or "").split())))
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def _ddg_target(href: str) -> str:
+    href = html.unescape(href)
+    if "uddg=" in href:              # parse_qs decodes it once - decoding again would break %26, %20...
+        href = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0]
+    return "https:" + href if href.startswith("//") else href
 
 
 def _format(rows, source) -> str:

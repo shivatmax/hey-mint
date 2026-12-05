@@ -83,11 +83,19 @@ _jobs_lock = threading.Lock()
 
 # ---------------------------------------------------------------- where things come from
 
+class Chosen(str):
+    """A file the user picked themselves (Finder, the File Actions panel): used as is - no name guessing, no
+    home-folder rule (that guards paths a model wrote)."""
+
+
 def _file(raw: str, same_name: set[str] | None = None) -> tuple[Path | None, str]:
     """The file the user means: a path, a name Mint can find, or "this" (selected in Finder or open in the
     front app). With `same_name` (suffixes): a missing file whose folder holds exactly one file of the same
     name with one of those suffixes ("scores.pdf" when only scores.csv is there) gives that file, and the
     second value says so."""
+    if isinstance(raw, Chosen):
+        chosen = Path(str(raw))
+        return (chosen, "") if chosen.is_file() else (None, f"{chosen.name} isn't there any more.")
     text = str(raw or "").strip().strip("\"'")
     if text.lower() in {"", "this", "it", "selected", "selection", "this file", "the selected file"}:
         from mint.tools.clipboard import _this_path
@@ -1325,6 +1333,13 @@ def _translate_piece(piece: str, language: str, other_script: bool = False) -> s
     return text
 
 
+def _auth_error(error) -> bool:
+    """A missing or wrong key: waiting and trying again can't help."""
+    text = str(error)
+    return any(w in text for w in ("API key not valid", "API_KEY_INVALID", "UNAUTHENTICATED", "PERMISSION_DENIED",
+                                   "no Gemini key", "401", "403"))
+
+
 def _language(name: str) -> tuple[str, str, str, bool]:
     """(language name, code, font, right to left) for what the user said ("hindi", "hi", "Hindi")."""
     from mint.tools.translate import LANGUAGES, _language as full_name
@@ -1757,7 +1772,7 @@ def convert_document(path: str, language: str = "", fmt: str = "docx", open_afte
                     try:
                         return _translate_piece(piece, label, bool(font))
                     except Exception as error:
-                        if attempt == 4 or "PerDay" in str(error):
+                        if attempt == 4 or "PerDay" in str(error) or _auth_error(error):
                             raise
                         job["step"] = f"translating into {label} (Gemini is busy, waiting)"
                         time.sleep(30)

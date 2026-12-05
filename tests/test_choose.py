@@ -411,6 +411,8 @@ def test_click_at_needs_a_target_or_a_point(monkeypatch):
     assert vision.click_at(500, 500).startswith("Call look first")
     assert "between 0 and 1000" in vision.click_at(1500, 5, target="x")
     monkeypatch.setattr(vision, "find_target", lambda target, pointed=None: None)
+    if hasattr(vision, "_box_in_front_window"):           # (its fallback takes a real screenshot of the front window)
+        monkeypatch.setattr(vision, "_box_in_front_window", lambda target: None)
     assert vision.click_at(target="the gear").startswith("NOT CLICKED")
 
 

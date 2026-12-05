@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.0 (2026-12-05)
+
+- **Mint Lite: dictation, clipboard, meetings and File Actions no longer need the full Mint.** A small helper (about
+  50 MB) starts with the app and owns fn dictation, the clipboard history (⌃⌥V), meeting detection and recording,
+  and the file keys. The full Mint (~420 MB) now loads only when you talk to it, and still unloads when idle. If the
+  helper ever stops, the full Mint takes those keys over within ~30 s, so they never go dead; the app restarts the
+  helper with a backoff, and restarts a frozen one only after it stops answering.
+- **Meetings in the helper:** calls are detected the same way (one offer per call, auto-record and end-grace
+  settings), the compact recorder pill can be hidden, and a red ● with the minutes sits in the menu bar while
+  recording (Show recorder · Stop and save notes · Minimise). Notes are written by a one-shot process that exits when
+  done; a failed run retries once, then tells you plainly. Mic use is noticed from CoreAudio events instead of a poll.
+- **File Actions quick wheel (⌃⌥F):** a radial menu at the pointer with the few actions that fit the selection - one
+  PDF (to Word, copy text, smaller, split, summarise, zip), several PDFs (merge in an order you drag, copy all text),
+  images (under a size, to JPG, remove background, make one PDF) and more. Its centre opens the full card (also
+  ⌃⌥⇧F). The card is redesigned (frosted glass, colour-coded chips, a progress bar, a result card).
+- **Customize the wheel:** Settings ▸ File actions - on/off, which kinds of file, AI actions on/off, shortcuts, the
+  Finder item - and a wheel editor: pick a file type, drag actions onto the wheel, drag them off, reorder, 4-8 slots.
+- **Zip like Keka:** no `__MACOSX`, `._*` or `.DS_Store` in archives (unzip skips them too); links are kept as links;
+  already-compressed files are stored, not squeezed again. Unzip refuses zip bombs and links that point outside.
+- **AI file actions never read private files** (`.env`, keys, `~/.ssh`, keychains).
+- **Dictation** says why it failed ("Add your Gemini key in Settings", "Gemini is busy - try again in a minute",
+  "Your Gemini key was refused") and Gemini dictation in the helper uses a plain HTTPS call (no 70 MB library).
+- **Battery and memory:** the Ear's call check reads settings only when they change; clipboard and timers sleep
+  with the display; the clipboard history is shared safely between two processes; many fixes from independent
+  reviews (key retries, sleep/wake hand-offs, ⌘V/⌘C in the helper's windows, the Accessibility grant on first run).
+
 ## 0.8.4 (2026-12-05)
 
 - **Live Claude plan limits:** Settings ▸ Models & agents and ▸ Usage ask Claude for your real 5-hour / weekly use

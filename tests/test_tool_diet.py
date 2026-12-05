@@ -431,3 +431,36 @@ def test_arguments_wrapped_once_more_are_unwrapped(monkeypatch):
         assert (name, why) == ("show_card", "") and args["title"] == "Animals"
     name, args, why = tool_diet.unwrap("use_tool", {"name": "show_card", "args": json.dumps({"x": 1})})
     assert name == "use_tool" and "needs title" in why
+
+
+# --- lenient arguments (the voice model writes Python dicts, single quotes, the schema ...) -----------------
+
+@pytest.mark.parametrize("text, expected", [
+    ('{"instruction": "mute it"}', {"instruction": "mute it"}),
+    ("{'instruction': 'mute it'}", {"instruction": "mute it"}),                       # single quotes
+    ('{"instruction": "mute it",}', {"instruction": "mute it"}),                      # trailing comma
+    ("{'a': True, 'b': None, 'c': False,}", {"a": True, "b": None, "c": False}),      # Python literals
+    ('{"a": true, "b": null, "c": [1, 2,],}', {"a": True, "b": None, "c": [1, 2]}),
+    ('Sure, here it is:\n```json\n{"q": "x, y",}\n```', {"q": "x, y"}),               # an object inside text
+    ("{'q': \"don't\"}", {"q": "don't"}),
+    ('{"q": "keep true, and null,}"}', {"q": "keep true, and null,}"}),              # words inside strings stay
+    ("", {}),
+])
+def test_lenient_arguments_are_read(text, expected):
+    assert tool_diet.lenient_object(text) == expected
+
+
+def test_lenient_arguments_never_run_code():
+    assert tool_diet.lenient_object("{'a': __import__('os').system('echo hi')}") is None
+    assert tool_diet.lenient_object("{instruction") is None and tool_diet.lenient_object("[1, 2]") is None
+
+
+def test_use_tool_takes_a_python_style_dict_and_names_the_arguments_otherwise(full):
+    tool_diet.live_tools(full)
+    tool_diet.find("edit a video")
+    name, args, why = tool_diet.unwrap("use_tool", {"name": "edit_video", "args": "{'instruction': 'mute it',}"})
+    assert (name, args, why) == ("edit_video", {"instruction": "mute it"}, "")
+    problem = tool_diet.unwrap("use_tool", {"name": "edit_video", "args": "instruction: mute it"})[2]
+    assert problem.startswith("NOT RUN") and "not valid JSON" in problem
+    assert "instruction (required)" in problem and '"instruction"' in problem        # the names, and an example
+    assert len(problem) < 700

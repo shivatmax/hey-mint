@@ -99,6 +99,17 @@ func appFor(bundle: String) -> String? {
     return nil
 }
 
+// Chat apps: a voice note or clip also holds the mic, so they count as a call only while they play sound too
+// (mirrors CHAT_APPS in meetings.py).
+let chatApps: [String] = [
+    "com.tinyspeck.slackmacgap", "net.whatsapp.", "desktop.whatsapp", "com.whatsapp.", "com.hnc.discord",
+    "ru.keepcoder.telegram", "com.tdesktop.telegram",
+]
+func chatPrefix(_ bundle: String) -> String? {
+    let low = bundle.lowercased()
+    return chatApps.first { low.hasPrefix($0) }
+}
+
 func browserFor(bundle: String) -> String? {
     if isNeverMeeting(bundle) { return nil }
     return browsers.first { bundle == $0 || bundle.hasPrefix($0 + ".") }
@@ -123,7 +134,14 @@ func meetingStatus() -> [String: Any] {
         appFor(bundle: client.bundleID) ?? browserFor(bundle: client.bundleID)
             ?? NSRunningApplication(processIdentifier: client.pid)?.localizedName ?? client.bundleID
     })
-    let callApp = micUsers.compactMap { appFor(bundle: $0.bundleID) }.first
+    let outputBundles = Set(clients.filter(\.output).map { $0.bundleID.lowercased() })
+    let callApp = micUsers.compactMap { user -> String? in
+        guard let name = appFor(bundle: user.bundleID) else { return nil }
+        if let chat = chatPrefix(user.bundleID), !outputBundles.contains(where: { $0.hasPrefix(chat) }) {
+            return nil      // a voice note in a chat app: the mic alone proves nothing
+        }
+        return name
+    }.first
     let browserOnMic = micUsers.compactMap { browserFor(bundle: $0.bundleID) }.first
     var out: [String: Any] = [
         "meeting_apps_running": apps.sorted(),

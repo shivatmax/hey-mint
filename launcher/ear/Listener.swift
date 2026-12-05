@@ -248,13 +248,24 @@ final class Listener {
         exit(0)
     }
 
-    /// A call or meeting has the microphone: step aside, as Mint does.
+    var shareMic = true
+    var shareMicApps: [String] = []
+    var settingsWatch: FileWatcher?
+
+    private func readCallPrefs() {
+        let prefs = Settings.read()
+        shareMic = prefs["share_mic"] as? Bool ?? true
+        shareMicApps = (prefs["share_mic_apps"] as? [String] ?? []).map { $0.lowercased() }
+    }
+
+    /// A call or meeting has the microphone: step aside, as Mint does. The two settings it needs are read once and
+    /// again only when settings.json changes (a kernel file watch), not on every look.
     private func watchCalls() {
-        timers.append(Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self, !self.armed else { return }
-            let prefs = Settings.read()
-            guard prefs["share_mic"] as? Bool ?? true else { return }
-            let extra = (prefs["share_mic_apps"] as? [String] ?? []).map { $0.lowercased() }
+        readCallPrefs()
+        settingsWatch = FileWatcher(path: Bundled.root + "/settings.json") { [weak self] in self?.readCallPrefs() }
+        let watch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, !self.armed, self.shareMic else { return }
+            let extra = self.shareMicApps
             let parent = getppid()
             let calls = EarAudio.micUsers(excluding: [getpid(), parent]).filter { _, bundle in
                 let b = bundle.lowercased()
@@ -273,7 +284,62 @@ final class Listener {
                     Log.write("[ear] microphone free again - listening")
                 }
             }
-        })
+        }
+        watch.tolerance = 1               // the system may batch this wake-up with others
+        timers.append(watch)
+    }
+}
+
+/// Calls `onChange` (main queue, a moment after the last change) when the file at `path` is written, replaced
+/// (atomic save: rename over it) or deleted. Two kernel watches, no timer: one on the file, one on its
+/// folder (which sees a new file arrive); both are set up again after each change. Replaces a 2 s stat loop.
+final class FileWatcher {
+    private let path: String
+    private let onChange: () -> Void
+    private var sources: [DispatchSourceFileSystemObject] = []
+    private var pending: DispatchWorkItem?
+    private var stopped = false
+
+    init(path: String, onChange: @escaping () -> Void) {
+        self.path = path
+        self.onChange = onChange
+        arm()
+    }
+
+    private func watch(_ target: String, _ mask: DispatchSource.FileSystemEvent) {
+        let fd = open(target, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: mask, queue: .main)
+        source.setEventHandler { [weak self] in self?.changed() }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        sources.append(source)
+    }
+
+    private func arm() {
+        for source in sources { source.cancel() }
+        sources = []
+        guard !stopped else { return }
+        watch(path, [.write, .extend, .delete, .rename, .attrib])
+        watch((path as NSString).deletingLastPathComponent, [.write])
+    }
+
+    private func changed() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.arm()                    // the file may be a new one now
+            self.onChange()
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)   // one change is often several events
+    }
+
+    func stop() {
+        stopped = true
+        pending?.cancel()
+        for source in sources { source.cancel() }
+        sources = []
     }
 }
 

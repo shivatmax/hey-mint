@@ -13,9 +13,7 @@ import os
 import io
 import re
 
-import mss
-import mss.tools
-import PIL.Image
+# mss and PIL load on the first look at the screen (~11 MB, not needed until then), not at start-up.
 
 # Large enough to read UI text, small enough to stay cheap.
 MAX_EDGE = 1400
@@ -102,6 +100,7 @@ def _probe_other_window() -> bool | None:
 
 
 def _cg_to_pil(picture):
+    import PIL.Image
     import Quartz
     width, height = Quartz.CGImageGetWidth(picture), Quartz.CGImageGetHeight(picture)
     data = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(picture))
@@ -114,12 +113,15 @@ def sees_other_apps() -> bool | None:
     return _probe_other_window()
 
 
-_MSS = getattr(mss, "MSS", None) or mss.mss
+def _MSS():
+    import mss
+    return (getattr(mss, "MSS", None) or mss.mss)()
 
 
 def grab_screen(display: int = 0) -> dict[str, str]:
     """Capture a display and return an inline image part for the Live API."""
     global _last_area, _looks
+    import PIL.Image
     with _MSS() as sct:
         monitors = sct.monitors
         # monitors[0] is the union of every display; 1..n are the individual ones.

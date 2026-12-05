@@ -809,3 +809,96 @@ def test_a_lone_damaged_file_still_loses_its_sign_in(fake):
     (hub.BUILT_DIR / "foo.json").write_text("{broken")
     vault.set_secret("foo", "token", "GO")
     assert finder.remove("foo") == "removed" and vault.secrets("foo") == {}
+
+
+# --- low audit items, 5 Dec ---------------------------------------------------------------------------------------
+
+def _file(name, cid, server):
+    hub.BUILT_DIR.mkdir(parents=True, exist_ok=True)
+    (hub.BUILT_DIR / name).write_text(json.dumps({"id": cid, "name": cid, "kind": "open",
+                                                  "servers": [[cid, server]]}))
+
+
+def test_a_new_connector_never_inherits_keys_left_by_a_deleted_file(fake):
+    """a: a vault key with no connector file (deleted by hand) is deleted when the id is saved again."""
+    vault.set_secret("shopx", "token", "OLD-SECRET")
+    assert finder.orphans() == ["shopx"]
+    finder.save({"id": "shopx", "name": "Shopx", "kind": "token", "server": "https://mcp.shopx.dev/mcp"})
+    assert not vault.secrets("shopx") and finder.orphans() == []
+
+
+def test_an_orphan_can_be_cleaned_up_with_remove(fake):
+    vault.set_secret("shopx", "token", "OLD-SECRET")
+    assert finder.remove("shopx") == "removed" and not vault.secrets("shopx")
+    assert "no added connector" in finder.remove("shopx")
+    vault.set_secret("linear", "token", "MINTS-OWN")          # one of Mint's own ids is never an orphan
+    assert finder.orphans() == [] and "no added connector" in finder.remove("linear")
+    assert vault.secrets("linear")
+
+
+def test_remove_takes_every_file_that_is_the_connector(fake):
+    """b: two hand-made files, same id and server: one remove clears both (and the key)."""
+    _file("a.json", "dup", "https://mcp.dup.dev/mcp")
+    _file("b.json", "dup", "https://mcp.dup.dev/mcp/")
+    _file("c.json", "dup", "https://other.dev/mcp")           # the same id on ANOTHER server is not this one
+    vault.set_secret("dup", "token", "K")
+    assert finder.remove("dup") == "removed"
+    assert sorted(p.name for p in hub.BUILT_DIR.glob("*.json")) == ["c.json"]
+
+
+def test_the_registrys_own_server_stays_official_and_squareup_is_squares(monkeypatch):
+    """c: Square's server is on squareup.com."""
+    assert finder.owns("Square", "https://mcp.squareup.com/mcp") is True
+    assert finder.owns("Squarespace", "https://mcp.squareup.com/mcp") is False
+    assert finder.owns("Square", "https://square.attacker.io/mcp") is False
+    monkeypatch.setattr(hub_builder, "own_servers", lambda name: [
+        {"name": "x", "url": "https://acme-cloud.example/mcp", "website": "", "description": ""}])
+    monkeypatch.setattr(mcp_client, "probe", _probe({"auth": "oauth", "dcr": True}))
+    plan = finder.find("connect Acmeco")
+    assert plan["official"] is True and plan["source"] == "the official MCP Registry"
+
+
+def test_keys_typed_in_the_popup_are_cleared_on_back_done_and_close():
+    """d: nothing typed in a key box stays in the window's state."""
+    pytest.importorskip("AppKit")
+    try:
+        from mint.ui import connector_popup as cp
+    except ImportError:
+        from mint import connector_popup as cp
+
+    class Box:
+        def __init__(self):
+            self.v = "SECRET"
+
+        def setStringValue_(self, v):
+            self.v = v
+
+    for how in ("back", "done", "close", "cancel"):
+        p = cp.Popup()
+        box = Box()
+        p.window, p._fields, p.values = None, {"token": box, "_ask": Box()}, {"token": "SECRET"}
+        p._draw = lambda: None
+        p.gen, p.plan = 1, {"name": "X"}
+        if how == "back":
+            p._back()
+        elif how == "done":
+            p.window = object()
+            p._connected(1, {"name": "X"}, True, "Connected")
+        elif how == "cancel":
+            p._cancel()
+        else:
+            p.window = object()
+            p._closed()
+        assert p.values == {} and box.v == "", how
+
+
+def test_voice_connect_says_so_when_the_window_cannot_open(monkeypatch):
+    """e: no 'OPENED' claim when the popup reports it could not open; softened words when it only asked."""
+    try:
+        from mint.ui import connector_popup
+    except ImportError:
+        from mint import connector_popup
+    monkeypatch.setattr(connector_popup, "open", lambda text="", link=False, after=None: False)
+    assert not hub._open_finder("Zepto")
+    monkeypatch.setattr(connector_popup, "open", lambda text="", link=False, after=None: True)
+    assert "asked" in hub._open_finder("Zepto")

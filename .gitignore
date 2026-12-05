@@ -43,3 +43,12 @@ __pycache__/
 /web-runs.jsonl
 /chrome-bridge.*
 /web-bench.jsonl
+# Mint Lite's runtime files
+/lite.pid
+/lite.sock
+/lite.dictating
+/lite.clipboard
+/lite.log
+/meeting-ready.json
+/meeting.recording-here
+/file-requests/

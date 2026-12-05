@@ -691,19 +691,66 @@ def test_the_script_engine_does_a_whole_task(monkeypatch, tab):
     assert [s["kind"] for s in result.steps] == ["fill", "click", "select", "click", "click"]
 
 
-def test_the_script_runner_talks_to_osascript():
-    """The long-lived JXA process answers over its pipes (no Chrome command is sent)."""
-    import shutil as _sh
-    if not _sh.which("osascript"):
-        pytest.skip("macOS only")
+_FAKE_OSASCRIPT = r'''
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("op") == "ping":
+        print(json.dumps({"ok": True, "value": "pong"}), flush=True)
+    else:
+        print(json.dumps({"ok": False, "error": "unknown op " + str(m.get("op"))}), flush=True)
+'''
+
+
+def test_the_script_runner_talks_to_osascript(monkeypatch, tmp_path):
+    """The long-lived script process answers over its pipes (no Chrome command is sent). The real `osascript` is
+    never started by a test (the system guard): a stand-in with the same line protocol takes its place."""
+    import subprocess
+    import sys as _sys
+    fake = tmp_path / "fake_osascript.py"
+    fake.write_text(_FAKE_OSASCRIPT)
+    real_popen = subprocess.Popen
+    started = []
+
+    def popen(args, *a, **k):
+        assert args[0] == "osascript" and args[1:3] == ["-l", "JavaScript"]       # how Mint starts its runner
+        started.append(args)
+        return real_popen([_sys.executable, str(fake)], *a, **k)
+    monkeypatch.setattr(chrome_script.subprocess, "Popen", popen)
     runner = chrome_script._Runner()
     try:
         assert runner.ask({"op": "ping"}, timeout=10) == "pong"
         assert runner.ask({"op": "ping"}, timeout=5) == "pong"           # same process, again
+        assert len(started) == 1
         with pytest.raises(cdp.CDPError, match="unknown op"):
-            runner.ask({"op": "nonsense", "w": 1}, timeout=5) if False else runner.ask({"op": "zzz"}, timeout=5)
+            runner.ask({"op": "zzz"}, timeout=5)
     finally:
         runner.close()
+
+
+def test_the_bridge_holds_its_chrome_connection_the_way_websockets_17_wants(monkeypatch):
+    """websockets 17 warns (DeprecationWarning) about a connect() that is not a `with` block unless it is asked for
+    legacy=True: the bridge holds Chrome's connection open on purpose."""
+    import warnings
+    import websockets.sync.client as client
+    try:
+        from mint.tools import chrome_bridge
+    except ImportError:
+        from mint import chrome_bridge
+    seen = {}
+
+    def connect(url, *, legacy=False, **options):
+        seen.update(url=url, legacy=legacy, **options)
+        if not legacy:
+            warnings.warn("held-open connect() without legacy=True", DeprecationWarning, stacklevel=2)
+        raise OSError("stop here: nothing to connect to")
+    monkeypatch.setattr(client, "connect", connect)
+    bridge = chrome_bridge.Bridge.__new__(chrome_bridge.Bridge)
+    bridge.ws, bridge.ws_lock = None, threading.Lock()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert bridge.connect_chrome("ws://127.0.0.1:1/devtools")["ok"] is False
+    assert seen["legacy"] is True and seen["open_timeout"] == 120.0
 
 
 def test_only_mint_itself_may_use_the_bridge():

@@ -2,10 +2,10 @@
 //
 // Mint is an accessory app: no Dock icon, not in Force Quit (⌥⌘⎋). When its main thread hung -
 // a Settings page waiting on something that never answered - nothing could stop it, and the user
-// restarted the Mac. Now Mint's main thread writes "<pid> <count> <allow>" to `path` every 2 s
+// restarted the Mac. Now Mint's main thread writes "<pid> <count> <allow>" to `path` every 5 s
 // (mint/app/ear.py), and this watches the count:
 //
-// * quiet for 10 s: a "Mint isn't responding" item appears in the menu bar - Restart Mint, Quit
+// * quiet for 15 s: a "Mint isn't responding" item appears in the menu bar - Restart Mint, Quit
 //   Mint, Open the log - and the log says so;
 // * quiet for `allow` (30 s; Mint asks for longer while it quits): every thread's Python stack goes
 //   to mint.log (SIGUSR1, Python's faulthandler), and 10 s later the Controller stops the process
@@ -21,7 +21,7 @@ import Carbon
 
 final class Watchdog: NSObject {
     static let path = Bundled.root + "/ear/heartbeat"
-    static let noticeAfter: TimeInterval = 10      // the menu-bar item appears
+    static let noticeAfter: TimeInterval = 15      // the menu-bar item appears
     static let killAfterStacks: TimeInterval = 10  // after the stacks were asked for: stop it
     static let defaultAllow: TimeInterval = 30
 
@@ -47,8 +47,8 @@ final class Watchdog: NSObject {
     func watch(pid: Int32) {
         stop()
         self.pid = pid
-        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.check() }
-        timer.tolerance = 0.5
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.check() }
+        timer.tolerance = 1
         RunLoop.main.add(timer, forMode: .common)    // keeps checking while an alert of ours is open
         self.timer = timer
     }
@@ -70,7 +70,7 @@ final class Watchdog: NSObject {
     var quietFor: TimeInterval? {
         guard armed else { return nil }
         let quiet = now - lastChange
-        return quiet >= 6 ? quiet : nil
+        return quiet >= 12 ? quiet : nil
     }
 
     private func check() {

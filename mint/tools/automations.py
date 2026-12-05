@@ -73,7 +73,8 @@ log = logging.getLogger("mint.tools.automations")
 STORE = config.PROJECT_ROOT / "automations.json"
 NEXT_FILE = config.PROJECT_ROOT / "automations-next"
 STATE_DIR = config.PROJECT_ROOT / "automation-state"   # watch snapshots, the pause-everything flag, offers
-TICK = 15.0
+TICK = 15.0                # a look this often only while a folder / app watcher is on (they have nothing to wait for)
+IDLE_MAX = 600.0           # no watcher: asleep until the next scheduled run, at most this long (a Mac asleep, a clock change)
 GRACE = {"daily": 3 * 3600, "at": 12 * 3600, "every": 0, "before_event": 20 * 60}   # how late a missed run may still go
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 TRIGGERS = ("at", "daily", "every", "folder", "app_opens", "before_event")
@@ -92,6 +93,7 @@ _seen_files: dict[str, set[str]] = {}
 _seen_apps: set[str] | None = None
 _fired_events: dict[str, float] = {}
 _running: set[str] = set()
+_wake = threading.Event()            # set when the automations or the pause flag change, and when someone is back
 _halted: bool | None = None          # pause everything (None: not read from disk yet)
 _last_noticed: str | None = None     # the automation whose failures were told last ("pause that automation")
 
@@ -118,6 +120,7 @@ def save(rows: list[dict]) -> None:
 def _write_next(rows: list[dict]) -> None:
     """The earliest time Mint must be running for a scheduled automation (read by Mint Ear)."""
     times = [r["next_run"] for r in rows if r.get("enabled", True) and r.get("next_run")]
+    _wake.set()                          # the loop works out its next look again
     try:
         if times and not halted():
             NEXT_FILE.write_text(f"{min(times):.0f}\n")
@@ -1293,16 +1296,35 @@ def _tick() -> None:
         _dispatch(auto, detail)
 
 
+def wait_time(rows: list[dict], now: float) -> float:
+    """Seconds the loop may sleep before its next look: TICK while a folder / app watcher is on, else until the
+    next scheduled run (a few seconds' slack), at most IDLE_MAX. A change (save, pause) or someone coming back
+    wakes it earlier."""
+    soonest = None
+    for r in rows:
+        if not r.get("enabled", True):
+            continue
+        if r["trigger"]["type"] in WATCHERS:
+            return TICK
+        when = r.get("next_run")
+        if when and (soonest is None or when < soonest):
+            soonest = when
+    if soonest is None:
+        return IDLE_MAX
+    return min(IDLE_MAX, max(1.0, soonest - now + 0.5))
+
+
 def _loop() -> None:
     for auto in load():
         _prime(auto)
     _write_next(load())
     while True:
+        _wake.clear()                    # before the look: a change made during it is not lost
         try:
             _tick()
         except Exception:
             log.exception("automations tick")
-        time.sleep(TICK)
+        _wake.wait(wait_time(load(), time.time()))
 
 
 def start() -> None:
@@ -1310,6 +1332,8 @@ def start() -> None:
     global _thread
     if _thread is not None:
         return
+    from mint.core import powerstate
+    powerstate.on_wake(_wake.set)        # the display woke: the Mac may have slept past a run
     _thread = threading.Thread(target=_loop, daemon=True, name="automations")
     _thread.start()
 

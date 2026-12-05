@@ -37,6 +37,7 @@ import ctypes
 import logging
 import threading
 import time
+import warnings
 
 import AVFoundation as A
 import numpy as np
@@ -84,6 +85,19 @@ def _resample(samples: np.ndarray, source: float, target: float) -> np.ndarray:
     positions = np.arange(0, samples.size, ratio)
     return np.interp(positions, np.arange(samples.size), samples)
 
+
+
+def _audio_unit(node):
+    """node.audioUnit(): an AudioComponentInstance pointer PyObjC has no metadata for, so every call printed an
+    ObjCPointerWarning (68+ lines a week in mint.log). Silenced for this call only; the value is used as-is."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*PyObjCPointer.*")
+        try:
+            import objc
+            warnings.filterwarnings("ignore", category=objc.ObjCPointerWarning)
+        except (ImportError, AttributeError):
+            pass
+        return node.audioUnit()
 
 class VoiceAudio:
     # Quiet bypass state (QUIET_FOR); class defaults too, for engines made without __init__ (tests).
@@ -316,7 +330,7 @@ class VoiceAudio:
             return                       # system defaults: leave the engine alone
         try:
             if self.echo_cancelled:
-                unit = self.mic.audioUnit()
+                unit = _audio_unit(self.mic)
                 pointer = ctypes.c_void_p(unit.pointerAsInteger)
                 for element, device in ((1, in_id), (0, out_id)):
                     if device:

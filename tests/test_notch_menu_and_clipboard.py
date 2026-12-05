@@ -263,7 +263,7 @@ def test_the_clipboard_bar_fits_its_five_buttons():
     assert str(w.actions[3].title()).endswith("Save")
     assert frames[0].origin.x >= 8 and frames[-1].origin.x + frames[-1].size.width <= clipboard_window.W - 8
     assert all(b.attributedTitle().size().width <= f.size.width - 8 for b, f in zip(w.actions, frames))
-    w.ticker.invalidate()
+    assert w.ticker is None, "no 20 Hz timer until the card is shown (Mint Lite keeps the window built for good)"
 
 
 def test_save_refuses_a_whole_disk_home_and_private_files(monkeypatch):

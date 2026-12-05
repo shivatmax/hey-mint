@@ -175,11 +175,11 @@ def test_final_text_path_is_unchanged(monkeypatch):
     assert view.calls[-1] == ("done", "Final text.", True)
 
 
-def test_failure_and_cancel_fold_the_view_away(monkeypatch):
+def test_failure_says_why_and_cancel_folds_the_view_away(monkeypatch):
     view = _setup(monkeypatch)
     dictation._state.update(mode="writing", started=time.time())
     dictation._write(b"")
-    assert view.calls[-1][0] == "cancel"
+    assert view.calls[-1] == ("failed", "Didn't hear anything")      # the reason shows for a few seconds (Lite's pill)
     dictation._state.clear()
     dictation._state.update(mode="recording", started=time.time())
     dictation.cancel()

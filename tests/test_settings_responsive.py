@@ -482,3 +482,35 @@ def test_status_line_offer_row_can_turn_it_on_again(fresh_prefs):
     doc = page.doc
     assert "Claude Code's status line" in _texts(doc) and "Shows each session's context size in the notch." in _texts(doc)
     assert "Turn on" in [str(v.title()) for v in _views(doc) if isinstance(v, AppKit.NSButton)]
+
+
+def test_status_line_confirm_button_matches_the_offer_row(fresh_prefs, monkeypatch):
+    """Low audit item (5 Dec): the offer row says "Turn on", so the confirm alert's button does too."""
+    try:
+        from mint.tools import agent_hooks
+    except ImportError:
+        from mint import agent_hooks
+    titles = []
+
+    class FakeAlert:
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def init(self):
+            return self
+
+        def __getattr__(self, name):
+            return lambda *a: None
+
+        def addButtonWithTitle_(self, title):
+            titles.append(title)
+
+        def runModal(self):
+            return 0                                   # Cancel
+
+    monkeypatch.setattr(agent_hooks, "statusline_installed", lambda: False)
+    monkeypatch.setattr(agent_hooks, "statusline_preview", lambda on: "")
+    monkeypatch.setattr(settings_window.AppKit, "NSAlert", FakeAlert)
+    _window()._toggle_limits()
+    assert titles[0] == "Turn on"

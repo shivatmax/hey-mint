@@ -300,12 +300,83 @@ def duplicates(folder_text: str, remove: bool = False) -> str:
             "that only have similar names but different contents were left alone.")
 
 
+# Only these work through Finder's scripting (tested 5 Dec on macOS 27: size, label and date added fail with -1703).
+ARRANGE_BY = {"kind": "kind", "name": "name", "date": "modification date", "modified": "modification date",
+              "created": "creation date"}
+
+
+def _scpt(text: str) -> str:
+    return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def arrange(folder: str = "", by: str = "kind", keep: bool = False) -> str:
+    """Lines up the icons of the Desktop (or a folder's Finder window) in a neat grid, grouped by `by`; keep=True
+    also keeps them sorted that way from now on (Finder's Sort By). Nothing is moved between folders.
+    (4 Dec: "arrange my desktop properly" became run_applescript 'clean up desktop', which Finder rejects
+    (-1708), and Mint told the user to do it by hand.)"""
+    import subprocess
+    key = str(by or "kind").lower().strip()
+    order = ARRANGE_BY.get(key) or ("creation date" if "creat" in key else "name" if "name" in key
+                                     else "modification date" if re.search(r"date|modif|recent|time", key)
+                                     else "kind")
+    where = str(folder or "").strip()             # inner spaces are part of the name ("a  b" is not "a b")
+    path = Path(os.path.expanduser(where)) if where else Path.home() / "Desktop"
+    if not path.is_absolute():
+        path = Path.home() / path
+    named = where.lower().removeprefix("~/").removeprefix("the ").removeprefix("my ").strip() in ("desktop", "")
+    desktop = named or path.resolve() == (Path.home() / "Desktop").resolve()
+    if desktop:
+        body = f"clean up window of desktop by {order}"
+        if keep:
+            body += f"\nset arrangement of icon view options of window of desktop to arranged by {order}"
+        script = f'tell application "Finder"\n{body}\nend tell'
+        label = "your Desktop"
+    else:
+        if not path.is_dir():
+            return f"FAILED: there is no folder {where}. Give its path, or say Desktop."
+        label = path.name
+        # Its own window, closed again whatever happens: the user's windows stay as they were. Clean Up needs the
+        # icon view; the folder's own view comes back unless they asked for it to stay sorted.
+        keep_line = f"\n    set arrangement of icon view options of w to arranged by {order}" if keep else ""
+        restore = "" if keep else "\n    set current view of w to was"
+        script = (f'tell application "Finder"\n'
+                  f"set w to make new Finder window to (POSIX file {_scpt(str(path))} as alias)\n"
+                  "set was to current view of w\n"
+                  "try\n"
+                  "    set current view of w to icon view\n"
+                  f"    clean up w by {order}{keep_line}{restore}\n"
+                  "on error problem number code\n"
+                  "    close w\n"
+                  "    error problem number code\n"
+                  "end try\n"
+                  "close w\n"
+                  "end tell")
+    try:
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"FAILED: Finder did not answer ({error}). Nothing was changed."
+    if done.returncode != 0:
+        problem = (done.stderr or done.stdout).strip()[:200]
+        if "-1743" in problem or "not authorized" in problem.lower():
+            return ("NEEDS PERMISSION: Mint may not control Finder yet - System Settings ▸ Privacy & Security ▸ "
+                    "Automation ▸ Mint ▸ Finder. Nothing was changed.")
+        return f"FAILED: Finder said: {problem}. Nothing was changed."
+    shown = {"modification date": "date modified", "creation date": "date created"}.get(order, order)
+    return (f"DONE: lined up the icons on {label} in a neat grid, by {shown}"
+            + (" - and they stay sorted that way" if keep else "")
+            + ". No file was moved to another folder. To also sort the loose files into folders, use "
+              "tidy action=plan.")
+
+
 PROMPT = """Tidying folders: "clean up / organise / sort my Downloads (Desktop, a folder)" -> tidy action=plan \
 (with the user's wish in `how`), tell them the plan briefly and ASK before moving anything; "yes / go ahead" -> \
 tidy action=apply; "undo that" -> tidy action=undo. It never deletes: duplicates go to a Duplicates folder. \
 "Delete / remove the duplicates (keep one of each)" -> tidy action=remove_duplicates (exact same contents only; \
 action=duplicates just lists them). Never decide duplicates by file name: "photo (1).jpg" may be a different photo. \
-When the user names the exact sub-folders ("Images for pictures, Documents for PDFs"), don't use tidy: list the folder \
+"Arrange / line up / neaten my desktop (icons)", "make my desktop look organised" -> tidy action=arrange \
+(folder=Desktop by default; by=kind/name/date/created; keep=true when they want it to stay sorted) - it only lines the \
+icons up, nothing moves; offer action=plan afterwards if they also want files put into folders. Never write \
+AppleScript for this. When the user names the exact sub-folders ("Images for pictures, Documents for PDFs"), don't use tidy: list the folder \
 and move each file with file_action move, making the folders first."""
 
 
@@ -318,10 +389,14 @@ def declarations():
                      "preview: plan (nothing moves), apply (after the user agrees), undo (put the last tidy-up "
                      "back). Never deletes; duplicates go to a Duplicates folder; unhelpful names can be improved. "
                      "duplicates: list exact duplicates (same contents); remove_duplicates: move the extra copies to "
-                     "the Trash when the user asked to delete them."),
+                     "the Trash when the user asked to delete them. arrange: line up the icons of the Desktop (or a "
+                     "folder's window) in a neat grid by kind/name/date - \"arrange / neaten my desktop\"."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "action": types.Schema(type=S, enum=["plan", "apply", "undo", "cancel", "duplicates",
-                                                  "remove_duplicates"]),
+                                                  "remove_duplicates", "arrange"]),
+            "by": types.Schema(type=S, description="arrange: kind (default), name, date (modified) or created"),
+            "keep": types.Schema(type=types.Type.BOOLEAN,
+                                 description="arrange: keep the icons sorted this way from now on"),
             "folder": types.Schema(type=S, description="plan: which folder (default ~/Downloads)"),
             "how": types.Schema(type=S, description="plan: the user's wish, e.g. 'by project', 'invoices by month', "
                                                     "'leave the screenshots'")},
@@ -336,6 +411,8 @@ def tool(args: dict) -> str:
         return undo()
     if action in ("duplicates", "remove_duplicates"):
         return duplicates(str(args.get("folder") or "~/Downloads"), remove=action == "remove_duplicates")
+    if action == "arrange":
+        return arrange(str(args.get("folder") or ""), str(args.get("by") or "kind"), bool(args.get("keep")))
     if action == "cancel":
         _plan.clear()
         return "Dropped the plan; nothing was moved."

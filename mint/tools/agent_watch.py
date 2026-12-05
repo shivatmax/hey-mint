@@ -130,6 +130,8 @@ class Session:
     plan_items: list = field(default_factory=list)  # [(status, text)]
     context: float | None = None    # its context window's fill, 0..1 (Codex's own count; Claude from its status line)
     context_tokens: int = 0     # tokens in its context at the last answer
+    told_turn: float = -1.0     # turn_started of the turn whose "finished"/"failed" was already announced
+    told_at: float = 0.0        # when (monotonic) - for turns with no known start
 
     @property
     def project(self) -> str:
@@ -490,6 +492,17 @@ class Watcher:
         f.key = key
         return s
 
+    @staticmethod
+    def _already_told(s: Session) -> bool:
+        """Was this turn's end already announced? The log's end_turn, the Stop hook and an idle prompt each say "done",
+        and a trailing line of the same turn goes done -> thinking -> done again: one session sent four "is done"
+        notices in a row. One per session and turn (a turn with no known start: one per 30 s)."""
+        if s.told_turn < 0:
+            return False
+        if s.turn_started:
+            return s.told_turn == s.turn_started
+        return time.monotonic() - s.told_at < 30.0
+
     def _set_state(self, s: Session, state: str, when: float) -> None:
         if s.state == state:
             return
@@ -500,9 +513,14 @@ class Watcher:
         if not live:
             return
         if state in ("thinking", "working") and old in ("idle", "done", "failed"):
-            self._events.append(("started", copy.deepcopy(s)))
-        elif state in ("waiting", "asking", "done", "failed"):
-            self._events.append(({"done": "finished"}.get(state, state), copy.deepcopy(s)))
+            if not (old in ("done", "failed") and self._already_told(s)):    # (a trailing line of a finished turn)
+                self._events.append(("started", copy.deepcopy(s)))
+        elif state in ("done", "failed"):
+            if not self._already_told(s):
+                s.told_turn, s.told_at = s.turn_started, time.monotonic()
+                self._events.append(({"done": "finished"}.get(state, state), copy.deepcopy(s)))
+        elif state in ("waiting", "asking"):
+            self._events.append((state, copy.deepcopy(s)))
         if state in ("done", "failed") and s.app != "mint" and (s.turn_steps or s.prompt):
             try:
                 from mint.tools import agent_history
@@ -1558,7 +1576,19 @@ def claude_account(block: bool = False, done=None) -> dict:
         if block:
             run()
         else:
-            threading.Thread(target=run, daemon=True, name="claude-account").start()
+            try:
+                threading.Thread(target=run, daemon=True, name="claude-account").start()
+            except Exception:
+                log.debug("claude account thread did not start", exc_info=True)
+                with _acct_lock:                     # else busy stays set for ever and every waiter hangs
+                    _acct["busy"] = False
+                    waiters = list(_account_waiters) + ([done] if done is not None else [])
+                    del _account_waiters[:]
+                for fn in waiters:
+                    try:
+                        fn()
+                    except Exception:
+                        log.debug("claude account callback", exc_info=True)
     return _acct["data"]
 
 
@@ -1699,10 +1729,10 @@ def claude_live(timeout: float = CLAUDE_LIVE_TIMEOUT) -> dict | None:
         with tempfile.TemporaryDirectory(prefix="mint-limits-") as work:
             done = subprocess.run(claude_live_args(exe), capture_output=True, text=True, timeout=timeout,
                                   env=claude_live_env(), cwd=work, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        return parse_claude_events(done.stdout or "")
+    except Exception:                       # anything (not only OSError / SubprocessError): "no reading", never a raise
         log.debug("claude live limits failed", exc_info=True)
         return None
-    return parse_claude_events(done.stdout or "")
 
 
 def _claude_live_load() -> None:
@@ -1802,6 +1832,7 @@ def refresh_claude(block: bool = False, auto: bool = False, done=None) -> str:
                     log.debug("live limits not cached", exc_info=True)
         except Exception:
             log.debug("claude live limits", exc_info=True)
+            _claude_live["failed"] = True           # (else the row could stay on the last answer, or "Checking…")
         finally:
             _claude_live["busy"] = False
             if done is not None:

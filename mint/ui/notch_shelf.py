@@ -1035,6 +1035,7 @@ class ShelfView:
         self._item(menu, f"Open {len(chosen)} Items" if many else "Open", "open", "arrow.up.forward.app")
         self._item(menu, "Show in Finder", "reveal", "folder")
         self._item(menu, "Copy", "copy", "doc.on.doc")
+        self._item(menu, "Convert & More…", "file_actions", "wand.and.stars")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._item(menu, f"Remove {len(chosen)} from Shelf" if many else "Remove from Shelf", "remove", "xmark.circle")
         return menu
@@ -1062,6 +1063,9 @@ class ShelfView:
             reveal(chosen)
         elif key == "copy":
             copy_to_pasteboard(chosen)
+        elif key == "file_actions":
+            from mint.tools import file_ops
+            file_ops.open_panel([Path(p) for p in chosen])
         elif key == "remove":
             remove_paths(chosen)
         elif key == "clear":

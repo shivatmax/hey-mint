@@ -2262,8 +2262,12 @@ def act(action: str, target: str, text: str = "", press_return: bool = False,
         back = front.give_back()
         where = f" (a dialog '{inv['dialog_title']}' is open; only it can be used)" if inv["dialog"] else ""
         options = "; ".join(describe(e, inv["window"]) for e in candidates(inv, action)[:12])
+        hint = (f"Things you could mean: {options}" if options else
+                # Telegram and other apps that show Accessibility nothing (10 Oct: "Things you could mean:." x5).
+                f"{inv['app']} shows no controls to Accessibility: look at the window, then click_text with the words "
+                "you see there, or use a keyboard shortcut (menu action=list shows them)")
         return effect.refused(f"could not find '{target}' in {inv['app']}{where}, so nothing was done. {why}. "
-                              f"Things you could mean: {options}" + (f" ({back})" if back else ""))
+                              + hint + (f" ({back})" if back else ""))
     name = f"{chosen['kind']} '{chosen['label'][:50]}'" if chosen["label"] else chosen["kind"]
     windows_before = effect.window_snapshot()
     if action == "type":

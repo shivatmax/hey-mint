@@ -28,12 +28,14 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
+import fcntl
 import json
 import logging
 import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -84,8 +86,105 @@ RESUME_AFTER = 120         # an unfinished meeting folder untouched this long, w
 RETRY_WINDOW = 7 * 86400   # a failed / partial meeting keeps its raw WAVs this long for action=retry (sweep_audio)
 
 _lock = threading.RLock()
+LITE = False               # set by Mint Lite, which does the meetings (detection, recorder, notes) when it is running
+WORKER = False             # set in the one-shot notes worker (`python -m ... meetings process <folder>`)
 _rec: dict = {}            # the recording in progress (see "Recording"): proc, folder, title, started, levels...
 _processing: dict[str, str] = {}   # folder -> what is happening ("transcribing 3/10")
+
+
+# --- Mint Lite does the meetings: the full Mint asks it ----------------------------------------------------------
+# While a live Mint Lite owns "meetings" (lite_client), Lite detects calls, offers, records, shows the recorder pill and
+# starts the notes worker. In the full Mint the functions below then answer from Lite (a cached look at lite.sock, never
+# a wait on the main thread) or ask it to act. Lite gone: they work in this process, as they always did.
+
+_listeners: list = []
+
+
+def on_change(listener) -> None:
+    """listener() whenever the meeting state changes here (Lite redraws its pill)."""
+    _listeners.append(listener)
+
+
+def changed() -> None:
+    for listener in list(_listeners):
+        try:
+            listener()
+        except Exception:
+            log.debug("meeting listener", exc_info=True)
+
+
+_remote_owner = {"at": -1e9, "on": False}
+_rcache: dict = {"at": -1e9, "data": {}, "busy": False}
+
+
+def lite_owns() -> bool:
+    """The full Mint only: a live Mint Lite does the meetings (checked every 2 s at most)."""
+    if LITE or WORKER:
+        return False
+    if _rec:
+        return False                     # a recording of THIS process (started before Lite was back) is answered and stopped here
+    now = time.monotonic()
+    if now - _remote_owner["at"] > 2.0:
+        try:
+            from mint.app import lite_client
+            on = lite_client.owns("meetings")
+        except Exception:
+            on = False
+        _remote_owner.update(at=now, on=on)
+    return bool(_remote_owner["on"])
+
+
+def mark_recording_here(on: bool) -> None:
+    """The full Mint's own recording is written to a marker file while a Lite exists, so Lite does not offer or start a second
+    recording over it. Lite's own recordings never mark."""
+    if LITE or WORKER:
+        return
+    try:
+        from mint.app import lite_client
+        path = lite_client.recording_here_path()
+        if not on:
+            path.unlink(missing_ok=True)
+        elif lite_client.pid_path().exists():
+            path.write_text(json.dumps({"pid": os.getpid()}))
+    except OSError:
+        log.debug("recording-here marker", exc_info=True)
+
+
+def _remote(command: str, timeout: float = 5.0, **args) -> dict | None:
+    """Ask Lite; its answer, or None when it can't be reached (the caller then does the job here)."""
+    from mint.app import lite_client
+    answer = lite_client.request(command, timeout, **args)
+    return answer if answer.get("ok") else None
+
+
+def _refresh_remote() -> None:
+    try:
+        answer = _remote("meeting_status", 1.5)
+        if answer is not None:
+            _rcache.update(at=time.monotonic(), data=answer)
+    finally:
+        _rcache["busy"] = False
+
+
+def remote_state() -> dict:
+    """Lite's meeting state (recording, phase, elapsed, title, levels, view, call, processing, ready, video, folder, text) as
+    last seen: never waits (a refresh runs aside, once a second at most) except the very first look."""
+    now = time.monotonic()
+    if now - _rcache["at"] > 30:
+        _rcache["busy"] = True
+        _refresh_remote()
+    elif now - _rcache["at"] > 1.0 and not _rcache["busy"]:
+        _rcache["busy"] = True
+        threading.Thread(target=_refresh_remote, daemon=True, name="meeting-remote").start()
+    return _rcache["data"]
+
+
+def remote_busy() -> bool:
+    """Lite is recording or writing notes (the updater must not restart the app now)."""
+    if not lite_owns():
+        return False
+    state = remote_state()
+    return bool(state.get("recording") or state.get("phase") or state.get("processing"))
 
 
 # --- Where things are ---------------------------------------------------------------------
@@ -152,6 +251,8 @@ def _write_meta(folder: Path, meta: dict) -> None:
 
 
 def _notify(text: str) -> None:
+    if LITE or WORKER:
+        return                           # no Mint session here to tell: the notification and Lite's pill say it
     try:
         from mint.tools.work import _notify_mint
         _notify_mint(text)
@@ -356,6 +457,18 @@ def meeting_caller(users: list[dict], tabs=None, running=None, outputs=None) -> 
     return None
 
 
+def mic_set(users: list[dict]) -> frozenset:
+    """Who holds the mic, as a comparable value: (pid, bundle) of each of audio_devices.mic_users(). A meeting answer
+    belongs to ONE such set - when the set changes (the mic user switched) the cached answer is stale and is dropped
+    at once, never served for the next few seconds (see session._meeting_poll)."""
+    return frozenset((u.get("pid"), str(u.get("bundle") or "").lower()) for u in users or ())
+
+
+def answer_for(cached: dict | None, asked_for: frozenset | None, users: list[dict]) -> dict | None:
+    """The cached meeting answer, only while it still answers for the people now holding the mic."""
+    return cached if cached is not None and asked_for == mic_set(users) else None
+
+
 def guess_title() -> str:
     """From the calendar event now, else the call's browser tab, else the meeting app in use."""
     title = _calendar_title()
@@ -393,6 +506,7 @@ def call_started(app: str) -> None:
         if _call.get("app"):
             return
         _call.update(app=app, since=time.time(), title="")
+    changed()
 
     def look():
         try:
@@ -407,17 +521,24 @@ def call_started(app: str) -> None:
 
 def call_ended() -> None:
     with _lock:
+        was = bool(_call)
         _call.clear()
+    if was:
+        changed()
 
 
 def on_call() -> dict:
     """{"app", "since", "title"} while a call has the microphone, else {}."""
+    if lite_owns():
+        return dict(remote_state().get("call") or {})
     with _lock:
         return dict(_call)
 
 
 def phase() -> str:
     """starting | recording | stopping | "" - for the recorder control."""
+    if lite_owns():
+        return str(remote_state().get("phase") or "")
     with _lock:
         if _rec.get("starting"):
             return "starting"
@@ -429,35 +550,49 @@ def phase() -> str:
 
 
 def current_title() -> str:
+    if lite_owns():
+        return str(remote_state().get("title") or "")
     with _lock:
         return str(_rec.get("title") or "")
 
 
 def processing() -> dict:
     """Meetings whose notes are being written: folder -> what is happening."""
+    if lite_owns():
+        return dict(remote_state().get("processing") or {})
     with _lock:
         return dict(_processing)
 
 
 def is_recording() -> bool:
+    if lite_owns():
+        return bool(remote_state().get("recording"))
     with _lock:
         proc = _rec.get("proc")
         return proc is not None and proc.poll() is None and not _rec.get("stopping")
 
 
 def elapsed() -> float:
+    if lite_owns():
+        state = remote_state()
+        return float(state.get("elapsed") or 0.0) if state.get("recording") else 0.0
     with _lock:
         return time.time() - _rec["started"] if is_recording() else 0.0
 
 
 def busy() -> bool:
-    """Recording (or starting / stopping one) or still writing notes (Mint must stay loaded)."""
+    """Recording (or starting / stopping one) or still writing notes (Mint must stay loaded). Not when Lite does it:
+    Lite keeps going without the full Mint."""
+    if lite_owns():
+        return False
     with _lock:
         return bool(_rec) or bool(_processing)
 
 
 def levels() -> dict:
     """The latest input levels (RMS 0..1) for a recording indicator: {"others", "you", "seconds"}."""
+    if lite_owns():
+        return dict(remote_state().get("levels") or {})
     with _lock:
         return dict(_rec.get("levels") or {})
 
@@ -468,6 +603,8 @@ def _drop(rec: dict) -> None:
     with _lock:
         if _rec is rec:
             _rec = {}
+    mark_recording_here(False)
+    changed()
 
 
 def _has_audio(folder: Path) -> bool:
@@ -619,17 +756,26 @@ _view = {"mode": "full"}      # the recorder capsule while recording: "full" | "
 
 
 def recorder_view() -> str:
+    if lite_owns():
+        return str(remote_state().get("view") or "full")
     with _lock:
         return str(_view["mode"])
 
 
 def set_recorder_view(mode: str) -> None:
+    if lite_owns() and _remote("meeting_show", 3.0, mode=mode) is not None:
+        return
     with _lock:
         _view["mode"] = mode if mode in ("full", "mini", "hidden") else "full"
+    changed()
 
 
 def show_recorder() -> str:
     """Bring the recorder capsule back (it was minimised or hidden). Any thread."""
+    if lite_owns():
+        answer = _remote("meeting_show", 3.0, mode="full")
+        if answer is not None:
+            return str(answer.get("text") or "The recorder is showing.")
     if not is_recording() and phase() not in ("starting", "stopping"):
         return "No meeting is being recorded."
     set_recorder_view("full")
@@ -640,6 +786,14 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
     """Record the meeting's audio (the user's mic and the call) - and with `video`, the call's window too,
     into the same folder."""
     global _rec
+    if LITE:
+        from mint.app import lite_client
+        if lite_client.mint_recording():
+            return MINT_RECORDING                  # the full Mint's recorder is on this call: no second one over it
+    if lite_owns():
+        answer = _remote("meeting_start", 40.0, title=title, video=bool(video), mic=bool(mic))
+        if answer is not None:
+            return str(answer.get("text") or "")
     with _lock:
         if _rec.get("starting"):
             return "Already starting a recording."
@@ -653,6 +807,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         rec = {"starting": True, "title": (title or "").strip() or "Meeting", "started": time.time()}
         _rec = rec
         _view["mode"] = "full"
+    changed()
     try:
         binary = recorder_path()
         if binary is None:
@@ -689,6 +844,8 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         rec.pop("starting", None)
         rec.update(proc=proc, folder=folder, title=title, started=time.time(), warnings=[], levels={},
                    eof=threading.Event())
+    mark_recording_here(True)
+    changed()
     threading.Thread(target=_reader, args=(rec, started), daemon=True, name="meeting-recorder").start()
     threading.Thread(target=_watch_call, args=(rec,), daemon=True, name="meeting-call-watch").start()
     # The first recording may wait on a permission prompt: answer anyway after a few seconds.
@@ -745,6 +902,8 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
             _rec = {}
             _view["mode"] = "full"
         _processing[str(folder)] = "queued"      # busy() from the recording straight into the notes
+    mark_recording_here(False)
+    changed()
     meta = _read_meta(folder)
     seconds = rec.get("seconds") or (time.time() - rec["started"])
     meta.update(title=rec["title"], seconds=round(seconds, 1), status="recorded",
@@ -754,8 +913,63 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
     if reason:
         meta["stopped_because"] = reason
     _write_meta(folder, meta)
-    threading.Thread(target=_process_and_tell, args=(folder,), daemon=True, name="meeting-notes").start()
+    if LITE:
+        # Started now, in this thread (a quitting Lite must not lose it to a daemon thread); a thread waits for it.
+        try:
+            proc = spawn_worker(folder)
+        except Exception:
+            log.exception("starting the notes worker")
+            proc = None
+        threading.Thread(target=_after_worker, args=(folder, proc), daemon=True, name="meeting-notes").start()
+    else:
+        threading.Thread(target=_process_and_tell, args=(folder,), daemon=True, name="meeting-notes").start()
     return folder
+
+
+EXIT_TRANSIENT = 1              # the notes worker's exit codes: failed, may work later (Gemini busy, no network) ...
+EXIT_PERMANENT = 4              # ... failed for good (no audio was recorded at all)
+MINT_RECORDING = "Mint is already recording this call"
+RETRY_AFTER = 60.0              # a notes worker that failed is tried once more after this
+_problem: dict = {}
+
+
+def last_problem() -> dict:
+    """{"text", "at"} of the last notes that could not be written (Lite's pill shows it for a few seconds)."""
+    return dict(_problem)
+
+
+def _after_worker(folder: Path, proc) -> None:
+    """Lite: wait for the notes worker. A failure (non-zero exit, but not "another process is writing it") is tried once more
+    after RETRY_AFTER; a second failure is told to the user (a notification and the pill) - the audio is kept and
+    resume_pending tries again later."""
+    try:
+        code = proc.wait() if proc is not None else 0
+        title = _read_meta(Path(folder)).get("title") or Path(folder).name
+        text = ""
+        if code == EXIT_PERMANENT:
+            text = f"No audio was recorded for {title}"           # nothing to try again
+        elif code not in (0, 3):
+            time.sleep(RETRY_AFTER)
+            again = spawn_worker(folder)
+            code = again.wait() if again is not None else 0
+            if code == EXIT_PERMANENT:
+                text = f"No audio was recorded for {title}"
+            elif code not in (0, 3):
+                text = f"Couldn't write the notes for {title}. Ask Mint to retry them."
+        if text:
+            _problem.clear()
+            _problem.update(text=text, at=time.time())
+            try:
+                from mint.tools import everyday as skills
+                skills.notify("Meeting notes", text)
+            except Exception:
+                log.info("notes-failed notification", exc_info=True)
+    except Exception:
+        log.exception("waiting for the notes worker")
+    finally:
+        with _lock:
+            _processing.pop(str(folder), None)
+        changed()
 
 
 def _stop(rec: dict | None, reason: str = "") -> str:
@@ -772,6 +986,7 @@ def _stop(rec: dict | None, reason: str = "") -> str:
             return "No meeting is being recorded."
         rec["stopping"] = True
         title, seconds = rec["title"], time.time() - rec["started"]
+    changed()
     try:
         proc.stdin.write("stop\n")
         proc.stdin.flush()
@@ -791,6 +1006,10 @@ def _stop(rec: dict | None, reason: str = "") -> str:
 
 
 def stop() -> str:
+    if lite_owns():
+        answer = _remote("meeting_stop", 40.0)
+        if answer is not None:
+            return str(answer.get("text") or "")
     return _stop(None)
 
 
@@ -807,6 +1026,8 @@ def _stop_video(rec: dict) -> None:
 
 
 def has_video() -> bool:
+    if lite_owns():
+        return bool(remote_state().get("video"))
     with _lock:
         return bool(_rec.get("video"))
 
@@ -875,6 +1096,11 @@ def _snapshot(folder: Path, scratch: Path) -> float:
 def notes_so_far(folder: Path | None = None) -> str:
     """Transcript and notes of the meeting being recorded, up to now - the recording goes on."""
     import tempfile
+    if folder is None and lite_owns():
+        state = remote_state()
+        if not state.get("recording") or not state.get("folder"):
+            return "No meeting is being recorded right now."
+        folder = Path(state["folder"])           # Lite records; the snapshot and its notes are done here
     with _lock:
         if folder is None:
             if not is_recording():
@@ -902,6 +1128,10 @@ def notes_so_far(folder: Path | None = None) -> str:
 
 
 def status() -> str:
+    if lite_owns():
+        answer = _remote("meeting_status", 2.0)
+        if answer is not None and answer.get("text"):
+            return str(answer["text"])
     with _lock:
         if _rec.get("starting"):
             return "Starting to record..."
@@ -957,23 +1187,11 @@ def _process_all(folders: list[Path]) -> list[dict]:
     results = []
     for folder in folders:
         try:
-            if not _has_audio(folder):
-                meta = _read_meta(folder)
-                meta.update(status="failed", error="nothing was recorded (no audio saved)", no_audio=True)
-                _write_meta(folder, meta)
-                results.append(dict(meta, folder=str(folder)))
-                continue
-            meta = _read_meta(folder)
-            if meta.get("status") == "recording":
-                meta.setdefault("stopped_because", "Mint quit during the recording")
-                _write_meta(folder, meta)
-            done = process(folder)
-            results.append(done)
-            if done.get("status") in ("done", "partial"):
-                try:
-                    _announce_ready(done, (Path(done["folder"]) / "notes.md").read_text()[:2500])
-                except OSError:
-                    pass
+            with notes_lock(folder) as got:
+                if not got:
+                    results.append({"title": folder.name, "status": "busy", "folder": str(folder)})
+                    continue
+                results.append(_process_one(folder))
         except Exception as error:
             log.exception("resuming %s", folder.name)
             results.append({"title": folder.name, "status": "failed", "error": str(error)[:300], "folder": str(folder)})
@@ -983,11 +1201,37 @@ def _process_all(folders: list[Path]) -> list[dict]:
     return results
 
 
+def _process_one(folder: Path) -> dict:
+    """One folder of _process_all (its notes lock is held): its meta, with "status" (a folder with no audio is failed)."""
+    try:
+        if not _has_audio(folder):
+            meta = _read_meta(folder)
+            meta.update(status="failed", error="nothing was recorded (no audio saved)", no_audio=True)
+            _write_meta(folder, meta)
+            return dict(meta, folder=str(folder))
+        meta = _read_meta(folder)
+        if meta.get("status") == "recording":
+            meta.setdefault("stopped_because", "Mint quit during the recording")
+            _write_meta(folder, meta)
+        done = process(folder)
+        if done.get("status") in ("done", "partial"):
+            try:
+                _announce_ready(done, (Path(done["folder"]) / "notes.md").read_text()[:2500])
+            except OSError:
+                pass
+        return done
+    except Exception as error:
+        log.exception("resuming %s", folder.name)
+        return {"title": folder.name, "status": "failed", "error": str(error)[:300], "folder": str(folder)}
+
+
 def resume_pending(min_age: float = RESUME_AFTER) -> list[str]:
     """Meetings left unfinished (Mint quit or crashed while recording or writing the notes): folders whose
     meta says recording/recorded/transcribing, untouched for `min_age` seconds, with no recorder writing
     them. Their transcript and notes are written in the background, one after another, then Mint is told.
     -> the folder names taken."""
+    if lite_owns():
+        return []                                # Lite picks them up (and starts their workers)
     try:
         folders = sorted(p for p in meetings_root().iterdir() if p.is_dir())
     except OSError:
@@ -1050,6 +1294,15 @@ def sweep_audio(window: float = RETRY_WINDOW) -> list[str]:
 
 
 def _resume(folders: list[Path]) -> None:
+    if LITE:                                     # Lite starts a worker per meeting, one after another
+        for folder in folders:
+            try:
+                proc = spawn_worker(folder)
+            except Exception:
+                log.exception("starting the notes worker for %s", folder.name)
+                proc = None
+            _after_worker(folder, proc)
+        return
     results = _process_all(folders)
     lines = "\n".join(f"- '{m.get('title')}': {_state_text(m)} ({m.get('folder')})" for m in results)
     _notify(f"(Mint was closed before the notes of {len(results)} recorded meeting(s) were written. They have "
@@ -1663,9 +1916,18 @@ _ready: dict = {}          # the notes written last: {"folder", "title", "summar
 
 
 def last_ready() -> dict:
-    """The meeting whose notes were finished last (the capsule's "Notes ready" opens this one)."""
+    """The meeting whose notes were finished last (the capsule's "Notes ready" opens this one). The notes worker is
+    another process: it leaves the same facts in a small file."""
     with _lock:
-        return dict(_ready)
+        mine = dict(_ready)
+    try:
+        from mint.app import lite_client
+        row = json.loads(lite_client.ready_path().read_text())
+        if isinstance(row, dict) and float(row.get("at") or 0) > float(mine.get("at") or 0):
+            return row
+    except (OSError, ValueError, TypeError):
+        pass
+    return mine
 
 
 def _summary_line(notes: str) -> str:
@@ -1698,6 +1960,12 @@ def _announce_ready(meta: dict, notes: str) -> None:
         _ready.clear()
         _ready.update(folder=str(meta["folder"]), title=str(meta.get("title") or "Meeting"),
                       summary=_summary_line(notes), at=time.time())
+        row = dict(_ready)
+    try:
+        from mint.app import lite_client
+        lite_client.ready_path().write_text(json.dumps(row))
+    except OSError:
+        log.info("notes-ready file", exc_info=True)
     try:
         from mint.tools import everyday as skills
         skills.notify(f"Notes ready: {meta.get('title') or 'Meeting'}"[:80], _summary_line(notes) or "Open Mint's Meetings folder.")
@@ -1706,6 +1974,16 @@ def _announce_ready(meta: dict, notes: str) -> None:
 
 
 def _process_and_tell(folder: Path) -> None:
+    with notes_lock(folder) as got:
+        if not got:
+            log.info("the notes of %s are being written by another process", Path(folder).name)
+            with _lock:
+                _processing.pop(str(folder), None)
+            return
+        _process_and_tell_locked(folder)
+
+
+def _process_and_tell_locked(folder: Path) -> None:
     try:
         meta = process(folder)
         notes = ""
@@ -1971,3 +2249,130 @@ def _so_far_tool() -> str:
 
 
 HANDLERS = {"meeting": tool}
+
+
+# --- The notes worker: `python -m <this module> process <folder>` -------------------------------------------------------
+# One process per recorded meeting, started by Mint Lite (which stays small: no transcription, speakers or Gemini there).
+# It is detached, so a restart of Lite does not stop it; it exits when the notes are written. A lock file in the folder
+# (flock: the kernel lets go of it if the worker dies) keeps two from writing the same meeting's notes.
+
+_held: dict[str, tuple[int, int]] = {}      # folder -> (fd, thread id) of the holder in this process
+
+
+def _lock_file(folder: Path | str) -> Path:
+    return Path(folder) / ".notes.lock"
+
+
+class notes_lock:
+    """`with notes_lock(folder) as got:` - got is False when another process is writing this meeting's notes. Re-entrant
+    in the process that holds it."""
+
+    def __init__(self, folder) -> None:
+        self.key = str(folder)
+        self.fd = None
+        self.got = False
+        self.nested = False
+
+    def __enter__(self) -> bool:
+        held = _held.get(self.key)
+        if held is not None:
+            if held[1] == threading.get_ident():          # the holding thread only: another thread waits its turn like a process
+                self.nested = self.got = True
+                return True
+            return False
+        try:
+            fd = os.open(_lock_file(self.key), os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            return True                      # no folder to lock in: nothing to protect either
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self.fd, self.got = fd, True
+        _held[self.key] = (fd, threading.get_ident())
+        return True
+
+    def __exit__(self, *exc) -> None:
+        if self.fd is not None:
+            _held.pop(self.key, None)
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.fd)
+
+
+def worker_running(folder: Path | str) -> bool:
+    """Some process holds this folder's notes lock."""
+    with notes_lock(folder) as got:
+        return not got
+
+
+def worker_module() -> str:
+    name = __name__
+    if name == "__main__":
+        spec = globals().get("__spec__")
+        name = spec.name if spec is not None else "mint.tools.meetings"
+    return name
+
+
+def worker_log() -> Path:
+    folder = Path.home() / "Library" / "Logs" / "Mint"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "meeting-worker.log"
+
+
+def spawn_worker(folder: Path | str):
+    """Start the notes worker for a recorded folder, detached. -> the Popen, or None when one already runs for it."""
+    folder = Path(folder)
+    if worker_running(folder):
+        log.info("notes for %s: a worker is already on it", folder.name)
+        return None
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    out = open(worker_log(), "ab")
+    try:
+        return subprocess.Popen([sys.executable, "-m", worker_module(), "process", str(folder)], stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=out, env=env, cwd=str(config.PROJECT_ROOT), start_new_session=True)
+    finally:
+        out.close()
+
+
+def _worker_main(argv: list[str]) -> int:
+    """`process <folder>`: transcript, speakers and notes for one recorded meeting, then the notification. 0 written (done
+    or partial), 1 failed, 2 bad arguments, 3 another process is already writing it."""
+    if len(argv) != 2 or argv[0] != "process":
+        print("usage: python -m mint.tools.meetings process <meeting folder>", file=sys.stderr)
+        return 2
+    folder = Path(argv[1])
+    if not folder.is_dir():
+        print(f"no such folder: {folder}", file=sys.stderr)
+        return 2
+    print(f"  {time.strftime('%H:%M:%S')} [meeting notes: {folder.name}]", flush=True)
+    with notes_lock(folder) as got:
+        if not got:
+            print("  [meeting notes: another process is writing them]", flush=True)
+            return 3
+        meta = _read_meta(folder)
+        if meta.get("status") == "done" and (folder / "notes.md").exists():
+            return 0
+        with _lock:
+            _processing[str(folder)] = "queued"
+        result = _process_one(folder)
+        with _lock:
+            _processing.pop(str(folder), None)
+    print(f"  {time.strftime('%H:%M:%S')} [meeting notes: {result.get('status')}]", flush=True)
+    if result.get("status") in ("done", "partial"):
+        return 0
+    return EXIT_PERMANENT if result.get("no_audio") else EXIT_TRANSIENT
+
+
+def main(argv: list[str] | None = None) -> int:
+    import importlib
+    real = importlib.import_module(worker_module()) if __name__ == "__main__" else sys.modules[__name__]
+    real.WORKER = True                        # (run as __main__, the rest of Mint imports the module under its own name)
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    return real._worker_main(sys.argv[1:] if argv is None else argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

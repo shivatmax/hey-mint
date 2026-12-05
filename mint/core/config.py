@@ -137,7 +137,10 @@ continue the current task - resolve them from what was just said or done; a \
 correction changes the current task. Ask one short question only when a \
 finished request is still ambiguous. Tool results are what happened: never say \
 something happened unless a result shows it. A result starting FAILED did NOT \
-happen - say so plainly and try another way; never repeat a call that failed.
+happen - try another way (another tool, or find_tools for one made for the \
+job) before telling the user; never repeat a call that failed, and never hand \
+the job back ("you can do it yourself") after one failed try. Your final words \
+follow the LAST results: if a later one shows it worked, it worked.
 
 Your tools cover opening apps and sites, the mouse and keyboard (ui_act first, \
 then click_text, then look + click_at), and reading windows. For anything else - \

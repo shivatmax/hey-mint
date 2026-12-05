@@ -34,6 +34,7 @@ ORANGE = (1.0, 0.65, 0.3)
 TYPED = "Typed ✓"
 NOT_TYPED = "Not typed - say \"paste my last dictation\""
 SHOW_SECONDS = 0.9         # how long "Typed" stays
+ERROR_SECONDS = 3.5        # how long the reason a dictation failed stays ("Didn't hear anything")
 
 _FONT_SIZE = 15.0
 
@@ -347,6 +348,19 @@ class _View:
             self._update_final(final)
         threading.Timer(SHOW_SECONDS if pasted else 3.5, lambda: AppHelper.callAfter(self._fold, generation)).start()
 
+    def _failed(self, generation: int, reason: str) -> None:
+        """It failed (nothing heard, no network, the model...): say why, then fold. (Esc / ✕ is _cancel: nothing to say.)"""
+        if generation != self.generation or not self.visible:
+            return
+        self.xpanel.orderOut_(None)
+        self._unwatch_esc()
+        self.hint.setStringValue_(reason or "Didn't work")
+        self.hint.setTextColor_(AppKit.NSColor.colorWithRed_green_blue_alpha_(*ORANGE, 1.0))
+        self.hint.sizeToFit()
+        self.label.setStringValue_("")
+        self._layout(animated=True)
+        threading.Timer(ERROR_SECONDS, lambda: AppHelper.callAfter(self._fold, generation)).start()
+
     def _update_final(self, final: str) -> None:
         shown = tail_lines(final, PILL_W - 76, self._measure)
         self.label.setStringValue_(shown)
@@ -431,6 +445,11 @@ def done(final: str = "", pasted: bool = True) -> None:
 
 def cancel() -> None:
     _post("_cancel")
+
+
+def failed(reason: str = "") -> None:
+    """The dictation failed: show the reason for ERROR_SECONDS (from any thread)."""
+    _post("_failed", str(reason or ""))
 
 
 def showing() -> bool:

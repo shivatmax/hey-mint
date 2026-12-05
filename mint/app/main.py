@@ -19,6 +19,20 @@ SAY_NOTIFICATION = "local.mint.say"
 LOG_DIR = Path.home() / "Library" / "Logs" / "Mint"
 
 
+def _will_terminate(mint) -> None:
+    """Every way of quitting (menu, terminate:, SIGTERM, logout, restart) ends here: the conversation is saved, then
+    the native speech model is freed and its helper stopped - exit() would otherwise run ggml's Metal teardown with the
+    model still loaded and abort (SIGABRT in ggml_abort on every quit)."""
+    try:
+        mint.close()
+    finally:
+        try:
+            from mint.voice import local_speech
+            local_speech.shutdown()
+        except Exception:
+            logging.getLogger("mint").debug("speech shutdown", exc_info=True)
+
+
 def _parse() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="mint",
@@ -481,7 +495,7 @@ def main() -> int:
         elif key == "voice":
             mint.set_voice(bool(value))
             presence.refresh()
-        elif key == "shortcuts":
+        elif key in ("shortcuts", "file_actions_on"):
             from PyObjCTools import AppHelper
             AppHelper.callAfter(presence.register_shortcuts)
         elif key == "listen_while_working":
@@ -772,6 +786,13 @@ def main() -> int:
     def build():
         presence.build()
         listen_for_say()
+        files_waiting = False
+        try:
+            from mint.tools import file_ops
+            files_waiting = file_ops.has_requests()     # started for Finder's Quick Action: its panel, not the chat
+            file_ops.setup()            # Finder's Quick Action and its requests
+        except Exception:
+            logging.getLogger("mint").exception("file actions setup")
         # Our orb and menu are up: Mint Ear (the launcher) hides its own and
         # passes on any `mint --say` that came while this app was starting.
         from Foundation import NSDistributedNotificationCenter
@@ -780,17 +801,22 @@ def main() -> int:
         if ear_link is not None:
             ear_link.send("READY")
         reason = ear_link.reason if ear_link is not None else os.environ.get("MINT_EAR_REASON", "")
-        if reason == "console":
+        if reason == "console" and not files_waiting:
             presence.fire("console")
         elif reason == "settings":
             presence.fire("open_settings")
+        # A Settings page asked for while Mint already runs (Mint Lite's file wheel: "Turn on in Settings"). The Ear
+        # only launches Mint for this note when Mint is not running, so a running Mint answers it itself.
+        observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+            "local.mint.open", "settings", __import__("Foundation").NSOperationQueue.mainQueue(),
+            lambda _note: presence.fire("open_settings")))
         # NSApplication's terminate exits the process directly, so a `finally`
         # never runs; this notification fires on every way of quitting (menu,
         # logout, SIGTERM) and is where memory gets its last summary.
         import AppKit
         from Foundation import NSNotificationCenter
         observers.append(NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
-            AppKit.NSApplicationWillTerminateNotification, None, None, lambda note: mint.close()))
+            AppKit.NSApplicationWillTerminateNotification, None, None, lambda note: _will_terminate(mint)))
         # First run: the welcome window (name, voice, permissions, shortcuts, a tour).
         # Later runs still ask for Accessibility once if it is missing, like macOS apps do.
         from mint.ui import onboarding
@@ -819,7 +845,7 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        mint.close()
+        _will_terminate(mint)
     return 0
 
 

@@ -60,7 +60,16 @@ class Capture:
         self.on_level = None               # called with each plain-mic frame's loudness (0..1): the notch's bars
         self.device = ""                   # the plain microphone's name, for the log
         self.on_full = None                # called (own thread) when the capture stopped itself at MAX_SECONDS
+        self.on_change = None              # called with True / False when the capture turns on / off (Mint Lite's marker)
         self._bytes = 0
+
+    def _changed(self, on: bool) -> None:
+        hook = self.on_change
+        if hook is not None:
+            try:
+                hook(on)
+            except Exception:
+                log.debug("capture hook", exc_info=True)
 
     def begin(self) -> bool:
         """Start (again: nothing). False if it was already on."""
@@ -73,6 +82,7 @@ class Capture:
             self.began = time.monotonic()
             self.chunks = list(_ring)
             self._bytes = sum(map(len, self.chunks))
+        self._changed(True)
         threading.Thread(target=self._plain_mic_if_needed, args=(self.gen,), daemon=True,
                          name=f"{self.name}-mic").start()
         return True
@@ -98,14 +108,17 @@ class Capture:
                 return
             self.on = False
             hook = self.on_full
+        self._changed(False)
         log.info("%s: stopped at %.0f s (the most a capture keeps)", self.name, MAX_SECONDS)
         if hook is not None:
             threading.Thread(target=hook, daemon=True, name=f"{self.name}-full").start()
 
     def end(self) -> bytes:
         with self.lock:
-            self.on = False
+            was_on, self.on = self.on, False
             pcm, self.chunks, self._bytes = b"".join(self.chunks), [], 0
+        if was_on:
+            self._changed(False)
         if getattr(self, "used_plain", False):
             pcm = level_up(pcm)            # the raw mic is quiet: a normal speaking level for the check and the model
         return pcm
@@ -343,8 +356,16 @@ _rec = Capture("dictation")
 talk = Capture("hold-to-talk")            # session.hold_to_talk (full: it stops; the keys' release sends what it has)
 
 
+LEVEL_HOOK = None                       # Mint Lite: called with each frame's level (keeps its dictating marker fresh)
+
+
 def _level(pcm: bytes) -> None:
     import numpy as np
+    if LEVEL_HOOK is not None:
+        try:
+            LEVEL_HOOK()
+        except Exception:
+            pass
     samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
     with _lock:
         _levels.append(float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0)
@@ -457,11 +478,55 @@ def toggle() -> None:
         start(hands_free=True)
 
 
+def register(keys: dict, hot=None, guard=None):
+    """Hold the dictation key (settings "dictate") to dictate, tap it twice for hands-free; "dictate_toggle" is a plain
+    shortcut for the same. -> the hotkeys.ModifierHold (already started) or None. `hot` is the hotkeys.HotKeys that
+    holds the other shortcuts; `guard()` -> False makes the key do nothing for now (the full Mint's fallback while Mint
+    Lite owns the key). One place for Mint Lite and the full Mint, so the key behaves the same in both."""
+    from mint.core import hotkeys
+
+    def gated(fn):
+        if guard is None or fn is None:
+            return fn
+        return lambda *a: fn(*a) if guard() else None
+
+    hold = None
+    key = str(keys.get("dictate") or "")
+    if key in hotkeys.MODIFIER_KEYS:
+        hold = hotkeys.ModifierHold(key, gated(start), finish, gated(toggle), on_cancel=cancel,
+                                    on_down=gated(prime), on_drop=unprime)
+        talk_key = str(keys.get("talk_hold") or "")
+        if hotkeys.is_chord(talk_key) and hotkeys.MODIFIER_KEYS[key][1] & hotkeys.chord_mask(talk_key):
+            # fn is also the start of hold-to-talk (fn+⌃): a hand reaching for ⌃ a moment after fn showed the
+            # dictation bar, then took it away - Mint looked like it switched on and off (4 Dec). The bar waits a
+            # moment longer for ⌃ (ModifierHold.wait); the recording runs from the key-down, a short hold still
+            # dictates.
+            hold.wait = hotkeys.ModifierHold.SHARED_WAIT
+        if key == "fn":
+            # fn is never typed with: a shorter hold makes dictation show at once (0.55 s -> 0.3 s, Dec 2026).
+            hold.HOLD = hotkeys.ModifierHold.FN_HOLD
+        hold.start()
+        print(f"  [shortcut: hold {hotkeys.display(key)} to dictate, tap it twice for hands-free]", flush=True)
+    elif key and hot is not None and hot.register(key, gated(start), on_release=finish):
+        print(f"  [shortcut: hold {hotkeys.display(key)} to dictate]", flush=True)
+    if keys.get("dictate_toggle") and hot is not None:
+        hot.register(keys["dictate_toggle"], gated(toggle))
+    return hold
+
+
 def _end(mode: str, **extra) -> None:
+    if mode == "failed":
+        # One short reason line for EVERY failed dictation (some paths logged nothing: "Didn't catch that" left no
+        # trace). Never the words themselves - only the reason and, where known, how the clip looked.
+        why = extra.pop("why", "")
+        print(f"  {time.strftime('%H:%M:%S')} [dictation: failed - {extra.get('error') or 'unknown'}"
+              f"{' (' + why + ')' if why else ''}]", flush=True)
     with _lock:
         _state.update(mode=mode, ended=time.time(), **extra)
     if mode == "done":
         _live_view("done", extra.get("text", ""), bool(extra.get("pasted", True)))
+    elif mode == "failed":
+        _live_view("failed", str(extra.get("error") or ""))      # the pill says why
     else:
         _live_view("cancel")
 
@@ -472,6 +537,8 @@ PREVIEW_EVERY = 0.8                     # seconds between previews
 PREVIEW_MAX = 3.0                       # ... doubling up to this while the previews say the same thing
 PREVIEW_WINDOW = 8.0                    # seconds of the most recent speech a preview reads (bounds its cost)
 _live_gen = [0]
+NO_SDK = False                          # Mint Lite sets it: Gemini over plain HTTPS (gemini_rest), google.genai never loads
+PILL_ALWAYS = False                     # Mint Lite sets it: show the pill even without live words (no island there)
 
 
 def _live_enabled() -> bool:
@@ -496,7 +563,10 @@ def _live_view(call: str, *args) -> None:
 def _live_start() -> None:
     _live_gen[0] += 1
     if not _live_enabled():
-        _live_view("skip")
+        if PILL_ALWAYS:
+            _live_view("show")          # Mint Lite has no island: the pill ("Listening…", then "Typed ✓") is the feedback
+        else:
+            _live_view("skip")
         return
     gen = _live_gen[0]
     _live_view("show")
@@ -624,25 +694,58 @@ def _style(app: str) -> str:
     return "clean written text"
 
 
+def gemini_reason(error) -> str:
+    """What to tell the user when a Gemini dictation failed (gemini_rest's typed errors, or the SDK's text)."""
+    kind = getattr(error, "kind", "")
+    text = str(error)
+    if kind in ("", "other"):
+        kind = ""
+        if isinstance(error, KeyError) and "GEMINI_API_KEY" in text:
+            kind = "no_key"
+        else:
+            try:
+                from mint.core import gemini_keys
+                found = gemini_keys.classify(error)
+            except Exception:
+                found = ""
+            kind = {"quota": "busy", "key": "refused"}.get(found, "")
+    return {"no_key": "Add your Gemini key in Settings", "blocked": "Gemini wouldn't transcribe that", "busy": "Gemini is busy - try again in a minute",
+            "refused": "Your Gemini key was refused"}.get(kind, "Couldn't reach Gemini")
+
+
+def _generate_text(prompt: str, models: list[str]) -> tuple[str, str]:
+    """Text in, text out, through Gemini: the SDK in the full Mint, plain HTTPS in Mint Lite (NO_SDK)."""
+    if NO_SDK:
+        from mint.core import gemini_rest
+        return gemini_rest.generate([prompt], models)
+    from mint.core import llm
+    return llm.generate(prompt, models)
+
+
 def transcribe(pcm: bytes, app: str = "") -> str:
     """Two quick steps: hear it word for word (audio -> text), then tidy it as written text. The
     fast models skip the tidy rules when asked to do both from audio at once."""
-    from google.genai import types
-    from mint.core import llm
     from mint.core import prefs
     words = [w.strip() for w in str(prefs.get("dictation_words") or "").split(",") if w.strip()]
     hint = f" Words they use, spelled exactly: {', '.join(words[:60])}." if words else ""
-    heard, _ = llm.generate([types.Part.from_bytes(data=_wav(pcm), mime_type="audio/wav"),
-                             "Transcribe this speech word for word, in the language and script spoken (Hindi in "
-                             "Devanagari, English in Latin, Hinglish in Latin)." + hint + " If nothing is said, "
-                             "return an empty string. Return only the transcript."], HEAR)
+    ask = ("Transcribe this speech word for word, in the language and script spoken (Hindi in "
+           "Devanagari, English in Latin, Hinglish in Latin)." + hint + " If nothing is said, "
+           "return an empty string. Return only the transcript.")
+    if NO_SDK:
+        from mint.core import gemini_rest
+        heard, _ = gemini_rest.generate([("audio/wav", _wav(pcm)), ask], HEAR)
+    else:
+        from google.genai import types
+
+        from mint.core import llm
+        heard, _ = llm.generate([types.Part.from_bytes(data=_wav(pcm), mime_type="audio/wav"), ask], HEAR)
     heard = heard.strip().strip('"').strip()
     if not heard or heard.lower() in ("(empty)", "empty", '""'):
         return ""
     name = prefs.get("user_name") or ""
     extra = (f" The speaker is {name}." if name else "") + hint + (f" They are typing into {app}." if app else "")
     try:
-        text, _ = llm.generate(_TIDY.format(style=_style(app), extra=extra, text=heard), TIDY)
+        text, _ = _generate_text(_TIDY.format(style=_style(app), extra=extra, text=heard), TIDY)
         text = text.strip().strip('"').strip()
         return text or heard
     except Exception as error:
@@ -712,11 +815,10 @@ def transcribe_local(pcm: bytes, app: str = "", model_id: str | None = None) -> 
             "language": spoken}
     if text and prefs.get("dictation_ai_tidy"):
         try:
-            from mint.core import llm
             name = prefs.get("user_name") or ""
             hint = f" Words they use, spelled exactly: {', '.join(words[:60])}." if words else ""
             extra = (f" The speaker is {name}." if name else "") + hint + (f" They are typing into {app}." if app else "")
-            tidy, _ = llm.generate(_TIDY.format(style=_style(app), extra=extra, text=text), TIDY)
+            tidy, _ = _generate_text(_TIDY.format(style=_style(app), extra=extra, text=text), TIDY)
             text = tidy.strip().strip('"').strip() or text
             info["tidied"] = True
         except Exception as error:
@@ -730,12 +832,12 @@ def _write(pcm: bytes) -> None:
         # Pure digital zeros, not a quiet room: the microphone itself sent nothing. Seen 10 Oct 19:20: dictation
         # began 1 s after Mint's audio engine restarted (resumed, voice on), and echo-cancelled input is silent
         # for a moment then - it read as "didn't hear anything", and nothing was ever sent to Gemini.
-        _end("failed", error="The mic was still starting - try again")
+        _end("failed", error="The mic was still starting - try again", why="only digital silence")
         print(f"  {time.strftime('%H:%M:%S')} [dictation: the microphone sent only silence for {seconds:.1f}s "
               "(audio engine starting?) - nothing sent to Gemini]", flush=True)
         return
     if not _spoken(pcm):
-        _end("failed", error="Didn't hear anything")
+        _end("failed", error="Didn't hear anything", why=f"{'too short' if seconds < 0.35 else 'too quiet'}, {seconds:.1f}s")
         print(f"  {time.strftime('%H:%M:%S')} [dictation: nothing heard in {seconds:.1f}s (too quiet) - nothing "
               "sent to Gemini]", flush=True)
         return
@@ -752,7 +854,7 @@ def _write(pcm: bytes) -> None:
             if str(prefs_get("dictation_engine") or "auto") == "local":
                 # Chosen "On this Mac": the voice never goes to Gemini, even when the model fails.
                 print(f"  [dictation: the model on this Mac failed ({str(error)[:100]})]", flush=True)
-                _end("failed", error="The model on this Mac failed")
+                _end("failed", error="The model on this Mac failed", why=type(error).__name__)
                 _remember("", seconds, pcm, {"engine": "local", "error": str(error)[:120]})
                 return
             print(f"  [dictation: the model on this Mac failed ({str(error)[:100]}) - asking Gemini]", flush=True)
@@ -762,12 +864,13 @@ def _write(pcm: bytes) -> None:
             text = transcribe(pcm, _state.get("app", ""))
         except Exception as error:
             log.exception("dictation")
-            _end("failed", error="Couldn't reach Gemini")
+            _end("failed", error=gemini_reason(error), why=type(error).__name__)
             print(f"  [dictation failed: {str(error)[:120]}]", flush=True)
             _remember("", seconds, pcm, dict(info, error=str(error)[:120]))
             return
     if not text:
-        _end("failed", error="Didn't catch that")
+        _end("failed", error="Didn't catch that",
+             why=f"no words came back from {info.get('model') or info.get('engine', '?')} for {seconds:.1f}s of audio")
         _remember("", seconds, pcm, info)
         return
     pasted = _paste(text)

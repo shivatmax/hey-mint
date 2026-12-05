@@ -120,6 +120,8 @@
     {{setting shortcuts.dictate | Hold it to dictate at the cursor; tap it twice for hands-free. A key combination, or one modifier on its own: <code>right_option</code>, <code>right_command</code>, <code>right_control</code>, <code>right_shift</code> or <code>fn</code>.}}
     {{setting shortcuts.dictate_toggle | Starts and stops hands-free dictation.}}
     {{setting shortcuts.clipboard | Opens the <a href="#clipboard">clipboard</a> history.}}
+    {{setting shortcuts.files | Opens the File actions quick wheel for the files selected in Finder.}}
+    {{setting shortcuts.files_all | Opens the full File actions card for those files.}}
     {{setting shortcuts.hide | Hides or shows Mint.}}
     {{setting dictation_words | Words dictation should spell exactly (names, jargon), separated by commas.}}
     {{setting dictation_engine | Who writes dictation down: <code>auto</code> (a speech model on this Mac once one is downloaded, else Gemini), <code>local</code> or <code>gemini</code>.}}
@@ -130,6 +132,20 @@
     {{setting dictation_keep_audio | Keep each dictation's recording in the history (to transcribe it again).}}
     {{setting dictation_history_keep | How many dictations the history keeps (0 = none).}}
     {{setting meeting_transcriber | Meeting transcripts: <code>auto</code>, <code>local</code> (on this Mac) or <code>gemini</code>.}}
+    {{setting meeting_auto_record | Start recording a detected call by itself, instead of asking first.}}
+    {{setting meeting_end_grace | Seconds after a call ends before the recording stops and the notes are written.}}
+    {{setting dictation_live_text | Show the words in the notch while you dictate.}}
+    {{setting agent_alerts | Notch pop-ups for coding agents: <code>important</code> (finished or asking you something) or <code>all</code>.}}
+    {{setting claude_for | What your Claude plan thinks for when connected: <code>everything</code> (Gemini only as a fallback) or less.}}
+    {{setting file_actions_on | <a href="using.html#file-actions">File actions</a>: the quick wheel, the full card and the Finder item.}}
+    {{setting file_actions_kinds | Which kinds of file File actions work on (empty: none; not set: all).}}
+    {{setting file_actions_ai | Show the AI file actions (Summarise, Translate, Tables to Excel).}}
+    {{setting file_actions_finder | The “Mint File Actions” item in Finder's right-click Quick Actions.}}
+    {{setting file_wheel | The quick wheel's actions for each kind of selection (set in Settings ▸ File actions ▸ Customize wheel).}}
+    {{setting file_wheel_slots | How many actions the quick wheel shows (4-8).}}
+    {{setting home_tips_dismissed | Tips on the Home page you closed (kept by Mint).}}
+    {{setting settings_advanced | Show the advanced rows in Settings.}}
+    {{setting settings_goto | A Settings page another part of Mint asked to open (kept by Mint, read once).}}
     {{setting stay_hidden | Hidden until needed: a plain notch until you point at it, hold the talk keys or Mint answers.}}
     {{setting bluetooth_mic | Listen with a Bluetooth headset's own mic instead of the Mac's (for a closed lid).}}
     {{setting screenshot_to | Where screenshots go: <code>both</code> (a file and the clipboard), <code>clipboard</code> or <code>file</code>.}}

@@ -49,9 +49,11 @@ from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.notch_battery")
 
-POLL = 2.0                 # seconds between readings
-POLL_LOW_POWER = 5.0       # ... in Low Power Mode
+POLL = 10.0                # seconds between readings when the system cannot tell us of a change (no IOKit events)
+POLL_LOW_POWER = 15.0      # ... in Low Power Mode
 POLL_AWAY = 30.0           # ... while nobody sees the notch (the display asleep, the screen locked); back at once
+SAFETY = 180.0             # with the events (IOPSNotification, Low Power Mode): only a safety net against a missed one
+SAFETY_AWAY = 600.0        # ... while nobody sees the notch
 INK = (1.0, 1.0, 1.0)
 DIM = (0.65, 0.65, 0.65)   # boring.notch's Color(white: 0.65)
 GREEN = (0.20, 0.84, 0.29)  # the system green
@@ -239,29 +241,87 @@ def event_text(before: dict, after: dict) -> str:
     return ""
 
 
+_last: list = []           # the previous reading ([] before the first)
+
+
+def _step() -> None:
+    """One reading: store it, tell the listeners when the charger, charging, "full" or Low Power Mode changed.
+    Any thread (the watcher's, or the main thread from a system notification)."""
+    info = read()
+    with _lock:
+        _now.clear()
+        _now.update(info)
+        before = _last[0] if _last else None
+        _last[:] = [info]
+    if before is not None and _power_key(info) != _power_key(before) and _listeners:
+        text = event_text(before, info)
+        if text:
+            AppHelper.callAfter(_tell, dict(info, event=text))
+
+
 def _watch() -> None:
-    last = None
     while True:
-        info = read()
-        with _lock:
-            _now.clear()
-            _now.update(info)
-        if last is not None and _power_key(info) != _power_key(last) and _listeners:
-            text = event_text(last, info)
-            if text:
-                AppHelper.callAfter(_tell, dict(info, event=text))
-        last = info
+        _step()
         _pause()
 
 
 def _pause() -> None:
     """Between readings: only the notch shows them, so nobody there means a reading every POLL_AWAY s (a change is
-    still told within that, never hours late), and the display waking means one at once (Dec 2026, battery)."""
+    still told within that, never hours late), and the display waking means one at once (Dec 2026, battery).
+    With the system's own power notifications (see _install_events) a reading is made when something changes, and
+    this wait is only a net under them."""
     from mint.core import powerstate
-    if powerstate.away():
+    if _events:
+        powerstate.nap(SAFETY_AWAY if powerstate.away() else SAFETY)
+    elif powerstate.away():
         powerstate.nap(POLL_AWAY)
     else:
         powerstate.nap(POLL_LOW_POWER if powerstate.low_power() else POLL)
+
+
+# --- the system tells us: IOPSNotificationCreateRunLoopSource (plug, unplug, percent, time) and the Low Power
+# Mode notification, both on the main run loop, so the watcher thread has nothing to look for in between.
+_events: list = []         # the run-loop source and its callback once installed (kept alive); [] = polling
+
+
+class _PowerObserver(AppKit.NSObject):
+    def changed_(self, note):
+        _kick()
+
+
+def _kick() -> None:
+    try:
+        _step()
+    except Exception:
+        log.debug("battery reading", exc_info=True)
+
+
+def _install_events() -> None:
+    """Main thread, once. Falls back to polling (POLL) when IOKit or the notification is not there."""
+    if _events:
+        return
+    try:
+        iokit, cf = _lib()
+        callback_type = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+        callback = callback_type(lambda _context: _kick())
+        iokit.IOPSNotificationCreateRunLoopSource.restype = ctypes.c_void_p
+        iokit.IOPSNotificationCreateRunLoopSource.argtypes = [callback_type, ctypes.c_void_p]
+        cf.CFRunLoopGetMain.restype = ctypes.c_void_p
+        cf.CFRunLoopAddSource.restype = None
+        cf.CFRunLoopAddSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        source = iokit.IOPSNotificationCreateRunLoopSource(callback, None)
+        if not source:
+            return
+        mode = ctypes.c_void_p.in_dll(cf, "kCFRunLoopCommonModes")
+        cf.CFRunLoopAddSource(cf.CFRunLoopGetMain(), source, mode)
+        observer = _PowerObserver.alloc().init()
+        AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            observer, "changed:", "NSProcessInfoPowerStateDidChangeNotification", None)
+    except Exception:
+        log.debug("IOKit power notifications unavailable: polling", exc_info=True)
+        return
+    _events.extend([source, callback, observer])
+    _kick()                                              # a change between the first reading and now
 
 
 def _tell(info: dict) -> None:
@@ -279,6 +339,7 @@ def start() -> None:
     worker = threading.Thread(target=_watch, daemon=True, name="notch-battery")
     _thread.append(worker)
     worker.start()
+    AppHelper.callAfter(_install_events)
 
 
 def charging_changed(callback):
@@ -286,7 +347,7 @@ def charging_changed(callback):
     the battery becomes full, or Low Power Mode flips. info is status() plus "event", boring.notch's
     words for it ("Plugged In", "Unplugged", "Charging battery", "Full charge", "Not charging",
     "Low Power: On"/"Low Power: Off"): the notch shows it in a wing for about 3 s, next to
-    compact_badge(). Noticed within POLL (2 s). Returns a function that unsubscribes."""
+    compact_badge(). Noticed at once (the system's power notifications), else within POLL (10 s). Returns a function that unsubscribes."""
     start()
     _listeners.append(callback)
 

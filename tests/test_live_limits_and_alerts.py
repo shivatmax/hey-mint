@@ -376,6 +376,13 @@ def test_account_fetch_is_cached_and_off_thread(monkeypatch):
 # --- one fail-closed rule: Claude Code's numbers only from a known, current account ----------------------
 
 def _reset_acct(monkeypatch, tmp_path, **state):
+    import threading
+    # A read an earlier test started (claude_account() with a stale stamp) ends on its own thread and would take this
+    # test's waiters: let it end first.
+    for t in threading.enumerate():
+        if t.name == "claude-account":
+            t.join(10)
+    monkeypatch.setattr(agent_watch, "_account_waiters", [])
     monkeypatch.setattr(agent_watch, "ACCOUNT_FILE", str(tmp_path / "acct.json"))
     monkeypatch.setattr(agent_watch, "_acct", dict({"data": {}, "at": -1e9, "busy": False, "confirmed": False, "signed_out": False,
                                                      "loaded": False}, **state))

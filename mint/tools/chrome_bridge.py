@@ -93,7 +93,14 @@ class Bridge:
             from websockets.sync.client import connect
             started = time.monotonic()
             try:
-                self.ws = connect(url, open_timeout=120.0, max_size=None, ping_interval=None)
+                options = {"open_timeout": 120.0, "max_size": None, "ping_interval": None}
+                try:
+                    import inspect
+                    if "legacy" in inspect.signature(connect).parameters:
+                        options["legacy"] = True        # websockets 17: held open on purpose, not `with connect()`
+                except (TypeError, ValueError):
+                    pass
+                self.ws = connect(url, **options)
             except Exception as error:
                 waited = time.monotonic() - started
                 step = "timeout" if waited > 110 or "timed out" in str(error).lower() else "denied"

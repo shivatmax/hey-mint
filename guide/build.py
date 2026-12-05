@@ -7,6 +7,7 @@ Each top-level source page starts with a JSON comment: <!--{"title": ..., "descr
 Shortcuts inside pages:
   {{video NAME | caption}}     a looping clip from media/NAME.mp4 (poster media/NAME.jpg)
   {{video NAME 360 | caption}} the same, shown at most 360 px wide
+  {{shot NAME 300 | caption}}  a still picture from media/fa/NAME-light.webp and NAME-dark.webp (shown by the visitor's theme)
   {{scene NAME}}               a clip for the landing page's player
   {{orb}}                      the orb's face (eyes, mouth, cheeks, brows, shades, hands)
   {{voices}} {{tools}}         the 30 voices and the tool table, from the code and docs/usage.md
@@ -170,6 +171,21 @@ def video(m):
     return f'<figure class="clip">{tag}<figcaption>{cap}</figcaption></figure>' if cap else tag
 
 
+def shot(m):
+    name, width, cap = m.group(1), m.group(2), (m.group(3) or "").strip()
+    sizes = {}
+    for theme in ("light", "dark"):
+        f = HERE / "media" / "fa" / f"{name}-{theme}.webp"
+        assert f.exists(), f"missing media/fa/{name}-{theme}.webp"
+        sizes[theme] = Image.open(f).size
+    w, h = sizes["light"]
+    label = html.escape(re.sub("<[^>]+>", "", cap) or name)
+    tag = (f'<div class="frame" style="--w:{int(width) if width else round(w / 2)}px"><picture>'
+           f'<source srcset="media/fa/{name}-dark.webp" media="(prefers-color-scheme: dark)">'
+           f'<img src="media/fa/{name}-light.webp" width="{w}" height="{h}" loading="lazy" alt="{label}"></picture></div>')
+    return f'<figure class="clip">{tag}<figcaption>{cap}</figcaption></figure>' if cap else tag
+
+
 def scene(m):
     name = m.group(1)
     w, h = media(name)
@@ -182,6 +198,7 @@ def expand(text):
     for key, value in (("orb", ORB), ("download", DOWNLOAD), ("repo", REPO), ("agent_speed", str(speed))):
         text = text.replace("{{" + key + "}}", value)
     text = re.sub(r"\{\{video ([\w-]+)(?: (\d+))?\s*(?:\|(.*?))?\}\}", video, text, flags=re.S)
+    text = re.sub(r"\{\{shot ([\w-]+)(?: (\d+))?\s*(?:\|(.*?))?\}\}", shot, text, flags=re.S)
     text = re.sub(r"\{\{scene ([\w-]+)\}\}", scene, text)
     text = re.sub(r"\{\{setting ([\w.]+)\s*\|(.*?)\}\}", setting, text, flags=re.S)
     text = re.sub(r"\{\{env ([A-Z0-9_]+)\s*\|(.*?)\}\}", env, text, flags=re.S)

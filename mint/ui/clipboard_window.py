@@ -277,15 +277,19 @@ class ClipboardWindow:
         self.count = _label("", 11, AppKit.NSFontWeightMedium, DIM)
         self.count.setFrame_(AppKit.NSMakeRect(112, H - 37, 120, 16))
         card.addSubview_(self.count)
-        from mint.ui.orb import Orb
         self.face_host = Quartz.CALayer.layer()
         self.face_host.setFrame_(Quartz.CGRectMake(W - 46, H - 46, 40, 40))
         card.layer().addSublayer_(self.face_host)
-        self.face = Orb(self.face_host, (20, 20), FACE)
-        self.face.apply_state("awake", True)
-        for ring in (self.face.ring, self.face.spinner):
-            ring.removeAllAnimations()
-            ring.setOpacity_(0.0)
+        self.face = None
+        if not clip_tools.LITE:                   # (Mint Lite has no orb: the corner stays empty, and the module unloaded)
+            from mint.ui.orb import Orb
+            self.face = Orb(self.face_host, (20, 20), FACE)
+            self.face.apply_state("awake", True)
+            for ring in (self.face.ring, self.face.spinner):
+                ring.removeAllAnimations()
+                ring.setOpacity_(0.0)
+        else:
+            self.face_host.setHidden_(True)
         close = AppKit.NSButton.alloc().initWithFrame_(AppKit.NSMakeRect(W - 46, H - 46, 40, 40))
         close.setTransparent_(True)
         close.setTarget_(self.target)
@@ -363,13 +367,44 @@ class ClipboardWindow:
             self.actions.append(button)
             x += button_w + gap
 
-        self.ticker = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            1 / 20, self.target, "tick:", None, True)
+        self.ticker = None                       # 20 times a second while the card is up (_ticking), never while hidden
         self._paint_tabs()
 
     # --- showing: Mint turns into the clipboard -----------------------------------------------------
 
+    def _ticking(self, on: bool) -> None:
+        if on and self.ticker is None:
+            self.ticker = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                1 / 20, self.target, "tick:", None, True)
+        elif not on and self.ticker is not None:
+            self.ticker.invalidate()
+            self.ticker = None
+
+    def _notch(self):
+        """(whether the notch design is on, its geometry (centre x, top y, height) or None). The full Mint asks its notch;
+        Mint Lite has none loaded and reads the screen: the same place."""
+        if not clip_tools.LITE:
+            try:
+                from mint.ui import notch
+                if notch.enabled():
+                    n = notch.notch
+                    return True, ((n.cx, n.top, getattr(n, "nh", 32)) if getattr(n, "top", None) else None)
+            except Exception:
+                pass
+            return False, None
+        from mint.core import prefs
+        if not prefs.get("notch_mode"):
+            return False, None
+        screens = [x for x in (AppKit.NSScreen.screens() or []) if x.safeAreaInsets().top > 0]
+        if not screens:
+            return True, None
+        frame = screens[0].frame()
+        return True, (frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height,
+                      screens[0].safeAreaInsets().top)
+
     def _hud(self):
+        if clip_tools.LITE:
+            return None
         if self.hud is None:
             try:
                 from mint.ui.island import island
@@ -380,12 +415,8 @@ class ClipboardWindow:
 
     def _place_x(self) -> None:
         """The ×: right above the column of pick circles (the face's corner is taken only in orb mode)."""
-        try:
-            from mint.ui import notch
-            in_notch = bool(notch.enabled())
-        except Exception:
-            in_notch = False
-        self.face_host.setHidden_(in_notch)
+        in_notch = self._notch()[0]
+        self.face_host.setHidden_(in_notch or self.face is None)
         right = W - 32 if in_notch else W - 46 - 4 - X_SIZE / 2          # the circles' centre, or left of the face
         self.x_button.setFrameOrigin_(AppKit.NSMakePoint(right - X_SIZE / 2, H - 28 - X_SIZE / 2))
 
@@ -401,14 +432,11 @@ class ClipboardWindow:
         upper = cy > screen.origin.y + screen.size.height / 2
         x = cx + 26 - W if right else cx - 26
         y = cy + 26 - H if upper else cy - 26
-        try:
-            from mint.ui import notch
-            if notch.enabled() and getattr(notch.notch, "top", None):
-                # Dynamic Island mode: hang centred under the notch, not off a corner of it.
-                n = notch.notch
-                x, y = n.cx - W / 2, (n.top - getattr(n, "nh", 32)) - 10 - H
-        except Exception:
-            pass
+        notched = self._notch()[1]
+        if notched is not None:
+            # Dynamic Island mode: hang centred under the notch, not off a corner of it.
+            cx_notch, top, height = notched
+            x, y = cx_notch - W / 2, (top - height) - 10 - H
         x = min(max(x, screen.origin.x + 8), screen.origin.x + screen.size.width - W - 8)
         y = min(max(y, screen.origin.y + 8), screen.origin.y + screen.size.height - H - 8)
         return AppKit.NSMakeRect(x, y, W, H), (cx, cy)
@@ -464,6 +492,7 @@ class ClipboardWindow:
         self._orb_alpha(0.0, 0.12)
         AppKit.NSApp().activateIgnoringOtherApps_(True)
         self.panel.makeKeyAndOrderFront_(None)
+        self._ticking(True)
         self._morph(True)
         self.panel.makeFirstResponder_(self.panel.contentView())
 
@@ -476,6 +505,7 @@ class ClipboardWindow:
 
         def done():
             self.panel.orderOut_(None)
+            self._ticking(False)
             self.card.layer().removeAnimationForKey_("morph")
             self._orb_alpha(1.0, 0.18)
         AppHelper.callLater(0.24, done)
@@ -492,8 +522,10 @@ class ClipboardWindow:
         mouse = AppKit.NSEvent.mouseLocation()
         frame = self.panel.frame()
         fx, fy = frame.origin.x + W - 26, frame.origin.y + H - 26
-        self.face.tick(time.monotonic(), 0.0, (mouse.x - fx, mouse.y - fy), False, False)
+        if self.face is not None:
+            self.face.tick(time.monotonic(), 0.0, (mouse.x - fx, mouse.y - fy), False, False)
         gfx.track_close(self.x_button, AppKit.NSPointInRect(mouse, frame), mouse)
+        clip_tools._load()                       # (a change another process made to the history file shows at once)
         if force or clip_tools.VERSION[0] != self.version:
             self.version = clip_tools.VERSION[0]
             self.rebuild()
@@ -733,7 +765,7 @@ class ClipboardWindow:
 
         def run():
             from mint.tools.fastinput import press_key
-            from mint.tools.harness import _password_field
+            _password_field = clip_tools._guards()._password_field
             time.sleep(0.25)
             if app is not None and not app.isTerminated():
                 app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
@@ -1021,3 +1053,14 @@ def show() -> None:
 
 def toggle() -> None:
     AppHelper.callAfter(window.toggle)
+
+
+def open_anywhere() -> bool:
+    """Open the clipboard window wherever it lives: in Mint Lite when it owns the clipboard (a request over lite.sock),
+    else here. -> True when a window was asked to open."""
+    from mint.app import lite_client
+    if not clip_tools.LITE and lite_client.owns("clipboard"):
+        if lite_client.request("open_clipboard", timeout=1.5).get("ok"):
+            return True
+    show()
+    return True

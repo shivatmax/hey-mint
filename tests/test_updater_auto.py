@@ -119,6 +119,8 @@ def test_each_kind_of_busy_waits(up, monkeypatch, changes, reason):
             from mint import tasks
         monkeypatch.setattr(tasks, "remaining", lambda task: [s for s in task["steps"] if s["status"] == "todo"])
     for key, value in changes.items():
+        if key == "task":                 # (stamped now: the parameters are built at collection, and a long full run
+            value = dict(value, updated=time.time())   # would make the plan look 10 minutes old by the time it runs)
         setattr(up.session, key, value)
     assert updater.session_busy(up.session) == reason
     updater.request()

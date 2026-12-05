@@ -1,0 +1,397 @@
+"""Meetings in Mint Lite: detect a call, offer (or auto-record), record, show the small recorder pill, hand the notes to a
+one-shot worker. The same rules the full Mint's session used (meetings.py: NEVER_MEETING, CHAT_APPS, browser tabs, the
+auto-stop grace) - this only moves where they run.
+
+Nothing here imports the transcription, speaker or Gemini stacks: meetings.py is light at import, and the notes are written
+by a worker process (`python -m ... meetings process <folder>`) that Lite only starts.
+
+Detection is one cheap CoreAudio look (audio_devices.mic_users: a few property reads, no subprocess) every 3 s while someone
+is at the Mac and every 15 s while the display sleeps or the screen is locked; when the user comes back it looks at once
+(powerstate.nap). Browser tabs are read (osascript, cached 4 s) only when a browser holds the mic.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+log = logging.getLogger("mint.lite.meetings")
+
+POLL = 3.0
+POLL_AWAY = 15.0
+GONE_AFTER = 30.0              # a call that left the mic this long is over (a flickering mic is one call)
+OFFER_EVERY = 1800.0           # the spoken/typed offer is not repeated within this
+DONE_SHOW = 12.0
+RESUME_EVERY = 6 * 3600.0       # unfinished meetings are looked at this often (and at start and on wake)
+IDLE_CHECK = 60.0              # with a mic listener: the slow safety net while nobody has the microphone
+PROBLEM_SHOW = 4.0             # how long the reason a recording did not start stays in the pill
+
+
+_UNSET = object()
+
+
+class Detector:
+    """One poll of the meeting check -> offers. All inputs are parameters so a test can drive it with a fake clock."""
+
+    def __init__(self, on_offer=None, users=None, caller=None, outputs=None, prefs_get=None, clock=time.monotonic,
+                 away=None, meetings=None, start=None) -> None:
+        if meetings is None:
+            from mint.tools import meetings as meetings_module
+            meetings = meetings_module
+        self.m = meetings
+        self.on_offer = on_offer or (lambda app: None)
+        self.users_seen = False
+        self.users = users or self._users
+        self.caller = caller or self._caller
+        self.outputs = outputs
+        self.prefs_get = prefs_get or self._prefs
+        self.clock = clock
+        self.away = away or self._away
+        self.start = start or self._start_recording
+        self.state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0}
+        self.last_offer = -1e9
+        self.offers: list[str] = []
+
+    # --- the real inputs ----------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _users() -> list[dict]:
+        from mint.voice import devices as audio_devices
+        return audio_devices.mic_users()
+
+    def _caller(self, users: list[dict]):
+        try:
+            from mint.voice import devices as audio_devices
+            outputs = audio_devices.output_bundles()
+        except Exception:
+            outputs = set()
+        return self.m.meeting_caller(users, outputs=outputs)
+
+    @staticmethod
+    def _prefs(key: str):
+        from mint.core import prefs
+        return prefs.get(key)
+
+    @staticmethod
+    def _away() -> bool:
+        try:
+            from mint.core import powerstate
+            return bool(powerstate.away())
+        except Exception:
+            return False
+
+    def _start_recording(self) -> None:
+        def go():
+            try:
+                print(f"  {time.strftime('%H:%M:%S')} [meeting auto-record] {self.m.start()}", flush=True)
+            except Exception:
+                log.warning("auto-record failed", exc_info=True)
+        threading.Thread(target=go, daemon=True, name="meeting-auto-record").start()
+
+    # --- one poll -----------------------------------------------------------------------------------------------------------
+
+    def step(self) -> float:
+        """Look once. -> seconds until the next look."""
+        now = self.clock()
+        if not self.prefs_get("share_mic"):
+            return POLL_AWAY                  # (as the full Mint: with call sharing off the meeting check is off too)
+        try:
+            users = self.users()
+        except Exception:
+            return POLL
+        self.users_seen = bool(users)
+        meeting = None
+        if users:
+            try:
+                meeting = self.caller(users)
+            except Exception:
+                log.info("meeting check failed", exc_info=True)
+        app = self.watch(meeting, now)
+        if app:
+            self.offer(app, now)
+        return POLL_AWAY if self.away() else POLL
+
+    def busy(self) -> bool:
+        """Somebody holds the microphone, or a call is being tracked: the 3 s look; else Lite may sleep on mic events."""
+        return self.users_seen or bool(self.state["key"])
+
+    def watch(self, meeting: dict | None, now: float) -> str:
+        """-> the app to offer once a meeting has held the mic for MEETING_DEBOUNCE seconds (once per call), else ""."""
+        state = self.state
+        if meeting is None:
+            if state["key"]:
+                state["gone"] = state["gone"] or now
+                if now - state["gone"] >= GONE_AFTER:
+                    state.update(key="", since=0.0, offered=False, gone=0.0)
+                    self.m.call_ended()
+            return ""
+        state["gone"] = 0.0
+        if state["key"] != meeting["key"]:
+            state.update(key=meeting["key"], since=now, offered=False)
+        if state["offered"] or now - state["since"] < self.m.MEETING_DEBOUNCE:
+            return ""
+        state["offered"] = True
+        user = meeting.get("user") or {}
+        if self.m.is_native_call_app(str(user.get("bundle") or "")):
+            return str(user.get("name") or user.get("bundle") or "Call")
+        return str(meeting["name"])
+
+    def offer(self, app: str, now: float) -> None:
+        """A meeting has held the mic for a while: the pill offers to record (Settings turns the offer off) - or, with
+        meeting_auto_record, recording simply starts."""
+        self.m.call_started(app)
+        if self.m.is_recording() or self.m.phase():
+            return
+        try:
+            from mint.app import lite_client
+            if lite_client.mint_recording():
+                return                          # the full Mint's own recorder is running: no second recording over it
+        except Exception:
+            pass
+        if self.prefs_get("meeting_auto_record"):
+            self.offers.append(f"auto:{app}")
+            self.start()
+            return
+        if not self.prefs_get("meeting_offer"):
+            return
+        if now - self.last_offer < OFFER_EVERY:
+            return
+        self.last_offer = now
+        self.offers.append(app)
+        self.on_offer(app)
+
+
+def pill_state(m, now: float, dismissed_call=None, done_dismissed: str = "", offer_on: bool = True,
+               problem=None) -> dict | None:
+    """What the pill shows, from the meeting state (meetings.py): the same order of importance as the island's capsule.
+    None: nothing (also a recording the user hid - it goes on)."""
+    phase = m.phase()
+    if phase:
+        view = m.recorder_view()
+        if phase == "recording" and view == "hidden":
+            return None
+        return {"mode": phase, "view": view if phase == "recording" else "full", "title": m.current_title(),
+                "elapsed": m.elapsed()}
+    if problem and now - problem[1] < PROBLEM_SHOW:
+        return {"mode": "problem", "text": problem[0]}
+    working = m.processing()
+    if working:
+        return {"mode": "writing", "what": next(iter(working.values()), "")}
+    ready = m.last_ready()
+    if ready and ready.get("folder") and ready.get("folder") != done_dismissed and now - float(ready.get("at") or 0) < DONE_SHOW:
+        return {"mode": "done", "title": ready.get("title") or "", "folder": ready["folder"], "at": ready.get("at")}
+    call = m.on_call()
+    if call and call.get("since") != dismissed_call and offer_on:
+        return {"mode": "offer", "app": call.get("app") or "", "since": call.get("since")}
+    return None
+
+
+class Service:
+    """Mint Lite's meetings: the detector thread, the pill, and the answers for lite.sock."""
+
+    def __init__(self, meetings=None, prefs_get=None, detector=None, watcher=_UNSET) -> None:
+        if meetings is None:
+            from mint.tools import meetings as meetings_module
+            meetings = meetings_module
+        self.m = meetings
+        self.prefs_get = prefs_get or Detector._prefs
+        self.pill = None
+        self.item = None
+        self.dismissed_call = None
+        self.done_dismissed = ""
+        self.mic, self.video = True, False
+        self.problem: tuple[str, float] | None = None
+        self._make = threading.Lock()
+        self.detector = detector or Detector(on_offer=lambda app: self.refresh(), meetings=meetings,
+                                             start=lambda: self.record())
+        self.stopped = threading.Event()
+        self.thread: threading.Thread | None = None
+        self._own_watcher = watcher is _UNSET
+        self.watcher = None if watcher is _UNSET else watcher
+
+    # --- life ---------------------------------------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        self.m.LITE = True
+        self.m.on_change(self.refresh)
+        if self._own_watcher:
+            try:
+                from mint.voice import mic_events
+                watcher = mic_events.Watcher()
+                self.watcher = watcher if watcher.install() else None      # no listener: the 3 s look, as before
+            except Exception:
+                log.info("no microphone listener", exc_info=True)
+                self.watcher = None
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="lite-meetings")
+        self.thread.start()
+        self.schedule_resume(20.0)                             # meetings a crash or a quit left unfinished
+
+    def _resume(self) -> None:
+        if not self.stopped.is_set():
+            try:
+                self.m.resume_pending()
+            except Exception:
+                log.warning("resuming meetings", exc_info=True)
+
+    def schedule_resume(self, delay: float) -> None:
+        def tick() -> None:
+            self._resume()
+            if not self.stopped.is_set():
+                self.schedule_resume(RESUME_EVERY)
+        timer = threading.Timer(delay, tick)
+        timer.daemon = True
+        timer.start()
+
+    def on_wake(self) -> None:
+        """The Mac woke: a meeting may have been left unfinished while it slept (Lite was killed, a worker died)."""
+        timer = threading.Timer(30.0, self._resume)
+        timer.daemon = True
+        timer.start()
+
+    def nap(self, seconds: float, generation: int) -> None:
+        from mint.core import powerstate
+        powerstate.nap(seconds, generation)                    # ends early when the user is back (or goes away)
+
+    def _loop(self) -> None:
+        from mint.core import powerstate
+        while not self.stopped.is_set():
+            generation = powerstate.generation()               # read BEFORE the look: a wake during it ends the nap at once
+            try:
+                delay = self.detector.step()
+            except Exception:
+                log.warning("meeting detector", exc_info=True)
+                delay = POLL_AWAY
+            if self.stopped.is_set():
+                return
+            watcher = self.watcher
+            if watcher is not None and getattr(watcher, "installed", False) and not self.detector.busy():
+                watcher.wait(IDLE_CHECK)                       # nobody has the microphone: sleep until CoreAudio says so
+            else:
+                self.nap(delay, generation)
+        self.refresh()
+
+    def stop(self) -> None:
+        """Lite is quitting. A recording in progress is stopped properly (its notes are written by the worker)."""
+        self.stopped.set()
+        try:
+            if self.m.is_recording():
+                self.m.stop()
+        except Exception:
+            log.warning("stopping the recording on exit", exc_info=True)
+
+    # --- the pill -------------------------------------------------------------------------------------------------------------
+
+    def state(self) -> dict | None:
+        problem = self.problem
+        try:
+            late = self.m.last_problem()                       # the notes worker failed twice
+        except AttributeError:
+            late = {}
+        if late and (problem is None or late.get("at", 0) > problem[1]):
+            problem = (late["text"], late["at"])
+        return pill_state(self.m, time.time(), self.dismissed_call, self.done_dismissed,
+                          bool(self.prefs_get("meeting_offer")), problem)
+
+    def refresh(self) -> None:
+        """Any thread: redraw the pill (on the main thread, coalesced). Nothing when the pill was never needed."""
+        pill = self.pill
+        if pill is None:
+            with self._make:                                   # (two threads at once make one pill, not two)
+                if self.pill is None:
+                    try:
+                        from mint.ui import meeting_pill
+                    except Exception:
+                        log.debug("meeting pill unavailable", exc_info=True)
+                        return
+                    self.item = meeting_pill.RecorderItem(self.item_state, self.item_actions())
+                    self.pill = meeting_pill.Pill(self.state, self.actions())
+                pill = self.pill
+        pill.request_update()
+        self.item.request_update()
+
+    def item_state(self) -> dict:
+        """The menu-bar indicator: on while a recording runs, whatever the pill shows (it may be hidden)."""
+        return {"recording": bool(self.m.is_recording()), "elapsed": self.m.elapsed()}
+
+    def item_actions(self) -> dict:
+        return {"show": lambda: self.m.set_recorder_view("full"), "stop": self.stop_recording,
+                "minimise": lambda: self.m.set_recorder_view("mini")}
+
+    def actions(self) -> dict:
+        return {"record": self.record, "stop": self.stop_recording, "minimise": lambda: self.m.set_recorder_view("mini"),
+                "hide": lambda: self.m.set_recorder_view("hidden"), "expand": lambda: self.m.set_recorder_view("full"),
+                "dismiss": self.dismiss, "open": self.open_notes, "close": self.close_done}
+
+    def record(self) -> None:
+        threading.Thread(target=self.run_start, daemon=True, name="meeting-start").start()
+
+    def run_start(self) -> None:
+        """Start recording (blocks up to ~10 s). If nothing is recording after it, the reason (a refused microphone
+        permission, no recorder...) shows in the pill for PROBLEM_SHOW seconds and goes to the log."""
+        text = self.m.start(video=self.video, mic=self.mic)
+        print(f"  [meeting start] {text}", flush=True)
+        if not (self.m.is_recording() or self.m.phase()):
+            log.warning("the recording did not start: %s", text)
+            self.problem = (str(text)[:140], time.time())
+            self.refresh()
+            timer = threading.Timer(PROBLEM_SHOW + 0.3, self.refresh)
+            timer.daemon = True
+            timer.start()
+
+    def stop_recording(self) -> None:
+        threading.Thread(target=lambda: print(f"  [meeting stop] {self.m.stop()}", flush=True), daemon=True,
+                         name="meeting-stop").start()
+
+    def dismiss(self) -> None:
+        self.dismissed_call = (self.m.on_call() or {}).get("since")      # (None: the call has ended already)
+
+    def close_done(self) -> None:
+        self.problem = None
+        self.done_dismissed = str(self.m.last_ready().get("folder") or "")
+
+    def open_notes(self) -> None:
+        from pathlib import Path
+        ready = self.m.last_ready()
+        folder = Path(ready["folder"]) if ready.get("folder") else None
+        if folder is not None:
+            target = folder / "notes.md" if (folder / "notes.md").exists() else folder
+            try:
+                import AppKit
+                AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.fileURLWithPath_(str(target)))
+            except Exception:
+                log.info("opening the notes", exc_info=True)
+        self.close_done()
+
+    # --- lite.sock ----------------------------------------------------------------------------------------------------------
+
+    def handlers(self) -> dict:
+        return {"meeting_start": self.cmd_start, "meeting_stop": self.cmd_stop, "meeting_show": self.cmd_show,
+                "meeting_status": self.cmd_status}
+
+    def cmd_start(self, request: dict) -> dict:
+        text = self.m.start(str(request.get("title") or ""), bool(request.get("video")), request.get("mic") is not False)
+        return {"ok": True, "text": text}
+
+    def cmd_stop(self, request: dict) -> dict:
+        return {"ok": True, "text": self.m.stop()}
+
+    def cmd_show(self, request: dict) -> dict:
+        mode = str(request.get("mode") or "full")
+        if mode == "full":
+            text = self.m.show_recorder()
+        else:
+            self.m.set_recorder_view(mode)
+            text = f"The recorder is {'minimised' if mode == 'mini' else 'hidden'}; the recording goes on."
+        self.dismissed_call = None if mode == "full" else self.dismissed_call
+        return {"ok": True, "text": text}
+
+    def cmd_status(self, request: dict) -> dict:
+        m = self.m
+        with m._lock:
+            folder = str(m._rec.get("folder") or "") if m.is_recording() else ""
+            video = bool(m._rec.get("video"))
+        return {"ok": True, "recording": m.is_recording(), "phase": m.phase(), "elapsed": round(m.elapsed(), 1),
+                "title": m.current_title(), "levels": m.levels(), "view": m.recorder_view(), "call": m.on_call(),
+                "processing": m.processing(), "ready": m.last_ready(), "video": video, "folder": folder,
+                "text": m.status()}

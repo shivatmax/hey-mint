@@ -116,10 +116,12 @@ final class EarAudio {
                                                           queue: .main) { [weak self] _ in
             self?.restart("devices changed")
         }
-        watchdog = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        let dog = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self, self.running else { return }
             if Date().timeIntervalSince(self.lastTap) > 3 { self.restart("no audio for 3 s") }
         }
+        dog.tolerance = 0.5               // the system may batch this wake-up with others
+        watchdog = dog
     }
 
     private func startTest(_ path: String) {

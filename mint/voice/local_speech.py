@@ -424,17 +424,38 @@ class _Engine:
 _local = _Engine()             # the engine itself - only ever used inside the helper process (_serve)
 
 
-def _at_exit() -> None:
-    # A model still loaded when Python exits aborts the process in ggml's Metal teardown
-    # (GGML_ASSERT rsets->data count == 0): a crash report on every quit. Freed first, it exits cleanly.
+def shutdown() -> None:
+    """Free the native speech model and stop the helper process - called on every way out, BEFORE the process exits.
+
+    NSApplication's terminate: ends in the C exit(), which never runs Python's atexit hooks; a model still loaded
+    then aborts the process in ggml's Metal teardown (GGML_ASSERT rsets->data count == 0 - a crash report on every
+    quit). So the will-terminate notification (main.py) and the restart paths call this; atexit stays as a net for
+    the plain Python exit. Never blocks for long: a call in flight (up to minutes) is killed, not waited for."""
     try:
         _local.unload()
     except Exception:
-        pass
+        log.debug("unloading the speech model", exc_info=True)
+    worker = _engine
+    got = worker.lock.acquire(timeout=1.0)
     try:
-        _engine.stop()
+        if got:
+            worker.stop()
+        else:
+            proc, worker.proc = worker.proc, None      # busy in a call: do not wait for it
+            if proc is not None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
     except Exception:
-        pass
+        log.debug("stopping the speech helper", exc_info=True)
+    finally:
+        if got:
+            worker.lock.release()
+
+
+def _at_exit() -> None:
+    shutdown()
 
 
 import atexit  # noqa: E402
@@ -688,7 +709,12 @@ class _Worker:
         line = self.proc.stdout.readline()
         if not line:
             raise TimeoutError("the helper closed")                      # (the next real run restarts it)
-        answer = json.loads(line)
+        try:
+            answer = json.loads(line)
+        except ValueError:                                               # a garbled line: no preview, not a crash
+            raise TimeoutError("the helper's answer was unreadable")
+        if not isinstance(answer, dict):
+            raise TimeoutError("the helper's answer was unreadable")
         if "error" in answer:
             raise TimeoutError(str(answer["error"]))
         self.used_at = time.monotonic()

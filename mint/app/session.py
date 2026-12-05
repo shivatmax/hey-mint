@@ -119,6 +119,22 @@ def _ladder(owner, name: str, result: str) -> str:
             "the target. After it opens something, read_window and check it is the right one before step_done.]")
 
 
+def _other_way(owner, name: str, result: str) -> str:
+    """After the first failed script of a request (run_applescript, run_shell): a push to find a tool made for the
+    job before giving up. 4 Dec: "arrange my desktop" -> one run_applescript failed (-1708) -> "you can right-click
+    your desktop and choose Clean Up By", though tidy action=arrange does it. '' otherwise, and once a request."""
+    if name not in ("run_applescript", "run_shell") or not str(result).startswith("FAILED"):
+        return ""
+    # Once a request: the request's start time, or - for typed and agent turns that have none - a minute.
+    asked = getattr(owner, "_asked_at", 0.0) or round(time.monotonic() / 60)
+    if owner.__dict__.get("_other_way_for") == asked:
+        return ""
+    owner.__dict__["_other_way_for"] = asked
+    return ("\n[That script failed. Don't hand the job to the user yet: call find_tools with what the user wants in "
+            "plain words - a tool made for it is more reliable than a script - and only then tell them what finally "
+            "happened.]")
+
+
 def control_stopped() -> bool:
     try:
         from mint.app import control
@@ -357,6 +373,7 @@ class Mint:
         self.audio_in: asyncio.Queue = asyncio.Queue()
         self.out_queue: asyncio.Queue = asyncio.Queue(maxsize=40)
         self._resume_handle: str | None = None
+        self._handle_at = 0.0               # when the handle last arrived (monotonic): the server sends one all along
         # A Google Meet call (meet_call.Call) while one is on: the call is the microphone and the speaker.
         self.meet = None
         self._meet_q: asyncio.Queue = asyncio.Queue(maxsize=200)
@@ -567,6 +584,7 @@ class Mint:
         if self.paused or not self.asleep:
             return
         self.asleep = False
+        self._poke_idle()
         self._last_voice = self._last_active = time.monotonic()
         self._ever_awake = True
         self._hush = False
@@ -610,6 +628,7 @@ class Mint:
             _warm_claude()               # Think with Claude: warm while the keys are held
             dictation.talk.begin()              # (already on since the keys went down: keeps what it has)
             self._ptt = True
+            self._poke_idle()
             self.stir()                         # resting: connect while the user is still talking
             if self.audio.playing or not self.audio_in.empty():
                 self._flush_playback()          # talking over Mint: the user has the floor
@@ -695,6 +714,7 @@ class Mint:
         from mint.voice import listening
         now = time.monotonic()
         self.asleep = False
+        self._poke_idle()
         self._last_voice = self._last_active = now
         self._ever_awake, self._hush, self._farewell_bytes, self._woke_at = True, False, -1, 0.0
         self._next_kind = "asked"
@@ -768,6 +788,7 @@ class Mint:
             self._audio_rest_later()
         elif getattr(self.audio, "resting", False):
             threading.Thread(target=self.audio.wake, name="audio-wake", daemon=True).start()
+        self._poke_idle()
         if not paused:
             self.stir()                          # a resting connection comes back while the mic starts
             self._warm_voice_lock()
@@ -895,6 +916,9 @@ class Mint:
                     free_since = 0.0
             # A MEETING (stricter than "a call app has the mic"): offered / recorded only after the mic has
             # been held for MEETING_DEBOUNCE seconds.
+            from mint.tools import meetings
+            if meetings.lite_owns():
+                continue                  # Mint Lite detects, offers and records meetings; this poll only steps aside
             meeting = self._meeting_poll(users, time.monotonic())
             meet_state = self._meeting_watch_step(meeting, time.monotonic())
             if meet_state:
@@ -903,17 +927,23 @@ class Mint:
     def _meeting_poll(self, users: list[dict], now: float):
         """The latest answer of the meeting check, which runs in its own thread every ~3 s (it may read browser
         tabs: up to 4 s) - the step-aside poll above never waits for it. None when nothing holds the mic."""
+        from mint.tools import meetings
         if not users:
             self._meet_job = None
             self._meet_found = None
+            self._meet_set = None
             return None
+        asked_for = meetings.mic_set(users)
         job = getattr(self, "_meet_job", None)
+        if job is not None and job["set"] != asked_for:
+            self._meet_job = job = None           # asked about someone else (the mic user switched): its answer is stale
         if job is not None and job["done"].is_set():
-            self._meet_found, self._meet_job = job["result"], None
+            self._meet_found, self._meet_set, self._meet_job = job["result"], job["set"], None
             job = None
-        if job is None and now - getattr(self, "_meet_asked", -1e9) >= 3.0:
-            self._meet_asked = now
-            box = {"done": threading.Event(), "result": None}
+        changed = getattr(self, "_meet_asked_set", None) != asked_for
+        if job is None and (changed or now - getattr(self, "_meet_asked", -1e9) >= 3.0):
+            self._meet_asked, self._meet_asked_set = now, asked_for
+            box = {"done": threading.Event(), "result": None, "set": asked_for}
 
             def look():
                 try:
@@ -924,7 +954,7 @@ class Mint:
                     box["done"].set()
             self._meet_job = box
             threading.Thread(target=look, daemon=True, name="meeting-check").start()
-        return getattr(self, "_meet_found", None)
+        return meetings.answer_for(getattr(self, "_meet_found", None), getattr(self, "_meet_set", None), users)
 
     def _meeting_watch_step(self, meeting: dict | None, now: float) -> str:
         """One poll of the meeting detector -> the app name to offer when a meeting has held the mic for
@@ -1072,6 +1102,7 @@ class Mint:
             self._mic_alive = True
             return
         from mint.voice import dictation
+        from mint.app import lite_client
         from mint.voice import wake_train
         dictation.ring(pcm)                       # the half second before a dictation / hold-to-talk key
         if dictation.talk.on:
@@ -1080,9 +1111,9 @@ class Mint:
         if wake_train.capturing():
             wake_train.feed(pcm)                  # Settings ▸ Microphone & voice is recording a take
             return
-        if dictation.capturing():
-            # The user is dictating text (dictation.py): the words are theirs to type, not a
-            # request - Mint neither hears nor answers them.
+        if dictation.capturing() or lite_client.dictating():
+            # The user is dictating text (dictation.py - here, or in Mint Lite, which owns the key): the words are
+            # theirs to type, not a request - Mint neither hears nor answers them.
             dictation.feed(pcm)
             return
         if self.paused:
@@ -1706,8 +1737,13 @@ class Mint:
 
     def _renew_if_stale(self) -> None:
         """Asleep on a connection opened over STALE_AFTER ago: renew it (resumed - same conversation) before anyone
-        needs it. Seen 10 Oct: woken at 01:14 on a connection from 00:57 that had gone quiet without closing, the
+        needs it - but only while someone is at the Mac: with the display asleep or the screen locked it waits
+        (the log had 134 renewals of "nobody there"; Dec 2026, battery), and the display waking renews at once (the
+        idle watch looks every half second; the resumption handle is dropped after HANDLE_TTL, so it is a fresh one). Seen 10 Oct: woken at 01:14 on a connection from 00:57 that had gone quiet without closing, the
         user's words were never transcribed and Mint fell asleep "nothing said after the wake word"."""
+        from mint.core import powerstate
+        if powerstate.away():
+            return              # nobody is there (display asleep, screen locked): not renewed all night; the display waking does
         connected = getattr(self, "_connected_at", 0.0)
         if (not connected or self.session is None or self._busy or getattr(self, "_restarting", False)
                 or getattr(self, "_speed_switching", False)):
@@ -1774,7 +1810,7 @@ class Mint:
         """Resting: wait until the connection is needed (_link_needed), then let run() connect. No socket, no
         keep-alive, no hourly reconnect in the meantime. stir() makes it at once (typing, the talk keys, the mic going
         on, and the display waking); otherwise it looks once a second while someone is at the Mac (an agent's report,
-        a call), every 10 s while nobody is (the display asleep, the screen locked) and every 2 s in Low Power Mode
+        a call), every 3 s while nobody is (the display asleep, the screen locked) and every 2 s in Low Power Mode
         (Dec 2026, battery)."""
         self._stir_event = asyncio.Event()
         from mint.core import powerstate
@@ -1798,6 +1834,24 @@ class Mint:
             self._resume_handle = None            # after a long rest Google may have let it go: a fresh session
         self._print(f"[connecting again: {why}]")
         self._stirred_at = time.monotonic()
+
+    HANDLE_TTL = 10 * 60      # a resumption handle older than this (nothing heard from the server since) is expired
+
+    def _fresh_handle(self) -> str | None:
+        """The resumption handle if it can still work, else None (and dropped). The server sends a new handle (and
+        other messages) all along while connected, so its age is the time since the connection was last alive: after a long pause (the
+        laptop asleep, a long rest) Google has forgotten it, and resuming with it failed with "1008 session not
+        found (or expired)" once, then "reconnect keeps failing" - a wasted round trip and an alarming line. A short
+        drop (a network blip) is far under the limit and still resumes."""
+        if not self._resume_handle:
+            return None
+        alive = max(getattr(self, "_handle_at", 0.0) or 0.0, getattr(self, "_server_at", 0.0) or 0.0)
+        age = time.monotonic() - alive
+        if alive and age > self.HANDLE_TTL:
+            log.info("resumption handle is %.0f s old: a fresh session (memory is kept)", age)
+            self._resume_handle = None
+            return None
+        return self._resume_handle
 
     async def _rest_watch(self) -> None:
         """Paused (the microphone off) with nothing happening for REST_AFTER: close the Gemini connection until
@@ -1833,8 +1887,49 @@ class Mint:
         Mint is done, unless work is in progress, Mint is speaking, or the user's words are still
         being judged. Talk that was not for Mint does not keep it open."""
         muted_since = 0.0
+        from mint.core import powerstate
+        self._idle_poke = asyncio.Event()
+        powerstate.on_wake(self._poke_idle)        # the display woke: a stale connection is renewed now
+        try:
+            await self._idle_loop(muted_since)
+        finally:
+            powerstate.off_wake(self._poke_idle)
+
+    IDLE_FAST = 0.5      # _idle_watch while Mint is awake (the listening window's sleep check needs this)
+    IDLE_SLOW = 3.0      # ... asleep or paused: only a stale connection and a mic left closed are looked for
+
+    def _idle_interval(self) -> float:
+        """How long _idle_watch waits before its next look: IDLE_FAST while it has a window to close (awake, listening,
+        or a hold-to-talk turn) or the microphone is closed for Mint's speech (that is put right after 1.5 s), else
+        IDLE_SLOW - the events that make it matter (the wake word, the mic on, a hold-to-talk) poke it at once."""
+        watching = not (self.asleep or (self.paused and not getattr(self, "_ptt_turn", False)) or not self.hands_free)
+        if watching or getattr(self.audio, "muted", False):
+            return self.IDLE_FAST
+        return self.IDLE_SLOW
+
+    def _poke_idle(self) -> None:
+        """Any thread: something changed that _idle_watch should look at now (it may be in its slow wait)."""
+        event, loop = getattr(self, "_idle_poke", None), getattr(self, "loop", None)
+        if event is not None and loop is not None:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                pass                              # the loop is closed
+
+    async def _idle_nap(self) -> None:
+        wait = self._idle_interval()
+        if wait <= self.IDLE_FAST:
+            await asyncio.sleep(wait)
+            return
+        try:
+            await asyncio.wait_for(self._idle_poke.wait(), wait)
+        except asyncio.TimeoutError:
+            pass
+        self._idle_poke.clear()
+
+    async def _idle_loop(self, muted_since: float) -> None:
         while True:
-            await asyncio.sleep(0.5)
+            await self._idle_nap()
             # The mic closes while Mint speaks (no echo cancellation) and opens when playback drains. A rebuild of
             # the audio engine mid-reply dropped the rest of the reply without a "drained", and the mic stayed
             # closed for good: 8 Oct, Mint deaf after its first answer, the mic test "No sound at all".
@@ -2145,6 +2240,7 @@ class Mint:
         if update := getattr(response, "session_resumption_update", None):
             if getattr(update, "resumable", False) and getattr(update, "new_handle", None):
                 self._resume_handle = update.new_handle
+                self._handle_at = time.monotonic()
             return
         if (going := getattr(response, "go_away", None)) is not None:
             self._go_away(going)
@@ -3214,6 +3310,7 @@ class Mint:
                                 await asyncio.to_thread(permit.system_box_open):
                             result += permit.BOX_NOTE
                         result += _ladder(self, name, result)
+                        result += _other_way(self, name, result)
                         if name == "click_at" and result.startswith(("NOT CLICKED", "FAILED", "UNVERIFIED")):
                             track = self.__dict__.setdefault("_click_misses", {"asked": None, "n": 0})
                             if track["asked"] != getattr(self, "_asked_at", 0.0):
@@ -3773,7 +3870,7 @@ class Mint:
                 settings = _live_config()
                 live_models.tune(settings, config.MODEL)
                 client = _client()            # the key can change between connections (gemini_keys.py)
-                if self._resume_handle:
+                if self._fresh_handle():
                     settings.session_resumption = types.SessionResumptionConfig(
                         handle=self._resume_handle)
                 async with client.aio.live.connect(model=config.MODEL, config=settings) as session:
@@ -4165,6 +4262,11 @@ class Mint:
             ear.write_waiting(not self._quiet_asleep_wanted())
         except Exception:
             log.debug("waiting verdict for the Ear", exc_info=True)
+        try:
+            from mint.voice import local_speech
+            local_speech.shutdown()          # the helper process goes with us (os._exit runs no hooks)
+        except Exception:
+            log.debug("speech shutdown", exc_info=True)
         logging.shutdown()
         os._exit(ear.UNLOADED)
 

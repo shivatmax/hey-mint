@@ -47,12 +47,13 @@ final class Controller: NSObject, NSApplicationDelegate {
     var quitting = false
     var pendingSay: [String] = []
     var prefsStamp: Date?
-    var prefsTimer: Timer?
+    var prefsWatcher: FileWatcher?    // settings.json, by kernel events (no polling)
     var listenerFailures = 0
     var restarts: [Date] = []
     var automationTimer: Timer?
     var automationTried: (due: Double, at: Date)?
     let watchdog = Watchdog()
+    let lite = LiteSupervisor()       // Mint Lite (dictation, clipboard): always running, whether or not Mint is loaded
     var restartAsked = false          // the user asked (menu, ⌃⌥⌘M): start Mint again whatever its exit
     var hangStopped = false           // the watchdog stopped a hung Mint: start it again (with the crash cap)
 
@@ -81,7 +82,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.open"), object: nil,
                                                             queue: .main) { [weak self] note in
             guard let self, self.child == nil else { return }
-            self.launch(reason: (note.object as? String) == "settings" ? "settings" : "console")
+            // "files": Finder's Quick Action (mint/tools/file_ops.py) left a request - Mint opens File Actions, not the chat.
+            let asked = note.object as? String
+            self.launch(reason: asked == "settings" ? "settings" : asked == "files" ? "files" : "console")
         }
         // Restart Mint from a script or a test, like ⌃⌥⌘M but without asking.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.restart"), object: nil,
@@ -92,11 +95,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         // Mint's own "ready" (it posts it whether or not a listener handed over).
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.ready"), object: nil,
                                                             queue: .main) { [weak self] _ in self?.fromListener("READY") }
+        lite.start()                      // before Mint: fn works while Mint is still loading, and when it is unloaded
         launch(reason: "launch")          // opening Mint.app opens Mint, as always
-        // Automations (mint/tools/automations.py): Mint writes when the next one is due; start it then.
-        automationTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            self?.checkAutomations()
-        }
+        // Automations (mint/tools/automations.py): Mint writes when the next one is due (`automations-next`); the Ear
+        // sleeps until then (scheduleAutomations, from listen()) instead of looking every 30 s.
     }
 
     /// The app icon clicked while Hey Mint already runs (Dock, Launchpad, Finder, `open`). Not running Mint:
@@ -111,18 +113,46 @@ final class Controller: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func checkAutomations() {
-        guard child == nil, !launching, !quitting else { return }
+    /// The next due time Mint wrote, or nil (no automation, or no file).
+    func automationDue() -> Double? {
         let path = Bundled.root + "/automations-next"
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8),
-              let due = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              Date().timeIntervalSince1970 >= due - 45 else { return }
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// One timer, for the moment the next automation is due (45 s early); none when nothing is due. A start that
+    /// failed is tried again after 15 minutes. Called whenever the Ear takes over (listen()).
+    func scheduleAutomations() {
+        automationTimer?.invalidate()
+        automationTimer = nil
+        guard child == nil, !launching, !quitting, let due = automationDue() else { return }
+        let now = Date().timeIntervalSince1970
+        var at = due - 45
+        if let tried = automationTried, tried.due == due {
+            if now - due > 3600 { return }
+            at = max(at, tried.at.timeIntervalSince1970 + 900)
+        }
+        let timer = Timer(fire: Date(timeIntervalSince1970: max(at, now + 1)), interval: 0, repeats: false) { [weak self] _ in
+            self?.checkAutomations()
+        }
+        timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
+        automationTimer = timer
+    }
+
+    func checkAutomations() {
+        automationTimer = nil
+        guard child == nil, !launching, !quitting else { return }
+        guard let due = automationDue(), Date().timeIntervalSince1970 >= due - 45 else {
+            scheduleAutomations()         // the file changed meanwhile
+            return
+        }
         // Mint rewrites the file once it has run what was due. The same time still there
         // means that start failed (a crash): try again at most every 15 minutes, and give
         // up on it after an hour, rather than starting Mint every 30 seconds.
         if let tried = automationTried, tried.due == due {
             let since = Date().timeIntervalSince(tried.at)
-            if since < 900 || Date().timeIntervalSince1970 - due > 3600 { return }
+            if since < 900 || Date().timeIntervalSince1970 - due > 3600 { scheduleAutomations(); return }
         }
         automationTried = (due, Date())
         Log.write("[ear] an automation is due; starting Mint")
@@ -161,7 +191,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         child = process
         watchdog.watch(pid: process.processIdentifier)
-        prefsTimer?.invalidate()
+        prefsWatcher?.stop()
+        prefsWatcher = nil
+        automationTimer?.invalidate()
+        automationTimer = nil
         if reason != "launch" { Log.write("[ear] starting Mint (\(reason))") }
     }
 
@@ -226,6 +259,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     func quitAll() {
         quitting = true
+        lite.stop()
         stopListener()
         guard let child, child.isRunning else { NSApp.terminate(nil); return }
         let hung = watchdog.quietFor != nil
@@ -289,6 +323,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        lite.stop()
         stopListener()
         if let child, child.isRunning { child.terminate() }
     }
@@ -305,12 +340,13 @@ final class Controller: NSObject, NSApplicationDelegate {
                 notchMode: prefs["notch_mode"] as? Bool ?? false)
         if micOn { startListener() }
         // Settings edited while only the Ear runs (mic off/on, device, shortcut, name).
-        prefsTimer?.invalidate()
-        prefsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        prefsWatcher?.stop()
+        prefsWatcher = FileWatcher(path: Bundled.root + "/settings.json") { [weak self] in
             guard let self, self.child == nil, Settings.stamp() != self.prefsStamp else { return }
             self.stopListener()
             self.listen()
         }
+        scheduleAutomations()
     }
 
     func startListener() {
@@ -413,6 +449,12 @@ if Packaged.isPackaged {
     if Packaged.moveIntoApplications() { exit(0) }   // moved: the copy in Applications opens instead
     do {
         try Packaged.prepare()
+    } catch let older as Packaged.OlderBuild {
+        let alert = NSAlert()
+        alert.messageText = "A newer Hey Mint is already installed"
+        alert.informativeText = older.errorDescription ?? ""
+        alert.runModal()
+        exit(0)
     } catch {
         let alert = NSAlert()
         alert.messageText = "Hey Mint could not set itself up"

@@ -368,6 +368,9 @@ class MeetingScene(Scene):
         return ""
 
     def provide(self, now: float):
+        from mint.tools import meetings
+        if meetings.lite_owns():
+            return None                    # Mint Lite shows the meeting pill; two recorders on screen would be one too many
         mode = self.current(now)
         if mode != self.last_mode:
             from mint.tools import meetings

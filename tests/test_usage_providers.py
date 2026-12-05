@@ -135,3 +135,36 @@ def test_claude_rows_in_models_carry_claudes_logo(monkeypatch):
             calls.append(icon)
     settings_models._claude_buttons(Win(), None, "Claude Code", [], hint="x")
     assert calls == ["anthropic"]
+
+
+def test_claude_model_aliases_are_grouped_under_claude():
+    for alias in ("sonnet", "opus", "haiku", "claude-opus-5-1"):
+        assert usage.provider(alias) == ("Claude", "anthropic")
+
+
+def test_the_session_counts_the_real_model_id_from_the_result(monkeypatch, fresh_usage):
+    seen = []
+    monkeypatch.setattr(usage, "from_claude_code", lambda model, used: seen.append((model, used)))
+    claude_plan._count_usage("sonnet", {"usage": {"output_tokens": 7}, "modelUsage": {"claude-sonnet-5-5": {}}})
+    claude_plan._count_usage("opus", {"usage": {"output_tokens": 1}})               # no modelUsage: the alias
+    claude_plan._count_usage("opus", {"usage": {"output_tokens": 2},
+                                      "modelUsage": {"claude-haiku-5-5": {}, "claude-opus-5-1": {}}})
+    assert seen == [("claude-sonnet-5-5", {"output_tokens": 7}), ("opus", {"output_tokens": 1}),
+                    ("claude-opus-5-1", {"output_tokens": 2})]
+
+
+def test_a_one_shot_run_is_counted_from_its_json_result(monkeypatch, fresh_usage):
+    import subprocess
+    reply = ('{"type": "result", "result": "answer", "usage": {"input_tokens": 10, "cache_read_input_tokens": 90, '
+             '"output_tokens": 4}, "modelUsage": {"claude-haiku-5-5": {"inputTokens": 100, "outputTokens": 4}}}')
+    monkeypatch.setattr(claude_plan, "binary", lambda: "/fake/claude")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, reply, ""))
+    assert claude_plan.ask_web("q", which="haiku") == "answer"
+    row = next(r for r in usage.totals(1) if r["model"] == "claude-haiku-5-5")
+    assert row["requests"] == 1 and row["input"] == 100 and row["output"] == 4
+    assert not any(r["model"] == "haiku" for r in usage.totals(1))
+    # no top-level usage: each model's modelUsage is what counts
+    reply = '{"type": "result", "result": "x", "modelUsage": {"claude-opus-5-1": {"inputTokens": 5, "outputTokens": 6}}}'
+    claude_plan.ask_web("q", which="opus")
+    row = next(r for r in usage.totals(1) if r["model"] == "claude-opus-5-1")
+    assert (row["input"], row["output"]) == (5, 6)

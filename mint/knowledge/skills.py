@@ -80,10 +80,7 @@ def on_write(callback) -> None:
     """callback(action, skill_name, actor) after any change to a skill's text."""
     _write_listeners.append(callback)
 
-_SECRET = re.compile(
-    r"(pass(word|code)?\s*[:=]|api[_ -]?key\s*[:=]|secret\s*[:=]|token\s*[:=]|\bsk-[A-Za-z0-9]{12,}"
-    r"|\bAIza[0-9A-Za-z_\-]{20,}|\bapikey_[0-9a-f]{16,}|\bAQ\.[A-Za-z0-9_\-]{20,}|\b(?:\d[ -]?){13,19}\b)",
-    re.IGNORECASE)
+from mint.core.safe_paths import SECRET_RE as _SECRET  # noqa: E402 (one pattern, shared with the clipboard)
 
 
 def has_secret(text: str) -> bool:

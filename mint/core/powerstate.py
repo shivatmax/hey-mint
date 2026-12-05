@@ -34,7 +34,7 @@ LPM_FACTOR = 2.0
 LPM_RECHECK = 5.0
 
 _cond = threading.Condition()
-_state = {"asleep": False, "locked": False, "until": -1e9, "gen": 0, "lpm": False, "lpm_until": -1e9}
+_state = {"asleep": False, "locked": False, "until": -1e9, "gen": 0, "stamp": 0, "lpm": False, "lpm_until": -1e9}
 _wake_fns: list = []
 _started: list = []
 
@@ -56,9 +56,15 @@ def _away(state: dict) -> bool:
     return bool(state["asleep"] or state["locked"])
 
 
-def _notice(asleep: bool | None = None, locked: bool | None = None, trust: float = TRUST) -> None:
-    """A change seen (a notification, or our own look): waiters wake, and wake listeners run when someone is back."""
+def _notice(asleep: bool | None = None, locked: bool | None = None, trust: float = TRUST,
+            stamp: int | None = None) -> None:
+    """A change seen (a notification, or our own look): waiters wake, and wake listeners run when someone is back.
+    `stamp` is what _state["stamp"] was before our own (slow) look began: if anything was noticed since, the look is
+    stale and dropped - a probe started before a wake notification must not put "asleep" back (a wake missed)."""
     with _cond:
+        if stamp is not None and _state.get("stamp", 0) != stamp:
+            return
+        _state["stamp"] = _state.get("stamp", 0) + 1
         was = _away(_state)
         if asleep is not None:
             _state["asleep"] = bool(asleep)
@@ -80,8 +86,9 @@ def _notice(asleep: bool | None = None, locked: bool | None = None, trust: float
 def _fresh() -> None:
     if time.monotonic() < _state["until"]:
         return
+    stamp = _state.get("stamp", 0)               # before the slow look: a newer notice makes its answer stale
     asleep, locked = _probe()
-    _notice(asleep, locked, trust=RECHECK)
+    _notice(asleep, locked, trust=RECHECK, stamp=stamp)
 
 
 def away() -> bool:
@@ -125,12 +132,18 @@ def stretch(interval: float) -> float:
     return interval
 
 
-def nap(seconds: float) -> None:
-    """Sleep up to `seconds`; ends early when someone comes back (or goes away), so a loop looks again at once."""
+def generation() -> int:
+    """Counts every change between "someone is there" and "nobody is": pass it to nap(expected_gen)."""
+    return _state["gen"]
+
+
+def nap(seconds: float, expected_gen: int | None = None) -> None:
+    """Sleep up to `seconds`; ends early when someone comes back (or goes away), so a loop looks again at once.
+    `expected_gen` (generation() read before the loop's own look) ends it at once if that already changed."""
     if seconds <= 0:
         return
     with _cond:
-        gen = _state["gen"]
+        gen = _state["gen"] if expected_gen is None else expected_gen
         deadline = time.monotonic() + seconds
         while _state["gen"] == gen:
             left = deadline - time.monotonic()

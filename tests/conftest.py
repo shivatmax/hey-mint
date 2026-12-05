@@ -1,5 +1,79 @@
-"""Shared test setup: nothing a test does is written to the real Mint folder."""
+"""Shared test setup: nothing a test does is written to the real Mint folder, and nothing it runs can touch the
+real system (apps, processes, sound, settings): see system_guard.py."""
+import os
+
 import pytest
+import system_guard
+from system_guard import SYSTEM_HITS
+
+# ---------------------------------------------------------------------------------------------------------------
+# Real files: the run must not change anything of the user's own Mint (the running app writes some itself: those
+# names are allowed). Compared at the start and the end of the session; a difference fails the run.
+# ---------------------------------------------------------------------------------------------------------------
+_HOME = os.path.expanduser("~")
+WATCHED = [os.path.join(_HOME, "Library", "Application Support", "Mint"),
+           os.path.join(_HOME, "Library", "Application Support", "Hey Mint"),
+           os.path.join(_HOME, "Library", "Logs", "Mint"),
+           os.path.join(_HOME, ".claude")]
+_SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "statsig", "ide", "cache",
+              "file-history", "session-env", "telemetry", "plugins", "downloads", "paste-cache", "sessions",
+              "debug", "backups", "history.jsonl", "__pycache__", "models", "speech-models", "meet-chrome",
+              "mint", "httpx", "httpcore"}
+# Written by the running Mint app itself (not by tests): by file name.
+APP_WRITTEN = ("heartbeat", "ear", "timeline", "agents.sock", "dictations", "clipboard", "history.jsonl",
+               "claude-account.json", "claude-live-limits.json", "agent-history.json", ".app-build", "memory",
+               "tools.log", "mint.log", "app.log", "stderr", "stdout", "greeted.txt", "usage.json",
+               "file-requests")
+_before: dict = {}
+_fakes_before = [0]
+
+
+def _alias_rows() -> int:
+    """Rows of usage.json that are a bare alias ("sonnet", "opus", "haiku") with no tokens: what the fake CLIs of
+    a test used to leave there. (usage.json itself is written by the running app too, so only these are checked.)"""
+    import json
+    try:
+        with open(os.path.join(WATCHED[0], "usage.json")) as f:
+            days = json.load(f)
+        return sum(int(r.get("requests", 0)) for rows in days.values() for m, r in rows.items()
+                   if m in ("sonnet", "opus", "haiku") and not (r.get("input") or r.get("output")))
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def _snapshot() -> dict:
+    out = {}
+    for root in WATCHED:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+            for f in files:
+                p = os.path.join(dirpath, f)
+                if ".claude" in root and "mint" not in p.lower():
+                    continue                       # of ~/.claude only what is Mint's
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                out[p] = (st.st_mtime_ns, st.st_size)
+    return out
+
+
+def _app_written(path: str) -> bool:
+    rel = os.path.relpath(path, _HOME)
+    return any(part == name or part.startswith(name) for name in APP_WRITTEN for part in rel.split(os.sep))
+
+
+def pytest_configure(config):
+    import tempfile
+    fd, log = tempfile.mkstemp(prefix="mint-guard-", suffix=".log")
+    os.close(fd)
+    os.environ["MINT_GUARD_LOG"] = log
+    config._mint_guard_log = log
+    system_guard.install()
+    _before.update(_snapshot())
+    _fakes_before[0] = _alias_rows()
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +235,27 @@ def pytest_unconfigure(config):
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
+    """Fail the run when a test reached the real system or changed the user's real Mint files."""
+    problems = []
+    for test, what in SYSTEM_HITS:
+        problems.append(f"system guard hit by {test}: {what}")
+    try:
+        with open(session.config._mint_guard_log) as f:
+            problems += [f"system guard hit (checked in a child process) by {line.strip()}" for line in f
+                         if line.strip()]
+        os.unlink(session.config._mint_guard_log)
+    except (OSError, AttributeError):
+        pass
+    after = _snapshot()
+    for p in sorted(set(_before) | set(after)):
+        if _before.get(p) != after.get(p) and not _app_written(p):
+            problems.append(f"real file changed during the run: {p} ({'new' if p not in _before else 'gone' if p not in after else 'modified'})")
+    if _alias_rows() > _fakes_before[0]:
+        problems.append("real usage.json gained 0-token alias rows (sonnet/opus/haiku): a test wrote to it")
+    if problems:
+        print("\n" + "\n".join("!! " + x for x in problems))
+        if int(exitstatus) == 0:
+            session.exitstatus = exitstatus = 1
     session.config._mint_exit_status = int(exitstatus)
 
 
@@ -185,3 +280,59 @@ def _no_live_claude(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_watch, "_claude_live", {"reading": None, "loaded": False, "busy": False,
                                                       "started": -1e9, "auto": -1e9})
     yield
+
+
+@pytest.fixture(autouse=True)
+def _private_usage(tmp_path, monkeypatch):
+    """Token counts recorded by a test (fake `claude` CLIs: 0-token "sonnet"/"opus" rows, 1466+53 of them) went
+    into the user's real ~/Library/Application Support/Mint/usage.json: tmp, with no background save."""
+    try:
+        from mint.core import usage
+    except ImportError:
+        try:
+            from mint import usage
+        except ImportError:
+            yield
+            return
+    monkeypatch.setattr(usage, "PATH", tmp_path / "usage.json")
+    monkeypatch.setattr(usage, "_days", {})
+    monkeypatch.setattr(usage, "_save_soon", lambda: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_banners(monkeypatch):
+    """everyday.notify() shows a real macOS notification through osascript ("Connected to A." from a connector
+    test appeared on the user's screen): off in tests, recorded in `everyday.SHOWN_IN_TESTS`."""
+    try:
+        from mint.tools import everyday
+    except ImportError:
+        try:
+            from mint import everyday
+        except ImportError:
+            yield
+            return
+    real = everyday._osascript
+    shown = []
+
+    def osascript(script, timeout=12):
+        if str(script).lstrip().startswith("display notification"):
+            shown.append(script)
+            return True, ""
+        return real(script, timeout)
+    monkeypatch.setattr(everyday, "_osascript", osascript)
+    monkeypatch.setattr(everyday, "SHOWN_IN_TESTS", shown, raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _private_lite_dir(monkeypatch):
+    """Mint Lite's files (lite.pid, lite.sock, meeting-ready.json, the recording marker) go to a scratch folder for
+    every test, not the package root - a release commits that root. A short /tmp path: a socket path is limited to
+    ~100 characters. Tests that set MINT_LITE_DIR themselves override this."""
+    import shutil
+    import tempfile
+    folder = tempfile.mkdtemp(prefix="mlx", dir="/tmp")
+    monkeypatch.setenv("MINT_LITE_DIR", folder)
+    yield
+    shutil.rmtree(folder, ignore_errors=True)

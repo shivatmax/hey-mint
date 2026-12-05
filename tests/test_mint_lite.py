@@ -1,0 +1,1193 @@
+"""Mint Lite (L1 + L1b, Dec 2026): the small resident helper that owns dictation and the clipboard history, so the full
+Mint only loads when the user talks to it.
+
+No sound, no microphone, no real pasteboard, no real Mint: capture, model, paste and pasteboard are fakes, the files are
+in a scratch folder (MINT_LITE_DIR), the Swift Ear is read as text.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+try:
+    from mint.app import lite, lite_client
+    from mint.core import hotkeys, prefs, safe_paths
+    from mint.tools import clipboard as clip_tools
+    from mint.tools import everyday as skills
+    from mint.tools import file_ops
+    from mint.tools import harness as harness_tools
+    from mint.ui import clipboard_window
+    from mint.ui import presence as ui
+    from mint.voice import dictation, dictation_live
+except ImportError:
+    from mint import (clip_tools, clipboard_window, dictation, dictation_live, file_ops, harness_tools, hotkeys, lite,
+                      lite_client, prefs, safe_paths, skills, ui)
+
+ROOT = Path(lite.__file__).resolve().parents[2 if "app" in Path(lite.__file__).parts[-2:-1] else 1]
+
+
+@pytest.fixture(autouse=True)
+def scratch(monkeypatch, tmp_path):
+    """Lite's files, the dictation history and the clipboard history all live in a scratch folder."""
+    folder = Path(tempfile.mkdtemp(prefix="ml", dir="/tmp"))          # short: a socket path is limited to ~100 characters
+    monkeypatch.setenv("MINT_LITE_DIR", str(folder))
+    monkeypatch.setattr(dictation, "HISTORY", tmp_path / "dictations.jsonl")
+    monkeypatch.setattr(dictation, "RECORDINGS", tmp_path / "dictations")
+    monkeypatch.setattr(clip_tools, "STORE", tmp_path / "clipboard")
+    monkeypatch.setattr(clip_tools, "_loaded", False)
+    monkeypatch.setattr(clip_tools, "LITE", False)
+    monkeypatch.setattr(clip_tools, "_watch_started", False)
+    monkeypatch.setattr(clip_tools, "_hist_stamp", [None])
+    monkeypatch.setattr(lite_client, "_in_lite", [False])
+    monkeypatch.setattr(clip_tools, "HISTORY", [])
+    monkeypatch.setattr(dictation, "PILL_ALWAYS", False)
+    yield folder
+    clip_tools.stop_watching()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+OWNS = ("dictation", "clipboard", "clipboard_key", "files", "meetings")
+
+
+def write_owner(folder, pid=None, age=0.0, owns=OWNS):
+    path = Path(folder) / "lite.pid"
+    path.write_text(json.dumps({"pid": os.getpid() if pid is None else pid, "ppid": 1, "started": time.time(),
+                                "owns": list(owns)}))
+    if age:
+        old = time.time() - age
+        os.utime(path, (old, old))
+    return path
+
+
+# --- import budget -----------------------------------------------------------------------------------------------------
+
+BUDGET = """
+import json, os, resource, sys, tempfile, time
+from pathlib import Path
+os.environ["MINT_LITE_DIR"] = sys.argv[1]
+try:
+    from mint.app import lite
+except ImportError:
+    from mint import lite
+try:
+    from mint.voice import dictation
+    from mint.tools import clipboard as clip_tools
+except ImportError:
+    from mint import dictation, clip_tools
+scratch = Path(sys.argv[1]) / "data"
+dictation.HISTORY = scratch / "d.jsonl"; dictation.RECORDINGS = scratch / "dd"      # (not the user's files)
+clip_tools.STORE = scratch / "clip"
+helper = lite.Lite(hotkeys_on=False).init()
+try:
+    from mint.ui import file_panel
+except ImportError:
+    from mint import file_panel          # (the panel: loaded on its first ⌃⌥F, here to be counted)
+after_init = sorted(sys.modules)
+helper.start_background()                       # the watcher, the meeting detector, the heartbeat, the settings watch
+time.sleep(2.5)
+rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576
+names = sorted(sys.modules)
+print(json.dumps({"heavy": lite.heavy_loaded(), "genai": "google.genai" in sys.modules, "mint": [n for n in names if n.startswith("mint")],
+                  "all": names, "after_init": after_init, "rss": rss, "footprint": lite.footprint_mb(),
+                  "owner": open(os.path.join(sys.argv[1], "lite.pid")).read()}))
+helper.cleanup()
+"""
+
+DENY = ("numpy", "PIL", "httpx", "google", "requests", "pydantic", "websockets", "pyaudio")
+
+
+def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
+    done = subprocess.run([sys.executable, "-c", BUDGET, str(scratch)], cwd=ROOT, capture_output=True, text=True,
+                          timeout=90, env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path)))
+    assert done.returncode == 0, done.stderr[-800:]
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    assert report["genai"] is False and report["heavy"] == [], report["heavy"]
+    names = " ".join(report["mint"])
+    for heavy in ("session", "notch", "vision", "registry", "harness", "island", "hud", "orb", "skillbook", "llm"):
+        assert not any(n.rsplit(".", 1)[-1].startswith(heavy) for n in report["mint"]), (heavy, names)
+    for needed in ("dictation", "hotkeys", "clip_tools" if "clip_tools" in names else "clipboard", "lite_client",
+                   "file_ops", "file_panel"):
+        assert needed in names, needed
+    for stage in ("after_init", "all"):                  # at init, and after the watcher, detector and heartbeat have run
+        loaded = {n.split(".")[0] for n in report[stage]}
+        assert not loaded & set(DENY), (stage, sorted(loaded & set(DENY)))
+    # Memory as Activity Monitor counts it (phys_footprint): ~50 MB measured, the budget is 75. Peak resident (ru_maxrss) also
+    # counts the shared frameworks every AppKit process maps: ~100 MB measured, capped loosely.
+    assert report["footprint"] is not None and report["footprint"] < 75, report["footprint"]
+    assert report["rss"] < 115, report["rss"]
+    assert json.loads(report["owner"])["owns"] == list(OWNS)
+    assert not (scratch / "lite.pid").exists(), "cleanup removes the ownership file"
+
+
+def test_clip_tools_and_the_declarations_load_genai_only_when_asked():
+    code = ("import sys\ntry:\n    from mint.tools import clipboard as c\nexcept ImportError:\n    from mint import clip_tools as c\n"
+            "assert 'google.genai' not in sys.modules\nc.declarations()\nassert 'google.genai' in sys.modules\nprint('ok')")
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                          env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path)))
+    assert done.stdout.strip() == "ok", done.stderr[-600:]
+
+
+def test_the_guards_are_one_list_for_mint_and_lite():
+    assert harness_tools._blocked is safe_paths._blocked
+    assert harness_tools._SECRET_NAMES is safe_paths._SECRET_NAMES
+    assert harness_tools._password_field is safe_paths._password_field
+    assert safe_paths._blocked(Path.home() / ".ssh" / "id_rsa")
+    assert not safe_paths._blocked(Path.home() / "Downloads" / "notes.txt")
+    assert safe_paths.has_secret("password: hunter2") and not safe_paths.has_secret("hello")
+
+
+# --- ownership: one owner of the dictation key and of the clipboard ---------------------------------------------------
+
+class Hold:
+    stopped = 0
+
+    def stop(self):
+        self.stopped += 1
+
+
+class Hot:
+    def __init__(self):
+        self.registered = []
+        self.callbacks = {}
+
+    def register(self, key, callback, on_release=None):
+        if not key:
+            return False
+        self.registered.append(key)
+        self.callbacks[key] = callback
+        return True
+
+    def clear(self):
+        self.registered.clear()
+        self.callbacks.clear()
+
+
+def presence(monkeypatch):
+    """A stand-in for ui.Presence (its methods run on it unbound): records what gets registered."""
+    me = types.SimpleNamespace(_hotkeys=Hot(), _dictation_hold=None, hud=None, calls=[])
+    monkeypatch.setattr(dictation, "register", lambda keys, hot=None, guard=None: me.calls.append(("dictation", guard))
+                        or Hold())
+    for name in ("_look_for_lite", "_register_dictation", "watch_lite", "register_shortcuts"):
+        setattr(me, name, types.MethodType(getattr(ui.Presence, name), me))
+    me._register_talk_hold = lambda keys: None
+    me.fire = lambda *a: None
+    monkeypatch.setattr(ui.prefs, "get", lambda key: {"toggle": "", "dictate": "fn", "clipboard": "ctrl+option+v",
+                                                   "files": "ctrl+option+f"} if key == "shortcuts" else None)
+    return me
+
+
+def test_mint_leaves_the_dictation_key_and_the_clipboard_to_a_live_lite(monkeypatch, scratch):
+    write_owner(scratch)
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert me.calls == [], "Lite holds the dictation key: Mint does not register it"
+    assert me._hotkeys.registered == [], "... nor the clipboard shortcut"
+    assert me._lite_owned == set(OWNS)
+    assert "ctrl+option+f" not in me._hotkeys.registered, "... nor File Actions' key"
+
+
+def test_mint_registers_all_three_itself_when_lite_is_gone(monkeypatch, scratch):
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert [c[0] for c in me.calls] == ["dictation"]
+    assert "ctrl+option+v" in me._hotkeys.registered and "ctrl+option+f" in me._hotkeys.registered
+
+
+@pytest.mark.parametrize("how", ["stale", "dead"])
+def test_a_stale_or_dead_lite_does_not_own_anything(monkeypatch, scratch, how):
+    if how == "stale":                                               # (a reused pid: alive, but not the Lite that wrote it)
+        path = write_owner(scratch, age=lite_client.STALE + 5)
+        row = json.loads(path.read_text())
+        row["pstart"] = lite_client.process_start(os.getpid()) - 9999
+        path.write_text(json.dumps(row))
+        os.utime(path, (time.time() - lite_client.STALE - 5,) * 2)
+    else:
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        write_owner(scratch, pid=dead.pid)
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert [c[0] for c in me.calls] == ["dictation"] and "ctrl+option+v" in me._hotkeys.registered
+
+
+def test_a_lite_that_only_does_the_clipboard_leaves_dictation_to_mint(monkeypatch, scratch):
+    write_owner(scratch, owns=("clipboard", "files", "meetings"))
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert [c[0] for c in me.calls] == ["dictation"]
+    assert "ctrl+option+v" in me._hotkeys.registered, "(the key is its own job: clipboard_key)"
+    write_owner(scratch, owns=("dictation", "clipboard", "meetings"))
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert "ctrl+option+v" in me._hotkeys.registered and "ctrl+option+f" in me._hotkeys.registered
+
+
+def test_the_handoff_follows_lite_both_ways(monkeypatch, scratch):
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert len(me.calls) == 1                                        # no Lite: Mint holds the key
+    write_owner(scratch)                                             # Lite starts: the pid file appears
+    me.watch_lite()
+    assert me._lite_owned == set(OWNS)
+    assert len(me.calls) == 1 and me._hotkeys.registered == [], "Mint stepped aside (the dictation hold was stopped)"
+    (scratch / "lite.pid").unlink()                                  # Lite exits: the file goes
+    me.watch_lite()
+    assert me._lite_owned == frozenset()
+    assert len(me.calls) == 2 and {"ctrl+option+v", "ctrl+option+f"} <= set(me._hotkeys.registered), \
+        "Mint is the fallback again"
+
+
+def test_a_killed_lite_is_noticed_by_the_slow_look(monkeypatch, scratch):
+    """kill -9 leaves lite.pid behind (same file, fresh heartbeat): the 30 s look finds the pid dead."""
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    path = write_owner(scratch)                                      # alive (this process) ...
+    me = presence(monkeypatch)
+    me.register_shortcuts()
+    assert me._lite_owned
+    inode = path.stat().st_ino
+    row = json.loads(path.read_text())
+    row["pid"] = dead.pid                                            # ... then it dies; the file stays (same inode)
+    with open(path, "r+") as f:
+        f.seek(0)
+        f.truncate()
+        f.write(json.dumps(row))
+    assert path.stat().st_ino == inode
+    me.watch_lite()
+    assert me._lite_owned, "the file did not change and 30 s have not passed: no look yet"
+    me._lite_look = (lite_client.pid_stamp(), time.monotonic() - ui.LITE_LOOK_EVERY - 1)
+    me.watch_lite()
+    assert me._lite_owned == frozenset() and len(me.calls) == 1      # (Mint registered dictation itself, now)
+
+
+def test_the_fallback_key_does_nothing_once_lite_is_back(monkeypatch, scratch):
+    """Both could hold the key for a moment (Lite back, Mint not yet stepped aside): Mint's handlers ignore the key."""
+    started = []
+    fake = types.SimpleNamespace(start=lambda *a: started.append("start"), finish=lambda: None,
+                                 toggle=lambda: started.append("toggle"), cancel=lambda: None,
+                                 prime=lambda: started.append("prime"), unprime=lambda: None)
+    holds = []
+
+    class Hold:
+        HOLD = 0.28
+        SHARED_WAIT = 0.1
+        FN_HOLD = 0.2
+
+        def __init__(self, name, on_hold, on_release, on_double_tap=None, on_cancel=None, on_down=None, on_drop=None):
+            holds.append((on_hold, on_double_tap, on_down))
+
+        def start(self):
+            pass
+    monkeypatch.setattr(hotkeys, "ModifierHold", Hold)
+    for name in ("start", "finish", "toggle", "cancel", "prime", "unprime"):
+        monkeypatch.setattr(dictation, name, getattr(fake, name))
+    allowed = [True]
+    dictation.register({"dictate": "fn"}, Hot(), guard=lambda: allowed[0])
+    on_hold, on_double, on_down = holds[0]
+    on_down()
+    on_hold()
+    on_double()
+    assert started == ["prime", "start", "toggle"]
+    allowed[0] = False
+    on_down()
+    on_hold()
+    on_double()
+    assert started == ["prime", "start", "toggle"]
+
+
+def test_mint_does_not_answer_what_lite_is_dictating(scratch):
+    assert lite_client.dictating() is False
+    path = scratch / "lite.dictating"
+    path.write_text(json.dumps({"pid": os.getpid()}))
+    assert lite_client.dictating() is True
+    path.write_text(json.dumps({"pid": 99999999}))                   # a Lite that died mid-dictation: left over
+    assert lite_client.dictating() is False
+    path.write_text(json.dumps({"pid": os.getpid()}))
+    old = time.time() - lite_client.DICTATING_MAX - 5
+    os.utime(path, (old, old))
+    assert lite_client.dictating() is False
+
+
+def test_a_live_lite_stays_the_owner_after_the_mac_slept(scratch):
+    """Audit: a Mac asleep for 95 s+ made a live Lite look stale; Mint took the keys back and an fn press dictated twice."""
+    write_owner(scratch, age=lite_client.STALE + 600)                   # (this process: alive; no start time recorded)
+    assert lite_client.owns_dictation()
+    path = scratch / "lite.pid"
+    row = json.loads(path.read_text())
+    row["pstart"] = lite_client.process_start(os.getpid())
+    path.write_text(json.dumps(row))
+    old = time.time() - 3600
+    os.utime(path, (old, old))
+    assert lite_client.owns_dictation(), "alive, and really the same process: whatever the heartbeat says"
+    row["pstart"] = row["pstart"] - 5000                                # a pid that was reused by another process
+    path.write_text(json.dumps(row))
+    os.utime(path, (old, old))
+    assert not lite_client.owns_dictation()
+
+
+def test_lite_records_its_own_start_time_and_beats_on_wake(scratch, monkeypatch):
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: None)
+    me = lite.Lite(hotkeys_on=False)
+    me.claim()
+    row = json.loads((scratch / "lite.pid").read_text())
+    assert abs(row["pstart"] - lite_client.process_start(os.getpid())) < 1.5
+    old = time.time() - 4000
+    os.utime(scratch / "lite.pid", (old, old))
+    me.on_wake()
+    assert time.time() - (scratch / "lite.pid").stat().st_mtime < 5, "the wake notification beats at once"
+
+
+# --- the socket -------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def helper(monkeypatch, scratch):
+    """A Lite with its socket up (no run loop, no hotkeys, no threads but the server's)."""
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: None)
+    me = lite.Lite(hotkeys_on=False)
+    me.claim()
+    me.server = lite.Server(lite_client.sock_path(), me.handlers)
+    me.server.start()
+    yield me
+    me.server.close()
+
+
+def test_socket_ping_and_status(helper):
+    path = helper.server.path
+    assert oct(os.stat(path).st_mode & 0o777) == "0o600"
+    assert lite_client.ping(path=path) is True
+    status = lite_client.status(path=path)
+    assert status["ok"] and status["pid"] == os.getpid()
+    assert status["dictating"] is False and status["model_loaded"] is False
+    assert status["owns"] == list(OWNS) and status["clipboard_window"] is False
+    dictation._rec.on = True
+    try:
+        assert lite_client.status(path=path)["dictating"] is True
+    finally:
+        dictation._rec.on = False
+
+
+def test_socket_errors_and_timeouts(helper):
+    path = helper.server.path
+    assert lite_client.request("nope", path=path) == {"ok": False, "error": "unknown command 'nope'"}
+    raw = lambda data: _raw(path, data)       # noqa: E731
+    assert raw(b"not json\n")["ok"] is False
+    assert raw(b"[1]\n")["ok"] is False
+    assert lite_client.request("ping", path="/tmp/does-not-exist.sock")["ok"] is False      # nobody there: an answer, fast
+    helper.handlers["slow"] = lambda request: time.sleep(1.0) or {"ok": True}
+    started = time.monotonic()
+    assert lite_client.request("slow", timeout=0.2, path=path)["ok"] is False
+    assert time.monotonic() - started < 0.8
+    helper.handlers["boom"] = lambda request: 1 / 0
+    assert "ZeroDivisionError" in lite_client.request("boom", path=path)["error"]
+    assert lite_client.ping(path=path), "one bad request does not stop the server"
+
+
+def _raw(path, data):
+    import socket
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(2)
+        conn.connect(path)
+        conn.sendall(data)
+        return json.loads(conn.makefile().readline())
+
+
+def test_open_clipboard_over_the_socket(helper, monkeypatch):
+    opened = []
+    monkeypatch.setattr(clipboard_window, "show", lambda: opened.append("show"))
+    assert lite_client.request("open_clipboard", path=helper.server.path)["ok"]
+    assert opened == ["show"]
+
+
+def test_mint_opens_the_clipboard_through_lite_when_it_owns_it(helper, monkeypatch):
+    asked, local = [], []
+    monkeypatch.setattr(clipboard_window, "show", lambda: local.append("show"))
+    real = lite_client.request
+    monkeypatch.setattr(lite_client, "request", lambda cmd, timeout=2.0, path=None, **a:
+                        asked.append(cmd) or real(cmd, timeout, helper.server.path))
+    assert clipboard_window.open_anywhere()
+    assert asked == ["open_clipboard"] and local == ["show"] * 1       # (Lite's own handler ran the patched show)
+    # Lite gone: the window opens here
+    (Path(os.environ["MINT_LITE_DIR"]) / "lite.pid").unlink()
+    asked.clear()
+    local.clear()
+    assert clipboard_window.open_anywhere()
+    assert asked == [] and local == ["show"]
+
+
+# --- the helper's own life ----------------------------------------------------------------------------------------------
+
+def test_claim_refuses_a_second_live_lite_and_cleanup_leaves_the_new_ones_files(scratch, monkeypatch):
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: None)
+    first = lite.Lite(hotkeys_on=False)
+    first.claim()
+    assert lite_client.owns_dictation()
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    try:
+        write_owner(scratch, pid=other.pid)                          # another live Lite has the file
+        second = lite.Lite(hotkeys_on=False)
+        with pytest.raises(lite.AlreadyRunning):
+            second.claim()
+        first.cleanup()
+        assert (scratch / "lite.pid").exists(), "a Lite that was replaced does not remove its successor's file"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_the_heartbeat_touches_the_file_and_puts_it_back(scratch, monkeypatch):
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: None)
+    me = lite.Lite(hotkeys_on=False)
+    me.claim()
+    path = scratch / "lite.pid"
+    old = time.time() - 80
+    os.utime(path, (old, old))
+    me.heartbeat()
+    assert time.time() - path.stat().st_mtime < 5
+    path.unlink()
+    me.heartbeat()
+    assert json.loads(path.read_text())["pid"] == os.getpid()
+
+
+def test_lite_stops_when_its_parent_is_gone(scratch, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: stopped.append("quit"))
+    parent = [4242]
+    me = lite.Lite(hotkeys_on=False, getppid=lambda: parent[0], parent=4242)
+    me.claim()
+    assert me.parent.gone() is False
+    me.heartbeat()
+    assert stopped == []
+    parent[0] = 1                                                    # the Ear died: launchd adopts Lite
+    assert me.parent.gone() is True
+    me.heartbeat()
+    me.heartbeat()
+    assert stopped == ["quit"], "once"
+    assert lite.ParentWatch(lambda: None, parent=1).watching() is False, "started by launchd: nobody to follow"
+
+
+def test_the_parent_exit_is_a_kernel_event_not_a_poll():
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.4)"])
+    fired = threading.Event()
+    watch = lite.ParentWatch(fired.set, parent=child.pid, getppid=lambda: child.pid)
+    watch.start()
+    assert not fired.wait(0.15)
+    child.wait()
+    assert fired.wait(3.0), "kqueue NOTE_EXIT woke the watcher"
+    gone = threading.Event()                                         # a parent that is already gone: at once
+    lite.ParentWatch(gone.set, parent=child.pid, getppid=lambda: child.pid).start()
+    assert gone.wait(3.0)
+
+
+def test_settings_watch_wakes_on_a_write_and_a_replace(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text("{}")
+    seen = []
+    lite.FileWatch(path, lambda: seen.append(time.monotonic())).start()
+    time.sleep(0.3)
+    path.write_text('{"a": 1}')
+    deadline = time.time() + 3
+    while not seen and time.time() < deadline:
+        time.sleep(0.05)
+    assert seen, "a write was seen"
+    seen.clear()
+    replacement = tmp_path / "new.json"
+    replacement.write_text('{"a": 2}')
+    os.replace(replacement, path)
+    deadline = time.time() + 3
+    while not seen and time.time() < deadline:
+        time.sleep(0.05)
+    assert seen, "an atomic replace was seen"
+    seen.clear()
+    time.sleep(0.5)
+    path.write_text('{"a": 3}')
+    deadline = time.time() + 3
+    while not seen and time.time() < deadline:
+        time.sleep(0.05)
+    assert seen, "... and the new file is watched too"
+
+
+# --- dictation in Lite: fake capture, model and paste -----------------------------------------------------------------------
+
+def speech(seconds=1.5):
+    t = np.arange(int(seconds * 16000)) / 16000
+    loud = np.sin(2 * np.pi * 220 * t) * 0.3
+    loud[: len(t) // 3] *= 0.01
+    return (loud * 32767).astype(np.int16).tobytes()
+
+
+def test_a_dictation_in_lite_shows_the_pill_marks_itself_and_pastes(monkeypatch, scratch):
+    me = lite.Lite(hotkeys_on=False)
+    monkeypatch.setattr(dictation, "PILL_ALWAYS", True)
+    monkeypatch.setattr(dictation._rec, "on_change", me._marker)
+    monkeypatch.setattr(dictation.Capture, "_plain_mic_if_needed", lambda self, gen=None: None)    # no microphone
+    monkeypatch.setattr(dictation, "engine", lambda: "gemini")           # (no live words: the pill is shown anyway)
+    monkeypatch.setattr(dictation, "_front_app", lambda: "")
+    monkeypatch.setattr(dictation, "prefs_get", lambda key: None)
+    monkeypatch.setattr(dictation, "transcribe", lambda pcm, app="": "hello from lite")
+    pasted = []
+    monkeypatch.setattr(dictation, "_paste", lambda text: pasted.append(text) or True)
+    hops = []
+    monkeypatch.setattr(dictation_live.AppHelper, "callAfter", lambda fn, *a: hops.append(fn))
+    monkeypatch.setattr(dictation_live, "_view", dictation_live._View())
+    dictation._state.clear()
+    dictation._state.update(mode="idle")
+    dictation._rec.end()
+
+    marker = scratch / "lite.dictating"
+    dictation.prime()                                                    # the key went down
+    assert marker.exists() and lite_client.dictating(), "Mint is told: do not answer this speech"
+    dictation.start()
+    dictation._rec.feed(speech(), plain=True)                            # the fake microphone
+    assert dictation.snapshot()["mode"] == "recording"
+    dictation.finish()
+    deadline = time.time() + 5
+    while dictation._state.get("mode") != "done" and time.time() < deadline:
+        time.sleep(0.02)
+    assert dictation._state["mode"] == "done" and pasted == ["hello from lite"]
+    assert not marker.exists(), "the marker goes when the key is up"
+    assert dictation.history(1)[0]["text"] == "hello from lite", "the history Mint's tools read"
+    assert len(hops) >= 3, "show, working, done: every window touch hops to the main thread"
+    assert dictation_live._view.panel is None, "nothing built or drawn off the main thread"
+
+
+def test_cancel_removes_the_marker_and_a_tap_too(monkeypatch, scratch):
+    me = lite.Lite(hotkeys_on=False)
+    monkeypatch.setattr(dictation._rec, "on_change", me._marker)
+    monkeypatch.setattr(dictation.Capture, "_plain_mic_if_needed", lambda self, gen=None: None)
+    monkeypatch.setattr(dictation, "_live_view", lambda *a: None)
+    monkeypatch.setattr(dictation, "_front_app", lambda: "")
+    monkeypatch.setattr(dictation, "engine", lambda: "gemini")
+    dictation._state.clear()
+    dictation._state.update(mode="idle")
+    dictation._rec.end()
+    dictation.prime()
+    assert (scratch / "lite.dictating").exists()
+    dictation.unprime()                                                  # it was a tap
+    assert not (scratch / "lite.dictating").exists()
+    dictation.prime()
+    dictation.start()
+    dictation.cancel()
+    assert not (scratch / "lite.dictating").exists() and not dictation._rec.on
+
+
+def test_the_pill_is_shown_without_live_words_only_in_lite(monkeypatch):
+    calls = []
+    monkeypatch.setattr(dictation, "_live_view", lambda call, *a: calls.append(call))
+    monkeypatch.setattr(dictation, "engine", lambda: "gemini")
+    monkeypatch.setattr(dictation, "prefs_get", lambda key: None)
+    dictation._live_start()
+    assert calls == ["skip"], "the full Mint: the island shows it"
+    calls.clear()
+    monkeypatch.setattr(dictation, "PILL_ALWAYS", True)
+    dictation._live_start()
+    assert calls == ["show"], "Lite has no island: the pill"
+    dictation._live_stop()
+
+
+def test_lite_registers_dictation_and_the_clipboard_key_and_follows_the_settings(monkeypatch, scratch):
+    keys = {"dictate": "fn", "clipboard": "ctrl+option+v", "files": "ctrl+option+f"}
+    registered = []
+    monkeypatch.setattr(dictation, "register", lambda k, hot=None, guard=None: registered.append((k, guard)) or Hold())
+    monkeypatch.setattr(prefs, "get", lambda key: keys if key == "shortcuts" else None)
+    me = lite.Lite(hotkeys_on=False)
+    me.hot = Hot()
+    me.register()
+    assert registered and registered[0][1] is None, "Lite's key is never gated"
+    assert me.hot.registered == ["ctrl+option+v", "ctrl+option+f"] and me.clip_key_ok and me.files_key_ok
+    assert me.hot.callbacks["ctrl+option+f"].__wrapped__ is file_ops.hotkey
+    keys["clipboard"] = ""
+    me.register()
+    assert me.hot.registered == ["ctrl+option+f"], "a key cleared in Settings is let go"
+    # the settings hop: a changed "shortcuts" value re-registers on the main thread
+    hops = []
+    from PyObjCTools import AppHelper
+    monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *a: hops.append(fn))
+    me._prefs_changed("theme", "blue")
+    assert hops == []
+    me._prefs_changed("shortcuts", keys)
+    assert len(hops) == 1 and hops[0].__wrapped__ == me.register
+
+
+def test_taken_keys_are_retried_a_few_times_and_never_touch_dictation(monkeypatch, scratch):
+    """Audit: each retry scheduled two timers and reset the count - unbounded, and every one re-created the dictation hold."""
+    class Taken(Hot):
+        def __init__(self):
+            super().__init__()
+            self.attempts = 0
+
+        def register(self, key, callback, on_release=None):
+            self.attempts += 1
+            return False
+    holds = []
+    monkeypatch.setattr(dictation, "register", lambda k, hot=None, guard=None: holds.append(Hold()) or holds[-1])
+    monkeypatch.setattr(prefs, "get", lambda key: {"dictate": "fn", "clipboard": "ctrl+option+v",
+                                                   "files": "ctrl+option+f"} if key == "shortcuts" else None)
+    timers = []
+
+    class FakeTimer:
+        def __init__(self, delay, fn):
+            self.delay, self.fn, self.daemon, self.cancelled = delay, fn, False, False
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.cancelled = True
+    monkeypatch.setattr(lite.threading, "Timer", FakeTimer)
+    from PyObjCTools import AppHelper
+    monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *a: fn())
+    me = lite.Lite(hotkeys_on=False)
+    me.hot = Taken()
+    me.register()
+    assert me.clip_key_ok is False and me.files_key_ok is False
+    assert [t.delay for t in timers] == [lite.KEY_RETRY[0]]
+    for _ in range(12):                                       # the timers fire, one after another
+        live = [t for t in timers if not t.cancelled]
+        if not live:
+            break
+        timers.remove(live[-1])
+        live[-1].fn()
+    assert me.hot.attempts <= 2 + 2 * len(lite.KEY_RETRY), "capped: two keys, the first try and each retry"
+    assert len(holds) == 1 and holds[0].stopped == 0, "the dictation hold was never recreated by a retry"
+    assert not [t for t in timers if not t.cancelled], "no timer left pending after the last retry"
+
+
+def test_a_retry_registers_only_the_keys_that_failed(monkeypatch, scratch):
+    monkeypatch.setattr(dictation, "register", lambda k, hot=None, guard=None: Hold())
+    monkeypatch.setattr(prefs, "get", lambda key: {"dictate": "fn", "clipboard": "ctrl+option+v",
+                                                   "files": "ctrl+option+f"} if key == "shortcuts" else None)
+    monkeypatch.setattr(lite.threading, "Timer", lambda delay, fn: types.SimpleNamespace(
+        daemon=False, start=lambda: None, cancel=lambda: None))
+    class OneTaken(Hot):
+        taken = {"ctrl+option+f"}
+
+        def register(self, key, callback, on_release=None):
+            if key in self.taken:
+                return False
+            return super().register(key, callback, on_release)
+    me = lite.Lite(hotkeys_on=False)
+    me.hot = OneTaken()
+    me.register()
+    assert me.hot.registered == ["ctrl+option+v"] and me.clip_key_ok and not me.files_key_ok
+    OneTaken.taken = set()
+    me.retry_keys()
+    assert me.hot.registered == ["ctrl+option+v", "ctrl+option+f"] and me.files_key_ok
+    assert me.hold is not None and me.hold.stopped == 0
+
+
+# --- the clipboard: history, watcher, window ---------------------------------------------------------------------------
+
+class Board:
+    """A fake pasteboard: text only."""
+
+    def __init__(self):
+        self.count = 1
+        self.text = ""
+
+    def put(self, text):
+        self.text = text
+        self.count += 1
+
+    def changeCount(self):
+        return self.count
+
+    def types(self):
+        return ["public.utf8-plain-text"] if self.text else []
+
+    def stringForType_(self, kind):
+        return self.text or None
+
+    def dataForType_(self, kind):
+        return None
+
+    def readObjectsForClasses_options_(self, classes, options):
+        return []
+
+
+def wait_for(check, seconds=4.0):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.fixture
+def watcher(monkeypatch, scratch):
+    board = Board()
+    monkeypatch.setattr(clip_tools, "_board", lambda: board)
+    monkeypatch.setattr(clip_tools, "_watch_pause", lambda: time.sleep(0.03))
+    monkeypatch.setattr(clip_tools, "_screenshots_saved", lambda: None)
+    monkeypatch.setattr(clip_tools, "_own_counts", set())
+    return board
+
+
+def test_lite_watcher_records_copies(watcher, monkeypatch, scratch):
+    monkeypatch.setattr(clip_tools, "LITE", True)
+    monkeypatch.setattr(lite_client, "_in_lite", [True])
+    clip_tools.start_watching()
+    watcher.put("first copy")
+    assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY] == ["first copy"])
+    watcher.put("second copy")
+    assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY] == ["second copy", "first copy"])
+    saved = json.loads((clip_tools.STORE / "history.json").read_text())
+    assert [r["text"] for r in saved] == ["second copy", "first copy"], "the file the full Mint reads"
+    watcher.put("a" * 4 + "token: sk-abcdefghijklmnopqrstuvwx")        # a key: shown masked, never written
+    assert wait_for(lambda: clip_tools.HISTORY[0].get("secret"))
+    assert "sk-abcdef" not in (clip_tools.STORE / "history.json").read_text()
+
+
+def test_what_the_full_mint_puts_on_the_clipboard_is_not_a_copy(watcher, monkeypatch, scratch):
+    """Mint borrows the clipboard under BOARD_LOCK (a paste, a restore): written to a file, so Lite's watcher skips it."""
+    monkeypatch.setattr(clip_tools, "LITE", True)
+    monkeypatch.setattr(lite_client, "_in_lite", [True])
+    clip_tools.start_watching()
+    watcher.put("real copy")
+    assert wait_for(lambda: len(clip_tools.HISTORY) == 1)
+    # the full Mint, a different process in life, is using the clipboard: its lock writes this file (BoardLock, tested below)
+    marker = scratch / "lite.clipboard"
+    marker.write_text(repr(time.time() + 30))
+    watcher.put("temporary paste text")
+    time.sleep(0.3)
+    assert lite_client.clipboard_activity()[0] is True
+    marker.write_text(repr(time.time() + lite_client.GRACE))
+    watcher.put("restored user clip")                                   # (Mint's restore, inside the grace after release)
+    time.sleep(0.5)
+    assert [h["text"] for h in clip_tools.HISTORY] == ["real copy"], "neither the paste nor the restore was recorded"
+    time.sleep(lite_client.GRACE + 0.3)
+    watcher.put("a later real copy")
+    assert wait_for(lambda: clip_tools.HISTORY and clip_tools.HISTORY[0]["text"] == "a later real copy")
+
+
+def test_the_full_mints_watcher_waits_while_lite_keeps_the_history(watcher, monkeypatch, scratch):
+    monkeypatch.setattr(clip_tools, "WATCH_LITE_LOOK", 0.05)
+    write_owner(scratch)
+    clip_tools.start_watching()                                         # (the full Mint: LITE is False)
+    watcher.put("copied while Lite owns it")
+    time.sleep(0.4)
+    assert clip_tools.HISTORY == [], "Mint's watcher stays out of it"
+    (scratch / "lite.pid").unlink()                                     # Lite is gone: Mint takes over
+    assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY] == ["copied while Lite owns it"])
+
+
+def test_two_processes_share_one_history_file(monkeypatch, scratch):
+    clip_tools._load()
+    clip_tools._remember({"kind": "text", "text": "from lite", "label": "from lite"})
+    version = clip_tools.VERSION[0]
+    path = clip_tools.STORE / "history.json"
+    rows = json.loads(path.read_text())
+    rows.insert(0, {"id": "other1", "at": time.time() + 1, "kind": "text", "text": "from mint", "label": "from mint",
+                    "source": "mint", "key": "x"})
+    time.sleep(0.01)
+    path.write_text(json.dumps(rows))                                   # the other process wrote
+    clip_tools._load()
+    assert [h["text"] for h in clip_tools.HISTORY] == ["from mint", "from lite"] and clip_tools.VERSION[0] > version
+    clip_tools._remember({"kind": "text", "text": "newer", "label": "newer"})   # ... and this one does not drop its row
+    assert [r["text"] for r in json.loads(path.read_text())] == ["newer", "from mint", "from lite"]
+    # a key copied here stays in memory through a reload by someone else's write
+    clip_tools._remember({"kind": "text", "text": "sk-abcdefghijklmnopqrstuvwxyz", "label": "Secret", "secret": True})
+    rows = json.loads(path.read_text())
+    time.sleep(0.01)
+    path.write_text(json.dumps(rows + [{"id": "z", "at": 1.0, "kind": "text", "text": "old", "label": "old", "key": "y"}]))
+    clip_tools._load()
+    assert any(h.get("secret") for h in clip_tools.HISTORY)
+
+
+def test_a_copy_mint_just_noted_keeps_its_label_when_lite_sees_it(monkeypatch, scratch):
+    clip_tools._load()
+    clip_tools._remember({"kind": "text", "text": "Mint copied this", "label": "Mint copied this", "source": "mint"})
+    clip_tools._remember({"kind": "text", "text": "Mint copied this", "label": "Mint copied this"})     # Lite's snapshot
+    assert len(clip_tools.HISTORY) == 1 and clip_tools.HISTORY[0]["source"] == "mint"
+
+
+def test_mints_pasteboard_lock_marks_the_file_only_for_a_live_lite(scratch):
+    lock = lite_client.BoardLock()
+    with lock:
+        assert not (scratch / "lite.clipboard").exists(), "no Lite: nothing to tell"
+    write_owner(scratch)
+    with lock:
+        with lock:                                                       # (re-entrant)
+            assert lite_client.clipboard_activity()[0] is True
+        assert lite_client.clipboard_activity()[0] is True
+    busy, touched = lite_client.clipboard_activity()
+    assert busy is True and time.time() - touched < 2, "still Mint's for a moment after it let go"
+    time.sleep(lite_client.GRACE + 0.2)
+    assert lite_client.clipboard_activity()[0] is False
+    lite_client._in_lite[0] = True                                       # Lite's own holds are never marked
+    (scratch / "lite.clipboard").unlink()
+    with lock:
+        assert not (scratch / "lite.clipboard").exists()
+
+
+def test_skills_pasteboard_lock_is_the_marking_one():
+    assert isinstance(skills.BOARD_LOCK, lite_client.BoardLock)
+    assert skills.BOARD_LOCK.acquire(blocking=False)
+    skills.BOARD_LOCK.release()
+
+
+def test_the_clipboard_window_in_lite_loads_no_orb_island_or_notch_and_ticks_only_while_shown():
+    src = Path(clipboard_window.__file__).read_text()
+    assert "if not clip_tools.LITE" in src and "self.ticker = None" in src
+    assert "scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_" in src.split("def _ticking")[1].split("def _notch")[0]
+    build = src.split("def _build")[1].split("# --- showing")[0]
+    assert "scheduledTimer" not in build, "no 20 Hz timer from the moment the window is built"
+    window = clipboard_window.ClipboardWindow()
+    assert window._hud() is None or not clip_tools.LITE
+    clip_tools.LITE = True
+    try:
+        assert window._hud() is None
+    finally:
+        clip_tools.LITE = False
+
+
+def test_every_ear_start_restart_and_stop_of_lite_is_in_the_swift_ear():
+    here = Path(__file__).resolve()
+    ear = next((root / sub for root in (here.parents[1], here.parents[3]) for sub in ("launcher/ear", "jarvis/launcher/ear")
+                if (root / sub / "main.swift").exists()), None)
+    if ear is None:
+        pytest.skip("the Swift sources are not in this tree")
+    main = (ear / "main.swift").read_text()
+    sup = (ear / "LiteSupervisor.swift").read_text()
+    assert "let lite = LiteSupervisor()" in main
+    launch = main.split("func applicationDidFinishLaunching")[1].split("func applicationShouldHandleReopen")[0]
+    assert "lite.start()" in launch and launch.index("lite.start()") < launch.index('launch(reason: "launch")')
+    assert "lite.stop()" in main.split("func quitAll()")[1].split("func askRestart")[0]
+    assert "lite.stop()" in main.split("func applicationWillTerminate")[1].split("// --- Mint Ear")[0]
+    assert "static let backoff: [Double] = [1, 5, 30, 120]" in sup
+    assert 'Bundled.root + "/.venv/bin/python"' in sup and "mint.app.lite" in sup
+    assert "currentDirectoryURL = URL(fileURLWithPath: Bundled.root)" in sup
+    assert 'environment["PYTHONUNBUFFERED"] = "1"' in sup and 'environment["MINT_LITE"] = "1"' in sup
+    assert "terminationHandler" in sup and "scheduleRestart()" in sup and "guard !stopping" in sup
+    assert "process.terminate()" in sup
+    assert "healthy" in sup, "a Lite that ran a while starts the backoff over"
+    assert "Log.write(" in sup
+    # Mint's own launch and unload flow is as before
+    assert 'process.arguments = ["-m", "mint"]' in main and "unloadedCode" in main
+
+
+def test_lite_exits_with_a_code_the_ear_understands():
+    assert lite.EXIT_ALREADY_RUNNING == 78
+    assert lite.JOBS == ("dictation", "clipboard", "clipboard_key", "files", "meetings")
+
+
+# --- audit round 2 -----------------------------------------------------------------------------------------------------
+
+def test_a_key_that_could_not_be_registered_is_given_up_in_the_ownership_file(monkeypatch, scratch):
+    """Audit: lite.pid claimed the keys although Lite's registration had failed: Mint stayed off, the key was dead."""
+    class Taken(Hot):
+        def register(self, key, callback, on_release=None):
+            return False
+    monkeypatch.setattr(dictation, "register", lambda k, hot=None, guard=None: Hold())
+    monkeypatch.setattr(prefs, "get", lambda key: {"dictate": "fn", "clipboard": "ctrl+option+v",
+                                                   "files": "ctrl+option+f"} if key == "shortcuts" else None)
+    timers = []
+    monkeypatch.setattr(lite.threading, "Timer", lambda delay, fn: timers.append(fn) or types.SimpleNamespace(
+        daemon=False, start=lambda: None, cancel=lambda: None))
+    from PyObjCTools import AppHelper
+    monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *a: fn())
+    me = lite.Lite(hotkeys_on=False)
+    me.claim()
+    me.hot = Taken()
+    me.register()
+    owned = lambda: json.loads((scratch / "lite.pid").read_text())["owns"]     # noqa: E731
+    assert "clipboard_key" in owned() and "files" in owned(), "claimed while the retries run: Mint steps aside to let go of it"
+    while timers:
+        timers.pop(0)()
+    assert "clipboard_key" not in owned() and "files" not in owned(), "after the last retry: Mint holds them again"
+    assert "dictation" in owned() and "clipboard" in owned() and "meetings" in owned()
+
+
+def test_lite_re_arms_its_key_monitors_when_accessibility_is_granted_later(monkeypatch, scratch):
+    """Audit: the Ear starts Lite before the welcome window grants Accessibility; monitors made before never got events."""
+    trusted = [False]
+    registered = []
+    monkeypatch.setattr(dictation, "register", lambda k, hot=None, guard=None: registered.append(1) or Hold())
+    monkeypatch.setattr(prefs, "get", lambda key: {"dictate": "fn"} if key == "shortcuts" else None)
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: None)
+    me = lite.Lite(hotkeys_on=False, trusted=lambda: trusted[0])
+    me.claim()
+    me.hot = Hot()
+    me.register()
+    assert registered == [1] and me.untrusted is True
+    me.heartbeat()
+    assert registered == [1], "still not trusted: nothing to do"
+    trusted[0] = True
+    me.on_trust_change()                                                # the "com.apple.accessibility.api" notification
+    assert registered == [1, 1] and me.untrusted is False
+    me.heartbeat()
+    me.on_trust_change()
+    assert registered == [1, 1], "once: trusted keys are not re-armed again"
+    trusted[0] = False
+    me2 = lite.Lite(hotkeys_on=False, trusted=lambda: trusted[0])
+    me2.hot = Hot()
+    me2.register()
+    trusted[0] = True
+    me2.heartbeat()                                                     # the notification missed: the heartbeat finds it
+    assert registered == [1, 1, 1, 1]
+
+
+def test_lite_has_the_edit_menu_so_paste_works_in_its_windows():
+    try:
+        from mint.ui import editmenu
+    except ImportError:
+        from mint import editmenu
+    import AppKit
+    app = AppKit.NSApplication.sharedApplication()
+    old = app.mainMenu()
+    try:
+        editmenu.install(app)
+        edit = next(i.submenu() for i in app.mainMenu().itemArray() if i.submenu() is not None
+                    and str(i.submenu().title()) == "Edit")
+        keys = {str(i.title()): str(i.keyEquivalent()) for i in edit.itemArray() if not i.isSeparatorItem()}
+        assert keys["Paste"] == "v" and keys["Copy"] == "c" and keys["Select All"] == "a" and keys["Undo"] == "z"
+    finally:
+        app.setMainMenu_(old)
+    import inspect
+    assert "editmenu.install" in inspect.getsource(lite.Lite.init)
+    assert "editmenu.install" in inspect.getsource(ui.Presence) or "editmenu" in inspect.getsource(ui)
+
+
+def test_a_failed_dictation_tells_the_user_why_in_the_pill(monkeypatch):
+    """Audit: under Lite's pill a failure only cancelled it - "Didn't hear anything" was never shown."""
+    calls = []
+    monkeypatch.setattr(dictation, "_live_view", lambda call, *a: calls.append((call,) + a))
+    dictation._state.clear()
+    dictation._state.update(mode="writing")
+    dictation._end("failed", error="Didn't hear anything", why="too quiet")
+    assert calls == [("failed", "Didn't hear anything")]
+    calls.clear()
+    dictation._state.update(mode="recording")
+    dictation.cancel()                                                  # Esc / the ✕: a plain cancel
+    assert [c[0] for c in calls] == ["cancel"]
+    # the view: the reason replaces the hint for ~3.5 s, then it folds
+    view = dictation_live._View()
+    shown = []
+    view.visible, view.generation = True, 1
+    view.panel = types.SimpleNamespace(orderOut_=lambda x: None)
+    view.xpanel = types.SimpleNamespace(orderOut_=lambda x: None)
+    view.hint = types.SimpleNamespace(setStringValue_=lambda t: shown.append(t), setTextColor_=lambda c: None,
+                                      sizeToFit=lambda: None)
+    view.label = types.SimpleNamespace(setStringValue_=lambda t: shown.append(("label", t)), setTextColor_=lambda c: None)
+    view._layout = lambda animated=False, start_small=False: None
+    timers = []
+    monkeypatch.setattr(dictation_live.threading, "Timer", lambda delay, fn: timers.append(delay) or
+                        types.SimpleNamespace(start=lambda: None))
+    view._failed(1, "Didn't hear anything")
+    assert "Didn't hear anything" in shown and timers == [dictation_live.ERROR_SECONDS]
+    assert dictation_live.ERROR_SECONDS >= 3.0
+
+
+# --- audit round 3 ------------------------------------------------------------------------------------------------------------
+
+def test_a_gemini_dictation_in_lite_never_loads_the_sdk(scratch):
+    code = """
+import io, json, os, sys, wave
+os.environ["GEMINI_API_KEY"] = "test-key-not-real"
+try:
+    from mint.voice import dictation
+except ImportError:
+    from mint import dictation
+import urllib.request
+dictation.NO_SDK = True
+seen = []
+
+class Reply(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+def fake(request, timeout=None):
+    body = json.loads(request.data)
+    seen.append((request.full_url, request.headers.get("X-goog-api-key"), body["contents"][0]["parts"]))
+    text = "so, hello" if len(seen) == 1 else "So, hello."
+    return Reply(json.dumps({"candidates": [{"content": {"parts": [{"text": text}]}}]}).encode())
+urllib.request.urlopen = fake
+import numpy as np
+t = np.arange(16000) / 16000
+pcm = (np.sin(2 * np.pi * 220 * t) * 9000).astype(np.int16).tobytes()
+out = dictation.transcribe(pcm, "Mail")
+print(json.dumps({"out": out, "calls": len(seen), "urls": [s[0].split("/models/")[1] for s in seen],
+                  "key": seen[0][1], "audio": "inline_data" in seen[0][2][0], "google": [m for m in sys.modules if m.startswith("google")]}))
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                          env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path)))
+    assert done.returncode == 0, done.stderr[-800:]
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    assert report["out"] == "So, hello." and report["calls"] == 2
+    assert report["urls"][0].endswith(":generateContent") and report["key"] == "test-key-not-real"
+    assert report["audio"] is True
+    assert report["google"] == [], "google.* stays unloaded: a Gemini dictation costs Lite no 70 MB"
+
+
+def test_the_sdk_path_stays_in_the_full_mint(monkeypatch):
+    assert dictation.NO_SDK is False
+    try:
+        from mint.core import llm
+    except ImportError:
+        from mint import llm
+    calls = []
+    monkeypatch.setattr(llm, "generate", lambda contents, models=None, **k: calls.append(models) or ("hello", "m"))
+    monkeypatch.setattr(dictation, "prefs_get", lambda key: None)
+    assert dictation._generate_text("x", ["m"]) == ("hello", "m") and calls == [["m"]]
+
+
+def test_a_second_lite_refuses_before_importing_anything_heavy(scratch):
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        write_owner(scratch, pid=holder.pid)
+        code = "import sys\ntry:\n    from mint.app import lite\nexcept ImportError:\n    from mint import lite\nrc = lite.main([])\nprint(rc, 'AppKit' in sys.modules, 'mint.app.dictation' in sys.modules)"
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, MINT_LITE_DIR=str(scratch), PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path)))
+        assert done.stdout.split() == ["78", "False", "False"], (done.stdout, done.stderr[-400:])
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_the_heartbeat_is_a_main_run_loop_timer_so_a_wedged_lite_stops_beating(scratch, monkeypatch):
+    monkeypatch.setattr(lite.Lite, "quit", lambda self: None)
+    me = lite.Lite(hotkeys_on=False)
+    me.claim()
+    timer = me.start_heartbeat()
+    try:
+        assert float(timer.timeInterval()) == lite_client.HEARTBEAT
+        assert float(timer.tolerance()) >= 5
+        assert not hasattr(me, "_beat_loop"), "no thread beats for a main thread that is stuck"
+    finally:
+        timer.invalidate()
+
+
+def test_the_ear_does_not_respawn_a_lite_that_exited_78_while_the_holder_lives_and_kills_a_wedged_one():
+    here = Path(__file__).resolve()
+    ear = next((root / sub for root in (here.parents[1], here.parents[3]) for sub in ("launcher/ear", "jarvis/launcher/ear")
+                if (root / sub / "main.swift").exists()), None)
+    if ear is None:
+        pytest.skip("the Swift sources are not in this tree")
+    sup = (ear / "LiteSupervisor.swift").read_text()
+    assert "status == 78" in sup and "kill(pid, 0)" in sup, "exit 78: wait for the holder's pid to go, don't respawn"
+    assert "/lite.pid" in sup and "attributesOfItem" in sup, "the beat is lite.pid's modification time"
+    assert "SIGKILL" in sup and "didWakeNotification" in sup and "CGDisplayIsAsleep" in sup, \
+        "a wedged Lite is killed - never right after a wake, never while the display sleeps"
+    assert "timer.tolerance" in sup
+
+
+def test_lite_registers_files_all_beside_files_and_neither_when_file_actions_are_off(monkeypatch, scratch):
+    keys = {"dictate": "fn", "files": "ctrl+option+f", "files_all": "ctrl+option+shift+f"}
+    flags = {"file_actions_on": True}
+    monkeypatch.setattr(dictation, "register", lambda k, hot=None, guard=None: Hold())
+    monkeypatch.setattr(prefs, "get", lambda key: keys if key == "shortcuts" else flags.get(key))
+    monkeypatch.setattr(lite.threading, "Timer", lambda delay, fn: types.SimpleNamespace(
+        daemon=False, start=lambda: None, cancel=lambda: None))
+    me = lite.Lite(hotkeys_on=False)
+    me.hot = Hot()
+    me.register()
+    assert me.hot.registered == ["ctrl+option+f", "ctrl+option+shift+f"] and me.files_key_ok
+    assert me.hot.callbacks["ctrl+option+f"].__wrapped__ is file_ops.hotkey
+    assert me.hot.callbacks["ctrl+option+shift+f"].__wrapped__ is file_ops.hotkey_all
+    flags["file_actions_on"] = False
+    me.register()
+    assert me.hot.registered == [], "File Actions off: neither key"
+    flags["file_actions_on"] = True
+    # one of them taken: only that one is retried, and the claim is for the job as a whole
+    class OneTaken(Hot):
+        taken = {"ctrl+option+shift+f"}
+
+        def register(self, key, callback, on_release=None):
+            return False if key in self.taken else super().register(key, callback, on_release)
+    me.hot = OneTaken()
+    me.register()
+    assert me.hot.registered == ["ctrl+option+f"] and not me.files_key_ok
+    OneTaken.taken = set()
+    me.retry_keys()
+    assert me.hot.registered == ["ctrl+option+f", "ctrl+option+shift+f"] and me.files_key_ok
+
+
+def test_the_second_file_key_is_file_ops_hotkey_all():
+    assert not hasattr(lite, "files_all")
+
+
+def test_mints_fallback_registers_both_file_keys_unless_lite_owns_them_or_file_actions_are_off(monkeypatch, scratch):
+    me = presence(monkeypatch)
+    flags = {"file_actions_on": True}
+    shortcuts = {"toggle": "", "dictate": "fn", "files": "ctrl+option+f", "files_all": "ctrl+option+shift+f"}
+    monkeypatch.setattr(ui.prefs, "get", lambda key: shortcuts if key == "shortcuts" else flags.get(key))
+    me.register_shortcuts()
+    assert {"ctrl+option+f", "ctrl+option+shift+f"} <= set(me._hotkeys.registered)
+    flags["file_actions_on"] = False
+    me._hotkeys.registered.clear()
+    me.register_shortcuts()
+    assert "ctrl+option+f" not in me._hotkeys.registered and "ctrl+option+shift+f" not in me._hotkeys.registered
+    flags["file_actions_on"] = True
+    write_owner(scratch)
+    me._hotkeys.registered.clear()
+    me.register_shortcuts()
+    assert "ctrl+option+f" not in me._hotkeys.registered, "Lite owns File Actions"
+
+
+# --- audit round 4 -----------------------------------------------------------------------------------------------------------
+
+def test_turning_file_actions_back_on_re_arms_the_keys_in_lite_and_mint(monkeypatch):
+    hops = []
+    from PyObjCTools import AppHelper
+    monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *a: hops.append(fn))
+    me = lite.Lite(hotkeys_on=False)
+    me._prefs_changed("file_actions_on", True)
+    assert len(hops) == 1 and hops[0].__wrapped__ == me.register, "Lite registers again when the File actions switch changes"
+    try:
+        from mint.app import main as main_module
+    except ImportError:
+        from mint import main as main_module
+    assert 'key in ("shortcuts", "file_actions_on")' in Path(main_module.__file__).read_text(), \
+        "Mint's fallback registers again on the same change"
+
+
+def test_gemini_failures_say_what_went_wrong(monkeypatch):
+    try:
+        from mint.core import gemini_rest
+    except ImportError:
+        from mint import gemini_rest
+    reason = dictation.gemini_reason
+    assert reason(gemini_rest.GeminiError("no_key", "x")) == "Add your Gemini key in Settings"
+    assert reason(KeyError("GEMINI_API_KEY")) == "Add your Gemini key in Settings"
+    assert reason(gemini_rest.GeminiError("busy", "429")) == "Gemini is busy - try again in a minute"
+    assert reason(RuntimeError("429 RESOURCE_EXHAUSTED quota")) == "Gemini is busy - try again in a minute"
+    assert reason(gemini_rest.GeminiError("refused", "403")) == "Your Gemini key was refused"
+    assert reason(RuntimeError("403 PERMISSION_DENIED")) == "Your Gemini key was refused"
+    assert reason(gemini_rest.GeminiError("network", "timed out")) == "Couldn't reach Gemini"
+    assert reason(OSError("boom")) == "Couldn't reach Gemini"
+
+
+def test_gemini_rest_raises_typed_errors(monkeypatch):
+    try:
+        from mint.core import gemini_keys, gemini_rest
+    except ImportError:
+        from mint import gemini_keys, gemini_rest
+    import urllib.error
+    for var in gemini_keys.ENVS:
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(gemini_rest.GeminiError) as none:
+        gemini_rest.generate(["x"], ["m"])
+    assert none.value.kind == "no_key"
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    for code, kind in ((429, "busy"), (403, "refused"), (401, "refused")):
+        def boom(request, timeout=None, code=code):
+            raise urllib.error.HTTPError("u", code, "x", {}, None)
+        monkeypatch.setattr(gemini_rest.urllib.request, "urlopen", boom)
+        monkeypatch.setattr(gemini_keys, "_bench", {})
+        with pytest.raises(gemini_rest.GeminiError) as caught:
+            gemini_rest.generate(["x"], ["m"])
+        assert caught.value.kind == kind, code
+    monkeypatch.setattr(gemini_rest.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+    with pytest.raises(gemini_rest.GeminiError) as caught:
+        gemini_rest.generate(["x"], ["m"])
+    assert caught.value.kind == "network"

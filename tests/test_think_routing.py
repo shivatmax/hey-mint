@@ -128,6 +128,9 @@ def thinks(monkeypatch):
 
 def test_hub_builder_research_and_actions(thinks, monkeypatch):
     monkeypatch.setattr(hub_builder, "_grounded_notes", lambda name: "some notes")
+    from mint.agents import tools as agent_tools                 # the API-reference look: no real web search here
+    monkeypatch.setattr(agent_tools, "web_search", lambda query, n=6: "https://docs.x.test/api/reference")
+    monkeypatch.setattr(agent_tools, "fetch_url", lambda url, limit=9000: "GET /things")
     thinks.reply["value"] = {"api_base_url": "https://api.x.test", "actions": [{"name": "a"}]}
     assert hub_builder.research("Acme")["api_base_url"] == "https://api.x.test"
     assert thinks[0]["json"] and thinks[0]["models"] == hub_builder.MODELS and thinks[0]["kind"]
@@ -363,3 +366,13 @@ def test_rescue_keeps_a_whole_array_that_comes_first():
     assert llm._json_rescue('Result: [{"name":"x"}]') == [{"name": "x"}]
     assert llm._json_rescue('Use {name} style. {"moves": [{"a": 1}], "x": 2}') == {"moves": [{"a": 1}], "x": 2}
     assert llm._json_rescue('Here [1,2,3] and {"a":1}') == {"a": 1}       # a list of plain values in passing
+
+
+def test_rescue_never_takes_a_value_from_inside_a_broken_object():
+    """Low audit items (5 Dec): a cut-off object isn't its inner list; an empty {} in the words isn't the answer."""
+    assert llm._json_rescue('{"a": "cut [1,2] off') is None
+    assert llm._json_rescue('{"a": [1,2], "b": [3') is None
+    assert llm._json_rescue('{"a": 1,} then [7, 8]') == [7, 8]            # a broken (not cut) object's insides
+    assert llm._json_rescue('Use {} for none. {"a": 1}') == {"a": 1}
+    assert llm._json_rescue('Use { as a brace. {"a": 1}') == {"a": 1}
+    assert llm._json_rescue('Nothing here: {}') == {}

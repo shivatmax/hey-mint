@@ -17,6 +17,7 @@ text saved to a file it can read_file.
 
 from __future__ import annotations
 
+import ast
 import difflib
 import json
 import logging
@@ -123,10 +124,12 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("video_edit", "video", "video_download")},
     "documents, PDFs, OCR and conversions": {
         "label": "documents and PDFs",
-        "tools": ("convert_document", "ocr_copy", "data_to_sheet", "create_pdf", "export_doc_pdf"),
+        "tools": ("convert_document", "ocr_copy", "data_to_sheet", "create_pdf", "export_doc_pdf", "transform_file"),
         "words": "convert conversion pdf word docx document markdown html epub txt ocr scan text image copy "
+                 "pages page first last split merge combine rotate compress smaller shrink size mb kb resize "
+                 "png jpg jpeg heic webp gif mp3 mp4 m4a wav zip unzip background metadata location file files "
                  "table data excel translate file language hindi export google doc",
-        "prompts": ("convert",)},
+        "prompts": ("convert", "file_ops")},
     "spreadsheets": {
         "label": "spreadsheets",
         "tools": ("make_spreadsheet", "edit_spreadsheet"),
@@ -158,7 +161,8 @@ FAMILIES: dict[str, dict] = {
     "tidying and merging folders": {
         "label": "tidying folders",
         "tools": ("tidy", "merge_folders"),
-        "words": "tidy clean organise organize sort folder downloads desktop merge folders duplicates",
+        "words": "tidy clean organise organize organised organized arrange rearrange neat neaten messy icons sort "
+                 "folder downloads desktop merge folders duplicates",
         "prompts": ("tidy", "merge")},
     "meetings and Google Meet calls": {
         "label": "meetings",
@@ -405,6 +409,8 @@ def live_tools(full: list[types.Tool]) -> list[types.Tool]:
     _served.clear()                    # a new session: the model has read nothing yet
     _shown.clear()
     _kits.clear()
+    _after.clear()
+    _recent.clear()
     if not enabled():
         return full
     hidden = {n for n in _catalog if n not in CORE}
@@ -506,6 +512,7 @@ def _sources() -> dict:
     from mint.tools import connector_agent
     from mint.tools import connector_maker
     from mint.tools import convert
+    from mint.tools import file_ops
     from mint.tools import hub
     from mint.voice import dictation
     from mint.tools import extra as extra_tools
@@ -657,13 +664,168 @@ def _named(text: str) -> str:
     return text if name == "Mint" else text.replace("Mint", name)
 
 
-def _schema(decl: types.FunctionDeclaration) -> str:
+def _schema_dict(decl: types.FunctionDeclaration) -> dict:
     if getattr(decl, "parameters_json_schema", None):
-        schema = decl.parameters_json_schema
-    else:
-        from mint.app.background import _json_schema
-        schema = _json_schema(decl.parameters)
-    return json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+        return decl.parameters_json_schema
+    from mint.app.background import _json_schema
+    return _json_schema(decl.parameters)
+
+
+def _schema(decl: types.FunctionDeclaration) -> str:
+    return json.dumps(_schema_dict(decl), ensure_ascii=False, separators=(",", ":"))
+
+
+def _arg_names(schema: dict | None) -> str:
+    """'query (required), max_results' - the argument names of a tool's schema, short."""
+    schema = schema if isinstance(schema, dict) else {}
+    required = set(schema.get("required") or [])
+    names = [f"{n} (required)" if n in required else str(n) for n in (schema.get("properties") or {})]
+    return ", ".join(names) or "none"
+
+
+def _bad_json(inner: str, schema: dict | None) -> str:
+    """The answer to arguments that are not an object even after lenient reading: the names, and one valid example,
+    so the model fixes it in one step (it sometimes writes the schema itself, or a Python dict)."""
+    schema = schema if isinstance(schema, dict) else {}
+    props = list(schema.get("properties") or {})
+    required = [r for r in (schema.get("required") or []) if r in props] or props[:1]
+    example = json.dumps({r: "..." for r in required}) if required else "{}"
+    return (f"NOT RUN: `args` for {inner} is not valid JSON. Pass one JSON object with double quotes, e.g. "
+            f"{example}. Argument names: {_arg_names(schema)}. (Not the schema - just the values.)")
+
+
+def _strip_commas_and_words(text: str, python: bool) -> str:
+    """Outside strings: drop a comma before } or ], and (python=True) turn true/false/null into True/False/None."""
+    out: list[str] = []
+    i, quote = 0, ""
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        elif ch == ",":
+            rest = text[i + 1:].lstrip()
+            if not rest or rest[0] in "}]":
+                i += 1
+                continue
+            out.append(ch)
+        elif python and (ch.isalpha() or ch == "_") and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            word = re.match(r"[A-Za-z_]\w*", text[i:]).group(0)
+            out.append({"true": "True", "false": "False", "null": "None"}.get(word, word))
+            i += len(word)
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _first_object(text: str) -> str | None:
+    """The first balanced {...} in `text` (strings of either quote kind are skipped), or None."""
+    start = text.find("{")
+    while start != -1:
+        depth, quote, i = 0, "", start
+        while i < len(text):
+            ch = text[i]
+            if quote:
+                if ch == "\\":
+                    i += 1
+                elif ch == quote:
+                    quote = ""
+            elif ch in "'\"":
+                quote = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start:i + 1]
+            i += 1
+        start = text.find("{", start + 1)
+    return None
+
+
+_FREE_TEXT_CUT = re.compile(r'(["\'])(?:query|question|text|about|search)\1\s*:\s*(["\'])(?:(?!\2).)*$', re.S)
+
+
+def _close_open(text: str) -> str | None:
+    """`text` from its first '{' with an unterminated string and unclosed brackets closed, or None when nothing
+    is open (or a closer doesn't match its opener)."""
+    start = text.find("{")
+    if start == -1:
+        return None
+    text = text[start:].rstrip()
+    stack: list[str] = []
+    quote, i = "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack or stack.pop() != ch:
+                return None
+        i += 1
+    if not stack and not quote:
+        return None
+    if not quote and not text.rstrip().endswith(('"', "'", "}", "]", ",")):
+        return None                     # cut after a bare number or word ("max_results":1 of 10): not finished
+    if quote and not _FREE_TEXT_CUT.search(text):
+        # Cut inside a value that is not free text (a url, a path, an id): finishing it would make up a different
+        # one (https://exam -> another host). Only a search's words may be shortened.
+        return None
+    if quote and text.endswith("\\"):
+        text = text[:-1]
+    out = (text + quote).rstrip()
+    if out.endswith(","):
+        out = out[:-1]
+    if out.endswith(":"):
+        return None                     # a name with no value: nothing sensible to finish it with
+    return out + "".join(reversed(stack))
+
+
+def lenient_object(text: str, finish: bool = False) -> dict | None:
+    """The arguments as a dict, from what the voice model really writes: JSON; single quotes; a trailing comma;
+    Python True/False/None; the object inside prose or a ```json fence. No eval: json, then ast.literal_eval (which
+    reads literals only). finish=True also reads an object that was cut off (closing its string and brackets) -
+    only for read-only tools, where a shortened search is harmless. None when no object can be read."""
+    text = str(text or "").strip()
+    if not text:
+        return {}
+    candidates = [text]
+    inner = _first_object(text)
+    if inner and inner != text:
+        candidates.append(inner)
+    closed = _close_open(text) if finish else None
+    if closed and closed != text:
+        # Cut off mid-object (4 Dec: '{"max_results":5,"query":"top open source voice assistant GitHub' sent 19
+        # times, each refused as not JSON): close the open string and brackets and read that.
+        candidates.append(closed)
+    for candidate in candidates:
+        for attempt in (lambda t: json.loads(t),
+                        lambda t: json.loads(_strip_commas_and_words(t, False)),
+                        lambda t: ast.literal_eval(_strip_commas_and_words(t, True))):
+            try:
+                value = attempt(candidate)
+            except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+                continue
+            if isinstance(value, dict):
+                return value
+    return None
 
 
 def find(query: str, budget: int = BUDGET) -> str:
@@ -677,6 +839,7 @@ def find(query: str, budget: int = BUDGET) -> str:
         return (f"{own} is already one of your tools - call it directly, not through use_tool. Its full notes: "
                 f"{_named(decl.description or '')}\n  args: {_schema(decl)}")[:budget]
     best = rank(query)
+    _remember(*reversed(best))
     # A connected app's own tools (hub.py) come first when the request names the app ("my linear issues") or
     # nothing of Mint's matches; a word one of its tools happens to have ("grocery note" vs Linear's
     # get_release_note) only gets a little room after Mint's own. Either way the whole answer fits `budget`.
@@ -784,6 +947,7 @@ def pack(groups: list[str], about: str = "", budget: int = PACK_BUDGET, again: b
             _served.add(family)
         names = [n for n in info["tools"] if n in _all() and not (enabled() and n in CORE)]
         names.sort(key=lambda n: -len(wanted & set(_words(f"{n} {_all()[n].description or ''}"))))
+        _remember(*names)
         for name in names:
             if name in _shown:
                 known.append(name)
@@ -891,7 +1055,11 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
     inner = " ".join(str(args.get("name") or args.get("tool") or "").split()).strip("`'\"")
     raw = args.get("args", args.get("arguments", {}))
     if not inner:
-        return name, args, "use_tool needs `name`: the tool to run (find_tools lists them)."
+        guessed = _infer_name(raw)
+        if not guessed:
+            return name, args, ("use_tool needs `name`: the tool to run (find_tools lists them), e.g. "
+                                'use_tool(name="web_search", args={"query": "..."}).')
+        inner = guessed
     if inner in BRIDGE:
         return name, args, f"use_tool runs a tool; call {inner} directly."
     known = _all()
@@ -907,14 +1075,9 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
     if isinstance(raw, dict):
         inner_args = raw
     else:
-        text = str(raw or "").strip()
-        try:
-            inner_args = json.loads(text) if text else {}
-        except ValueError:
-            return name, args, (f"NOT RUN: `args` for {inner} is not valid JSON. Pass a JSON object, e.g. "
-                                f"{{\"key\": \"value\"}}. Its arguments: {_schema(known[inner])}")
-        if not isinstance(inner_args, dict):
-            return name, args, f"NOT RUN: `args` must be a JSON object. Arguments of {inner}: {_schema(known[inner])}"
+        inner_args = lenient_object(str(raw or ""), finish=inner in READ_ONLY)
+        if inner_args is None:
+            return name, args, _bad_json(inner, _schema_dict(known[inner]))
     required = list(getattr(known[inner].parameters, "required", None) or [])
     missing = [r for r in required if inner_args.get(r) in (None, "")]
     if missing:
@@ -924,12 +1087,65 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
         return name, args, (f"NOT RUN: {inner} needs {', '.join(missing)}. Its arguments: "
                             f"{_schema(known[inner])}")
     family = family_of(inner)
-    if enabled() and inner not in CORE and family not in _served and guide(family):
-        # Called without find_tools: its rules (when to record, what never to send...) were never read.
+    if enabled() and inner not in CORE and family in READ_FIRST and family not in _served and guide(family):
+        # Recording a call has consent rules ("Never start recording..."): those are read before it runs.
         _served.add(family)
         return name, args, (f"NOT RUN yet - first read how {inner} is used, then call use_tool again with "
                             f"the right args:\n{guide(family)[:GUIDE_MAX]}\nIts arguments: {_schema(known[inner])}")
+    if enabled() and inner not in CORE and family not in _served and guide(family):
+        # Called without find_tools: its rules (when to record, what never to send...) were never read. It runs
+        # anyway (risky actions still go through the guard) and the rules come with its result: refusing it first
+        # cost a turn and the model often gave up there ("I can't get the arguments right", 14 Oct).
+        _served.add(family)
+        _after[inner] = f"\n[How {inner} is used, for next time: {guide(family)[:GUIDE_MAX]}]"
+    _remember(inner)
     return inner, inner_args, ""
+
+
+READ_FIRST = {"meetings and Google Meet calls"}
+# Tools that only read or look things up. Only these may be guessed from their arguments (a use_tool call with no
+# name) or run with arguments that were cut off and closed: guessing or truncating anything that changes, sends or
+# deletes could do the wrong thing (a cut-off email body, a path prefix, delete_skill for run_routine).
+READ_ONLY = frozenset({"web_search", "read_url", "find_files", "find_screenshot", "find_skill", "read_file",
+                       "recall", "recall_history", "calendar_events", "list_emails", "read_email", "list_memories",
+                       "list_skills", "list_open", "list_windows", "list_accounts", "list_agents", "agent_status",
+                       "get_status", "setup_status", "video_info", "ui_elements", "read_window"})   # rules that must be read before the tool runs, not after
+_after: dict[str, str] = {}        # a tool's how-to, added to its next result (unwrap ran it without find_tools)
+_recent: list[str] = []            # tools offered or run lately, newest last: for a use_tool call with no name
+RECENT_KEEP = 40
+
+
+def _remember(*names: str) -> None:
+    for n in names:
+        if n in _recent:
+            _recent.remove(n)
+        _recent.append(n)
+    del _recent[:-RECENT_KEEP]
+
+
+def _infer_name(raw) -> str:
+    """The tool a use_tool call with no `name` meant, from its arguments alone (4 Dec: web_search's
+    {"query": ..., "max_results": 5} sent 19 times with no name, each refused). Only a read-only tool is ever
+    guessed, and only when exactly one fits - all the given names are its own and its required ones are there -
+    among the whole catalog, or else among the tools offered lately. '' when unsure."""
+    given = raw if isinstance(raw, dict) else lenient_object(str(raw or ""), finish=True)
+    if not given:
+        return ""
+    keys = set(given)
+    known = _all()
+
+    def fits(n: str) -> bool:
+        schema = _schema_dict(known[n]) if n in known else {}
+        props = set((schema or {}).get("properties") or {})
+        required = set((schema or {}).get("required") or [])
+        return bool(props) and keys <= props and required <= keys
+
+    every = [n for n in known if n not in BRIDGE and fits(n)]
+    if len(every) != 1:
+        # Several fit: only one offered for this very request (the last find_tools / toolkit) may be taken.
+        recent = [n for n in _recent[-12:] if n in every]
+        every = recent if len(recent) == 1 else []
+    return every[0] if every and every[0] in READ_ONLY else ""
 
 
 def _connected_call(inner: str, raw) -> tuple[str, dict, str] | None:
@@ -944,14 +1160,9 @@ def _connected_call(inner: str, raw) -> tuple[str, dict, str] | None:
     if isinstance(raw, dict):
         args = raw
     else:
-        text = str(raw or "").strip()
-        try:
-            args = json.loads(text) if text else {}
-        except ValueError:
-            return "use_tool", {"name": inner}, (f"NOT RUN: `args` for {inner} is not valid JSON. Its arguments: "
-                                                 f"{json.dumps(found['schema'])[:900]}")
-        if not isinstance(args, dict):
-            return "use_tool", {"name": inner}, f"NOT RUN: `args` must be a JSON object for {inner}."
+        args = lenient_object(str(raw or ""))
+        if args is None:
+            return "use_tool", {"name": inner}, _bad_json(inner, found["schema"])
     missing = [r for r in (found["schema"].get("required") or []) if args.get(r) in (None, "")]
     if missing:
         return "use_tool", {"name": inner}, (f"NOT RUN: {inner} needs {', '.join(missing)}. Its arguments: "
@@ -963,6 +1174,8 @@ def _connected_call(inner: str, raw) -> tuple[str, dict, str] | None:
 
 def fit(name: str, result):
     """A result too big for the conversation: its start and end, and where the whole text is."""
+    if isinstance(result, str) and name in _after:
+        result += _after.pop(name)
     if not isinstance(result, str) or len(result) <= RESULT_CAP or name in NEVER_CUT:
         return result
     path = _spill(name, result)
@@ -1003,4 +1216,6 @@ def reset() -> None:
     _served.clear()
     _shown.clear()
     _kits.clear()
+    _after.clear()
+    _recent.clear()
 

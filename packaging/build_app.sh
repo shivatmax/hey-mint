@@ -133,6 +133,11 @@ find "$SITE" -type f \( -name '*.pyi' -o -name '*.pyx' -o -name '*.pxd' -o -name
   -o -name '*.cpp' \) -delete
 "$PY" -m pip uninstall --quiet --yes pip >/dev/null 2>&1 || true
 find "$PYHOME" -name '__pycache__' -type d -prune -exec rm -rf {} +
+
+# Every library in requirements.txt must import with the app's own Python (a build once shipped without httpx and
+# web_search failed for that user). After the slimming above, so what it removed is tested too.
+PYTHONDONTWRITEBYTECODE=1 "$PY" -I "$ROOT/packaging/check_runtime.py" requirements.txt \
+  || { echo "the app's Python is missing libraries Mint needs (see above): not building the DMG" >&2; exit 1; }
 # The standard library is compiled here; the libraries (~95 MB of .pyc) are compiled on first use instead, into
 # ~/Library/Caches/Hey Mint/pycache (sitecustomize.py below) - never inside the app, whose signature covers it.
 # unchecked-hash: Python never compares them with the sources, so it never tries to rewrite one inside the app.

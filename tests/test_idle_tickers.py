@@ -35,6 +35,27 @@ except ImportError:
     from mint import timeline, trackers
 
 
+@pytest.fixture(autouse=True)
+def _no_real_display_look(monkeypatch):
+    """powerstate._probe asks the window server whether the display sleeps: here never (the Mac running the tests
+    may be doing either), so only what a test says (_notice, _away) decides."""
+    monkeypatch.setattr(powerstate, "_probe", lambda: (False, False))
+
+
+def _in_thread(fn):
+    """Run fn() in a thread. -> (started, done, result): `started` is set just before fn is called, `done` when it
+    returned. Waits are on events, never on a guessed number of seconds."""
+    started, done, result = threading.Event(), threading.Event(), []
+
+    def body():
+        started.set()
+        result.append(fn())
+        done.set()
+    threading.Thread(target=body, daemon=True).start()
+    assert started.wait(5)
+    return done, result
+
+
 def _away(monkeypatch, asleep=True):
     monkeypatch.setattr(powerstate, "_probe", lambda: (asleep, False))
     powerstate._state["until"] = -1e9
@@ -90,25 +111,35 @@ def test_waking_tells_the_listeners_once_and_only_on_the_way_back():
 
 def test_a_nap_ends_the_moment_the_display_wakes():
     powerstate._notice(asleep=True)
-    threading.Timer(0.1, lambda: powerstate._notice(asleep=False)).start()
-    started = time.monotonic()
-    powerstate.nap(5.0)
-    assert time.monotonic() - started < 1.0
+    gen = powerstate.generation()                             # (what a loop reads before its own look)
+    done, _ = _in_thread(lambda: powerstate.nap(30.0, gen))
+    powerstate._notice(asleep=False)                          # wakes it, or it ends at once if it began after
+    assert done.wait(5), "the nap did not end when the display woke"
     started = time.monotonic()
     powerstate.nap(0.05)                                      # nothing changes: the whole nap
-    assert 0.04 < time.monotonic() - started < 1.0
+    assert time.monotonic() - started >= 0.04
 
 
 def test_waiting_for_someone_returns_at_once_when_present_and_on_wake_when_not():
-    started = time.monotonic()
-    assert powerstate.wait_present(5.0) and time.monotonic() - started < 0.1
+    assert powerstate.wait_present(5.0)                       # present: no wait at all (the test would hang if not)
     powerstate._notice(asleep=True)
-    threading.Timer(0.1, lambda: powerstate._notice(asleep=False)).start()
-    started = time.monotonic()
-    assert powerstate.wait_present(5.0)
-    assert time.monotonic() - started < 1.0
+    done, result = _in_thread(lambda: powerstate.wait_present(30.0))
+    powerstate._notice(asleep=False)
+    assert done.wait(5) and result == [True]
     powerstate._notice(asleep=True)
     assert not powerstate.wait_present(0.05)                  # still away after the timeout
+
+
+def test_a_look_that_began_before_a_notification_cannot_undo_it(monkeypatch):
+    """_fresh asks the window server (slow); a wake noticed while it was asking is newer than its answer."""
+    def slow_probe():
+        powerstate._notice(asleep=False)                      # the wake notification lands during the look
+        return True, False                                    # ... and the look, taken before it, says "asleep"
+    monkeypatch.setattr(powerstate, "_probe", slow_probe)
+    powerstate._notice(asleep=True)
+    powerstate._state["until"] = -1e9                         # the cached answer ran out: a look is due
+    powerstate._fresh()
+    assert not powerstate.display_asleep() and not powerstate.away()
 
 
 def test_stretch_rests_every_ticker_while_away_and_only_calm_ones_in_low_power(monkeypatch):
@@ -206,12 +237,15 @@ def test_the_clipboard_watcher_stops_while_nobody_is_there_and_looks_at_once_on_
     assert naps[-1] == clip_tools.WATCH_LOW_POWER
     _low_power(False)
     powerstate._notice(asleep=True)
-    monkeypatch.setattr(powerstate, "nap", _only_here(powerstate.nap,
-                                                      lambda s: pytest.fail("no looks while nobody is there")))
-    threading.Timer(0.1, lambda: powerstate._notice(asleep=False)).start()
-    started = time.monotonic()
-    clip_tools._watch_pause()                                 # blocks while away ...
-    assert 0.05 < time.monotonic() - started < 1.0            # ... and the next look (the change count) is at once
+    naps.clear()
+    mine = []
+    real_nap = powerstate.nap
+    monkeypatch.setattr(powerstate, "nap",                      # (Mint's own loops from other tests keep the real one)
+                        lambda s, *a: naps.append(s) if threading.get_ident() in mine else real_nap(s, *a))
+    done, _ = _in_thread(lambda: (mine.append(threading.get_ident()), clip_tools._watch_pause())[1])
+    powerstate._notice(asleep=False)                          # blocks while away ... then returns at once
+    assert done.wait(5)                                       # ... and the next look (the change count) is at once
+    assert naps == []                                         # (no timed looks in between)
 
 
 def test_the_trackers_loop_sleeps_for_good_with_nothing_watched(monkeypatch):
@@ -251,9 +285,10 @@ def test_the_timeline_stops_after_idle_while_nobody_is_there(monkeypatch):
     timeline._pause()
     assert calls[-1] == ("nap", timeline.EVERY_LOW_POWER)
     monkeypatch.setattr(timeline, "enabled", lambda: False)
-    monkeypatch.setattr(timeline.time, "sleep", _only_here(time.sleep, lambda s: calls.append(("sleep", s))))
+    waits = []
+    monkeypatch.setattr(timeline, "_wake", types.SimpleNamespace(clear=lambda: None, wait=waits.append))
     timeline._pause()
-    assert calls[-1] == ("sleep", timeline.OFF_EVERY)
+    assert waits == [timeline.OFF_MAX]                        # off: asleep until the setting changes (no 15 s look)
 
 
 def test_the_battery_reading_slows_down_while_nobody_sees_it(monkeypatch):
@@ -304,25 +339,51 @@ def _mint():
     return m
 
 
-def test_a_resting_connection_looks_rarely_while_away_and_at_once_on_wake(monkeypatch):
+@pytest.mark.parametrize("state, expected", [("away", 3.0), ("low", 2.0), ("present", 1.0)])
+def test_a_resting_connection_looks_at_the_interval_of_the_moment(monkeypatch, state, expected):
+    """How long it waits between two looks is computed, not slept: the wait is captured, not waited."""
     m = _mint()
-    looks = []
-    real = m._link_needed
-    m._link_needed = lambda: looks.append(1) or real()
+    # The moment is given straight to what the session asks: a display notice could be undone by a thread another
+    # test left running (seen once in a full run), and this test is about the interval chosen, not powerstate.
+    monkeypatch.setattr(powerstate, "away", lambda: state == "away")
+    monkeypatch.setattr(powerstate, "low_power", lambda: state == "low")
+    waits = []
+
+    async def go():
+        m.loop = asyncio.get_running_loop()
+        me = asyncio.current_task()
+        real_wait_for = asyncio.wait_for
+
+        async def capture(awaitable, timeout=None):
+            if asyncio.current_task() is not me:
+                return await real_wait_for(awaitable, timeout)
+            waits.append(timeout)
+            awaitable.close()                                 # (the unawaited event.wait())
+            m._pending_text.append("hi")                      # something needs the connection: the loop ends
+        monkeypatch.setattr(session_mod.asyncio, "wait_for", capture)
+        await m._until_needed()
+    asyncio.run(go())
+    assert waits == [expected] and not m._resting_link
+
+
+def test_a_display_wake_stirs_a_resting_connection_at_once():
+    m = _mint()
     powerstate._notice(asleep=True)
 
     async def go():
         m.loop = asyncio.get_running_loop()
         waiting = asyncio.create_task(m._until_needed())
-        await asyncio.sleep(1.5)
-        assert not waiting.done() and len(looks) == 1        # away: not once a second
+        for _ in range(2000):                                 # until it rests on its stir event (event-driven)
+            if getattr(m, "_stir_event", None) is not None and m.stir in powerstate._wake_fns:
+                await asyncio.sleep(0)
+                break
+            await asyncio.sleep(0.001)
+        assert not waiting.done()
         m._pending_text.append("hi")                          # (no stir: e.g. an agent's report)
-        powerstate._notice(asleep=False)                      # the display wakes: stirred at once
-        started = time.monotonic()
+        powerstate._notice(asleep=False)                      # the display wakes: stirred at once, not after 3 s
         await asyncio.wait_for(waiting, 2)
-        return time.monotonic() - started
-    took = asyncio.run(go())
-    assert took < 0.5 and not m._resting_link
+    asyncio.run(go())
+    assert not m._resting_link
     assert m.stir not in powerstate._wake_fns                 # not left behind
 
 

@@ -295,15 +295,6 @@ def _failed(result: str) -> bool:
                             "suspected no-op")) or " failed" in head
 
 
-def _password_field() -> bool:
-    try:
-        from mint.screen.axkit import attr, focused_element
-        element = focused_element()          # the front app's; never Mint's own (read in process)
-        return element is not None and attr(element, "AXSubrole") == "AXSecureTextField"
-    except Exception:
-        return False
-
-
 def check(name: str, args: dict, result: str) -> str:
     """The loop warning to add to `result`, or ''."""
     now = time.monotonic()
@@ -426,52 +417,18 @@ def _risky(text: str, request: str | None = None) -> str:
 
 # --- Paths ----------------------------------------------------------------------------------
 
-_SECRET_DIRS = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".config/gh",
-                ".config/gcloud", "Library/Keychains", "Library/Cookies", "Library/Messages", "Library/Mail",
-                "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
-                "Library/Application Support/BraveSoftware", "Library/Application Support/Arc",
-                "Library/Application Support/Microsoft Edge", "Library/Application Support/com.apple.TCC",
-                "Library/Group Containers", "Library/Containers/com.apple.mail",
-                "Library/Application Support/AddressBook", "Library/Accounts")
-_SECRET_NAMES = re.compile(
-    r"^(\.env(\..+)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*\.keychain(-db)?|.*\.kdbx|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|"
-    r"\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(\.json)?|secrets?\.(json|ya?ml|toml|txt)|"
-    r"service[-_]account.*\.json|bank\.json|voiceprint\.json)$", re.I)
 _PLACES = {"desktop": HOME / "Desktop", "documents": HOME / "Documents", "downloads": HOME / "Downloads",
            "home": HOME, "pictures": HOME / "Pictures", "movies": HOME / "Movies", "music": HOME / "Music",
            "icloud": HOME / "Library" / "Mobile Documents" / "com~apple~CloudDocs",
            "icloud drive": HOME / "Library" / "Mobile Documents" / "com~apple~CloudDocs",
            }
 _ROOTS = (HOME, Path("/tmp"), Path("/private/tmp"), Path("/Volumes"))
+from mint.core.safe_paths import _SECRET_DIRS, _SECRET_NAMES, _blocked, _password_field  # noqa: E402,F401 (one list for Mint and Lite)
 
 
 def _short(path: Path) -> str:
     text = str(path)
     return "~" + text[len(str(HOME)):] if text.startswith(str(HOME)) else text
-
-
-def _blocked(path: Path, write: bool = False) -> str:
-    """Why `path` is off limits, or ''."""
-    try:
-        real = path.resolve()
-    except Exception:
-        real = path
-    if not any(real == root or root in real.parents for root in _ROOTS):
-        return f"{_short(real)} is outside the home folder; Mint only works with files in the home folder."
-    relative = str(real)[len(str(HOME)) + 1:] if HOME in real.parents else ""
-    for secret in _SECRET_DIRS:
-        if relative == secret or relative.startswith(secret + "/"):
-            return f"{_short(real)} holds private keys, passwords or app data; Mint does not open it."
-    if _SECRET_NAMES.match(real.name):
-        return f"{real.name} looks like a key, password or credentials file; Mint does not open it."
-    if write and relative:
-        parts = relative.split("/")
-        icloud = relative.startswith("Library/Mobile Documents/")
-        if (parts[0] == "Library" and not icloud) or any(p.startswith(".") for p in parts[:-1]) \
-                or (len(parts) == 1 and parts[0].startswith(".")):
-            return (f"{_short(real)} is a system or hidden location; Mint only writes to normal folders "
-                    "(Desktop, Documents, Downloads, projects...).")
-    return ""
 
 
 def _spotlight(name: str, limit: int = 8) -> list[Path]:

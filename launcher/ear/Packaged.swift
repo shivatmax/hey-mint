@@ -21,6 +21,44 @@ enum Packaged {
 
     /// Copy Mint's code and models out of the app if they are missing or from another build,
     /// and point .venv at the bundled Python (the app may have been moved since).
+    /// An older copy of the app (a stale build, a copy in the Trash or Downloads that macOS opened by its bundle id)
+    /// must never replace a newer installed Mint: it would downgrade the code everyone else runs (5 Dec 2026).
+    struct OlderBuild: LocalizedError {
+        let mine: String, installed: String
+        var errorDescription: String? {
+            "This copy of Hey Mint (\(mine)) is older than the one already installed (\(installed)), so it left it "
+                + "alone. Open Hey Mint from your Applications folder."
+        }
+    }
+
+    /// "0.8.4-6f4abb3" / "0.8.4" -> [0, 8, 4]; nil when it isn't a version.
+    static func version(_ text: String?) -> [Int]? {
+        guard let text else { return nil }
+        let core = text.split(separator: "-").first.map(String.init) ?? ""
+        let parts = core.split(separator: ".").compactMap { Int($0) }
+        return parts.count >= 2 && parts.count == core.split(separator: ".").count ? parts : nil
+    }
+
+    static func newer(_ a: [Int], than b: [Int]) -> Bool {
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+
+    /// The version installed now: the newer of the install stamp and the installed code's own __version__.
+    static func installedVersion(stamp: String?) -> (text: String, parts: [Int])? {
+        var best: (String, [Int])? = nil
+        if let s = stamp, let v = version(s) { best = (s, v) }
+        if let code = try? String(contentsOfFile: root + "/mint/__init__.py", encoding: .utf8),
+           let line = code.split(separator: "\n").first(where: { $0.hasPrefix("__version__") }),
+           let quoted = line.split(separator: "\"").dropFirst().first, let v = version(String(quoted)) {
+            if best == nil || newer(v, than: best!.1) { best = (String(quoted), v) }
+        }
+        return best.map { (text: $0.0, parts: $0.1) }
+    }
+
     static func prepare() throws {
         let fm = FileManager.default
         try fm.createDirectory(atPath: root + "/models", withIntermediateDirectories: true)
@@ -28,6 +66,11 @@ enum Packaged {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? "unknown"
         let stampPath = root + "/.app-build"
         let stamp = (try? String(contentsOfFile: stampPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let mine = version(build), let installed = installedVersion(stamp: stamp),
+           newer(installed.parts, than: mine), fm.fileExists(atPath: root + "/mint") {
+            Log.write("[app] refused: this copy is \(build), \(installed.text) is installed - not downgrading")
+            throw OlderBuild(mine: build, installed: installed.text)
+        }
         if stamp != build || !fm.fileExists(atPath: root + "/mint") {
             if fm.fileExists(atPath: root + "/mint") { try fm.removeItem(atPath: root + "/mint") }
             try fm.copyItem(atPath: app + "/mint", toPath: root + "/mint")

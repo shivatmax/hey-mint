@@ -22,10 +22,10 @@ This app answers READY (its orb and menu are up: the Ear hides its own) and
 STOP (its microphone runs: the Ear stops listening).
 
 The heartbeat: while this app runs, a timer on the MAIN thread writes
-"<pid> <count> <allow>" to $MINT_HEARTBEAT every 2 s. Mint is an accessory app
+"<pid> <count> <allow>" to $MINT_HEARTBEAT every 5 s. Mint is an accessory app
 (no Dock icon, not in Force Quit), so when its main thread hung nothing could
 stop it but restarting the Mac. Now the Ear watches the count: no change for
-10 s and it shows a "Mint isn't responding" menu-bar item (Restart / Quit);
+15 s and it shows a "Mint isn't responding" menu-bar item (Restart / Quit);
 none for `allow` seconds (30) and it asks for every thread's stack (SIGUSR1,
 into mint.log), then stops this process and starts it again. In-process,
 `watch_main_thread` logs the main thread's stack once it has been stuck for
@@ -171,9 +171,9 @@ def connect() -> Link | None:
 
 # --- the heartbeat: the Ear's watchdog -----------------------------------------------
 
-BEAT_EVERY = 3.0          # seconds between beats (a main-thread timer; the Ear counts 6 s quiet as hung)
+BEAT_EVERY = 5.0          # seconds between beats (a main-thread timer; the Ear counts 12 s quiet as hung: Watchdog.swift)
 ALLOW = 30                # no beat for this long: the Ear calls Mint hung (the default it is told)
-STUCK_LOG = 10.0          # the in-process watcher logs the main thread's stack after this long
+STUCK_LOG = 15.0          # the in-process watcher logs the main thread's stack after this long
 
 _beat = {"fd": None, "count": 0, "allow": ALLOW, "at": 0.0, "timer": None, "target": None}
 
@@ -228,7 +228,7 @@ def start_heartbeat() -> bool:
     target = _MintHeartbeat.alloc().init()
     timer = AppKit.NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
         BEAT_EVERY, target, "tick:", None, True)
-    timer.setTolerance_(0.5)
+    timer.setTolerance_(1.0)
     # Common modes: it beats during a menu, a drag or an alert too - only a blocked main thread stops it.
     AppKit.NSRunLoop.mainRunLoop().addTimer_forMode_(timer, AppKit.NSRunLoopCommonModes)
     _beat["timer"], _beat["target"] = timer, target

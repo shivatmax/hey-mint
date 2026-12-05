@@ -46,7 +46,9 @@ def _automation_hint(output: str, app: str) -> str:
 # NSPasteboard is not thread-safe: the clipboard-history watcher reading it while a tool wrote to it
 # crashed Python (NSRangeException / segfault in _updateTypeCacheIfNeeded). Everyone who touches the
 # pasteboard holds this lock; the watcher skips a beat when it is busy.
-BOARD_LOCK = threading.RLock()
+from mint.app.lite_client import BoardLock  # noqa: E402
+
+BOARD_LOCK = BoardLock()      # (a threading.RLock that also tells Mint Lite's clipboard watcher when Mint is using it)
 
 
 def _not_a_copy(board) -> None:

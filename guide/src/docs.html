@@ -299,6 +299,17 @@ open ~/Applications/Mint.app</pre>
   <p>Each model shows its download size, how many words in 100 it gets wrong and how fast it is. If you already use Handy, the model it downloaded is used as it is, and <em>Add them</em> brings over Handy's custom words. Like Handy, Mint spells your words right (“Charge B” → “ChargeBee”), drops “um” and “uh”, and keeps a stuttered word once; <em>Also clean it up with AI</em> adds Gemini's tidy-up on top (it sends the text, not your voice). The <b>History</b> keeps your last dictations with their recordings: copy one, transcribe it again with another model, or delete it. <em>Meeting transcripts: On this Mac</em> does the same for recorded meetings, and with the <em>Speaker labels</em> helper the call's voices are told apart.</p>
 </section>
 
+<section id="mint-lite" data-group="Start">
+  <h2>Mint Lite: the small helper</h2>
+  <p class="lead">Dictation, the clipboard, meeting notes and File Actions don't need the full Mint. A small helper runs them, so they work even while Mint itself is asleep.</p>
+  <p>The helper starts with the app and uses very little memory (about 50 MB, against about 420 MB for the full Mint). The full Mint wakes up only when you talk to it, and goes back to sleep when you stop. That is why your battery and memory stay calm.</p>
+  <ul>
+    <li><b>The helper looks after:</b> hold-to-dictate, the clipboard (<kbd>⌃⌥V</kbd>), spotting and recording calls, and the File Actions keys.</li>
+    <li><b>If the helper ever stops,</b> the full Mint takes those keys over within about 30 seconds, so they never go dead. The app starts the helper again by itself.</li>
+    <li><b>Nothing to set up.</b> You will not see it, and there is no switch for it.</li>
+  </ul>
+</section>
+
 <section id="island" data-group="Using Mint">
   <h2>The island: Mint changes shape</h2>
   <p class="lead">Like the Dynamic Island, the orb turns into whatever is going on, then springs back. A tiny Mint, still blinking and watching your pointer, stays where the orb was. Click it for the chat.</p>
@@ -478,6 +489,8 @@ open ~/Applications/Mint.app</pre>
   <p>Turn on 🎥 and Mint also records a video of the call's window, with sound, into the same meeting folder. Turn off 🎙 and only the call is recorded. Asking for a summary in the middle doesn't stop the recording: you get the notes so far, and it carries on.</p>
   <p><strong>Only real meetings.</strong> Mint offers to record for call apps (Zoom, Teams, FaceTime, Webex, Slack and others) and for Meet, Zoom or Teams open in Chrome, Safari, Arc, Edge or Brave - never for ChatGPT, Claude or Gemini voice, dictation apps or a chat app's voice note. The mic has to stay in use about 15 seconds first.</p>
   <p><strong>A small recorder.</strong> While it records, the capsule is a compact recorder: a red dot, the time, the sound level and stop. Minimise it to a tiny pill, or hide it - recording carries on and Mint stays usable; say <q>show the recorder</q> to bring it back. When everyone has left and the sound stops, Mint stops by itself (Settings: after 15 seconds to 5 minutes; muting yourself doesn't count as leaving) and writes the notes; a notification says when they're ready. Turn on <em>Record meetings automatically</em> to skip the ● press.</p>
+  <p><strong>The ● in the menu bar.</strong> While a meeting is recording, a red ● with the minutes so far sits in the menu bar, even if you hid the recorder. Click it for three choices: <b>Show recorder</b>, <b>Stop and save notes</b> and <b>Minimise</b>. It goes away when the recording ends.</p>
+  <p>Meetings are looked after by the <a href="#mint-lite">small helper</a>, so they are noticed and recorded even when the full Mint is asleep. The notes are written in a separate short job that closes when it is done. If that fails, Mint tries once more, then tells you plainly.</p>
   <p><strong>How it hears who said what.</strong> Your microphone and the call's sound are two separate tracks, so “You” and “Others” are never mixed up. Transcription runs on your Mac (Parakeet or Whisper, the same engine as dictation) or Gemini if no model is installed; on your Mac, a speaker model also tells the other voices apart (Speaker 1, 2…), and names are filled in where the conversation makes them clear. With <a href="#think-with-claude">Think with Claude</a>, the notes are written on your Claude plan; otherwise Gemini writes them.</p>
   <p class="note">The first time, macOS asks to let Mint record system audio. Mint records only after you press record. When a call starts it offers, and you can turn that off in Settings ▸ Storage &amp; Privacy.</p>
 </section>
@@ -489,6 +502,44 @@ open ~/Applications/Mint.app</pre>
   <ul class="say"><li><q>OCR this and copy the text</q></li><li><q>copy the text from this image</q></li><li><q>make an Excel of this table</q></li>
     <li><q>put the data in this PDF into a spreadsheet</q></li><li><q>convert this English PDF to a Hindi Word doc</q></li><li><q>translate report.docx to Spanish as a PDF</q></li><li><q>turn this PDF into a Word document</q></li></ul>
   <p>Text is read on your Mac (scanned PDFs too) and copied as it reads, tables with tabs. Spreadsheets get a bold, frozen header, filters and real numbers and dates, and phone numbers stay as text. Translations keep the document's shape and are saved next to the original, like “report (Hindi).docx”. Long documents carry on in the background, and Mint tells you when they're done.</p>
+</section>
+
+<section id="file-actions" data-group="Using Mint">
+  <h2>File Actions: convert, shrink, merge, zip</h2>
+  <p class="lead">Select files in Finder and press <kbd>⌃⌥F</kbd>. A small wheel opens at your pointer with the few things that fit those files. Click one and it is done. Or right-click a file in Finder ▸ Quick Actions ▸ <b>Mint File Actions</b>.</p>
+  {{shot wheel-pdf 300 | <b>One PDF selected.</b> To Word, copy text, smaller, split pages, summarise, zip.}}
+  <p><b>The wheel shows only what fits.</b> A few examples:</p>
+  <ul>
+    <li><b>One PDF:</b> to Word, copy text, smaller, split, summarise, zip.</li>
+    <li><b>Several PDFs:</b> merge in the order you choose, copy all the text.</li>
+    <li><b>Pictures:</b> make smaller (under a size), to JPG, remove the background, make one PDF.</li>
+    <li><b>Video, audio, documents, zip files:</b> their own set, like trim a video or unzip an archive.</li>
+  </ul>
+  {{shot wheel-images 300 | <b>Three pictures selected.</b> Make one PDF, smaller, to JPG, zip.}}
+  <p>The <b>centre</b> of the wheel says <em>All actions</em>. Click it (or press <kbd>⌃⌥⇧F</kbd>) to open the full card with every action, a box to type or say what you want in your own words, and a result card when it is done.</p>
+  {{shot panel-done 380 | <b>The full card.</b> Every action in groups, and a result card with Open, Show in Finder and Use the result.}}
+  <ul class="say"><li><q>just give me the first 3 pages</q></li><li><q>make it under 1 MB</q></li><li><q>convert this PDF to Word</q></li><li><q>merge these into one PDF</q></li>
+    <li><q>remove the background</q></li><li><q>to PNG</q></li><li><q>keep 0:10 to 0:45</q></li><li><q>summarise this</q></li><li><q>zip these</q></li></ul>
+  <h3>Merge in your order</h3>
+  <p>Pick several PDFs and choose <b>Merge</b>. A small sheet lists them. Drag them into the order you want, then press the button. Pictures work the same way for <b>Make one PDF</b>.</p>
+  {{shot order-sheet 340 | Drag the files into the order you want before they are joined.}}
+  <h3>Copy all the text</h3>
+  <p>Choose <b>Copy text</b> on one PDF or several. Mint reads the text (scanned pages too) and puts it on your clipboard, ready to paste.</p>
+  <h3>Pictures into one PDF</h3>
+  <p>Select your pictures and choose <b>Make one PDF</b>. You get one PDF with a page for each picture, in the order you set.</p>
+  <h3>Zip, the clean way</h3>
+  <p>Zip works like the Keka app. Your archive has no Mac junk files inside (<code>__MACOSX</code>, <code>._</code> files and <code>.DS_Store</code>), so it looks tidy on Windows too. Files that are already small, like JPGs and MP3s, are not squeezed again. When Mint unzips, it skips the same junk, and it refuses a file that is a trap (a zip bomb, or links pointing outside the folder).</p>
+  <h3>When it is done</h3>
+  <p>A small message says what was made, with <b>Open</b> and <b>Show in Finder</b>.</p>
+  {{shot toast-done 340 | The “done” message.}}
+  <p>Every result is a new file next to the original, like “report (pages 1-3).pdf” or “photo (smaller).jpg”. Nothing is ever overwritten, and the original is never changed. <b>Use the result</b> chains another action onto it, like keeping 3 pages and then making them smaller. You can also drop files on the card, or use the notch shelf: right-click a file ▸ <b>Convert &amp; More…</b></p>
+  <p><b>Everything else it can do.</b> Convert PDF ↔ Word, Markdown, text and images; pictures to PNG, JPG, HEIC, WebP or PDF; video to MP4, MOV, GIF or MP3; audio between MP3, M4A, WAV, AIFF and FLAC; CSV ↔ Excel. Keep, remove, split or rotate pages. Resize, remove location and camera details, trim or mute a video. <b>Smart ✦</b> actions (copy out the text, summarise, translate, tables to Excel) use an AI model; the rest runs on your Mac.</p>
+  <p class="note"><b>Private files stay private.</b> The AI actions never read private files like <code>.env</code>, keys, <code>~/.ssh</code> or keychains. Mint refuses, and nothing is sent anywhere.</p>
+  <h3>Make the wheel yours</h3>
+  <p>Open Settings ▸ <b>File actions</b>. You can turn File Actions on or off, pick which kinds of file get the wheel, turn the AI actions on or off, change the keys, and turn the Finder right-click item on or off.</p>
+  {{shot settings-files 300 | Settings ▸ File actions.}}
+  <p>The <b>wheel editor</b> is in the same place. Pick a file type (PDF, pictures, video and so on). Drag actions from the list onto the wheel to add them, drag them off to remove them, and drag to reorder. The wheel can have <b>4 to 8 slots</b>, and each file type has its own.</p>
+  {{shot editor 420 | The wheel editor: drag actions on and off, for each kind of file.}}
 </section>
 
 <section id="images" data-group="Using Mint">
@@ -810,6 +861,7 @@ open ~/Applications/Mint.app</pre>
     <tr><td>Audio</td><td>Microphone, speaker, echo cancellation, stepping aside for calls</td></tr>
     <tr><td>Appearance &amp; Sound</td><td>Where Mint lives (orb or notch), theme, what the open notch shows first, the menu bar face; how much it moves (Full, Calm, Minimal) and each effect on its own switch; sounds, their volume and which ones play; the notch's parts and Claude mode. <a href="#appearance">More</a></td></tr>
     <tr><td>Shortcuts</td><td>Keys for the chat, talking, dictation and the clipboard</td></tr>
+    <tr><td>File actions</td><td>The quick wheel, which files and AI actions it covers, its keys, the Finder item, and the wheel editor. <a href="#file-actions">More</a></td></tr>
     <tr><td>Accounts &amp; keys</td><td>Your Gemini key (required), OpenAI and TypeSafe keys (optional), and Google through Internet Accounts</td></tr>
     <tr><td>Skills &amp; Memory</td><td>What Mint has learned, and the window to edit it</td></tr>
     <tr><td>Storage &amp; Privacy</td><td>The Mint folder, meetings, screenshots and clipboard history, the activity timeline</td></tr>

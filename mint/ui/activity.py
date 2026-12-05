@@ -181,7 +181,8 @@ def phrase(name: str, args: dict) -> str:
         case "make_spreadsheet":
             return f"Spreadsheet · {_quote(a.get('what') or a.get('source', ''), 34)}"
         case "tidy":
-            return {"apply": "Tidying the folder", "undo": "Putting files back", "cancel": "Dropping the plan"}.get(
+            return {"apply": "Tidying the folder", "undo": "Putting files back", "cancel": "Dropping the plan",
+                    "arrange": f"Arranging the icons · {_quote(a.get('folder') or 'Desktop', 30)}"}.get(
                 str(a.get("action")), f"Planning a tidy-up · {_quote(a.get('folder') or 'Downloads', 30)}")
         case "mac":
             control = str(a.get("control", "")).replace("_", " ")

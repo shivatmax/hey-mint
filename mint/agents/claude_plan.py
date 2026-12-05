@@ -337,6 +337,35 @@ def voice_note() -> str:
             "short reply) you do yourself, at once.")
 
 
+def _real_model(alias: str, model_usage) -> str:
+    """The model id the result event names in its "modelUsage" keys (claude-sonnet-5-5), else the alias asked for."""
+    names = [k for k in model_usage if isinstance(k, str) and k] if isinstance(model_usage, dict) else []
+    if not names:
+        return alias
+    low = str(alias or "").lower()
+    return next((k for k in names if low and low in k.lower()), names[0])
+
+
+def _count_usage(alias: str, event: dict, one_shot: bool = False) -> None:
+    """Count a Claude run in Settings > Usage under the real model id. A session's result `usage` is that turn only
+    (modelUsage there is a running total: only its keys are read). A one-shot run is a single run, so its modelUsage
+    gives each model's tokens when `usage` is missing."""
+    try:
+        from mint.core import usage
+        used, per_model = event.get("usage"), event.get("modelUsage")
+        if one_shot and not isinstance(used, dict) and isinstance(per_model, dict) and per_model:
+            for name, row in per_model.items():
+                if isinstance(row, dict):
+                    usage.from_claude_code(str(name), {
+                        "input_tokens": row.get("inputTokens"), "output_tokens": row.get("outputTokens"),
+                        "cache_creation_input_tokens": row.get("cacheCreationInputTokens"),
+                        "cache_read_input_tokens": row.get("cacheReadInputTokens")})
+            return
+        usage.from_claude_code(_real_model(alias, per_model), used)
+    except Exception:
+        pass
+
+
 # --- one Claude session ----------------------------------------------------------------------------------------
 
 class _Session:
@@ -422,11 +451,7 @@ class _Session:
             if event.get("type") != "result":
                 continue
             self.used = time.monotonic()
-            try:
-                from mint.core import usage
-                usage.from_claude_code(self.model, event.get("usage"))
-            except Exception:
-                pass
+            _count_usage(self.model, event)
             reply = str(event.get("result") or "")
             if event.get("is_error") or event.get("subtype", "success") != "success":
                 raise _classify(reply or str(event.get("subtype")))
@@ -941,6 +966,7 @@ def _one_shot(prompt: str, system: str, which: str, tools: str, timeout: float) 
     if not isinstance(data, dict) or data.get("is_error") or out.returncode != 0:
         said = str((data or {}).get("result") or out.stderr or text)[:300] if isinstance(data, dict) else text[:300]
         raise _classify(said or f"claude exited {out.returncode}")
+    _count_usage(which, data, one_shot=True)
     return str(data.get("result") or "")
 
 

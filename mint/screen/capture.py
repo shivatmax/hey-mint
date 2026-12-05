@@ -257,6 +257,37 @@ def _region(area) -> dict:
                 "method": "region"}
 
 
+_MENU_BAR, _STATUS = 24, 25          # kCGMainMenuWindowLevel, kCGStatusWindowLevel
+
+
+def _on_top(window_id: int, bounds) -> bool:
+    """True when no other app's window - a normal one, or an overlay such as Mint's own orb and notch, a
+    notification or a popup - covers any part of `bounds` in front of window `window_id`."""
+    try:
+        import Quartz
+        rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+    except Exception:
+        return False
+    x, y, w, h = bounds
+    owner = None
+    for row in rows or []:                       # front to back
+        if int(row.get("kCGWindowNumber", 0)) == int(window_id):
+            return True
+        layer = int(row.get("kCGWindowLayer", 0) or 0)
+        if layer in (_MENU_BAR, _STATUS) or float(row.get("kCGWindowAlpha", 1) or 0) == 0:
+            continue                             # the menu bar strip, its icons, invisible windows
+        if owner is None:
+            owner = next((r.get("kCGWindowOwnerPID") for r in rows
+                          if int(r.get("kCGWindowNumber", 0)) == int(window_id)), -1)
+        if row.get("kCGWindowOwnerPID") == owner:
+            continue                             # the same app's own window: still its pixels
+        b = row.get("kCGWindowBounds") or {}
+        bx, by, bw, bh = (float(b.get(k, 0)) for k in ("X", "Y", "Width", "Height"))
+        if bx < x + w and x < bx + bw and by < y + h and y < by + bh:
+            return False
+    return False
+
+
 def window(window_id: int) -> dict:
     """A picture of exactly one window (no other window, Mint's notch and orb included), pixel-checked.
     Raises CaptureError / FrameMismatch."""
@@ -286,6 +317,17 @@ def window(window_id: int) -> dict:
                 log.info("%s (%s)", error, method)
         if attempt == 0:
             time.sleep(0.6)
+    if bounds is not None and _on_top(window_id, bounds):
+        # Every window picture failed (10 Oct: Telegram, "could not capture window 4787" again and again, and Mint
+        # was blind for 40 calls). The screen's pixels where the window is: other windows over it show too, but a
+        # picture with the app in it beats none - only when no other app's window lies over it.
+        try:
+            shot = _region(bounds)
+            shot["window_id"] = int(window_id)
+            log.info("window %s captured from the screen instead", window_id)
+            return shot
+        except Exception as error:
+            log.debug("region fallback failed: %s", error)
     raise last or CaptureError(f"could not capture window {window_id}")
 
 

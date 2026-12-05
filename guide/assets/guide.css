@@ -208,6 +208,7 @@ article li{margin:4px 0}
 /* videos */
 .clip{margin:18px 0 26px}
 .clip .frame{border-radius:20px;overflow:hidden;background:var(--clipbg);box-shadow:0 0 0 1px rgba(22,32,46,.06),0 26px 50px -34px rgba(40,50,90,.5);max-width:var(--w,100%)}
+.clip img{width:100%;height:auto}
 .clip video{width:100%;height:auto;aspect-ratio:var(--ar);background:var(--clipbg)}
 .clip figcaption{font-size:14.5px;color:var(--slate);padding:10px 4px 0;max-width:62ch}
 .clip figcaption b{color:var(--ink)}

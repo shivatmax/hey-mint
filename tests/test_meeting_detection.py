@@ -436,3 +436,28 @@ def test_facetime_agrees_in_python_and_swift():
                               Path(__file__).resolve().parents[3] / "jarvis/launcher/recorder/main.swift") if p.exists()), None)
     if swift is not None:
         assert re.search(r'"com\.apple\.avconferenced":\s*"FaceTime"', swift.read_text())
+
+
+def test_a_cached_meeting_answer_is_dropped_when_the_mic_user_changes():
+    """Low audit item (5 Dec): the answer for Zoom must not be served for 3 s after Chrome took the mic instead."""
+    zoom, chrome = [user("us.zoom.xos")], [dict(user("com.google.Chrome.helper"), pid=2)]
+    found = {"key": "us.zoom", "name": "Zoom", "user": zoom[0]}
+    asked = meetings.mic_set(zoom)
+    assert meetings.answer_for(found, asked, zoom) is found
+    assert meetings.answer_for(found, asked, chrome) is None
+    assert meetings.answer_for(found, asked, zoom + chrome) is None
+    assert meetings.answer_for(None, asked, zoom) is None
+
+
+def test_the_recorder_counts_chat_apps_only_with_sound_like_python():
+    """Low audit item (5 Dec): Swift's call_likely mirrors meetings.CHAT_APPS (a voice note holds the mic alone)."""
+    import pathlib
+    import re
+    path = next((p for p in (pathlib.Path(__file__).resolve().parents[i] / "launcher/recorder/main.swift"
+                             for i in range(1, 5)) if p.exists()), None)
+    if path is None:
+        pytest.skip("the recorder source isn't next to the tests")
+    src = path.read_text()
+    swift = set(re.findall(r'"([^"]+)"', src.split("let chatApps", 1)[1].split("= [", 1)[1].split("]", 1)[0]))
+    assert swift == set(meetings.CHAT_APPS)
+    assert "chatPrefix(user.bundleID)" in src and 'out["call_likely"] = callApp != nil' in src

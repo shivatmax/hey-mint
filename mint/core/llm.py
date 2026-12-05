@@ -140,20 +140,49 @@ def _json_rescue(text: str):
     import json as _json
     text = text or ""
     decoder = _json.JSONDecoder()
-    # Each "{" or "[" in the order it appears: the first that starts a whole JSON value wins - a list of objects
-    # stays the whole list, a "{name}" in the words before the real object is skipped.
+    # Each "{" or "[" in the order it appears: the first that starts a whole, non-empty JSON value wins - a list of
+    # objects stays the whole list, a "{name}" or an empty "{}" in the words before the real object is skipped. A
+    # "{" that begins an object but doesn't decode (cut off, or broken) is skipped WITH everything inside it: a
+    # list in the middle of a truncated object is never the answer.
     plain = None                                # a list of plain values ([1, 2]) - only if no object follows
+    empty = None                                # {} / [] - only if nothing else was found
+    resume = 0
     for start, char in enumerate(text):
-        if char in "{[":
-            try:
-                value = decoder.raw_decode(text[start:])[0]
-            except ValueError:
-                continue
-            if isinstance(value, list) and not any(isinstance(v, (dict, list)) for v in value):
-                plain = value if plain is None else plain
-                continue
-            return value
-    return plain
+        if start < resume or char not in "{[":
+            continue
+        try:
+            value, end = decoder.raw_decode(text[start:])
+        except ValueError:
+            if char == "{" and re.match(r'\{\s*"', text[start:start + 40]):
+                resume = _object_end(text, start)
+            continue
+        resume = start + end
+        if not value and isinstance(value, (dict, list)):
+            empty = value if empty is None else empty
+            continue
+        if isinstance(value, list) and not any(isinstance(v, (dict, list)) for v in value):
+            plain = value if plain is None else plain
+            continue
+        return value
+    return plain if plain is not None else empty
+
+
+def _object_end(text: str, start: int) -> int:
+    """Where the object opened at text[start] closes (string-aware); the end of the text when it never does."""
+    depth, quoted, escaped = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if quoted:
+            quoted, escaped = (c != '"' or escaped), (c == "\\" and not escaped)
+        elif c == '"':
+            quoted = True
+        elif c in "{[":
+            depth += 1
+        elif c in "}]":
+            depth -= 1
+            if depth <= 0:
+                return i + 1
+    return len(text)
 
 
 def _usable_json(data) -> bool:

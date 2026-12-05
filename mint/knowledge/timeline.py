@@ -164,7 +164,8 @@ def _write(entry: dict) -> None:
 
 
 EVERY_LOW_POWER = 30.0      # s between looks in Low Power Mode
-OFF_EVERY = 15.0            # the timeline off: how soon turning it on is noticed
+OFF_MAX = 3600.0            # the timeline off: asleep until the setting changes (this long at most)
+_wake = threading.Event()   # set when the "timeline" setting changes
 AWAY_MAX = 1800.0           # idle written and nobody there: no looks until someone is back (at most this long)
 
 
@@ -174,7 +175,9 @@ def _pause() -> None:
     night). Until then it looks as before, so idle is still written after IDLE_AFTER, as always."""
     from mint.core import powerstate
     if not enabled():
-        time.sleep(OFF_EVERY)
+        _wake.clear()                            # off: no look at all until the setting changes (it set _wake)
+        if not enabled():                        # ... re-asked after clearing, so a change in between is not lost
+            _wake.wait(OFF_MAX)
     elif _last["key"] == "idle" and powerstate.away():
         powerstate.wait_present(AWAY_MAX)
     else:
@@ -206,9 +209,16 @@ def _loop() -> None:
         _last.update(key=key, at=now, url=entry.get("url", ""), title=entry.get("title", ""))
 
 
+def _on_pref(key, value=None) -> None:
+    if key == "timeline":
+        _wake.set()
+
+
 def start() -> None:
     global _thread
     if _thread is None:
+        from mint.core import prefs
+        prefs.on_change(_on_pref)
         _thread = threading.Thread(target=_loop, daemon=True, name="timeline")
         _thread.start()
 

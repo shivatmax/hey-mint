@@ -119,7 +119,18 @@ class Popup:
         AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
         self.window.makeKeyAndOrderFront_(None)
 
+    def _clear_secrets(self) -> None:
+        """Keys typed in the boxes never outlive the step they were typed for."""
+        self.values = {}
+        for key, field in list(self._fields.items()):
+            if not key.startswith("_"):
+                try:
+                    field.setStringValue_("")
+                except Exception:
+                    log.debug("clear field", exc_info=True)
+
     def _closed(self) -> None:
+        self._clear_secrets()
         self.gen += 1
         self.window = None
         if self.state != "connecting":       # a sign-in under way finishes on its own (and says so)
@@ -257,6 +268,7 @@ class Popup:
             self._ready_setup(plan)
             return
         if ok:
+            self._clear_secrets()
             self.state, self.result = "done", _sentence(words)
         else:
             self.state, self.error = "failed", _sentence(words)
@@ -568,6 +580,7 @@ class Popup:
         return [f"what can you do with {plan.get('name') or 'it'}?"]
 
     def _back(self) -> None:
+        self._clear_secrets()
         self.state, self.plan, self.error = "ask", None, ""
         self._draw()
 
@@ -588,6 +601,7 @@ class Popup:
         self.open(link=True, after=self.after)
 
     def _cancel(self) -> None:
+        self._clear_secrets()
         self.gen += 1
         self.state = "ask"
         self._draw()
@@ -615,14 +629,22 @@ def popup() -> Popup:
     return _popup
 
 
-def open(text: str = "", link: bool = False, after=None) -> None:     # noqa: A001 - the module's verb
-    """From anywhere: the popup on the main thread."""
+def open(text: str = "", link: bool = False, after=None) -> bool:     # noqa: A001 - the module's verb
+    """From anywhere: the popup on the main thread. False when the window couldn't be opened (known at once on the
+    main thread; from another thread the answer is waited for a few seconds, and "asked" counts as True after that)."""
+    done = threading.Event()
+    result = {"ok": False}
+
     def show() -> None:
         try:
             popup().open(text, link=link, after=after)
+            result["ok"] = True
         except Exception:
             log.exception("connector popup")
+        finally:
+            done.set()
     if threading.current_thread() is threading.main_thread():
         show()
-    else:
-        AppHelper.callAfter(show)
+        return result["ok"]
+    AppHelper.callAfter(show)
+    return result["ok"] if done.wait(3.0) else True

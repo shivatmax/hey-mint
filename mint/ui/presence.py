@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
+import time
 
 import AppKit
 import objc
@@ -45,6 +46,7 @@ FACES = {
     "error": ("dash", "flat", (1.0, 0.3, 0.32), False),         # red
     "done": ("happy", "w", (0.3, 0.84, 0.42), False),           # green
 }
+LITE_LOOK_EVERY = 30.0      # seconds between full looks at what Mint Lite owns (see watch_lite)
 FACE = 18.0                 # points; drawn in code, crisp at any scale
 DOT = 4.6
 DOT_AT = (2.7, 2.7)         # the dot's centre, from the image's top left
@@ -140,6 +142,10 @@ class _Handler(AppKit.NSObject):
 
     def poll_(self, timer):
         prefs.check_file()
+        try:
+            self.owner.watch_lite()
+        except Exception:
+            pass
 
 
 class Presence:
@@ -195,6 +201,7 @@ class Presence:
         if self._hotkeys is None:
             self._hotkeys = hotkeys.HotKeys()
         self._hotkeys.clear()
+        self._look_for_lite()
         keys = prefs.get("shortcuts")
         if self._hotkeys.register(keys.get("toggle", ""), lambda: self.fire("console")):
             print(f"  [shortcut: {hotkeys.display(keys['toggle'])} opens and closes {prefs.name()}]", flush=True)
@@ -204,12 +211,31 @@ class Presence:
             print(f"  [shortcut: {hotkeys.display(keys['talk'])} - talk to {prefs.name()} without the wake word]",
                   flush=True)
         self._register_talk_hold(keys)
-        if keys.get("clipboard"):
+        if keys.get("clipboard") and "clipboard_key" not in self._lite_owned:
             from mint.ui import clipboard_window
-            if self._hotkeys.register(keys["clipboard"], clipboard_window.window.toggle):
+            from mint.app import lite_client
+
+            def toggle_clipboard():
+                if not lite_client.owns("clipboard_key"):     # (Lite came back since: its window answers this key)
+                    clipboard_window.toggle()
+            if self._hotkeys.register(keys["clipboard"], toggle_clipboard):
                 print(f"  [shortcut: {hotkeys.display(keys['clipboard'])} opens the clipboard]", flush=True)
         if keys.get("hide") and self.hud is not None and self._hotkeys.register(keys["hide"], self.hud.toggle_hidden):
             print(f"  [shortcut: {hotkeys.display(keys['hide'])} hides or shows {prefs.name()}]", flush=True)
+        if "files" not in self._lite_owned and prefs.get("file_actions_on") is not False:
+            from mint.tools import file_ops
+            from mint.app import lite_client
+
+            def gated(call):
+                def run():
+                    if not lite_client.owns("files"):         # (Lite came back since: its keys answer these)
+                        call()
+                return run
+
+            for name, call, what in (("files", file_ops.hotkey, "the File actions wheel"),
+                                     ("files_all", file_ops.hotkey_all, "the File actions full card")):
+                if keys.get(name) and self._hotkeys.register(keys[name], gated(call)):
+                    print(f"  [shortcut: {hotkeys.display(keys[name])} - {what}]", flush=True)
         self._register_dictation(keys)
 
     def _register_talk_hold(self, keys: dict) -> None:
@@ -231,33 +257,40 @@ class Presence:
         print(f"  [shortcut: hold {hotkeys.display(key)} and talk to {prefs.name()} - let go and it works on it]",
               flush=True)
 
+    def _look_for_lite(self) -> None:
+        """What Mint Lite (the small helper the Ear keeps running) does now: it owns the dictation key and the clipboard
+        (history, window, shortcut) while alive; this Mint does those jobs only as the fallback when Lite is gone, so they
+        never stop working - and steps aside when Lite is back (watch_lite below)."""
+        from mint.app import lite_client
+        self._lite_owned = lite_client.owned_jobs()
+        self._lite_look = (lite_client.pid_stamp(), time.monotonic())
+
     def _register_dictation(self, keys: dict) -> None:
         """Dictation (dictation.py): hold the key to dictate at the cursor, tap it twice for hands-free."""
         from mint.voice import dictation
+        from mint.app import lite_client
         if getattr(self, "_dictation_hold", None) is not None:
             self._dictation_hold.stop()
             self._dictation_hold = None
-        key = str(keys.get("dictate") or "")
-        if key in hotkeys.MODIFIER_KEYS:
-            self._dictation_hold = hotkeys.ModifierHold(key, dictation.start, dictation.finish, dictation.toggle,
-                                                        on_cancel=dictation.cancel, on_down=dictation.prime,
-                                                        on_drop=dictation.unprime)
-            talk = str(keys.get("talk_hold") or "")
-            if hotkeys.is_chord(talk) and hotkeys.MODIFIER_KEYS[key][1] & hotkeys.chord_mask(talk):
-                # fn is also the start of hold-to-talk (fn+⌃): a hand reaching for ⌃ a moment after fn showed the
-                # dictation bar, then took it away - Mint looked like it switched on and off (4 Dec). The bar waits a
-                # moment longer for ⌃ (ModifierHold.wait); the recording runs from the key-down, a short hold still
-                # dictates.
-                self._dictation_hold.wait = hotkeys.ModifierHold.SHARED_WAIT
-            if key == "fn":
-                # fn is never typed with: a shorter hold makes dictation show at once (0.55 s -> 0.3 s, Dec 2026).
-                self._dictation_hold.HOLD = hotkeys.ModifierHold.FN_HOLD
-            self._dictation_hold.start()
-            print(f"  [shortcut: hold {hotkeys.display(key)} to dictate, tap it twice for hands-free]", flush=True)
-        elif key and self._hotkeys.register(key, dictation.start, on_release=dictation.finish):
-            print(f"  [shortcut: hold {hotkeys.display(key)} to dictate]", flush=True)
-        if keys.get("dictate_toggle"):
-            self._hotkeys.register(keys["dictate_toggle"], dictation.toggle)
+        if "dictation" in self._lite_owned:
+            print("  [dictation: Mint Lite owns the key]", flush=True)
+            return
+        self._dictation_hold = dictation.register(keys, self._hotkeys,
+                                                  guard=lambda: not lite_client.owns_dictation())
+
+    def watch_lite(self) -> None:
+        """From the 2 s settings poll: one stat of lite.pid; a full look when it was replaced or removed, and every 30 s
+        (a Lite that was killed leaves its file behind). The shortcuts move to whoever owns them now."""
+        from mint.app import lite_client
+        stamp, looked = getattr(self, "_lite_look", (None, 0.0))
+        now = time.monotonic()
+        current = lite_client.pid_stamp()
+        if current == stamp and now - looked < LITE_LOOK_EVERY:
+            return
+        was = getattr(self, "_lite_owned", frozenset())
+        self._lite_look = (current, now)
+        if lite_client.owned_jobs() != was:
+            self.register_shortcuts()
 
     # --- menus --------------------------------------------------------------------
 
@@ -370,7 +403,7 @@ class Presence:
             self.fire(f"meeting_{value}")
         elif kind == "clipboard":
             from mint.ui import clipboard_window
-            clipboard_window.window.show()
+            clipboard_window.open_anywhere()
         elif kind == "report":
             from mint.app import report
             report.open_issue()
@@ -611,27 +644,9 @@ def run_cocoa(build) -> None:
 
 
 def _edit_keys(app) -> None:
-    """A hidden Edit menu, so ⌘V, ⌘C, ⌘X, ⌘A and ⌘Z work in Mint's text fields (Settings, key prompts,
-    the chat). An accessory app shows no menu bar, but macOS still routes those keys through the main
-    menu - without one, pasting an API key into Settings did nothing."""
-    main = AppKit.NSMenu.alloc().init()
-    for title, items in (("Mint", []),
-                         ("Edit", [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), None, ("Cut", "cut:", "x"),
-                                   ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
-                                   ("Select All", "selectAll:", "a")])):
-        holder = AppKit.NSMenuItem.alloc().init()
-        menu = AppKit.NSMenu.alloc().initWithTitle_(title)
-        for item in items:
-            if item is None:
-                menu.addItem_(AppKit.NSMenuItem.separatorItem())
-                continue
-            words, action, key = item
-            menu.addItemWithTitle_action_keyEquivalent_(words, action, key)
-        holder.setSubmenu_(menu)
-        main.addItem_(holder)
-    app.setMainMenu_(main)
-    from mint.ui import pasteable
-    pasteable.install()                   # and the keys themselves, should the menu ever be missing
+    """A hidden Edit menu so ⌘V, ⌘C, ⌘X, ⌘A and ⌘Z work in Mint's text fields (editmenu.py, shared with Mint Lite)."""
+    from mint.ui import editmenu
+    editmenu.install(app)
 
 
 def quit_app() -> None:
