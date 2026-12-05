@@ -92,7 +92,10 @@ class ToastView(AppKit.NSView):
 
     def viewDidChangeEffectiveAppearance(self):
         if getattr(self, "state", None) and not getattr(self, "fixed_dark", False):
-            self.dark = look.dark(self)
+            dark = look.dark(self)
+            if dark == getattr(self, "dark", None):
+                return                                    # (fired without a light/dark change: nothing to redraw)
+            self.dark = dark
             self.rebuild()
 
     def rebuild(self) -> None:

@@ -665,3 +665,36 @@ def test_a_press_on_a_chip_or_a_wedge_never_moves_the_window():
     assert wheel.mouseDownCanMoveWindow() is False
     for module in (file_wheel_editor, file_order, file_panel):
         assert "setMovableByWindowBackground_(True)" not in inspect.getsource(module), module.__name__
+
+
+def test_the_card_does_not_rebuild_itself_while_it_is_open(tmp_path):
+    """User, 5 Dec: the card's close button sometimes did nothing. The card rebuilt itself ~15 times a second (each new
+    view joining the window fired an appearance change, which rebuilt the view): a click could land between two
+    rebuilds, and it cost CPU the whole time it was open. Opened and left alone, it draws once."""
+    import time
+
+    import Foundation
+    try:
+        from mint.ui import file_panel
+    except ImportError:
+        from mint import file_panel
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%%EOF")
+    panel = file_panel.Panel()
+    panel._front = lambda: None                   # never shown or activated
+    panel._place = lambda: None
+    calls = [0]
+    real = panel._draw
+
+    def counted(*a, **k):
+        calls[0] += 1
+        return real(*a, **k)
+    panel._draw = counted
+    try:
+        panel.open([pdf])
+        end = time.time() + 1.0
+        while time.time() < end:
+            Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.05))
+        assert calls[0] <= 2, f"{calls[0]} rebuilds in a second with nothing happening"
+    finally:
+        panel.close()

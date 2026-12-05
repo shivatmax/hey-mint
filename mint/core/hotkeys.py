@@ -278,9 +278,12 @@ class ModifierHold:
     DOUBLE = 0.42         # two taps within this: a double tap
 
     def __init__(self, name: str, on_hold, on_release, on_double_tap=None, on_cancel=None, on_down=None,
-                 on_drop=None) -> None:
+                 on_drop=None, on_tap=None) -> None:
         self.code, self.flag = MODIFIER_KEYS[name]
         self.on_hold, self.on_release, self.on_double_tap = on_hold, on_release, on_double_tap
+        # on_tap() -> True: a single tap that means something now (it ends a hands-free dictation); it is then not
+        # counted towards a double tap.
+        self.on_tap = on_tap
         self.on_cancel = on_cancel          # another modifier joined a hold (fn, then ⌃ for hold-to-talk)
         # on_down: the key went down alone - start recording now, the hold may follow (the first words were lost
         # while waiting HOLD seconds to be sure). on_drop: it wasn't a hold after all (a tap, a shortcut).
@@ -380,6 +383,15 @@ class ModifierHold:
             if not self.spoiled:
                 self._call(self.on_drop)     # a tap: whatever on_down started is not wanted (a double tap restarts)
             if not self.spoiled and held < self.HOLD:
+                if self.on_tap is not None:
+                    try:
+                        used = bool(self.on_tap())
+                    except Exception:
+                        log.exception("modifier tap handler failed")
+                        used = False
+                    if used:
+                        self.last_tap = 0.0
+                        return
                 if now - self.last_tap < self.DOUBLE and self.on_double_tap is not None:
                     self.last_tap = 0.0
                     self._call(self.on_double_tap)

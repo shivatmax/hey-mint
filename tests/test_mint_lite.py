@@ -288,14 +288,17 @@ def test_the_fallback_key_does_nothing_once_lite_is_back(monkeypatch, scratch):
                                  toggle=lambda: started.append("toggle"), cancel=lambda: None,
                                  prime=lambda: started.append("prime"), unprime=lambda: None)
     holds = []
+    taps = []
 
     class Hold:
         HOLD = 0.28
         SHARED_WAIT = 0.1
         FN_HOLD = 0.2
 
-        def __init__(self, name, on_hold, on_release, on_double_tap=None, on_cancel=None, on_down=None, on_drop=None):
+        def __init__(self, name, on_hold, on_release, on_double_tap=None, on_cancel=None, on_down=None, on_drop=None,
+                     on_tap=None):
             holds.append((on_hold, on_double_tap, on_down))
+            taps.append(on_tap)
 
         def start(self):
             pass
@@ -309,11 +312,14 @@ def test_the_fallback_key_does_nothing_once_lite_is_back(monkeypatch, scratch):
     on_hold()
     on_double()
     assert started == ["prime", "start", "toggle"]
+    monkeypatch.setattr(dictation, "tap", lambda: started.append("tap") or True)
+    assert taps[0]() is True and started[-1] == "tap"
     allowed[0] = False
     on_down()
     on_hold()
     on_double()
-    assert started == ["prime", "start", "toggle"]
+    assert taps[0]() is False, "the one-tap finish is gated too"
+    assert started == ["prime", "start", "toggle", "tap"]
 
 
 def test_mint_does_not_answer_what_lite_is_dictating(scratch):

@@ -75,6 +75,8 @@ RECENT_READ = 600_000    # bytes read from the end of an older (not fresh) file 
 STALE = 12 * 60          # "working" with no new line for this long reads as idle (the process went away)
 FIRST_READ = 3_000_000   # bytes read from the end of a file the first time it is seen
 MAX_LINE = 8_000_000     # a longer line (a huge tool result) is skipped
+MAX_GAP = 200_000_000    # nobody looked for this much new log (a sleeping Mac, an idle MCP server): only its end is read
+CHUNK = 262_144          # a log is read this much at a time (never one 3 MB read + its split copy + the parsed lines)
 MAX_STEPS = 24
 
 CLAUDE_TOOLS = {
@@ -83,6 +85,10 @@ CLAUDE_TOOLS = {
     "WebFetch": "Fetch", "WebSearch": "Web", "Task": "Agent", "Agent": "Agent", "TodoWrite": "Plan",
     "AskUserQuestion": "Ask", "ExitPlanMode": "Plan", "Skill": "Skill", "ToolSearch": "Tools",
 }
+
+
+_EDITS = re.compile(rb'"name"\s*:\s*"(?:Write|Edit|MultiEdit|NotebookEdit)"')
+_TOOL_ID = re.compile(rb'"tool_use_id"\s*:\s*"([^"]{1,100})"')
 
 
 @dataclass
@@ -130,6 +136,8 @@ class Session:
     plan_items: list = field(default_factory=list)  # [(status, text)]
     context: float | None = None    # its context window's fill, 0..1 (Codex's own count; Claude from its status line)
     context_tokens: int = 0     # tokens in its context at the last answer
+    gap: bool = False           # part of this request's log was skipped (a gap): its files and tests are incomplete
+    partial: bool = False       # the start of this request was not read (a long log): what it changed is unknown
     told_turn: float = -1.0     # turn_started of the turn whose "finished"/"failed" was already announced
     told_at: float = 0.0        # when (monotonic) - for turns with no known start
 
@@ -158,11 +166,13 @@ class Session:
 # --- the watcher ----------------------------------------------------------------------------------------
 
 class _File:
-    __slots__ = ("path", "app", "offset", "inode", "carry", "key", "mtime")
+    __slots__ = ("path", "app", "offset", "inode", "carry", "key", "mtime", "drop", "partial")
 
     def __init__(self, path, app):
         self.path, self.app = path, app
         self.offset, self.inode, self.carry, self.key, self.mtime = -1, 0, b"", "", 0.0
+        self.drop = False                          # inside a line that was too long: skipped up to its end
+        self.partial = False                       # read from the middle: the start of its request was not seen
 
 
 
@@ -175,7 +185,11 @@ def _agent_processes() -> bool:
         return True
 
 class Watcher:
-    def __init__(self) -> None:
+    def __init__(self, record_history: bool = True, max_line: int = MAX_LINE, record_replayed: bool = False) -> None:
+        self.record_history = record_history    # finished requests go to agent_history (the MCP server's too)
+        self.record_replayed = record_replayed  # ... also those only read from the log, long after (the MCP server
+                                                # looks only when asked: a request is always old by then)
+        self.max_line = max_line                # a longer line is skipped unread
         self._gen = 0                   # bumped by every change (_dirty = True): sessions() is cached against it
         self._snap: tuple = (None, [])
         self._lock = threading.RLock()
@@ -188,6 +202,8 @@ class Watcher:
         self._events: list = []
         self._last_scan = 0.0
         self._first_scan = True
+        self._pruned: dict[str, tuple] = {}     # path -> (offset, inode, key) of a file let go while quiet
+        self._seen_until: float | None = None   # step(): when the last look was (files written since are followed)
         self._wake = threading.Event()
         self._passed = threading.Event()            # set after each look (refresh() waits for one)
 
@@ -258,6 +274,28 @@ class Watcher:
         self._alive_at, self._last_scan = -1e9, 0.0     # a real look, whatever the slowdown (away, Low Power)
         self._wake.set()
         self._passed.wait(timeout)
+
+    def step(self) -> None:
+        """One look at the logs, now, on the calling thread: no watcher thread, no pgrep, no power-state hooks, no
+        listeners (so nothing of AppKit is loaded). For the MCP server, which answers from the logs when a tool is
+        called and does nothing in between (Dec 2026: its thread woke every 0.6-4 s all day, in every open Claude
+        Code session). Only what was written since the last look is read."""
+        now = time.time()
+        self._last_scan = now
+        self._scan(now)
+        self._seen_until = now
+        for f in list(self._files.values()):
+            self._read(f)
+        self._codex_titles()
+        self._expire(now)
+        self.release()
+
+    def release(self) -> None:
+        """Forget what only the notch needs (the copies of the sessions to show, the queued events)."""
+        with self._lock:
+            self._events = []
+            self._dirty = False
+            self._snap = (None, [])
 
     def put(self, session: Session, event: str = "") -> None:
         """A session Mint runs itself (a background job, background.py): shown like the others."""
@@ -346,11 +384,20 @@ class Watcher:
         for path, app in found:
             if path in self._files:
                 continue
+            rec = self._pruned.get(path)
+            if rec is not None:                    # let go while quiet: followed again once it has grown
+                if self._size(path) != rec[0]:
+                    f = _File(path, app)
+                    f.offset, f.inode, f.key, f.carry, f.drop = rec
+                    self._files[path] = f
+                    del self._pruned[path]
+                continue
             try:
                 mtime = os.path.getmtime(path)
             except OSError:
                 continue
-            if now - mtime < FRESH or (self._first_scan and now - mtime < KEEP_IDLE):
+            since_look = self._seen_until is not None and mtime >= self._seen_until - 1    # (written, then quiet)
+            if now - mtime < FRESH or (self._first_scan and now - mtime < KEEP_IDLE) or since_look:
                 f = _File(path, app)
                 if now - mtime >= FRESH:
                     f.carry = b"__recent__"                    # read only the end of it (see _read)
@@ -362,8 +409,18 @@ class Watcher:
             except OSError:
                 del self._files[path]
                 continue
-            if now - mtime > FRESH and f.offset >= 0 and not self._busy_file(f):
+            if now - mtime > FRESH and f.offset >= 0 and not self._busy_file(f) and self._size(path) <= f.offset:
                 del self._files[path]          # (its session stays listed; a new line brings the file back)
+                self._pruned[path] = (f.offset, f.inode, f.key, f.carry, f.drop)
+                while len(self._pruned) > 2000:
+                    del self._pruned[next(iter(self._pruned))]
+
+    @staticmethod
+    def _size(path: str) -> int:
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return 0
 
     def _busy_file(self, f: _File) -> bool:
         s = self._sessions.get(f.key)
@@ -374,34 +431,63 @@ class Watcher:
             st = os.stat(f.path)
         except OSError:
             return
+        skip_first = False
         if f.offset < 0 or st.st_ino != f.inode or st.st_size < f.offset:
             f.inode = st.st_ino
             f.offset = max(0, st.st_size - (RECENT_READ if f.carry == b"__recent__" else FIRST_READ))
-            f.carry = b""
+            f.carry, f.drop = b"", False
             skip_first = f.offset > 0
-        else:
-            skip_first = False
-        if st.st_size == f.offset:
+            f.partial = f.partial or skip_first
+        elif st.st_size - f.offset > MAX_GAP:              # nobody looked for a very long while: the end is enough
+            self._unknown(f)
+            f.offset = st.st_size - FIRST_READ
+            f.carry, f.drop = b"", False
+            skip_first = f.partial = True
+        end = st.st_size
+        if end == f.offset:
             return
+        f.mtime = st.st_mtime
         try:
             with open(f.path, "rb") as fh:
                 fh.seek(f.offset)
-                data = fh.read(st.st_size - f.offset)
+                while f.offset < end:
+                    data = fh.read(min(CHUNK, end - f.offset))     # a piece at a time: memory stays small
+                    if not data:
+                        break
+                    f.offset += len(data)
+                    skip_first = self._lines(f, data, skip_first)
         except OSError:
             return
-        f.offset += len(data)
-        f.mtime = st.st_mtime
+
+    def _lines(self, f: _File, data: bytes, skip_first: bool) -> bool:
+        """Read the whole lines in `data` (after what the last piece left unfinished). `skip_first`: we started
+        mid-line, so the first line is dropped; returns whether that is still to come."""
+        if f.drop:                                 # still inside a line that was too long
+            cut = data.find(b"\n")
+            seen = f.carry + (data if cut < 0 else data[:cut])      # (the end of the last piece: an id cut in two)
+            self._oversize(f, seen)
+            if cut < 0:
+                f.carry = seen[-120:]
+                return skip_first
+            data, f.drop, f.carry = data[cut + 1:], False, b""
         data = f.carry + data
         lines = data.split(b"\n")
         f.carry = lines.pop()                      # an unfinished last line waits for the rest
-        if len(f.carry) > MAX_LINE:
-            f.carry = b""
-        if skip_first and lines:
+        if len(f.carry) > self.max_line:
+            self._oversize(f, f.carry)
+            f.carry, f.drop = b"", True
+        if skip_first:
+            if not lines:
+                f.carry = b""                      # (still the cut-off first line)
+                return True
             lines.pop(0)                           # we started mid-line
             if f.app == "codex":
                 lines.insert(0, _first_raw_line(f.path))   # its session_meta: the app and folder it runs in
         for raw in lines:
-            if not raw.strip() or len(raw) > MAX_LINE:
+            if not raw.strip():
+                continue
+            if len(raw) > self.max_line:
+                self._oversize(f, raw)
                 continue
             try:
                 d = json.loads(raw)
@@ -414,6 +500,45 @@ class Watcher:
                     self._codex(f, d)
             except Exception:
                 log.debug("could not read a line of %s", f.path, exc_info=True)
+        return False
+
+    def _unknown(self, f: _File) -> None:
+        """Part of its log was skipped: what this request ran and changed is not known any more (an older pass must
+        not stand in for the tests that came after it)."""
+        s = self._sessions.get(f.key)
+        if s is not None:
+            s.tests, s.turn_files, s.flags, s.weakened, s.partial, s.gap = None, [], [], "", True, True
+            self._dirty = True
+
+    def _oversize(self, f: _File, raw: bytes) -> None:
+        """A line too long to parse. When it is a test run's output, the run is "unclear" (the output was not read),
+        never "running" for ever or an older pass that stands in for it."""
+        if f.app != "claude":
+            return
+        m = _TOOL_ID.search(raw)
+        s = self._sessions.get(f.key)
+        if s is None:
+            return
+        t = s.tests
+        if m:
+            sid = m.group(1).decode("utf-8", "replace")
+            if t and t.get("state") == "running" and t.get("step") == sid:
+                s.tests = {**t, "state": "unclear", "cut": True, "line": "the test output was too large to read"}
+                s.partial = True
+                self._dirty = True
+                return
+            step = self._step(s, sid)
+            if step is None or step.verb not in ("Edit", "Write"):
+                return                                  # a big file, page or command output: nothing to doubt
+        elif not _EDITS.search(raw[:20000] if len(raw) > 20000 else raw):
+            s.partial = True                            # (a huge ask, or text: where a request begins may be lost)
+            self._dirty = True
+            return
+        if t and t.get("state") in ("passed", "failed"):       # a change too large to read: the pass may be for
+            s.tests = {**t, "state": "unclear", "cut": True,   # older code
+                       "line": "part of the log was too large to read"}
+        s.partial = True
+        self._dirty = True
 
     def _codex_titles(self) -> None:
         """Codex keeps its threads' names in ~/.codex/session_index.jsonl (the end of it is enough)."""
@@ -487,7 +612,7 @@ class Watcher:
         key = f"{app}:{sid}"
         s = self._sessions.get(key)
         if s is None:
-            s = Session(key=key, app=app, id=sid, path=f.path)
+            s = Session(key=key, app=app, id=sid, path=f.path, partial=f.partial)
             self._sessions[key] = s
         f.key = key
         return s
@@ -511,6 +636,8 @@ class Watcher:
         self._dirty = True
         live = time.time() - when < 30          # only fresh changes animate (not the history read at start)
         if not live:
+            if self.record_replayed and s.turn_started and not s.gap:          # (a request read from its middle
+                self._record(s, state, when)                                   # would be a second, empty record)
             return
         if state in ("thinking", "working") and old in ("idle", "done", "failed"):
             if not (old in ("done", "failed") and self._already_told(s)):    # (a trailing line of a finished turn)
@@ -521,7 +648,12 @@ class Watcher:
                 self._events.append(({"done": "finished"}.get(state, state), copy.deepcopy(s)))
         elif state in ("waiting", "asking"):
             self._events.append((state, copy.deepcopy(s)))
-        if state in ("done", "failed") and s.app != "mint" and (s.turn_steps or s.prompt):
+        self._record(s, state, when)
+
+    def _record(self, s: Session, state: str, when: float) -> None:
+        if (state in ("done", "failed") and s.app != "mint" and (s.turn_steps or s.prompt) and self.record_history
+                and (s.turn_started or not s.partial) and not s.gap):    # (a request read from its middle would
+            #                                                           be an empty record; one skipped line is fine)
             try:
                 from mint.tools import agent_history
                 agent_history.record(s, when)
@@ -552,6 +684,7 @@ class Watcher:
 
     def _new_turn(self, s: Session, prompt: str, when: float) -> None:
         s.prompt = _clip(_user_words(prompt), 400)
+        s.partial = s.gap = False
         s.summary = ""
         s.question = None
         s.turn_steps = 0

@@ -9,6 +9,10 @@ Runs on its own (Mint doesn't need to be open): `python -m mint.agent_mcp`, spea
 message per line). `python -m mint.agent_mcp --config` prints the JSON to add it to an MCP client, e.g.
     claude mcp add-json mint '<that JSON>'
 
+It costs nothing while no tool is called (Dec 2026: ~28 MB and no CPU; it used to watch the logs on a thread, 52-57 MB
+and a wakeup every 0.6-4 s in every open Claude Code session): each call looks once at what the logs gained since the
+last call (agent_watch.Watcher.step, on the calling thread), answers, and gives back what it used.
+
 Tools (all read-only): agents_now, check_my_work, test_status, recap, today, risky_steps, handoff_note,
 usage_limits. `project` matches a session by its folder (a name or a path); without it, the session in the folder
 the client started the server in (Claude Code and Codex start it in the project), else the most recent one.
@@ -21,7 +25,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 
 from mint.tools import agent_checks
 from mint.tools import agent_history
@@ -53,9 +56,47 @@ TOOLS = [
 ]
 
 
+_watcher: agent_watch.Watcher | None = None
+
+
+def _watch() -> agent_watch.Watcher:
+    """Mint's own watcher, only ever asked for one look at a time (no thread: see Watcher.step). Not the app's
+    shared one: starting that loads AppKit (~75 MB) and wakes every 0.6-4 s for as long as the server lives."""
+    global _watcher
+    if _watcher is None:
+        _watcher = agent_watch.Watcher(record_replayed=True)
+    return _watcher
+
+
 def _sessions() -> list:
-    agent_watch.watcher.refresh()
-    return [s for s in agent_watch.sessions() if s.app in ("claude", "codex")]
+    w = _watch()
+    w.step()                                        # (reads only what was written since the last tool call)
+    return [s for s in w.sessions() if s.app in ("claude", "codex")]
+
+
+def _trim() -> None:
+    """Hand the memory a call freed back to the system (the allocator keeps it: a call that read a few logs would
+    leave the server ~20 MB bigger for good)."""
+    try:
+        import ctypes
+        import gc
+        gc.collect()
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        libc.malloc_zone_pressure_relief.restype = ctypes.c_size_t
+        libc.malloc_zone_pressure_relief.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        libc.malloc_zone_pressure_relief(None, 0)
+    except Exception:                               # (not macOS, or no such call: nothing to hand back)
+        pass
+
+
+def _after_call() -> None:
+    """Nothing is kept between calls but the places in the logs (a few bytes a file) and the sessions read from them."""
+    try:
+        _watch().release()
+        agent_history.release()                     # (writes a finished request found in the logs, then lets go)
+    except Exception:
+        pass
+    _trim()
 
 
 def _match(project: str = "", session: str = ""):
@@ -82,6 +123,9 @@ def _match(project: str = "", session: str = ""):
     return items[0] if items else None
 
 
+_PARTIAL = ("The start of this request wasn't read (its log is long): what it ran or changed before that is unknown.")
+
+
 def _none(project: str, session: str) -> str:
     what = f" for '{project or session}'" if project or session else " in this folder"
     return f"No Claude Code or Codex session found{what} in the last hours (Mint reads ~/.claude and ~/.codex logs)."
@@ -95,7 +139,7 @@ def check_my_work(project: str = "", session: str = "") -> str:
     s = _match(project, session)
     if s is None:
         return _none(project, session)
-    with agent_watch.watcher._lock:
+    with _watch()._lock:
         why = agent_checks._why_not_done(s)
         files = list(s.turn_files)
         flags = list(s.flags)
@@ -113,12 +157,23 @@ def check_my_work(project: str = "", session: str = "") -> str:
         lines.append(f"- Careful: {weakened} while the tests were failing (a pass may be faked)")
     for flag in flags[-5:]:
         lines.append(f"- Worth a look: {flag}")
+    state = agent_checks.test_state(s)
     if why:
         lines += ["", f"Not done yet: {why}."]
+    elif getattr(s, "partial", False) and (not files or not s.tests):
+        lines += ["", "The start of this request wasn't read (its log is long): what it changed, and whether the "
+                      "tests ran after that, is unknown. Run the tests yourself before saying it's done."]
+    elif not files and s.tests and state in ("failed", "unclear", "running", "stale"):
+        lines += ["", f"No file was changed in this request, but the last test run is {state}: look at it before "
+                      "saying it's done."]
     elif not files:
-        lines += ["", "No code changed in this request: nothing to check."]
+        lines += ["", "The agent itself edited no file in this request, as far as its log shows "
+                      "(changes made by sub-agents or shell commands aren't read): nothing more to check here."]
     elif not s.tests:
         lines += ["", "No tests were run by the agent after its changes. If the project has tests, run them."]
+    elif state != "passed":
+        lines += ["", f"Not confirmed: the last test run is {state} ({(s.tests or {}).get('line') or 'no result'}). "
+                      "Run the tests and look at the result before saying it's done."]
     else:
         lines += ["", "Looks ready: the tests ran after the last change and passed."]
     lines += ["", "(Read by Mint from the agent's own log; only test runs the agent did itself count.)"]
@@ -131,6 +186,8 @@ def test_status(project: str = "", session: str = "") -> str:
         return _none(project, session)
     t = dict(s.tests or {})
     out = [f"{_session_head(s)}: {agent_checks.test_line(s)}."]
+    if getattr(s, "partial", False) and not t:
+        out.append(_PARTIAL)
     if t:
         counts = {k: t.get(k) for k in ("passed", "failed", "skipped", "total") if t.get(k) is not None}
         if counts:
@@ -167,12 +224,16 @@ def agents_now() -> str:
 def recap(project: str = "", session: str = "") -> str:
     s = _match(project, session)
     rows = agent_history.items(key=s.key) if s is not None else agent_history.items(project=project)
+    note = ("The latest request of this session wasn't recorded (the start of its log wasn't read). The last one "
+            "recorded:\n\n") if s is not None and (getattr(s, "gap", False) or (
+        getattr(s, "partial", False) and not s.turn_started)) and rows else ""
     if not rows:
         return "Nothing recorded yet for that session (a recap is kept once it finishes a request)."
-    return agent_checks.recap_markdown(rows[-1])
+    return note + agent_checks.recap_markdown(rows[-1])
 
 
 def today(project: str = "") -> str:
+    _watch().step()                                  # (requests that finished since the last call get recorded)
     return agent_checks._today(project)
 
 
@@ -183,8 +244,11 @@ def risky_steps(project: str = "", session: str = "") -> str:
     flags = list(s.flags)
     if s.weakened and not any(s.weakened in f for f in flags):
         flags.append(f"{s.weakened} while the tests were failing")
-    return (f"{_session_head(s)}:\n" + "\n".join(f"- {f}" for f in flags)) if flags else \
-        f"{_session_head(s)}: nothing risky in the current request."
+    if flags:
+        return f"{_session_head(s)}:\n" + "\n".join(f"- {f}" for f in flags)
+    if getattr(s, "partial", False):
+        return f"{_session_head(s)}: {_PARTIAL}"
+    return f"{_session_head(s)}: nothing risky in the current request."
 
 
 def handoff_note(project: str = "", session: str = "") -> str:
@@ -195,6 +259,7 @@ def handoff_note(project: str = "", session: str = "") -> str:
 
 
 def usage_limits() -> str:
+    _watch().step()                                  # (Codex's figures come from its log)
     return agent_checks._limits()
 
 
@@ -237,6 +302,7 @@ def handle(msg: dict) -> dict | None:
             text, failed = fn(**kwargs), False
         except Exception as error:                   # an answer, never a crash
             text, failed = f"Mint couldn't read that: {error}", True
+        _after_call()
         result = {"content": [{"type": "text", "text": text}], "isError": failed}
     else:
         return {"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": f"Method not found: {method}"}}
@@ -339,7 +405,6 @@ def disconnect(app: str) -> str:
 def serve(stdin=None, stdout=None) -> None:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
-    agent_watch.start()
     for raw in stdin:
         raw = raw.strip()
         if not raw:
@@ -364,14 +429,13 @@ def main(argv: list | None = None) -> int:
         return 0
     import logging
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
-    started = time.time()
     try:
         serve()
     except KeyboardInterrupt:
         pass
     finally:
         try:
-            agent_history.flush() if time.time() - started > 0 and agent_history._timer is not None else None
+            agent_history.release()
         except Exception:
             pass
     return 0

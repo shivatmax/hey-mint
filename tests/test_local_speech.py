@@ -302,9 +302,10 @@ def test_transcribe_holds_the_engine_from_loading_to_the_last_run():
     assert out["text"] == "hi" and seen == [True, True]
 
 
-def test_the_engine_runs_in_a_helper_that_gives_its_memory_back():
+def test_the_engine_runs_in_a_helper_that_gives_its_memory_back(monkeypatch):
     """Dec 2026: in Mint's own process, transcribe.cpp left ~50 MB behind after every unload. The engine runs in a
     helper process now (as Handy's does): answers come back over the pipe, and stopping it frees everything."""
+    monkeypatch.setenv("MINT_TESTS_SPEECH_WORKER", "1")      # a real helper, but no model is ever loaded in it
     worker = local_speech._Worker()
     try:
         assert worker.call("echo", np.zeros(1234, np.float32)) == {"samples": 1234}       # the audio got there

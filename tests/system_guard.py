@@ -45,6 +45,11 @@ def _forbidden_argv(args, shell=False):
             return ""
     if not argv:
         return ""
+    if any(a.endswith("local_speech") for a in argv) and "--worker" in argv \
+            and os.environ.get("MINT_TESTS_SPEECH_WORKER") != "1":
+        # The speech helper loads a ~270 MB model when asked to: tests fake the engine. The one test of the helper
+        # process itself (no model: "echo" and a missing model) sets MINT_TESTS_SPEECH_WORKER=1.
+        return " ".join(argv)[:160]
     # `env X=1 cmd`, `arch -arm64 cmd`, `/usr/bin/open`
     i = 0
     while i < len(argv) and (argv[i].rsplit("/", 1)[-1] in ("env", "arch", "command", "exec", "nice", "time")

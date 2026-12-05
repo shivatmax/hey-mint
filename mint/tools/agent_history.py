@@ -23,47 +23,80 @@ PATH = os.path.expanduser("~/Library/Application Support/Mint/agent-history.json
 DAYS = 7
 MAX = 3000
 DEBOUNCE = 2.0
+HOOK_FLAGS = ("Mint sent it back", "sent back ")      # flags only the Stop hook knows: a log replay can't make them
 
 _lock = threading.Lock()
 _items: list | None = None
 _mtime = 0.0                  # the file as we last read or wrote it: changed by someone else -> read again
 _timer: threading.Timer | None = None
+_gen = 0                      # bumped by every record: a write that finds it moved has not saved the newest
+_unsaved = False              # records not on disk yet (pending, or a write failed): kept, never dropped
+
+
+def _same(a: dict, b: dict) -> bool:
+    return a.get("key") == b.get("key") and a.get("started") == b.get("started")
+
+
+def _merge(disk: list, mine: list) -> list:
+    """The file as someone else wrote it plus the records not written yet (the newer one of a request stands)."""
+    out = [x for x in disk if isinstance(x, dict)]
+    for x in mine:
+        old = next((y for y in out if _same(x, y)), None)
+        if old is None:
+            out.append(x)
+        elif float(x.get("ended") or 0) > float(old.get("ended") or 0):
+            out[out.index(old)] = x
+    out.sort(key=lambda x: float(x.get("ended") or 0))
+    return out
+
+
+def _read() -> list:
+    try:
+        with open(PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return [x for x in data.get("items", []) if isinstance(x, dict)] if isinstance(data, dict) else []
+    except (OSError, ValueError):
+        return []
 
 
 def _load() -> list:
-    global _items, _mtime
+    global _items, _mtime, _unsaved
     try:
         mtime = os.path.getmtime(PATH)
     except OSError:
         mtime = 0.0
-    if _items is not None and mtime and mtime != _mtime and _timer is None:
-        _items = None                           # changed on disk (another Mint, or cleaned by hand)
-    if _items is None:
+    if _items is not None and mtime and mtime != _mtime:
+        # changed on disk (another Mint, or cleaned by hand): read again, keeping what is not written yet
+        _items = _merge(_read(), _items) if _unsaved else None
         _mtime = mtime
-        try:
-            with open(PATH, encoding="utf-8") as fh:
-                data = json.load(fh)
-            _items = [x for x in data.get("items", []) if isinstance(x, dict)] if isinstance(data, dict) else []
-        except (OSError, ValueError):
-            _items = []
+    if _items is None:
+        _mtime, _unsaved = mtime, False         # (nothing held: nothing waits to be written)
+        _items = _read()
     return _items
 
 
-def _save() -> None:
-    global _timer, _mtime
+def _save() -> bool:
+    """Write the records now. -> whether they are on disk."""
+    global _timer, _mtime, _unsaved
     with _lock:
-        items = list(_load())                   # (before the timer is cleared: a pending record is never dropped)
+        items = list(_load())                   # (a record not written yet is merged into what another copy wrote)
         _timer = None
+        gen = _gen
     try:
         os.makedirs(os.path.dirname(PATH), exist_ok=True)
-        tmp = PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
+        tmp = f"{PATH}.{os.getpid()}.tmp"                 # (not shared with another copy of Mint writing now)
+        with open(tmp, "w", encoding="utf-8", errors="replace") as fh:     # (a lone surrogate half becomes "?")
             json.dump({"version": 1, "items": items}, fh, ensure_ascii=False)
         os.chmod(tmp, 0o600)
         os.replace(tmp, PATH)
         _mtime = os.path.getmtime(PATH)
-    except OSError:
+        with _lock:
+            _unsaved = _gen != gen              # (a record made while writing is not in the file yet)
+        return not _unsaved
+    except Exception:                           # (a full disk, a bad record: the records stay for the next try)
         log.debug("agent history not written", exc_info=True)
+        _unsaved = True
+        return False
 
 
 def _later() -> None:
@@ -76,6 +109,7 @@ def _later() -> None:
 
 def record(s, when: float | None = None) -> None:
     """A session finished a request (agent_watch, on done / failed)."""
+    global _unsaved, _gen
     when = when or time.time()
     tests = dict(s.tests) if s.tests else None
     if tests:
@@ -93,13 +127,24 @@ def record(s, when: float | None = None) -> None:
     }
     with _lock:
         items = _load()
-        if items and items[-1].get("key") == s.key and items[-1].get("started") == item["started"]:
-            items[-1] = item                    # the same request again (a Stop hook and the log both said done)
+        old = next((x for x in reversed(items) if _same(x, item)), None)
+        if old is not None:
+            if float(item["ended"]) < float(old.get("ended") or 0) or (
+                    float(item["ended"]) == float(old.get("ended") or 0) and old is not items[-1]):
+                return                          # read again from the log by another copy of Mint: already kept
+            # the same request again (a Stop hook and the log both said done; sent back and fixed): the later
+            # answer stands (its flags too: one put right is gone), and keeps what only the hook knew
+            item["sent_back"] = max(int(item["sent_back"] or 0), int(old.get("sent_back") or 0))
+            item["flags"] += [f for f in old.get("flags") or [] if f.startswith(HOOK_FLAGS) and f not in item["flags"]]
+            items[items.index(old)] = item
         else:
             items.append(item)
+        items.sort(key=lambda x: float(x.get("ended") or 0))        # (a replayed older request goes in its place)
         cutoff = time.time() - DAYS * 86400
         keep = [x for x in items if float(x.get("ended") or 0) >= cutoff][-MAX:]
         items[:] = keep
+        _unsaved = True
+        _gen += 1
         _later()
 
 
@@ -119,11 +164,22 @@ def day_start(now: float | None = None) -> float:
     return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
 
 
-def flush() -> None:
+def release() -> None:
+    """Write what is pending and let go of the records (up to MAX of them: a few MB). The MCP server calls this
+    after each answer: it reads them again from the file when a tool needs them."""
+    global _items
+    if _unsaved and _items is not None:
+        flush()
+    with _lock:
+        if _timer is None and not _unsaved:         # (not when it could not be written: they stay for the next try)
+            _items = None
+
+
+def flush() -> bool:
     """Write now (tests; quitting)."""
     global _timer
     with _lock:
         timer, _timer = _timer, None
     if timer is not None:
         timer.cancel()
-    _save()
+    return _save()

@@ -77,9 +77,16 @@ class _FilePanelView(AppKit.NSView):
         return True
 
     def viewDidChangeEffectiveAppearance(self):
+        """Redraw only when light/dark really changed. (This also fires when a freshly built view joins the window: a
+        redraw on that built a new view, which fired it again - the card rebuilt itself ~15 times a second, ate CPU,
+        and a click on its close button could land between two rebuilds and do nothing.)"""
         owner = getattr(self, "owner", None)
-        if owner is not None and getattr(owner, "window", None) is not None and not getattr(owner, "solid", False):
-            AppHelper.callAfter(owner._draw)
+        if owner is None or getattr(owner, "window", None) is None or getattr(owner, "solid", False):
+            return
+        dark = look.dark(self)
+        if dark == getattr(owner, "drawn_dark", dark):
+            return
+        AppHelper.callAfter(owner._draw)
 
     def draggingEntered_(self, info):
         return AppKit.NSDragOperationCopy if _dropped(info) else AppKit.NSDragOperationNone
@@ -212,6 +219,7 @@ class Panel:
     def _closed(self) -> None:
         self.gen += 1
         self.window = None
+        self.view = None                                 # (the card's views go with the window)
         self.glass = None
         self.field = None
         self.asking = None
@@ -658,7 +666,11 @@ class Panel:
     def _draw(self, animate: bool = True) -> None:
         if self.window is None:
             return
+        typed = str(self.field.stringValue()) if self.field is not None else ""
         view, height = self.build_view()
+        if typed and self.field is not None and not str(self.field.stringValue()):
+            self.field.setStringValue_(typed)            # a redraw (light/dark switch) keeps what was being typed
+        self.drawn_dark = look.dark(self.glass)          # what this view was drawn for (see viewDidChangeEffectiveAppearance)
         for old in list(self.glass.subviews()):
             old.removeFromSuperview()
         content = AppKit.NSMakeRect(0, 0, W, height)

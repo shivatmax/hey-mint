@@ -71,7 +71,7 @@ VOICES = ("Zephyr", "Aoede", "Kore", "Puck", "Charon", "Sulafat")
 
 SHORTCUTS = (
     ("talk_hold", "waveform", "Talk to Mint", "Hold, talk, let go: Mint works on it. No wake word needed.", "chord"),
-    ("dictate", "mic.fill", "Dictate anywhere", "Hold, talk, let go: clean text lands at your cursor. Tap twice for hands-free.", True),
+    ("dictate", "mic.fill", "Dictate anywhere", "Hold, talk, let go: clean text lands at your cursor. Tap twice for hands-free, once to paste.", True),
     ("toggle", "bubble.left.and.bubble.right.fill", "Open the chat", "Type to me instead of talking.", False),
     ("clipboard", "doc.on.clipboard.fill", "Open the clipboard", "Everything you copied, and every screenshot.", False),
 )

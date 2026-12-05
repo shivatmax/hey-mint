@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.2 (2026-12-05)
+
+- **Memory and battery: Mint's Agent MCP server** (the "mint" tools in Claude Code and Codex: check_my_work and the
+  rest) idled at 52-57 MB and woke the CPU every 0.6-4 s for as long as a session was open. It now does nothing
+  between tool calls (no background thread), reads the agents' logs in small pieces only when a tool is asked, skips
+  oversized log lines (screenshots) unread, lets go of the history after each answer, and no longer loads the Mac's
+  UI frameworks (about 75 MB it never used): ~28 MB, 0% CPU idle. Finished requests read twice from a log (by two
+  copies of Mint) are no longer recorded twice in "today".
+
 ## 0.9.1 (2026-12-05)
 
 - **File Actions:** pressing a chip or a wheel slice never drags the whole window any more (the editor, the card and

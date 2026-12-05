@@ -404,6 +404,8 @@ def _why_not_done(s) -> str:
     if state in ("passed", "failed", "unclear") and t.get("since"):
         return (f"you changed {_names(t['since'])} after the last test run (`{t.get('cmd') or 'tests'}`), so the latest "
                 f"code isn't tested. Run the tests again before finishing")
+    if state == "unclear" and "too large" in (t.get("line") or ""):
+        return ""                                # its own output was too long for the log reader: not for the agent to fix
     if state == "unclear" and t.get("cut"):
         return (f"the last test run couldn't be read ({t.get('line') or 'output cut'}). Run the tests again without "
                 f"cutting the output (no | tail or | head), then finish")

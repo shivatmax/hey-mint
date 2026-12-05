@@ -119,6 +119,9 @@ def test_holding_records_and_letting_go_wakes_mint_and_sends_the_words(monkeypat
         from mint import session, listening
     d = _dictation()
     monkeypatch.setattr(d.Capture, "_plain_mic_if_needed", lambda self, *a: None)
+    monkeypatch.setattr(d, "engine", lambda: "gemini")       # (prime warms the local model: no real one in a test)
+    monkeypatch.setattr(d, "_live_start", lambda: None)      # (nor the live preview, which runs the local model)
+    monkeypatch.setattr(d, "_live_stop", lambda: None)
     d._ring.clear()
 
     class Audio:
@@ -207,6 +210,9 @@ def test_holding_without_words_does_nothing(monkeypatch):
 def test_dictation_key_down_records_before_the_hold_is_sure(monkeypatch):
     d = _dictation()
     monkeypatch.setattr(d.Capture, "_plain_mic_if_needed", lambda self, *a: None)
+    monkeypatch.setattr(d, "engine", lambda: "gemini")       # (prime warms the local model: no real one in a test)
+    monkeypatch.setattr(d, "_live_start", lambda: None)      # (nor the live preview, which runs the local model)
+    monkeypatch.setattr(d, "_live_stop", lambda: None)
     d._ring.clear()
     d._state.clear()
     d._state["mode"] = "idle"
@@ -556,3 +562,69 @@ def test_with_mints_stream_off_the_plain_mic_opens_at_once(monkeypatch):
     d._ring_at[0] = d.time.monotonic()                                      # it is running: wait for its frames
     cap._plain_mic_if_needed(1)
     assert slept == [0.1]
+
+
+def test_hands_free_double_tap_starts_and_one_tap_ends_it(monkeypatch):
+    """User, 5 Dec: tap fn twice for hands-free; while it listens, ONE tap writes it down and pastes (it took another
+    double tap). Holding fn still dictates and pastes on release, as before."""
+    try:
+        from PyObjCTools import AppHelper
+    except ImportError:
+        return
+    dictation = _dictation()
+    calls = []
+    state = {"hands_free": False}
+
+    def toggle():
+        calls.append("hands-free on")
+        state["hands_free"] = True
+
+    def tap():
+        if state["hands_free"]:
+            calls.append("finish")
+            state["hands_free"] = False
+            return True
+        return False
+    hold = hotkeys.ModifierHold("fn", lambda: calls.append("hold"), lambda: calls.append("release"), toggle,
+                                on_tap=tap)
+    monkeypatch.setattr(AppHelper, "callLater", lambda delay, fn: None)   # every press here is a tap, never a hold
+    for _ in range(2):                                                    # tap, tap: hands-free
+        hold._flags(_Event(63, FN))
+        hold._flags(_Event(63, 0))
+    assert calls == ["hands-free on"]
+    hold._flags(_Event(63, FN))                                           # one tap: done, pasted
+    hold._flags(_Event(63, 0))
+    assert calls == ["hands-free on", "finish"]
+    hold._flags(_Event(63, FN))                                           # a lone tap later does nothing
+    hold._flags(_Event(63, 0))
+    assert calls == ["hands-free on", "finish"]
+    assert "on_tap=" in __import__("inspect").getsource(dictation.register), "the dictation key wires the one-tap finish"
+
+
+def test_one_tap_finishes_only_a_hands_free_dictation(monkeypatch):
+    dictation = _dictation()
+    done = []
+    monkeypatch.setattr(dictation, "finish", lambda: done.append("finish"))
+    monkeypatch.setitem(dictation._state, "mode", "recording")
+    monkeypatch.setitem(dictation._state, "hands_free", True)
+    assert dictation.tap() is True and done == ["finish"]
+    monkeypatch.setitem(dictation._state, "hands_free", False)            # a held dictation: a tap is not its end
+    assert dictation.tap() is False and done == ["finish"]
+    monkeypatch.setitem(dictation._state, "mode", "idle")
+    assert dictation.tap() is False
+
+
+def test_reaching_for_ctrl_while_hands_free_keeps_the_dictation(monkeypatch):
+    """Hands-free runs; fn is held and ⌃ joins (hold-to-talk): the held part is not a dictation, but the hands-free one
+    that was already running is kept. A plain held dictation is still dropped."""
+    dictation = _dictation()
+    dropped = []
+    monkeypatch.setattr(dictation, "cancel", lambda: dropped.append("cancel"))
+    monkeypatch.setitem(dictation._state, "mode", "recording")
+    monkeypatch.setitem(dictation._state, "hands_free", True)
+    dictation.cancel_held()
+    assert dropped == []
+    monkeypatch.setitem(dictation._state, "hands_free", False)
+    dictation.cancel_held()
+    assert dropped == ["cancel"]
+    assert "on_cancel=cancel_held" in __import__("inspect").getsource(dictation.register)

@@ -2,7 +2,7 @@
 cursor is, cleaned up the way you meant to write it.
 
 * Hold the dictation key (Right ⌥ by default, Settings ▸ Shortcuts) and talk; let go to paste.
-  Or tap it twice to dictate hands-free, and tap once more to finish. Esc or ✕ throws it away.
+  Or tap it twice to dictate hands-free, and tap it once to finish (written down and pasted). Esc or ✕ throws it away.
 * The words come from Mint's own microphone stream (already open, echo-cancelled), so it
   starts instantly; while you dictate Mint itself does not listen or answer.
 * Gemini writes it down as you meant it: punctuation and capitals, no "um"s, your
@@ -470,6 +470,25 @@ def finish() -> None:
 _rec.on_full = finish          # full at MAX_SECONDS: written down and pasted as if the key had been let go
 
 
+def cancel_held() -> None:
+    """⌃ joined a held dictation key (fn+⌃ = talk to Mint): the held dictation is dropped - but a hands-free one,
+    already running before the key went down, is kept (holding fn and reaching for ⌃ must not lose it)."""
+    with _lock:
+        if _state.get("mode") == "recording" and _state.get("hands_free"):
+            return
+    cancel()
+
+
+def tap() -> bool:
+    """One tap of the dictation key: while a hands-free dictation listens, it ends it (written down and pasted).
+    -> whether the tap was used (otherwise it may be the first of a double tap)."""
+    with _lock:
+        hands_free = _state.get("mode") == "recording" and bool(_state.get("hands_free"))
+    if hands_free:
+        finish()
+    return hands_free
+
+
 def toggle() -> None:
     """Hands-free: the first call starts, the next one finishes."""
     if _state.get("mode") == "recording":
@@ -493,8 +512,9 @@ def register(keys: dict, hot=None, guard=None):
     hold = None
     key = str(keys.get("dictate") or "")
     if key in hotkeys.MODIFIER_KEYS:
-        hold = hotkeys.ModifierHold(key, gated(start), finish, gated(toggle), on_cancel=cancel,
-                                    on_down=gated(prime), on_drop=unprime)
+        hold = hotkeys.ModifierHold(key, gated(start), finish, gated(toggle), on_cancel=cancel_held,
+                                    on_down=gated(prime), on_drop=unprime,
+                                    on_tap=(lambda: bool(guard is None or guard()) and tap()))
         talk_key = str(keys.get("talk_hold") or "")
         if hotkeys.is_chord(talk_key) and hotkeys.MODIFIER_KEYS[key][1] & hotkeys.chord_mask(talk_key):
             # fn is also the start of hold-to-talk (fn+⌃): a hand reaching for ⌃ a moment after fn showed the
@@ -506,7 +526,8 @@ def register(keys: dict, hot=None, guard=None):
             # fn is never typed with: a shorter hold makes dictation show at once (0.55 s -> 0.3 s, Dec 2026).
             hold.HOLD = hotkeys.ModifierHold.FN_HOLD
         hold.start()
-        print(f"  [shortcut: hold {hotkeys.display(key)} to dictate, tap it twice for hands-free]", flush=True)
+        print(f"  [shortcut: hold {hotkeys.display(key)} to dictate; tap it twice for hands-free, once to finish]",
+              flush=True)
     elif key and hot is not None and hot.register(key, gated(start), on_release=finish):
         print(f"  [shortcut: hold {hotkeys.display(key)} to dictate]", flush=True)
     if keys.get("dictate_toggle") and hot is not None:
