@@ -182,6 +182,9 @@ class Chip(AppKit.NSView):
         self.scaleTo_(1.0)
         self.setNeedsDisplay_(True)
 
+    def mouseDownCanMoveWindow(self):
+        return False                      # a press on a chip is the chip's (a drag moves the action, never the window)
+
     def mouseDragged_(self, event):
         handler = getattr(self, "drag_handler", None)
         if handler is None or not getattr(self, "enabled", True):

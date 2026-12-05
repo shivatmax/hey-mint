@@ -105,6 +105,15 @@ helper.cleanup()
 DENY = ("numpy", "PIL", "httpx", "google", "requests", "pydantic", "websockets", "pyaudio")
 
 
+BASELINE = """
+import ctypes, os
+import AppKit, Quartz
+buf = (ctypes.c_uint64 * 40)()
+ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(os.getpid(), 2, buf)
+print(round(buf[9] / 1048576, 1))
+"""
+
+
 def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
     done = subprocess.run([sys.executable, "-c", BUDGET, str(scratch)], cwd=ROOT, capture_output=True, text=True,
                           timeout=90, env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path)))
@@ -120,10 +129,13 @@ def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
     for stage in ("after_init", "all"):                  # at init, and after the watcher, detector and heartbeat have run
         loaded = {n.split(".")[0] for n in report[stage]}
         assert not loaded & set(DENY), (stage, sorted(loaded & set(DENY)))
-    # Memory as Activity Monitor counts it (phys_footprint): ~50 MB measured, the budget is 75. Peak resident (ru_maxrss) also
-    # counts the shared frameworks every AppKit process maps: ~100 MB measured, capped loosely.
-    assert report["footprint"] is not None and report["footprint"] < 75, report["footprint"]
-    assert report["rss"] < 115, report["rss"]
+    # Memory as Activity Monitor counts it (phys_footprint), against a bare `import AppKit, Quartz` in the same Python: the
+    # PyObjC bridge alone is ~90 MB on macOS 27 (it was ~40 MB earlier - the OS decides), so the budget is what LITE ADDS
+    # on top of it: ~8 MB measured, 25 allowed. Peak resident also counts the shared frameworks: capped loosely.
+    base = subprocess.run([sys.executable, "-c", BASELINE], capture_output=True, text=True, timeout=60)
+    floor = float(base.stdout.strip().splitlines()[-1])
+    assert report["footprint"] is not None and report["footprint"] - floor < 25, (report["footprint"], floor)
+    assert report["rss"] < 115 + max(0.0, floor - 50), report["rss"]
     assert json.loads(report["owner"])["owns"] == list(OWNS)
     assert not (scratch / "lite.pid").exists(), "cleanup removes the ownership file"
 
@@ -1191,3 +1203,9 @@ def test_gemini_rest_raises_typed_errors(monkeypatch):
     with pytest.raises(gemini_rest.GeminiError) as caught:
         gemini_rest.generate(["x"], ["m"])
     assert caught.value.kind == "network"
+
+
+def test_the_full_mint_unloads_when_idle_by_default_now_that_lite_keeps_the_daily_features():
+    """0.9.1: the ~250 MB assistant frees itself after 20 idle minutes unless the user chose Never; dictation, the
+    clipboard, meetings and file actions keep working in Lite meanwhile."""
+    assert prefs.DEFAULTS["unload_after_minutes"] == 20

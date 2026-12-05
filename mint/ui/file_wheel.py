@@ -199,6 +199,9 @@ class WheelView(AppKit.NSView):
     move the whole wheel. `solid` draws the glass as plain colour (for the offscreen pictures: a behind-window
     blur only exists on screen)."""
 
+    def mouseDownCanMoveWindow(self):
+        return False                      # a drag on a wedge moves that action (in the editor), never the window
+
     def initWithFrame_(self, frame):
         self = objc.super(WheelView, self).initWithFrame_(frame)
         if self is None:

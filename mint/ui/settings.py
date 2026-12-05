@@ -113,8 +113,9 @@ STYLES = [("", "Natural (no style)", ("waveform", _GREY)),
 VOICE_FILTERS = [("all", "All 30 voices", ("person.2.fill", _GREY)),
                  ("female", "Female voices", ("person.fill", settings_art.GENDER_RGB["female"])),
                  ("male", "Male voices", ("person.fill", settings_art.GENDER_RGB["male"]))]
-UNLOAD = [(0, "Never (recommended)", ("bolt.fill", _GREEN), "Answers at once")] + [
-    (m, f"After {words} asleep", ("moon.zzz.fill", _PURPLE), "Wakes a second or two slower")
+UNLOAD = [(0, "Never", ("bolt.fill", _GREEN), "Answers at once, keeps ~250 MB")] + [
+    (m, f"After {words} asleep" + (" (recommended)" if m == 20 else ""), ("moon.zzz.fill", _PURPLE),
+     "Wakes a second or two slower; dictation, clipboard and meetings keep working")
     for m, words in ((5, "5 minutes"), (10, "10 minutes"), (20, "20 minutes"), (30, "30 minutes"), (60, "an hour"))]
 MCP_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 WHERE = [(False, "A floating orb", functools.partial(settings_art.where, False), "Anywhere on screen - drag it"),

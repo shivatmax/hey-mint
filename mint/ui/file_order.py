@@ -403,7 +403,7 @@ class OrderSheet:
         window.setReleasedWhenClosed_(False)
         window.setLevel_(AppKit.NSFloatingWindowLevel)
         window.setDelegate_(self.buttons)
-        window.setMovableByWindowBackground_(True)
+        window.setMovableByWindowBackground_(False)   # moved by its title bar only: a drag on a chip or a wedge is that item's, not the window's
         glass = look.glass(frame, 14, AppKit.NSVisualEffectMaterialPopover)
         glass.addSubview_(root)
         window.setContentView_(glass)

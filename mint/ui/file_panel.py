@@ -174,7 +174,7 @@ class Panel:
             window.setReleasedWhenClosed_(False)
             window.setDelegate_(self.target)
             window.setLevel_(AppKit.NSFloatingWindowLevel)
-            window.setMovableByWindowBackground_(True)
+            window.setMovableByWindowBackground_(False)   # moved by its title bar only: a drag on a chip or a wedge is that item's, not the window's
             window.setOpaque_(False)
             window.setBackgroundColor_(AppKit.NSColor.clearColor())
             window.setHasShadow_(True)

@@ -649,3 +649,19 @@ def test_kinds_on_never_raises_and_keeps_known_kinds():
     assert f({"image": True, "video": False}) == ["image"]
     assert f(False) == [] and f(0) == [] and f("pdf") == [] and f(7) == []
     assert f([["x"], 3, None]) == []
+
+
+def test_a_press_on_a_chip_or_a_wedge_never_moves_the_window():
+    """User, 5 Dec: dragging "Under a size…" in the editor moved the whole window. Chips and the wheel keep the press;
+    the editor, the card and the order sheet move only by their title bar."""
+    import inspect
+    try:
+        from mint.ui import file_order, file_panel, file_style, file_wheel, file_wheel_editor
+    except ImportError:
+        from mint import file_order, file_panel, file_style, file_wheel, file_wheel_editor
+    chip = file_style.Chip.alloc().initWithFrame_(((0, 0), (80, 28)))
+    assert chip.mouseDownCanMoveWindow() is False
+    wheel = file_wheel.WheelView.alloc().initWithFrame_(((0, 0), (300, 300)))
+    assert wheel.mouseDownCanMoveWindow() is False
+    for module in (file_wheel_editor, file_order, file_panel):
+        assert "setMovableByWindowBackground_(True)" not in inspect.getsource(module), module.__name__

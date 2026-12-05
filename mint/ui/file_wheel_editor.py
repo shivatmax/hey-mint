@@ -596,7 +596,7 @@ class Editor:
         window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
         window.setTitlebarAppearsTransparent_(True)
         window.setReleasedWhenClosed_(False)
-        window.setMovableByWindowBackground_(True)
+        window.setMovableByWindowBackground_(False)   # moved by its title bar only: a drag on a chip or a wedge is that item's, not the window's
         window.setOpaque_(False)
         window.setBackgroundColor_(AppKit.NSColor.clearColor())
         window.setHasShadow_(True)

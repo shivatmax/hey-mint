@@ -690,3 +690,23 @@ def test_a_marker_retry_never_brings_back_a_marker_a_stop_removed(monkeypatch):
     me._marked = None                     # as if the start's write had failed: a retry is pending on the audio thread
     me._marker(True, retry=True)
     assert not lite_client.dictating_path().exists() and me._want_marker is False
+
+
+def test_lite_hands_freed_memory_back_on_its_heartbeat_but_not_mid_dictation(monkeypatch):
+    """After a start-up burst the allocator kept ~95 MB of freed pages (live: 110 MB footprint, 11 MB in use):
+    the heartbeat gives them back, at most every TRIM_EVERY, never during a dictation or a recording."""
+    me = lite.Lite.__new__(lite.Lite)
+    busy = [False]
+    monkeypatch.setattr(me, "activity_wanted", lambda: busy[0], raising=False)
+    clock = [5000.0]
+    monkeypatch.setattr(lite.time, "monotonic", lambda: clock[0])
+    me._trimmed = 0.0
+    assert me.trim() is True
+    assert me.trim() is False, "not again within TRIM_EVERY"
+    clock[0] += me.TRIM_EVERY + 1
+    busy[0] = True
+    assert me.trim() is False, "not while dictating or recording"
+    busy[0] = False
+    assert me.trim() is True
+    import inspect
+    assert "self.trim()" in inspect.getsource(lite.Lite.heartbeat)

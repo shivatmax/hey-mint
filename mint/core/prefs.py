@@ -32,7 +32,8 @@ changes apply at once, shortcuts included.
       "voice_name": "",             one of the 30 Gemini live voices; "" = Zephyr
       "speaking_style": "",         e.g. "warm and calm, a little faster"
       "hearing_fixes": [],          words Mint misheard: [{"heard": "amen", "meant": "Aman"}]
-      "unload_after_minutes": 0,    >0: asleep this long, unload; Mint Ear listens. 0 = never (default)
+      "unload_after_minutes": 20,   >0: asleep this long, unload; Mint Ear listens (and Mint Lite keeps dictation,
+                                    the clipboard, meetings and file actions). 0 = never. Default 20 since 0.9.1
       "input_device": "",           CoreAudio UIDs; "" follows the system default
       "output_device": "",
       "echo_cancellation": "auto",  auto (off with headphones) | on | off
@@ -222,7 +223,7 @@ DEFAULTS: dict = {
     # Minutes asleep and idle before Mint unloads and Mint Ear listens instead
     # (mint/app/ear.py). 0 = stay loaded - the default: in the user's first hour with
     # it (27 Sep) the Ear missed wakes and the hand-over was not reliable enough.
-    "unload_after_minutes": 0,
+    "unload_after_minutes": 20,
     # Audio. Devices are CoreAudio UIDs; "" follows the system default.
     "input_device": "",
     "output_device": "",

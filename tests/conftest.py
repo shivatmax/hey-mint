@@ -23,7 +23,7 @@ _SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "
 APP_WRITTEN = ("heartbeat", "ear", "timeline", "agents.sock", "dictations", "clipboard", "history.jsonl",
                "claude-account.json", "claude-live-limits.json", "agent-history.json", ".app-build", "memory",
                "tools.log", "mint.log", "app.log", "stderr", "stdout", "greeted.txt", "usage.json",
-               "file-requests")
+               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here")   # the running Mint Lite
 _before: dict = {}
 _fakes_before = [0]
 

@@ -357,6 +357,36 @@ class Lite:
             log.debug("settings check", exc_info=True)
         if self.untrusted:
             self.on_trust_change()                 # (the notification may have been missed)
+        self.trim()
+
+    TRIM_EVERY = 300.0                             # s between two hand-backs of freed memory (on the heartbeat)
+
+    def trim(self, force: bool = False) -> bool:
+        """Hand the memory Python and AppKit freed back to the system. The allocator keeps freed pages: a start-up
+        burst (the clipboard history, the meetings folder) or a dictation left Lite at ~110 MB while using ~15 MB.
+        malloc_zone_pressure_relief returns the empty pages; at most every TRIM_EVERY, and never while dictating or
+        recording (no pause then). -> whether it ran."""
+        now = time.monotonic()
+        if not force and now - getattr(self, "_trimmed", 0.0) < self.TRIM_EVERY:
+            return False
+        try:
+            if self.activity_wanted():
+                return False
+        except Exception:
+            return False                           # unsure whether a dictation runs: skip (cheap) rather than pause it
+        self._trimmed = now
+        try:
+            import ctypes
+            import gc
+            gc.collect()
+            libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            libc.malloc_zone_pressure_relief.restype = ctypes.c_size_t
+            libc.malloc_zone_pressure_relief.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+            freed = libc.malloc_zone_pressure_relief(None, 0)
+            log.debug("trim: %d bytes back", freed)
+        except Exception:
+            log.debug("trim", exc_info=True)
+        return True
 
     def on_wake(self) -> None:
         """The Mac woke: beat at once (a sleep of minutes is not "gone"), and look at the parent and the settings."""
@@ -507,6 +537,7 @@ class Lite:
         FileWatch(prefs.PATH, prefs.check_file).start()
         self.start_heartbeat()
         threading.Thread(target=dictation.expire_audio, daemon=True, name="lite-expire").start()
+        self._trimmed = time.monotonic() - self.TRIM_EVERY + 45   # the first hand-back after the start-up burst
 
     def register(self) -> None:
         """(Re)register the dictation key and the clipboard shortcut from settings.json (main thread)."""

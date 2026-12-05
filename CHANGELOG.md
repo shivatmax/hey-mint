@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1 (2026-12-05)
+
+- **File Actions:** pressing a chip or a wheel slice never drags the whole window any more (the editor, the card and
+  the order sheet move by their title bar); dragging an action moves just that action.
+- **Memory:** Mint Lite hands memory it freed back to macOS every few minutes (never mid-dictation or recording). The
+  full Mint now unloads after 20 idle minutes by default (Settings ▸ General ▸ Free memory when asleep; "Never" is
+  still there) - dictation, the clipboard, meetings and file actions keep working in Lite meanwhile.
+
 ## 0.9.0 (2026-12-05)
 
 - **Mint Lite: dictation, clipboard, meetings and File Actions no longer need the full Mint.** A small helper (about
