@@ -117,10 +117,13 @@ def test_recent_tile_is_near_the_top_and_copy_uses_the_clipboard(fresh, theme, m
     assert "dictation number 5" not in words                     # three on the page
     copies = _titled(page.doc, "Copy")
     assert len(copies) == 3
-    assert max(_top(b, page.doc) for b in copies) < 330           # near the top
+    key = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSTextField) and str(v.stringValue()) == "Dictate key")
+    assert max(_top(b, page.doc) for b in copies) < _top(key, page.doc)   # near the top: above the first setting
+    assert _top(copies[0], page.doc) < 250                        # (fonts differ between Macs: no tight bound)
     copies[0].performClick_(None)
     assert copied == ["dictation number 8"]
-    assert str(copies[0].title()) == "Copied ✓"
+    assert str(copies[0].toolTip()) == "Copied"                   # a green check for a moment, not words
+    assert copies[0].contentTintColor() == AppKit.NSColor.systemGreenColor()
 
 
 def test_see_all_opens_the_full_history_with_copy_again_delete(fresh, theme, monkeypatch):

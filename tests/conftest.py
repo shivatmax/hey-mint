@@ -119,6 +119,28 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.serial)
 
 
+def _session_connection_paths() -> None:
+    """Connections, the vault and the app map point at a scratch folder for the WHOLE run, not just inside each test.
+    A test's background thread (a sign-in that answers later) can outlive the test; once monkeypatch undid the
+    per-test paths it wrote the real ~/Library/Application Support/Mint/connections/state.json and posted a real
+    notification (CI, 6 Dec: "Acme isn't connected..."). Now what monkeypatch restores is scratch too."""
+    import tempfile
+    from pathlib import Path
+    try:
+        try:
+            from mint.core import vault
+            from mint.tools import app_map, hub
+        except ImportError:
+            from mint import app_map, hub, vault
+    except ImportError:
+        return
+    base = Path(tempfile.mkdtemp(prefix="mint-test-connections-"))
+    vault.DIR, vault.FILE = base, base / "vault.bin"
+    hub.DIR, hub.STATE, hub.BUILT_DIR = base, base / "state.json", base / "built"
+    app_map.SUPPORT, app_map.MAP_FILE = base, base / "app-map.json"
+    app_map.CLEANUP_FLAG = base / "cleanup-v1.json"
+
+
 def pytest_configure(config):
     import tempfile
     config.addinivalue_line("markers", "serial: measures time or memory; run without parallel workers")
@@ -130,6 +152,7 @@ def pytest_configure(config):
         os.environ["MINT_GUARD_LOG"] = log
     config._mint_guard_log = log
     system_guard.install()
+    _session_connection_paths()
     _before.update(_snapshot())
     _fakes_before[0] = _alias_rows()
 

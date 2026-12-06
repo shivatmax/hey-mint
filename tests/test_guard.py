@@ -265,3 +265,17 @@ def test_telegram_allow_all(fresh):
     assert guard.telegram_plan("all:y")[1] is None                          # nothing open any more
     assert len(guard._tg_markup("zz")["inline_keyboard"]) == 1               # one question: just Yes / No
     assert telegram.keys([("a", "b")])["inline_keyboard"][0][0]["callback_data"] == "b"
+
+
+def test_connection_paths_are_scratch_for_the_whole_run_even_outside_a_test(monkeypatch):
+    """CI 6 Dec: a sign-in thread that outlived its test wrote the real connections/state.json."""
+    import os
+    monkeypatch.undo()        # what a late thread sees once the per-test paths are undone (same monkeypatch object)
+    try:
+        from mint.core import vault
+        from mint.tools import app_map, hub
+    except ImportError:
+        from mint import app_map, hub, vault
+    real = os.path.expanduser("~/Library/Application Support/Mint")
+    for path in (hub.STATE, hub.DIR, vault.FILE, app_map.MAP_FILE):
+        assert not str(path).startswith(real), path

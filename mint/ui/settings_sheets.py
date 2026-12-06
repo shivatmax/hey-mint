@@ -130,7 +130,7 @@ class SheetBuilder(_sw.SettingsWindow):
         for words, handler in reversed(self.extra_buttons):
             w = _sw.settings_art.button_width(words, 90)
             x -= w
-            self._button(content, words, x, height - BOTTOM + 14, w, handler)
+            self._button(content, words, x, height - BOTTOM + 14, w, handler, icon=None)
             x -= 8
         self.panel.setContentView_(content)
         frame = self.panel.frame()
