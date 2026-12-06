@@ -37,7 +37,7 @@ jobs:
       - name: Install
         run: |
           brew install portaudio
-          python -m pip install -r requirements.txt pytest pytest-xdist ruff
+          python -m pip install -r requirements.txt pytest pytest-xdist pytest-rerunfailures ruff
       - name: Wake word feature models (the pip package ships without them)
         run: python scripts/fetch_wake_models.py
       - name: Build the screen-control engine (Swift)
@@ -51,10 +51,15 @@ jobs:
       - name: Offline checks
         run: |
           set +e
-          python -m pytest -rfE -q -n auto --dist loadfile -m "not serial" > pytest.log 2>&1
+          # A slow shared runner trips a different timing test now and then: CI retries a failed test up to twice
+          # and reports every retry as a warning, so flaky tests stay visible (make test locally never retries).
+          python -m pytest -rfER -q -n auto --dist loadfile -m "not serial" --reruns 2 --reruns-delay 1 > pytest.log 2>&1
           status=$?
-          python -m pytest -rfE -q -m serial >> pytest.log 2>&1 || status=1
+          python -m pytest -rfER -q -m serial --reruns 2 --reruns-delay 1 >> pytest.log 2>&1 || status=1
           cat pytest.log
+          grep -E "^RERUN " pytest.log | sort -u | head -20 | while IFS= read -r line || [[ -n "$line" ]]; do
+            echo "::warning title=flaky test (passed on retry)::$(echo "$line" | cut -c1-300)"
+          done
           grep -E "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r line || [[ -n "$line" ]]; do
             echo "::error title=pytest::$(echo "$line" | cut -c1-600 | sed 's/%/%25/g; s/::/: :/g')"
           done

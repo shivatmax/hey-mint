@@ -135,7 +135,8 @@ tools such as ffmpeg, fonts, or your accounts and settings (CI runs on a clean m
 Fake them in the test instead.
 
 CI runs the lint and both test passes on macOS with Python 3.11-3.13 for every pull request and every
-push to `main`, plus a quick Linux job that checks licence headers and local-only files. The checks
+push to `main`, plus a quick Linux job that checks licence headers and local-only files. On CI a failed test is retried up to twice (shared runners are slow); each retry shows as a
+"flaky test" warning on the run. Fix those tests: locally `make test` never retries. The checks
 are scripts in `tests/checks/` that print PASS/FAIL lines; `tests/test_checks.py` runs them
 under pytest. Add a check next to the code you changed when you can.
 
