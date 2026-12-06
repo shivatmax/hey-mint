@@ -318,3 +318,17 @@ def test_ci_annotations_never_drop_a_failure_or_call_it_flaky():
     assert errors == ["FAILED t.py::test_td - assert 0", "ERROR t.py::test_td - RuntimeError: td",
                       "FAILED t.py::test_p[a] - b]", "FAILED t.py::test_p[] - ]",      # (reads as test_p[] too)
                       "FAILED my dir/t.py::test_x - boom"]
+
+
+def test_ci_annotations_read_only_the_summaries():
+    """Re-audit (6 Dec): a failing test's own output ("FAILED fake", "ERROR    root:...") became annotations."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_annotations", ROOT / "scripts/ci_annotations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    log = "\n".join(["----- Captured stdout call -----", "FAILED fake::id", "RERUN real::flaky",
+                     "ERROR    root:test_e.py:7 hi",
+                     "========== rerun test summary info ==========", "RERUN t.py::test_cap",
+                     "========== short test summary info ==========", "FAILED t.py::test_cap - assert 0",
+                     "========== 1 failed in 1.0s =========="])
+    assert module.annotations(log) == ["::error title=pytest::FAILED t.py::test_cap - assert 0"]

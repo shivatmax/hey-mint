@@ -19,12 +19,30 @@ def _escape(text: str) -> str:
     return text[:600].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def _summaries(lines: list[str]) -> list[str]:
+    """The lines of pytest's "short test summary info" and "rerun test summary info" sections (a test's own
+    printed output or ERROR log lines elsewhere in the log are not results). No such section (a crash): all lines."""
+    out, inside, found = [], False, False
+    for line in lines:
+        if line.startswith("="):
+            inside = "test summary info" in line
+            found = found or inside
+            continue
+        if inside:
+            out.append(line)
+    return out if found else lines
+
+
+def _result(line: str, word: str) -> bool:
+    return line.startswith(word + " ") and not line.startswith(word + "  ")
+
+
 def annotations(log: str) -> list[str]:
-    lines = [line.rstrip() for line in log.splitlines()]
-    bad = list(dict.fromkeys(line for line in lines if line.startswith(("FAILED ", "ERROR "))))
+    lines = _summaries([line.rstrip() for line in log.splitlines()])
+    bad = list(dict.fromkeys(line for line in lines if _result(line, "FAILED") or _result(line, "ERROR")))
     # pytest prints "FAILED id" during the run and "FAILED id - message" in the summary: keep the fuller one
     errors = [line for line in bad if not any(other.startswith(line + " - ") for other in bad)]
-    reran = dict.fromkeys(line[len("RERUN "):].strip() for line in lines if line.startswith("RERUN "))
+    reran = dict.fromkeys(line[len("RERUN "):].strip() for line in lines if _result(line, "RERUN"))
 
     def failed(test: str) -> bool:
         return any(line.split(" ", 1)[1] == test or line.split(" ", 1)[1].startswith(test + " - ") for line in bad)
