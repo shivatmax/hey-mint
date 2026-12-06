@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The checkout's .env holds a contributor's real keys: no test may write it
 (conftest redirects catalog.ENV_FILE to tmp_path for every test)."""
 from mint.agents import catalog
