@@ -4,8 +4,29 @@
 real system (apps, processes, sound, settings): see system_guard.py."""
 import os
 
-import pytest
-import system_guard
+
+def _ignore_the_checkouts_env() -> None:
+    """A contributor's own .env (their Gemini key...) must not reach the tests: with a key, background checks
+    called Google for real (6 Dec). mint/core/config.py never overrides a variable that is already set, so every
+    key named in .env is set to empty here, before any mint module is imported. CI has no .env; this makes a
+    developer's run the same."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):]
+        if line and not line.startswith("#") and "=" in line:
+            os.environ[line.split("=", 1)[0].strip()] = ""
+
+
+_ignore_the_checkouts_env()
+
+import pytest  # noqa: E402
+import system_guard  # noqa: E402
 from system_guard import SYSTEM_HITS
 
 # ---------------------------------------------------------------------------------------------------------------

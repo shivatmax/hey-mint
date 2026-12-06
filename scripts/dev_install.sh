@@ -15,6 +15,10 @@ BACKUP="$RUNTIME/mint.backup"
 MARK="$RUNTIME/mint/.dev-install"            # this copy came from a checkout, not from the app
 if [[ "${1:-}" == "--undo" ]]; then
   [[ -d "$BACKUP" ]] || { echo "No backup to restore." >&2; exit 1; }
+  if [[ ! -f "$MARK" ]]; then                # the app updated itself since: its code is newer than the backup
+    rm -rf "$BACKUP"
+    echo "The installed code is not a dev copy any more (the app has updated): nothing to undo." >&2; exit 1
+  fi
   rm -rf "$RUNTIME/mint" && mv "$BACKUP" "$RUNTIME/mint"
   echo "Restored the app's own code."
 else

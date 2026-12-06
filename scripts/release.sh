@@ -14,15 +14,17 @@ TAG_ONLY=""
 if [[ "${1:-}" == "--tag" ]]; then TAG_ONLY=1; shift; fi
 VERSION="${1:-}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: scripts/release.sh [--tag] 0.9.6" >&2; exit 1; }
-CURRENT="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
-if [[ -z "$TAG_ONLY" ]] && ! python3 -c "import sys; v=lambda s: tuple(map(int, s.split('.'))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))" "$VERSION" "$CURRENT"; then
-  echo "$VERSION is not newer than $CURRENT (pyproject.toml)" >&2; exit 1
-fi
 if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null || git ls-remote --exit-code --tags origin "v$VERSION" >/dev/null 2>&1; then
   echo "v$VERSION already exists" >&2; exit 1
 fi
 [[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash your changes first." >&2; exit 1; }
 git fetch -q origin main
+# Compare with GitHub's main (what the release branch starts from), not this checkout's files.
+CURRENT="$(git show origin/main:pyproject.toml | sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' | head -1)"
+[[ -n "$CURRENT" ]] || { echo "Cannot read the version (x.y.z) in origin/main's pyproject.toml" >&2; exit 1; }
+if [[ -z "$TAG_ONLY" ]] && ! python3 -c "import sys; v=lambda s: tuple(map(int, s.split('.'))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))" "$VERSION" "$CURRENT"; then
+  echo "$VERSION is not newer than $CURRENT (origin/main)" >&2; exit 1
+fi
 
 if [[ -n "$TAG_ONLY" ]]; then
   git checkout -q main && git merge -q --ff-only origin/main
@@ -38,6 +40,7 @@ if git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null; then
   echo "A local $BRANCH is left from an earlier try: delete it (git branch -D $BRANCH) and run again." >&2; exit 1
 fi
 START="$(git rev-parse --abbrev-ref HEAD)"
+trap 'git checkout -q "$START" 2>/dev/null || true' EXIT       # back where you were, also when a step fails
 git checkout -q -b "$BRANCH" origin/main
 sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
 sed -i '' "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" mint/__init__.py
@@ -57,5 +60,4 @@ git push -q -u origin "$BRANCH"
 gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
   --body "Version bump and changelog for $VERSION. After it merges: \`scripts/release.sh --tag $VERSION\`."
 gh pr merge "$BRANCH" --squash --auto
-git checkout -q "$START"
 echo "Release pull request opened; it merges once CI passes. Then: scripts/release.sh --tag $VERSION"
