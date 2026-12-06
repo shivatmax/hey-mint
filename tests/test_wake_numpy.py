@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Wake word training without scipy or scikit-learn (they were ~105 MB of the app for one fit and one filter):
 wake.train and wake_train.one_pole give scikit-learn's and scipy's numbers on fixed data."""
 import numpy as np

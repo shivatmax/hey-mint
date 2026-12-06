@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Email remote control: who counts as the sender (Authentication-Results, alignment, spoofs), the subject prefix
 and secret word, old and duplicate mail, the rate limit, quoted text, commands, threaded replies, guard questions
 answered by email, and whole requests against a fake IMAP/SMTP server - and the same through Apple Mail, against

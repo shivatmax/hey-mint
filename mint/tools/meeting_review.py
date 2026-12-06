@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The review after a call: the meeting's action items, approved by click or by voice, then done.
 
     "do 1 and 3, change 2 to Friday, skip 4"      "make 3 a Linear ticket"      "assign 1 to Sam"

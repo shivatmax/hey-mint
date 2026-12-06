@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+# Portions adapted from dotpals and claude-referee (MIT); see THIRD_PARTY.md.
 """What coding agents' test runs really say. Mint reads Claude Code's and Codex's session logs (agent_watch.py); this
 module reads the steps in them: what a test command's output says (passed, failed, skipped, and why the first
 failure failed), whether a run can be trusted at all (nothing ran, output cut by a pipe, no exit code), risky steps

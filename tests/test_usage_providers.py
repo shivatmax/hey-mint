@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Usage: Gemini and Claude counted and shown apart (each with its logo), Claude's plan limits, and the
 page redrawing itself while counts come in."""
 import time

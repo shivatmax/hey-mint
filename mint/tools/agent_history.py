@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What coding agents did, kept for a week: one small record per finished request.
 
 agent_watch keeps only the live picture (the last steps, for hours). This keeps, for each request a Claude Code

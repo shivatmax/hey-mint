@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Reminders and Calendar fixtures through EventKit, when this process already has full access.
 
 Reminders' AppleScript took ~110 s for one `exists list` on a Mac with big iCloud lists (29 Sep),

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Sub-agents: named workers Mint (the orchestrator) hands tasks to.
 
     registry.py   who the agents are (agents.json: name, colour, model, tools, prompt)

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The notch's settings menu: a small black list that rolls down from the button it was opened with.
 
 The open notch's gear (and the small row's settings button) used to pop up a system menu in the middle of the

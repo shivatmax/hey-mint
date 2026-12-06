@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A "Set up" chip clicked in the open notch: it waits (spinner, the notch held open, the Mint pane says what to
 do in macOS's box), then lands as a green tick that stays a moment before it shrinks away - and a click between
 the chips never folds the notch."""

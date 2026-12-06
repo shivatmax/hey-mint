@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings redesign (6 Dec 2026): every page builds in light and dark, one sign-in row per subscription with Connect
 and Disconnect, the plan and keys sheets, no status call on the main thread, skeletons that give way to the real
 rows, cached facts, and page keys / aliases / anchors / search that still resolve."""
@@ -997,9 +999,16 @@ def test_slow_parts_of_one_page_share_one_wait_not_one_each(fresh_prefs, monkeyp
     try:
         win._build_page(_column(), 520)
         took = time.monotonic() - started
-        assert took < 0.3, f"two slow parts blocked the main thread for {took:.2f} s (one wait is 0.2 s)"
-        assert took >= 0.15, "the first slow part is still given its wait"
         # outside a build (a sheet opening) a read gets its own full wait again
         assert win._wait_left() == 0.2
     finally:
         release.set()
+    # The page's own drawing time on this machine (a CI runner is several times slower than a Mac): the same
+    # build once the slow parts answer at once.
+    base = _window()
+    base.page_key = "models"
+    started = time.monotonic()
+    base._build_page(_column(), 520)
+    waited = took - (time.monotonic() - started)
+    assert waited < 0.3, f"two slow parts blocked the main thread for {waited:.2f} s (one wait is 0.2 s)"
+    assert took >= 0.15, "the first slow part is still given its wait"

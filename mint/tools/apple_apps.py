@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Apple's own Mac apps, deeper than "make one": change what is already there.
 
     notes             search, read, append, prepend, replace, rename, move, folders, recent, delete

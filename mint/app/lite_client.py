@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint Lite, seen from outside (the full Mint, tests, tools): where its files are, who owns the dictation key, and a
 small client for its socket. Imports nothing heavy (no AppKit, no Gemini) - lite.py is the process itself.
 

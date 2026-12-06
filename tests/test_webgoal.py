@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """web_goal (the Jev browser engine): the decision contract, freshness, safety, and real-browser execution on a
 local page. No paid APIs: Jev and the text writer are scripted here."""
 import json

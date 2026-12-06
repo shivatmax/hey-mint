@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A tour of the HUD and effects, with no Gemini session: `mint --demo`.
 
 Plays each state and animation in turn - waking, word-by-word captions, the

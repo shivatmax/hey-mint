@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Post-build check for Hey Mint.app: import every library requirements.txt lists, with the app's own Python.
 
 A shipped build once had no httpx ("No module named 'httpx'" - web_search failed for that user): pip had been run

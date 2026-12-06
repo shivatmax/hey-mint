@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The voice models Mint can talk through, and which one to use right now.
 
 Gemini has several Live models, each with its own quota (65K input tokens a minute on the user's key, 6 Oct). Every

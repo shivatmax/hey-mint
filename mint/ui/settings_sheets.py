@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings sheets: a panel that slides down over the Settings window for the details of one thing - a plan's
 sign-in and model, every API key, the rarely used rows of a page ("More…").
 

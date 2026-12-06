@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Record the guide's scenes: the real Mint UI (a separate process, no voice session) on a
 neutral desktop, each scene recorded full screen at full resolution. encode_scenes.py then
 cuts sharp crops out of them for the site.

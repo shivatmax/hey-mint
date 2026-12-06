@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Dictation, round 2 (6 Dec 2026): a recent-dictations tile with Copy near the top, See all -> a history
 sheet, only the selected speech model on the page (Show other models -> a sheet), storage rows behind More."""
 import inspect

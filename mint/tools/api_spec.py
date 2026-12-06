@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Connectors to an app's REST API from a small declarative spec (the AI builder writes it; no code is generated).
 
 A spec is JSON in connections/built/<id>.json under "spec":

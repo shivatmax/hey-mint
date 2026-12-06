@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The journal: what happened, and when - episodic memory, next to the memory bank's facts.
 
 The memory bank knows lasting facts ("the user's manager is Meera"). The journal

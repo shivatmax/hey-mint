@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Words Mint mishears, and what the user actually said - learned as it goes.
 
 Taught by the fix_hearing tool: the user corrects Mint ("I said Aman, not

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Holds Mint's one connection to the user's own Chrome, so Chrome asks "Allow remote debugging?" once per
 Chrome start, not every time Mint restarts. Only Mint gets in: the kernel names the connecting process (its
 pid), which must be Mint's own Python running Mint, and it must also show the secret key.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's setup form refuses a look-alike value: Slack's Basic Information page shows the Client ID next to the
 Client secret and Signing secret, and a secret pasted as the ID reaches Slack as "Invalid client_id parameter"."""
 

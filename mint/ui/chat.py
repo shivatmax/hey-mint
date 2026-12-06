@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The chat panel: the conversation so far, a box to type in, and the controls.
 
 Closed by default. Opened by clicking the orb, by ⌘J, or by asking ("show me

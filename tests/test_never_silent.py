@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A request never ends in silence (10 Oct): the user asked for a "build" folder, find_files found nothing, the
 model ended its turn without a word and Mint fell asleep 6 s later - "it just died". Talking over the reply put Mint
 to sleep in the same second; the model once *said* ",name:find_files}" instead of calling it; and Spotlight timing

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Parallel work: several jobs at once, without one disturbing another.
 
 Gemini Live answers one tool call at a time, and while a call runs the model

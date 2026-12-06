@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What sub-agents can do. Each tool is a JSON schema plus a plain function
 returning a string (never raising for an expected failure).
 

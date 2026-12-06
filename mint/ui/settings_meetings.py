@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Meetings: the per-app / per-site recording rules (meeting_rules.py).
 
 One row per app or site with a pop-up (Always record / Ask / Never), an "Add a site…" row, "Record when the event

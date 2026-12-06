@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Opening files in a folder that a coding job controls, without ever being led out of it.
 
 A job (Claude Code or Codex running in a project folder) can plant symlinks, hard links, FIFOs and huge files there.

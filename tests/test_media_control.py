@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Play / pause by voice never toggles blind and never starts a player that was quit: "stop the music" pauses (it
 used to press Play/Pause - playing a paused song, or relaunching a Spotify the user had just quit)."""
 try:

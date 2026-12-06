@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint Lite (L1 + L1b, Dec 2026): the small resident helper that owns dictation and the clipboard history, so the full
 Mint only loads when the user talks to it.
 

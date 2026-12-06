@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The app map: which apps are on this Mac and how Mint works each one - and the `apps` tool.
 
 This is not a connector. A connector (hub.py) signs in to an app's own server and reads its data without a

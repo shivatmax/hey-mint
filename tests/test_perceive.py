@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Perception (cua-style): a bounded, flattened accessibility walk that indexes only usable controls,
 AXChildren + AXWindows at the app root, no sibling window's tree when the asked-for window is gone,
 snapshot tokens that go stale, +/~/- diffs, Chromium switch-on cached per process lifetime, and

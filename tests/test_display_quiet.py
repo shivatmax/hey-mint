@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """8 Oct: a quieter Mint. Coding agents pop up only when one asks you something (Allow / Deny, or pick the answer to
 its question right there) or finishes - nothing while they work. A hidden Mint that comes out for "Hey Mint" hides
 again when it goes back to sleep. Little sounds are off until turned on. Claude's usage limits are read from the

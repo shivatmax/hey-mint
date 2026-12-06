@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Every connector the user makes is checked for real before it counts (connector_maker.py): a read-only action is
 run live, or - for one that only opens links, web pages or hands files over - each link scheme must open that app
 and the website must answer. And the planner plans for exactly the app asked for (the Telegram app, not the bot)."""

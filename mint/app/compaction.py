@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Compacting a long conversation without losing what the user asked for.
 
 Gemini Live keeps a session's context small with a sliding window: past ~105k

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Nobody at the Mac, Mint's tickers rest (Dec 2026, battery: with the display asleep the clipboard was looked at every
 second, the notch ticked, the agent watcher ran pgrep every 10 s and the timeline every 15 s, all night).
 

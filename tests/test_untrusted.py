@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Outside content fenced as data (untrusted.py): the fence, fake fence tags, the injection scan (hits and the
 ordinary words it must leave alone), where tool results get fenced, and memory / skill writes refused or shown as
 [BLOCKED] when they read like injected orders. No network: tool handlers and the LLM are faked."""

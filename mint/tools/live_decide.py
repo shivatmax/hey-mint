@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Web-step decisions by a Gemini Live model, when Jev isn't there.
 
 Live models carry far more quota than the regular ones (a per-minute budget each, no tight daily cap), and Mint

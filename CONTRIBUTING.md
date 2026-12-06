@@ -25,18 +25,30 @@ way to try a tool you are working on.
 
 ## Making a change
 
-1. Open an issue first for anything big, so we can agree on the approach.
-2. Fork, then branch from `main`.
+Everyone, maintainers included, changes Hey Mint the same way: a branch and a pull request. `main` is
+protected; nothing lands there without one.
+
+1. Open an issue first for anything big, so we can agree on the approach. Small fixes can go straight
+   to a pull request. Looking for a start? Try the
+   [good first issues](https://github.com/shivatmax/hey-mint/labels/good%20first%20issue).
+2. Fork (or, with write access, branch) from `main`. Name the branch by its kind:
+   `feat/…`, `fix/…`, `docs/…`, `perf/…`, `chore/…`.
 3. Put code in the package that matches its job ([architecture](docs/architecture.md#packages));
-   new tools go in `mint/tools/` ([how](docs/development.md#where-new-code-goes)).
-4. `make lint` and `make test` must pass (CI runs both on macOS).
-5. Open a pull request describing what changed and how you tried it. Screen recordings are
-   great for anything visual.
+   new tools go in `mint/tools/` ([how](docs/development.md#where-new-code-goes)). New source files get the
+   licence header: `python3 scripts/spdx_headers.py` adds it.
+4. `make lint` and `make test` must pass. CI runs them on macOS with Python 3.11-3.13, plus a quick
+   check for licence headers and local-only files.
+5. Update the docs your change affects, in the same pull request (see the list below).
+6. Open a pull request and fill in the template: what changed and how you tried it. Screen recordings
+   are great for anything visual. Pull requests are squash-merged once CI passes and a maintainer
+   has reviewed them; the branch is deleted after merging.
 
 ## Before you open a pull request
 
 - Keep changes focused; one feature or fix per PR.
 - Match the surrounding style: plain names, short docstrings that say *why*.
+- If you change how Mint is built (a new module, package, process or data file), update
+  `docs/architecture.md`; new commands, setup or tooling go in `docs/development.md`.
 - If you change what users see, update `docs/usage.md` and the guide (`guide/src/*.html`, then
   `make guide`). New videos: `guide/make_scenes.py` records them, `guide/encode_scenes.py` cuts them.
 - If you touch packaging or the launcher, check `make app` still builds and the app opens.
@@ -48,9 +60,10 @@ way to try a tool you are working on.
 
 ## Releases
 
-Maintainers release by bumping the version in `pyproject.toml`, updating `CHANGELOG.md` and
-pushing a `vX.Y.Z` tag; GitHub Actions builds the DMG and publishes it
-([details](docs/development.md#releasing-a-new-version)).
+Maintainers release through a pull request too: `scripts/release.sh 0.9.6` bumps the version, turns
+"Unreleased" in `CHANGELOG.md` into the new version and opens a release pull request that merges itself
+once CI passes; `scripts/release.sh --tag 0.9.6` then tags `main`, and GitHub Actions builds the DMG and
+publishes it ([details](docs/development.md#releasing-a-new-version)).
 
 ## Reporting bugs
 
@@ -69,3 +82,8 @@ part of a job, make sure your employer agrees before you contribute.
 
 Please don't submit code copied from elsewhere unless its licence is compatible with the GPL. Say where
 it came from in the pull request.
+
+Every source file carries an `SPDX-License-Identifier: GPL-3.0-or-later` header; keep it, and keep the
+notices of code adapted from elsewhere (`THIRD_PARTY.md`). Copying Hey Mint code into another project is
+allowed only on the GPL's terms (same licence, full source, notices kept) and never with the Hey Mint
+name or look ([NOTICE](NOTICE), [TRADEMARKS.md](TRADEMARKS.md)). AI coding agents: see [AGENTS.md](AGENTS.md).

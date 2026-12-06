@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Perf sweep 6 Dec: a CLI call of a *_plan module that times out must end the CLI's whole process group.
 subprocess.run only kills the direct child (codex is a node wrapper around a native binary): what it started stayed."""
 import ast

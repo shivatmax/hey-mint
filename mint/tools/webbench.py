@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A web-engine benchmark with independent checks: `python -m mint.webbench [names...] [--runs N] [--mode M]`.
 
 Each task's result is verified by looking at the final page itself (its address and text), never by trusting

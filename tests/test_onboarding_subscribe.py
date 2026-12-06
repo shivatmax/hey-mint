@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The "Connect a subscription" onboarding page: where it sits, how a saved position from before it existed still
 lands on the same page, what each card says, and that a sign-in makes that plan Mint's one brain."""
 import pytest

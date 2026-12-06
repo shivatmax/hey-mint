@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The app library (app_library.py): the catalog, the groups Settings shows (Connected, On your Mac, Suggested,
 Accounts, More on your Mac), search, and what Connect / Get it / Use in browser do - all with a fake Mac."""
 import sys
@@ -320,6 +322,7 @@ def test_the_test_button_on_a_really_connected_app_checks_its_connector(monkeypa
     except ImportError:
         from mint import hub
     _fake(installed={"com.linear"})
+    monkeypatch.setattr(app_library, "installed_bundles", lambda: {"com.linear": "/Applications/Linear.app"})
     monkeypatch.setattr(hub, "connected", lambda: [hub.get("linear")])
     monkeypatch.setattr(hub, "status", lambda s: "connected")
     monkeypatch.setattr(hub, "test", lambda cid: (cid == "linear", "90 things it can do. Checked: get_workspace"))

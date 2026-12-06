@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Background thinking (llm.think): Claude when Think with Claude covers everything and is ready, Gemini otherwise
 (or when Claude fails), JSON parsing, and that the converted call sites go through llm.think. No network."""
 import inspect

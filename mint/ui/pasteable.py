@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """⌘V, ⌘C, ⌘X, ⌘A and ⌘Z in every text field of Mint, even without a working main menu.
 
 macOS sends those keys through the app's main menu (ui._edit_keys builds a hidden Edit menu). An accessory app

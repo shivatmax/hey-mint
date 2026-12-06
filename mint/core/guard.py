@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The guard: nothing is deleted, overwritten, moved away or changed on your system without your yes.
 
 Before Mint (or one of its helper agents) does something that deletes or alters - moves files to the Trash,

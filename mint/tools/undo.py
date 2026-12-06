@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Undo across Mint: "undo that", "undo the last 3 things", "what can you undo?", "redo".
 
 Whatever Mint changes, the module that changed it calls record() right after, with a plain

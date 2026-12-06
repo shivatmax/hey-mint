@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """ChatGPT on the user's own ChatGPT plan, as a thinking brain for Mint (the sibling of claude_plan.py).
 
 Pick it in Settings ▸ Models & agents ▸ Thinking. Only one brain works at a time: Gemini (the default), the Claude

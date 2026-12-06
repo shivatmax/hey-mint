@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Telegram remote control: text or voice-note Mint from your phone, and watch it work.
 
 The Mac asks Telegram for new messages (Bot API long polling over HTTPS). Nothing listens for

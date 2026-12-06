@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Build the guide: guide/src/index.html -> guide/index.html, and the docs:
 guide/src/docs.html + guide/src/docs/*.html -> guide/docs.html (the overview) and one page per
 docs group, guide/docs/<slug>.html. Also the search index (assets/docs-index.js), the sitemap,

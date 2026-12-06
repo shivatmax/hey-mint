@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint on screen: a tiny orb, a word bubble, and a chat that opens on click.
 
 * The orb (orb.py) is always there - a small Siri-like swirl with a face,

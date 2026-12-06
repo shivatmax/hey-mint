@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The computer-use test harness: scoring, the reporter, the desktop-disturbance check, the idle
 gate, the task evaluators (with a fake fixture), and groundbench's ScreenSpot-style scoring and
 offline replay. Hermetic: nothing here opens a window or touches the screen. The live run is

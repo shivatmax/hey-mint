@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Editing selected text by voice, in any app: "make this more formal", "fix the grammar",
 "turn this into bullet points", "translate this to Hindi", "shorten it to one line".
 

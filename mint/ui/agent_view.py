@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Sub-agents on screen: small moons in each agent's colour, circling Mint's orb.
 
 The user asked for animations on the Mint icon only - minimal and cute, not

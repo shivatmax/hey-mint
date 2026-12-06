@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings cleanup (6 Dec 2026): the pages group related rows, rarely used ones sit behind More… rows (a sheet, or
 inline with All settings), duplicates are gone (Show advanced settings, API keys on Accounts), Telegram and Email open
 sheets, Meetings is grouped. Nothing here plays a sound or reads the real Mac."""

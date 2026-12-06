@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Email remote control: email Mint a request from anywhere, get the answer back by email.
 
 For when Telegram isn't at hand. Two ways in (Settings ▸ Accounts ▸ Email control ▸ "Read mail with";

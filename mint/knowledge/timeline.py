@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The activity timeline: what was in front on the Mac, and when. Off unless the
 user turns it on ("remember what I work on" -> set_preference activity_timeline on).
 

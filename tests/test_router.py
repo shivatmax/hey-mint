@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The router (router.py): which tool groups and how-to a request needs, decided by Jev, a cheap Gemini model or
 word overlap, and handed to the voice model in find_tools' answer and the request's first tool result."""
 import json

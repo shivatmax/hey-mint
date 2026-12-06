@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint Lite L2 (Dec 2026): meetings in Lite - detection, the offer, the recorder, the pill, the notes worker, lite.sock, and the
 full Mint stepping aside (and back).
 

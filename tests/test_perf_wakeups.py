@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Idle wake-ups, cut to the minimum without losing a feature (Dec 2026, battery).
 
 - Swift Ear: no 2 s stat loop on settings.json (a kernel file watch), the automations timer sleeps until the next due

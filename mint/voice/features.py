@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """openWakeWord's streaming speech features, without importing openWakeWord.
 
 `import openwakeword` brings scipy, scikit-learn, requests and tqdm with it:

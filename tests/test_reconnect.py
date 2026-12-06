@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Dropped Live connections (6 Oct): Google ends each connection after about an hour and warns first; one user's
 question died with the connection and the caption said the service was down. Reconnect before the end, keep the
 conversation, don't alarm on one blip, and send the user's last words again."""

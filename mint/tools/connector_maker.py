@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Connectors from plain words: "integrate Things", "connect Notion", "make a connector for TextEdit".
 
     make    finds the app (or web service) and plans a small connector: 4-10 actions, each an AppleScript

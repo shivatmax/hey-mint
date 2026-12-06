@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Answers as cards on the island: when an answer is a count or a short list, Mint shows it too.
 
     "how many unread emails do I have?"       12  unread emails                (a big number)

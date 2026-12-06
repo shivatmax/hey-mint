@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """One motion vocabulary for Mint's surfaces (plans/grokbot-notch-overhaul.md, phase 0).
 
 Everything here is Core Animation: Python only sets targets, the render server animates at 60/120 Hz.

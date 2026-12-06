@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What Mint never touches, in one light module (no AppKit, no Gemini): private folders and credential files, the
 password-field check, and the pattern for a password or key in text. harness_tools, skillbook, clip_tools and Mint Lite
 (whose clipboard window saves and pastes without loading the tools) all use these."""

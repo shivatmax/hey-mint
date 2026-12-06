@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """How often are Mint's coding-agent checks right? Scores what mint/agent_tests.py says about real Claude Code requests
 against a person's hand-labeled answers (cases/*.json, from dotpals: see cases/README.md).
 

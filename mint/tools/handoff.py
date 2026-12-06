@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Hand files to an app: "compress it with Keka", "open these in Preview", "drop it into Keka".
 
 Two ways, as a person would do it:

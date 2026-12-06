@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The wheel's progress ring and toast: where a click on a wedge ends up.
 
     (◔)  Making report.pdf smaller…        [Stop]        a ring that follows the job's steps

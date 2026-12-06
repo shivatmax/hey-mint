@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Speech to text on this Mac: open models (NVIDIA Parakeet, Whisper, Qwen3-ASR...) run by transcribe.cpp, the
 engine of the Handy dictation app (github.com/cjpais/Handy), through its own Python package `transcribe_cpp`
 (ggml, Metal on Apple silicon). Nothing leaves the Mac.

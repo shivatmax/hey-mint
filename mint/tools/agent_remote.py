@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Talk to a running Claude Code or Codex session from anywhere: Telegram, the notch, or by voice.
 
     send(session_key, text)      type `text` into that session and press Return, the way you would

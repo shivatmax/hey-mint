@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Documents into a spreadsheet: "put every invoice in Downloads into a spreadsheet",
 "make a table of these receipts: date, shop, total", "list the candidates' CVs with
 email, years of experience and current company".

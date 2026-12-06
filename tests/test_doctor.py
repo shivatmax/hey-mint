@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """`mint --doctor`: one line per check, the key shown only as ••••last4, a ✗ makes the exit code non-zero, and one
 check that breaks never stops the rest. No network and no real key: the Google check is replaced."""
 import time

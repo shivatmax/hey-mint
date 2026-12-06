@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Which tools and how-to a request needs, picked by a small model instead of the voice model's own search.
 
 The voice session declares only a few tools and a short instruction (tool_diet.CORE, config.SYSTEM_INSTRUCTION:

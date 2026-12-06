@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's own pointer: clicks, drags and wheel turns posted straight to one app's window.
 
 The window server hands these events to that one process (SkyLight's SLEventPostToPid - the route

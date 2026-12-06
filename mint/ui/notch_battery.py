@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The battery, for the notch: a big battery view for the open notch and a small badge for a wing.
 
     view (about 220-300 x 150)                       badge (a wing, about 64 x 22)

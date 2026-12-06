@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What the Agent MCP server (`python -m mint.tools.agent_mcp`) costs while a Claude Code session has it open (Dec 2026).
 
 One copy runs per open Claude Code session and sits there all day. Measured live: 52-57 MB (a bare import is 22 MB) and

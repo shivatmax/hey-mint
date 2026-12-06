@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Claude on the user's own Claude plan, as the thinking model for Mint's long jobs.
 
 Gemini Live stays the voice and does the quick things itself. The long ones - ask_apps (Linear, Slack and the other

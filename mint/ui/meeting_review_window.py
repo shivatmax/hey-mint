@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The post-call review panel: the action items of a meeting, one row each, to tick, edit and do.
 
     [x] Send Sam the deck            You   Fri 12 Dec   [Linear v]   suggested

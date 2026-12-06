@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The island becomes an input (plans/grokbot-notch-overhaul.md, phase 5): type to Mint right in the notch.
 
     view, c = composer(w, h, on_send, on_cancel, on_mic=None, on_attach=None)

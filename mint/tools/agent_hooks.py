@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Claude Code -> Mint, through Claude Code's own hooks: approvals from the notch, and instant updates.
 
 agent_watch.py already sees every session from its log. What a log can't do is let you answer a

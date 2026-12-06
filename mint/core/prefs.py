@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """App-managed preferences: settings.json, next to the mint package.
 
 Unlike custom.json (the user's own file: accounts, aliases, routines), this one

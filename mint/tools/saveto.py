@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Where a file Mint makes should go: where the user said, else Mint's own folder.
 
 make_spreadsheet, data_to_sheet and create_pdf used to always save in Mint's storage, even when the request

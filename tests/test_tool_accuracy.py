@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Tool calls that used to fail for no good reason (Dec 4-5 logs): a use_tool call cut off mid-JSON or with no
 name, a tool refused until its how-to was read, "arrange my desktop" turned into a broken AppleScript and handed
 back to the user, a blind window capture, and giving up after one failed try."""

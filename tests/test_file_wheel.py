@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The file wheel: which wedges each kind of selection gets (file_ops.wheel_ops), the user's own wheel (prefs),
 the kinds and AI switches, the combined "Copy all text", the order sheet's order, the wheel's keys, the editor's
 model operations, and that the wheel, the order sheet, the editor and the panel build offscreen in light and dark."""

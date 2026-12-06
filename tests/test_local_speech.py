@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Speech to text on this Mac (Dec 2026): Handy's engine and models (local_speech), Handy's tidy-up (speech_text),
 dictation and meetings using them, the history. No model is downloaded here: the engine is faked where it runs."""
 import hashlib

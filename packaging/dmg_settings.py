@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # dmgbuild settings for the Hey Mint disk image (packaging/build_app.sh runs:
 #   dmgbuild -s packaging/dmg_settings.py -D app=... -D link=... -D background=... -D icon=... "Hey Mint" out.dmg)
 # Positions match the background art drawn by make_dmg_background.py.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Parallel work (background.py): the screen taken in turns, slow or talked-over calls going on in the
 background, and Mint's own background jobs running side by side through the agent hub."""
 import asyncio

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Tidying what the local speech models hear, the way Handy does (github.com/cjpais/Handy, audio_toolkit/text.rs):
 
 * your words spelled right - a word list ("Brightlane, Ishaan, Rohan") corrects near-misses: each run of 1-3 heard

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Sign Mint.app with a persistent local signing identity.
 
 A stable signature is what keeps macOS privacy grants (Microphone,

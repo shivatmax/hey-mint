@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint Lite: the small resident helper that owns dictation and the clipboard history, so the full Mint (~420 MB: Gemini Live, notch, tools)
 only has to be loaded when the user talks to Mint. Started by the Ear at launch (`python -m mint.app.lite`), restarted
 by it when it dies, stopped with it; it also exits by itself when its parent is gone.

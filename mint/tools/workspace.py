@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What is open right now, and going back to it instead of opening it again.
 
 A person who already has Gmail open clicks its tab; they do not open a second

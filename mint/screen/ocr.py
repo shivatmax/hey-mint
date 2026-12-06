@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Click on-screen text: macOS text recognition finds it, Jev chooses it.
 
 For apps that hide their controls from Accessibility (Slack exposed 19 and no

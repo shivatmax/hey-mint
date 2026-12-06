@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """When Mint listens, and whether what it heard was meant for it.
 
 Two decisions, kept free of audio and the network so they can be tested with

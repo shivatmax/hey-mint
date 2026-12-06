@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Add any connector from plain words or a link: "Zepto", "I want to connect to the Zepto MCP",
 "https://mcp.zepto.co.in/mcp".
 

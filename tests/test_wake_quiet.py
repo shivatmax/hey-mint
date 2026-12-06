@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """12 Oct (battery): the wake word's features ran on every 80 ms of sound, ~5% of a core all day. After 1.3 s of
 near-silence the model's whole context is silence, so more silence is no longer computed. A "Hey Mint" after a
 quiet spell must fire exactly as before."""

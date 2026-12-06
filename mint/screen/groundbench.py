@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Grounding benchmark: which way of finding a control actually finds it?
 
 Run through the app, so it has Accessibility and Screen Recording:

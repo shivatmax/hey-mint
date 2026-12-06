@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Every tool declaration must be one the Live API accepts: one bad schema (an empty enum value) made the
 Live session refuse to connect at all (30 Sep, error 1007 "enum[2]: cannot be empty")."""
 import sys

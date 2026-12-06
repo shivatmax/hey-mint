@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # ruff: noqa: RUF059
 """Live in-call suggestions: WAV tail reader, action-language prefilter, model answers, rate limits, approval."""
 import json

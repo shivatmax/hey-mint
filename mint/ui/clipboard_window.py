@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The clipboard: Mint turns into it. A compact black card grows out of the orb (top right, or
 wherever the orb sits) with Mint's little face in its corner, like the island.
 
@@ -24,6 +26,7 @@ on it. Like all of Mint's windows it never appears in screen shares.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 import time
@@ -351,13 +354,20 @@ class ClipboardWindow:
         specs = (("Paste", "paste:", "arrow.down.doc.fill", True), ("Copy", "copy:", "doc.on.doc", False),
                  ("Pin", "pin:", "pin.fill", False), ("Save", "save:", "square.and.arrow.down", False),
                  ("Delete", "delete:", "trash", False))
-        button_w, gap = 64, 6
-        x = (W - (len(specs) * button_w + (len(specs) - 1) * gap)) / 2
-        for words, action, symbol, primary in specs:
-            color = AppKit.NSColor.blackColor() if primary else AppKit.NSColor.whiteColor()
+        # Each button as wide as its title plus padding (title widths differ between macOS versions), the
+        # padding shrinking if all five would not fit the card.
+        titles = [_icon_title(symbol, words, AppKit.NSColor.blackColor() if primary else AppKit.NSColor.whiteColor())
+                  for words, _action, symbol, primary in specs]
+        text_w = [math.ceil(t.size().width) for t in titles]
+        gap, pad = 6, 16
+        while pad > 8 and sum(text_w) + pad * len(specs) + gap * (len(specs) - 1) > W - 16:
+            pad -= 2
+        widths = [max(48, w + pad) for w in text_w]
+        x = (W - (sum(widths) + (len(specs) - 1) * gap)) / 2
+        for (words, action, symbol, primary), title, button_w in zip(specs, titles, widths):
             button = AppKit.NSButton.buttonWithTitle_target_action_(words, self.target, action)
             button.setBordered_(False)
-            button.setAttributedTitle_(_icon_title(symbol, words, color))
+            button.setAttributedTitle_(title)
             button.setFrame_(AppKit.NSMakeRect(x, 15, button_w, 32))
             button.setWantsLayer_(True)
             button.layer().setCornerRadius_(16)

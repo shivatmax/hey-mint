@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What a UI action really did: one honest verdict for every click, type and scroll.
 
 (Not to be confused with effects.py, the sparks and glows drawn on screen.)

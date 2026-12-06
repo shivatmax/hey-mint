@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Trackers: "let me know when it's done". Mint keeps an eye on something and tells you the moment
 it finishes - out loud, as a notification, and on the island.
 

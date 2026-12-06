@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Text, tables and documents into the shape the user needs.
 
 "copy the text on my screen", "OCR this image and copy it", "make an Excel of this table",

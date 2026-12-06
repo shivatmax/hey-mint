@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Checks on coding agents' work: what Mint says about it, and the fix loop.
 
 agent_watch reads every test run, edit and command of Claude Code / Codex sessions (with agent_tests.py). This turns

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The one-line installer and the DMG's layout files: cheap checks that catch the mistakes that only show up on
 someone else's Mac (a `$NAME…` read as one variable name in a C locale broke the script in Terminal once)."""
 import pathlib

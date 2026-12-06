@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # Installs Hey Mint and approves it with macOS, in one go.
 #
 #   curl -fsSL https://hey-mint.pages.dev/install.sh | bash     # downloads the latest release

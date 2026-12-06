@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The AI connector builder (hub_builder.py) and REST spec connectors (api_spec.py), the find_tools / use_tool
 bridge to connected apps (tool_diet.py), and the app map's one-time cleanup of link-only "connectors" (app_map.py).
 Every network answer comes from a fake server on 127.0.0.1; no model is called (research is passed in)."""

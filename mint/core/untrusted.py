@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Outside content - web pages, mail, screen and file text - fenced as data before a model reads it.
 
 Mint reads pages, mail and the screen, and it can click, type and send. Text from those places can carry

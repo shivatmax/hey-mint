@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Up to five Gemini keys: added one after another, removed with the rest moving up, and the voice moving to the
 next key when its key nears Google's per-minute limit (which is per key)."""
 try:

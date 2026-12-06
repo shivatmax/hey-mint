@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Automations: things Mint does by itself, on a schedule or when something happens.
 
     "every weekday at 9, brief me on my calendar and unread mail"

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """On-screen effects, kept minimal: the orb itself shows what Mint is doing
 (it morphs into the task - see orb.set_badge), so the screen only gets
 

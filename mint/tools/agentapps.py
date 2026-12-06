@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Agent apps: the ChatGPT and Claude desktop apps, driven through Accessibility.
 
     "what is ChatGPT doing?"                        status   busy or idle, the open chat

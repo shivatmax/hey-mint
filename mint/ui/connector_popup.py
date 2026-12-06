@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The "Add a connector" popup: type an app's name or paste its MCP link, see what Mint found, press Connect.
 
     open(text="", link=False, after=None)   main thread or any thread. `text`: what the user typed or said

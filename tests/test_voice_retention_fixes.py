@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Audit fixes (Dec 2026): what Mint keeps of the user's voice, and things that could run or grow without end.
 
 1. "Forget my voice" deletes the enrolment audio and the personal wake model, not only the voiceprint.

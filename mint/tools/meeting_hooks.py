@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Meetings v2 hooks, called from meetings.py: rules, calendar, live suggestions, speakers, action items, review.
 
 Kept out of meetings.py so Mint Lite (which imports meetings for detection and recording) pays for none of this

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The Google AI Pro plan brain (agents/agy_plan.py): the Antigravity CLI on the user's own Google AI Pro plan, next to
 the Claude and ChatGPT brains. Everything runs against a fake `agy` that records what it was given - the real CLI is
 never started (conftest keeps it away) and nothing touches ~/.gemini or the real Mint folder."""

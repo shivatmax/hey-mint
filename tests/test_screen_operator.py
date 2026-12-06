@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The operator (screen_operator.py): Mint using the Mac like a person. These tests never move the real pointer or
 press real keys: the hands, the screen and the brain are faked; what is checked is the loop around them - mapping
 pixels to the screen, acting by element, the stop rules, the risky-step pause, the guards, Gemini's translation."""

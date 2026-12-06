@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Annotations drawn over any app: a box, an underline, a highlighter stroke,
 a hand-drawn circle or an arrow - with an optional note beside it.
 

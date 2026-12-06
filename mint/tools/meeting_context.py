@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # ruff: noqa: DTZ006, DTZ011, BLE001
 """Common context for meetings: the calendar event behind a call, who was in it, one searchable index of every
 recorded meeting, a short brief before the next one, and names on "Others" in the transcript.

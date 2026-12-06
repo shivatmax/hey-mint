@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Voice lock: only the enrolled user's speech reaches Gemini.
 
 A CAM++ speaker model (3D-Speaker's "common advanced" build, trained on about

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Where Mint's time goes, from inside: `kill -USR2 <Mint's pid>` samples every thread's Python stack for a minute
 and writes PROJECT_ROOT/profile-<time>.txt.
 

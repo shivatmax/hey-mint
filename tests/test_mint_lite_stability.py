@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint Lite, stability round (Dec 2026): an orphaned recording, power state, the heartbeat, failed notes workers, listener-driven
 detection, cleanup. No microphone, no sound, no real recorder or CoreAudio listener: fakes throughout."""
 import json

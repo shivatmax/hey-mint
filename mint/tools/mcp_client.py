@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A small MCP client for real connectors: Streamable HTTP + OAuth 2.1, standard library only.
 
 Mint talks to an app's own MCP server (Linear, Notion, Google Sheets...) the way Claude or Cursor do, without the

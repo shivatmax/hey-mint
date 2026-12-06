@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Dictation, Wispr-Flow style: hold a key, talk, let go - what you said is typed where your
 cursor is, cleaned up the way you meant to write it.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Real connectors (hub.py, mcp_client.py, vault.py) against a fake app server on 127.0.0.1 that speaks MCP over
 Streamable HTTP and the MCP OAuth flow: protected-resource metadata, auth-server metadata, Dynamic Client
 Registration, PKCE, the browser redirect, the token, refresh, revoke. Nothing leaves this Mac."""

@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # Make the certificate that signs every Hey Mint release, so updates keep macOS permissions.
 #
 #   packaging/make_release_cert.sh                  # writes to ~/hey-mint-release-cert

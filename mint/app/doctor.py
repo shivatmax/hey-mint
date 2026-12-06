@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """`mint --doctor`: a plain checklist of what Mint needs, one line each, with what to do about anything wrong.
 
     ✓  fine            !  worth a look (Mint still works)            ✗  broken: Mint can't do its job

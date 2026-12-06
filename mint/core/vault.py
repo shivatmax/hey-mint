@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Where connector sign-ins are kept: one encrypted file, its key in the macOS Keychain.
 
 Tokens are too long for a Keychain password typed through `security` (it keeps 128 characters), so the Keychain

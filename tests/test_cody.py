@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Cody: Mint's coding agent (the old "Codex" agent), with an engine choice - Claude Code or Codex.
 
 Covers the migration of the old "Codex" agent, the aliases, the default engine, the model lists, the command line

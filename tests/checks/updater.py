@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Offline checks for mint/app/updater.py: the version order, reading a release, and whole updates of a
 dummy Hey Mint.app in a temporary folder (from a DMG made with hdiutil), including the refusals: an
 app signed by another certificate, an unsigned one, a bad checksum, the wrong version, a dev install.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Find something on screen and show it: scroll to it, then box, underline,
 highlight, circle or point at it - in any app (a PDF, a web page, a chat, a file).
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings round 2, pages redone by the pages builder (6 Dec): Meetings (hero, recent meetings, call tiles with
 Always / Ask / Never), General's Essentials, Accounts tiles, Permissions' summary chip, Help's hero. Nothing here
 plays a sound or reads the real Mac."""

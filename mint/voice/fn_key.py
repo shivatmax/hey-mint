@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The fn key and macOS's "Press 🌐 key to: Show Emoji & Symbols".
 
 A tap of fn (the tap that ends a hands-free dictation) opens the emoji picker on a Mac set that way, and the paste then

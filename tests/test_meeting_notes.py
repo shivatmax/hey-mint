@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Notes / minutes section: note templates, the daily minutes file, the 15/30-day window and its audio sweep, the
 Notes window's view-model and the `notes` / `note_templates` tools. No window is created; nothing leaves tmp_path."""
 import datetime as dt

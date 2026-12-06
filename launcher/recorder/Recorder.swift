@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // Recording: the system audio (a global Core Audio process tap, all processes but this one)
 // and the microphone (AVAudioEngine), each converted to 16 kHz mono 16-bit PCM and streamed
 // to its own WAV file. Both tracks are kept on the same clock: a gap (device change, tap

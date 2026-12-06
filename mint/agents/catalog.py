@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The model providers the agents can use, their models, and the user's choices about them.
 
 Every model is written "provider/model", as LiteLLM does: "openai/gpt-6-luna",

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint for other AI tools: a small read-only MCP server about what coding agents really did.
 
 Claude Code, Codex, Cursor or any MCP client can ask it, before an agent says "done", for the evidence Mint reads

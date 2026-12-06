@@ -1,0 +1,52 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+#
+# Releases go through a pull request like any other change (maintainers only).
+#
+#   scripts/release.sh 0.9.6          bump the version, turn CHANGELOG "Unreleased" into 0.9.6, open a
+#                                     release pull request (squash-merges itself once CI passes)
+#   scripts/release.sh --tag 0.9.6    after it merged: tag main; GitHub builds the DMG and publishes the
+#                                     release (about 5 minutes)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+TAG_ONLY=""
+if [[ "${1:-}" == "--tag" ]]; then TAG_ONLY=1; shift; fi
+VERSION="${1:-}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: scripts/release.sh [--tag] 0.9.6" >&2; exit 1; }
+if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null || git ls-remote --exit-code --tags origin "v$VERSION" >/dev/null 2>&1; then
+  echo "v$VERSION already exists" >&2; exit 1
+fi
+[[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash your changes first." >&2; exit 1; }
+git fetch -q origin main
+
+if [[ -n "$TAG_ONLY" ]]; then
+  git checkout -q main && git merge -q --ff-only origin/main
+  grep -q "^version = \"$VERSION\"" pyproject.toml || { echo "main is not at $VERSION yet: merge the release pull request first" >&2; exit 1; }
+  git tag -a "v$VERSION" -m "Hey Mint $VERSION"
+  git push -q origin "v$VERSION"
+  echo "Tagged v$VERSION: https://github.com/shivatmax/hey-mint/actions/workflows/release.yml"
+  exit 0
+fi
+
+BRANCH="release/v$VERSION"
+git checkout -q -b "$BRANCH" origin/main
+sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+sed -i '' "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" mint/__init__.py
+python3 - "$VERSION" <<'PY'
+import datetime, sys
+version = sys.argv[1]
+text = open("CHANGELOG.md").read()
+heading = f"## {version} ({datetime.date.today().isoformat()})"
+if "\n## Unreleased\n" in text:
+    text = text.replace("\n## Unreleased\n", f"\n## Unreleased\n\n{heading}\n", 1)
+else:
+    text = text.replace("# Changelog\n\n", f"# Changelog\n\n## Unreleased\n\n{heading}\n\n- Updates and fixes.\n\n", 1)
+open("CHANGELOG.md", "w").write(text)
+PY
+git commit -q -am "Release $VERSION"
+git push -q -u origin "$BRANCH"
+gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
+  --body "Version bump and changelog for $VERSION. After it merges: \`scripts/release.sh --tag $VERSION\`."
+gh pr merge "$BRANCH" --squash --auto
+echo "Release pull request opened; it merges once CI passes. Then: scripts/release.sh --tag $VERSION"

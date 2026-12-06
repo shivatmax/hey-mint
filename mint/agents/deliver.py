@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Where the user asked for an agent's result, and getting it there.
 
 An agent works in its own workspace (~/Documents/Mint/agents/<name>/...), which

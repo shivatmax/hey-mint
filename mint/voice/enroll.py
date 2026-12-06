@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Train my voice: a guided enrolment for the voice lock and the wake word.
 
 Two minutes, once: say "Hey Mint" eight times, then read eight short

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Runs the check scripts in tests/checks. Each prints PASS/FAIL lines and exits non-zero on failure."""
 import importlib.util
 import os

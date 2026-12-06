@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """File-system sandbox (~/MintBench), stray outputs, the clipboard, Mint's memory and pins, and
 readers for the files Mint makes (xlsx, docx, pdf, rtf, media)."""
 

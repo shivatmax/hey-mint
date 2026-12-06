@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // ONNX Runtime from Swift, through the library Mint's Python environment already has.
 //
 // No headers ship with the Python wheel, so the C API is reached the way the

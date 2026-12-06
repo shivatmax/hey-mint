@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The app library: every app Mint can work with, which of them are on this Mac, and what to offer next.
 
 Settings ▸ Connectors and the library window (library_window.py) show it in plain words:

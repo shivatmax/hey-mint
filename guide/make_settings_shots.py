@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Guide shots of the redesigned Settings, offscreen, with made-up demo data only (no real names, emails or keys).
 Run from a fresh export: MINT_EXPORT_DEST=/tmp/mint-x/shots-src python publish/export.py, then
 cd /tmp/mint-x/shots-src && PYTHONPATH=. <runtime python> <this file> OUT light|dark

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Claude mode: your coding agents (Claude Code, Codex, Mint's own jobs) live in the notch.
 
     ┌──────────────────────────────────────┐ ┌──────────────────────────────────────────────────────┐

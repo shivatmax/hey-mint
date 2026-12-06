@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings never blocks the main thread, settings listeners run off it, and the heartbeat Mint.app's
 watchdog reads. (A hung main thread froze all of Mint, which has no Dock icon or Force Quit entry.)"""
 import inspect

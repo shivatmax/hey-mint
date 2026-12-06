@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Draws the DMG window's background (run by hand; the PNGs are committed so the build needs no Pillow).
 
     python3 packaging/make_dmg_background.py        # -> packaging/dmg/background.png and background@2x.png

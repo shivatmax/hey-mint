@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Forget conversation history forgets everything drawn from it: the log, its archive, the summary, the search
 index, the memory bank (facts, embeddings, backups, the first flat file) and helpers' notes. Skills stay."""
 try:

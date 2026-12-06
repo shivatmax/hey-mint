@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The skill learning loop: provenance (created_by) and who may change what, the ledger with undo, the review
 after a task (its JSON plan applied, read-before-write, the do-not-capture filter, one-off names), the
 linter, the curator's stale/archive clock, the full skill index, support files, "learn this", and background

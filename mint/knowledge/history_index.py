@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A search index over the conversation history, so "what did I ask about X" is quick.
 
 history.jsonl (and its rotated-out parts in history-archive/) is the record of every

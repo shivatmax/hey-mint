@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Google Meet calls with Mint: "start a meet" (by voice, or from Telegram) and Mint makes a Google Meet, joins it,
 shares the Mac's screen, and sends the link to the user's phone. The user joins from anywhere and talks with Mint
 as on a phone call, watching the screen while Mint works.

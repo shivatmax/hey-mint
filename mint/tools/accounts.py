@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Google (Gmail and Google Calendar), the local way: through macOS Internet Accounts.
 
 Adding a Google account in System Settings ▸ Internet Accounts syncs its mail into the Mail app

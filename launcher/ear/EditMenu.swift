@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 import AppKit
 
 // Mint is an accessory app: no menu bar, no Dock icon. macOS still sends ⌘V, ⌘C, ⌘X, ⌘A and ⌘Z through the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Dictation and ▸ Connectors, redesigned (6 Dec 2026): both pages build in light and dark with realistic
 facts, the rarely used groups are More… rows (a sheet) with All settings off and inline with it on, long lists show a
 few rows and Show all N…, and no connector is listed twice."""

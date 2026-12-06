@@ -7,7 +7,7 @@ Say “Hey Mint” and it talks back, clicks and types in your apps, browses, ma
 marks things on your screen, and hands long jobs to a family of background agents.
 
 [**Illustrated guide**](https://hey-mint.pages.dev/) ·
-[What's new](#new-in-05) ·
+[What's new](#whats-new) ·
 [Install](#install) ·
 [What it can do](#what-it-can-do) ·
 [How it works](#how-it-works) ·
@@ -36,27 +36,14 @@ https://github.com/user-attachments/assets/165b3c07-b49e-4b4e-9660-080de831b36c
   <img src="docs/media/talk.gif" alt="Asking Mint to open Slack: captions, the orb turning into the Slack icon, a check mark, and the spoken reply" width="560">
 </p>
 
-## New in 0.5
+## What's new
 
-- **Google Meet calls with Mint.** Say “start a Google Meet” (or send `/meet` on Telegram, or email it). Mint
-  creates a meeting, joins it, shares your Mac's screen and sends you the link. Join from your phone and talk to
-  Mint as on a phone call while you watch it work, or type in the call's chat. [Guide](https://hey-mint.pages.dev/docs#meet)
-- **Control Mint by email.** Give Mint an address to watch (a separate Gmail account is best) and mail it a request
-  whose subject starts with `Mint:`. Only senders on your allowlist are acted on (or anyone who includes your secret
-  word), and only when the mail server confirms the sender is genuine. The answer comes back in the same thread,
-  with the steps, files and screenshots. [Guide](https://hey-mint.pages.dev/docs#email)
-- **Checks on your coding agents' work.** Mint reads Claude Code's and Codex's own test output, so "did Claude's
-  tests pass?" gets the real answer ("2 of 48 failed, expected 3, got -1; changed invoice.ts since"), not the agent's
-  word. Risky steps, retries and two agents on one file are flagged, Telegram's done messages carry the verdict, and
-  "hand this to Codex" passes the work on with a note. An optional fix loop sends Claude back when it tries to finish
-  or push with failing tests, and Claude Code or Codex can ask Mint to check their work themselves (MCP).
-  [Guide](https://hey-mint.pages.dev/docs#agent-checks)
-- **An easier first run.** The welcome window has a Connect page: it takes you to Google AI Studio for a free
-  Gemini key, and when you paste it, Mint checks it with Google before saving it. [Install](#install)
-- **A pool of voice models.** Mint finds the Gemini Live models your key can use and moves to the next one when one
-  is slow, near its per-minute limit or failing, then moves back when the better one is ready. When your words
-  show on screen but no answer follows, Mint tells the voice service you have finished and, if needed, sends your
-  words again as text, so a question no longer goes unanswered. [Guide](https://hey-mint.pages.dev/docs#talking)
+- **0.9.5:** simpler, more colourful Settings; Mint always in the menu bar; Google AI Pro works as a brain; lighter.
+- **0.9.4:** Cody, the coding agent; Settings rebuilt; a guided first run.
+- **0.9.3:** think with your ChatGPT plan; the dictation pill; the fn key.
+- **0.9.0:** Mint Lite: dictation, clipboard, meetings and File Actions without the full Mint; the File Actions
+  wheel (⌃⌥F).
+- **0.8.x:** meetings that turn into notes and action items; your Claude plan does Mint's thinking.
 
 Every change, release by release, is in the [changelog](CHANGELOG.md).
 
@@ -329,7 +316,7 @@ packaging/     building the downloadable app and DMG
 guide/         the illustrated guide (static site)
 docs/          architecture, usage and development handbook
 tests/         offline checks (pytest)
-scripts/       training the wake word model
+scripts/       release, dev install, licence headers, training the wake word model
 models/        the "Hey Mint" wake word model
 ```
 
@@ -411,9 +398,12 @@ Want one of these sooner, or something else? [Open an issue](https://github.com/
 
 ## Contributing
 
-Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and
-[docs/development.md](docs/development.md), and see the [code of conduct](CODE_OF_CONDUCT.md).
-Security issues: [SECURITY.md](SECURITY.md).
+Issues, ideas and pull requests are welcome, and every change, the maintainer's too, goes through a pull
+request. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md); the
+[good first issues](https://github.com/shivatmax/hey-mint/labels/good%20first%20issue) are a friendly start,
+and [Discussions](https://github.com/shivatmax/hey-mint/discussions) are the place for questions and ideas.
+See the [code of conduct](CODE_OF_CONDUCT.md). Security issues: report them privately
+([SECURITY.md](SECURITY.md)). Using an AI coding agent? It should read [AGENTS.md](AGENTS.md).
 
 ## License
 
@@ -423,6 +413,8 @@ distribute a modified version, it must stay open source under the same licence.
 
 - **Building Hey Mint into a closed-source product?** A commercial licence is available. Open an issue or
   get in touch through [github.com/shivatmax](https://github.com/shivatmax).
+- **Copying code into another project** is allowed only on the GPL's terms: that project must be GPL too,
+  publish its full source and keep the copyright notices and SPDX headers ([NOTICE](NOTICE)).
 - **The name, logo and orb character** are not covered by the GPL. See [TRADEMARKS.md](TRADEMARKS.md);
   forks need their own name.
 - **Contributing** needs a one-time [Contributor License Agreement](CLA.md) (a bot asks on your first

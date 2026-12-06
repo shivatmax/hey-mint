@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A hidden Edit menu, so ⌘V, ⌘C, ⌘X, ⌘A and ⌘Z work in Mint's text fields (Settings, key prompts, the chat, the clipboard
 window's search box, File Actions' text box). An accessory app shows no menu bar, but macOS still routes those keys through
 the main menu - without one, pasting an API key into Settings did nothing. Light (AppKit and pasteable only): the full Mint

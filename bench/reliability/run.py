@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint reliability benchmark: 70 realistic long-horizon tasks, each set up, run and checked.
 
     PY="$HOME/Library/Application Support/Mint/.venv/bin/python"

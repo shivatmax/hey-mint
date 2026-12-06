@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Connectors (round 2): what works first, as compact coloured tiles; everything else behind one button.
 
     hero                 "4 connected · 1 needs setup" and the one main action, Add a connector…

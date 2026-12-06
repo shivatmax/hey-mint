@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The status badge on Mint's face (plans/grokbot-notch-overhaul.md, phase 2).
 
 A small coloured circle with a dark ring at the face's top-left, so what Mint is up to reads even

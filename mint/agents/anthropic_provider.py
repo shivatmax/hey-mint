@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Claude models for the sub-agents, through the official Anthropic SDK (ANTHROPIC_API_KEY).
 
 Agents keep their conversation in the neutral shape of providers.py. A Claude turn is stored twice: the

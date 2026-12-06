@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Shared test setup: nothing a test does is written to the real Mint folder, and nothing it runs can touch the
 real system (apps, processes, sound, settings): see system_guard.py."""
 import os

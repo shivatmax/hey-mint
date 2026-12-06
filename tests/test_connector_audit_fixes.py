@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Audit fixes for real connectors (Dec 2026): a read-only hint never hides a change, "Connected" is re-checked,
 sign-ins ask for fewer scopes, a built connector needs a real yes, rows say Connected only after a real check,
 ask_apps keeps its deadline, and a connector Test has an overall time cap. No network: fakes only."""

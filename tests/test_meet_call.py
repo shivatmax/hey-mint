@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Google Meet calls with Mint: the page script (call audio in, Mint's voice out), Chrome over a pipe, the session's
 routing while a call is on, the listening rule in a call, and the Telegram buttons."""
 import asyncio

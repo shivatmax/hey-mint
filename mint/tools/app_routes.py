@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """An app's own ways in, before clicking pixels: what Mint can know about an app from its bundle, plus routes that are
 known to work for apps people use. Given to the model when it opens an app (extra_tools, after open_app/switch_to).
 

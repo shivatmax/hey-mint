@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Low-power listening (Dec 2026): with the voice lock on, Mint waited for "Hey Mint" through voice processing (echo
 cancellation) all day - ~33% of a core plus ~8% in coreaudiod - because the voiceprint was recorded through it. A
 second voiceprint, recorded on the plain microphone, lets it wait on the plain mic; the usual one stays for

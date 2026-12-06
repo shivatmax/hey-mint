@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The prompt Gemini Live re-reads on every tool step stays small however much the user has: thousands of skills,
 long memory notes, many accounts, a long conversation (9 Oct, the user: "even with hundreds of thousands of
 skills, the agent's initial window should be under 5k-7k tokens"). Fixed part: test_tool_diet's budgets."""

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // "Hey Mint" in Swift: the same detector as mint/voice/wake.py's MintWake, so Mint
 // Ear can listen while the Python app is not loaded.
 //

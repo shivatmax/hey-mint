@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Screenshots of one app's window, not of whatever happens to be on top of it.
 
 Grounding used to grab a screen rectangle (mss), so a window lying over the target - another app, a

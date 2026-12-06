@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The welcome window clip for the guide (guide/media/onboarding.mp4 + .jpg; the tour inside it plays
 guide/media clips, so re-record those first). The real onboarding window in this process, its pages
 stepped through by script, each state saved as a window-only still (no desktop, no pointer) and the

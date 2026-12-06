@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Apple Shortcuts by voice: "run my Good Night shortcut", "turn on the living room lights"
 (a Home scene saved as a shortcut), "play my focus playlist".
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Download a video: from a link, or from the page in front.
 
 1. A link yt-dlp knows (YouTube and about 1,800 other sites - Vimeo, X, Instagram, TikTok, Loom, Reddit...): yt-dlp

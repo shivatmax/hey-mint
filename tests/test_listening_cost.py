@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """4 Dec (battery): with the voice lock on, voice processing ran all day while Mint only waited for "Hey Mint" -
 ~25% of a core for its DSP (measured: plain mic 0.8%, voice processing 25%, voice processing bypassed 4.3%), most of
 it for a quiet room. Now the DSP is bypassed (a property on the running unit, no rebuild) once the room has been quiet

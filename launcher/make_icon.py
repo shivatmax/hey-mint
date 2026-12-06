@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Render the Mint orb as an app icon (.icns)."""
 import math, subprocess, sys, tempfile
 from pathlib import Path

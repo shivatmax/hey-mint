@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Music by voice: Spotify (and Apple Music when it is used), plus what is playing now for the mini player.
 
     "play Blinding Lights by the Weeknd"    play kind=track   -> finds the song, plays it in Spotify

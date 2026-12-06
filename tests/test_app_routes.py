@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """An app's own ways in (links, scripting, files, Electron) read from its bundle, plus routes known to work."""
 import plistlib
 

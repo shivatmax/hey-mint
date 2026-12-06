@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Models & agents: API keys for every model provider, the backup models, and the sub-agents.
 
 Basic view: the Gemini keys, "AI models for your agents" with OpenAI (and every provider that already has a key),

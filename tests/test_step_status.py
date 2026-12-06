@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """4 Dec: "open YouTube and search ..." worked, yet Mint showed it as an error - the how-to notes appended to the
 result say "never repeat a call that failed", and the failure check read them too."""
 import sys

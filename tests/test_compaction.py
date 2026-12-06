@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Compaction (compaction.py + the session's compaction hooks): exact names taken from the tool lines, the
 user's own words kept, the sectioned prompt, updating the previous summary, when an automatic compaction
 starts (fake usage numbers) and that it waits for a quiet moment. No network: the LLM is faked."""

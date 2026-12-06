@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """AppleScript for the sandboxed fixtures: the "Mint Bench" Reminders list, Calendar calendar and
 Notes folder, and "[MintBench]" Mail drafts.
 

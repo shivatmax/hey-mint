@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Fixes from a failed "open Telegram and find BotFather" (9 Oct): Mint's own click-through glow no longer counts as a
 window over the app, named clicks are allowed in chat apps, misnamed tool calls are taken for the right tool, and the
 built-in skills teach the way round an app that shows Accessibility nothing."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Checks on coding agents' work: agent_watch reads test runs, edits and risky steps from Claude Code / Codex logs,
 agent_checks turns them into answers and the fix loop's decisions, agent_history keeps a week of requests."""
 import json
