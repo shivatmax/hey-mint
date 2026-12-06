@@ -233,20 +233,68 @@ def test_web_answer_gives_one_spoken_answer_with_sources(monkeypatch):
     assert cfg.tools[0].google_search is not None                      # grounded in Google Search
 
 
-def test_web_answer_falls_back_fast_and_says_what_to_do(monkeypatch):
+@pytest.fixture
+def ungrounded(monkeypatch):
+    """Grounding answers 429; the plain text model works. Search and page reads are faked (no network)."""
+    from mint.agents import tools as agent_tools
     from mint.core import llm
     from mint.tools import web_answer
-    calls = []
+    monkeypatch.setattr(web_answer, "_ground_off_until", 0.0)
+    calls = {"grounded": 0, "plain": 0, "search": [], "fetch": []}
 
     class Models:
         def generate_content(self, model, contents, config):
-            calls.append(model)
-            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+            if getattr(config, "tools", None):
+                calls["grounded"] += 1
+                raise RuntimeError("429 RESOURCE_EXHAUSTED. retryDelay: 120s")
+            calls["plain"] += 1
+            assert "Material:" in contents and "Springfield Gazette says 21 degrees" in contents
+            return NS(text="It is **21 degrees** in Springfield.", candidates=[])
     monkeypatch.setattr(llm, "client", lambda: NS(models=Models()))
+    monkeypatch.setattr(agent_tools, "web_search", lambda q, n=6: calls["search"].append(q) or (
+        "1. Springfield weather\n   https://www.example.com/a\n   hot\n2. Gazette\n   https://news.example.org/b\n"))
+    monkeypatch.setattr(agent_tools, "fetch_url", lambda url, n=8000: calls["fetch"].append(url) or (
+        f"{url}\n\nSpringfield Gazette says 21 degrees"))
+    return web_answer, calls
+
+
+def test_web_answer_never_fails_just_because_grounding_is_unavailable(ungrounded):
+    web_answer, calls = ungrounded
     started = time.monotonic()
-    out = web_answer.web_answer("anything")
-    assert out.startswith("FAILED") and "web_search" in out and "read_url" in out
-    assert len(calls) == web_answer.MODELS and time.monotonic() - started < 2
+    out = web_answer.web_answer("How hot is Springfield?")
+    assert out == "It is 21 degrees in Springfield. (Sources: example.com, news.example.org.)"
+    assert calls["grounded"] == 1 and calls["plain"] == 1 and len(calls["search"]) == 1
+    assert sorted(calls["fetch"]) == ["https://news.example.org/b", "https://www.example.com/a"]
+    assert time.monotonic() - started < web_answer.FALLBACK_BUDGET
+
+
+def test_a_grounding_429_is_remembered_and_not_retried(ungrounded):
+    web_answer, calls = ungrounded
+    web_answer.web_answer("first")
+    assert web_answer._ground_off_until > time.monotonic() + 60            # its retry-after (120 s) respected
+    web_answer.web_answer("second")
+    assert calls["grounded"] == 1 and calls["plain"] == 2                  # no paid failing call the second time
+
+
+def test_web_answer_gives_the_snippets_when_the_summary_fails_or_times_out(ungrounded, monkeypatch):
+    from mint.core import llm
+    web_answer, calls = ungrounded
+
+    def boom(*a, **k):
+        raise RuntimeError("503")
+    monkeypatch.setattr(llm, "client", lambda: NS(models=NS(generate_content=boom)))
+    out = web_answer.web_answer("How hot is Springfield?")
+    assert "Springfield weather" in out and not out.startswith("FAILED")
+
+
+def test_web_answer_only_fails_when_nothing_at_all_was_found(ungrounded, monkeypatch):
+    from mint.agents import tools as agent_tools
+    web_answer, _ = ungrounded
+
+    def down(q, n=6):
+        raise OSError("offline")
+    monkeypatch.setattr(agent_tools, "web_search", down)
+    assert web_answer.web_answer("x").startswith("FAILED")
     assert web_answer.web_answer("  ").startswith("FAILED: no question")
     assert web_answer.TIMEOUT <= 10
 

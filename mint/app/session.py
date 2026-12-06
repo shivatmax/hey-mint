@@ -2711,7 +2711,7 @@ class Mint:
     _QUIET_TOOLS = {"express", "move_orb", "clear_marks", "step_done", "react"}
     SILENCE_WAIT = 6.0       # seconds of nothing after a tool result before a rescue (was 5 s / 8 s)
     MAX_RESCUES = 1          # one nudge; if that gets nothing either, the next model takes the request
-    _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
+    _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|[,{(]\s*name\s*:\s*[a-z]+_[a-z_]+|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
                        r"""\bdefault_api\.|\btool_code\b|\bfunction_?call\b|\{\s*["']?(args|arguments)["']?\s*:)""", re.I)
 
     def _leak_check(self, chunk: str) -> bool:

@@ -242,7 +242,7 @@ def test_tool_call_text_is_cut_and_the_real_call_requested(monkeypatch):
     assert m._leak_check(" and more words after it")         # the rest of that turn is cut too
     asyncio.run(m._silence_watch(1, time.monotonic(), 0.2, leaked=True))
     assert len(m.session.sent) == 1 and "Make the real tool call" in m.session.sent[0]
-    for text in ("Name:read_url}", '{"name": "open_app"', "use_tool(name='x')", "default_api.find_files(", "tool_code"):
+    for text in (",name:web_goal}", ",name:read_url}", ",name:read_url", "Name:read_url}", '{"name": "open_app"', "use_tool(name='x')", "default_api.find_files(", "tool_code"):
         assert session.Mint._LEAK.search(text), text
     for text in ("Your name is Boss.", "I named the file build.zip", "Here are the arguments for it"):
         assert not session.Mint._LEAK.search(text), text

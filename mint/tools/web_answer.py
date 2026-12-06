@@ -69,21 +69,104 @@ def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
         except Exception as error:
             last = error
             log.info("web_answer on %s: %s", model, str(error)[:120])
+            if any(w in str(error) for w in ("429", "RESOURCE_EXHAUSTED")):
+                raise                                  # grounding's quota is the same on every model: stop here
     raise RuntimeError(str(last) if last else "no answer in time")
+
+
+_ground_off_until = 0.0      # monotonic: grounding answered 429 (no quota / entitlement): don't pay for failing calls
+GROUND_OFF = 600.0           # seconds to skip grounding after a 429 with no retry-after
+FALLBACK_BUDGET = 6.0        # seconds for search + page reads + summary
+PAGES = 3
+
+
+def _grounding_failed(error: Exception) -> None:
+    """Remember a grounding 429 (the keys all answered RESOURCE_EXHAUSTED) and skip grounding until its retry-after
+    (or GROUND_OFF s; an hour for a daily quota)."""
+    global _ground_off_until
+    text = str(error)
+    if not any(w in text for w in ("429", "RESOURCE_EXHAUSTED", "quota")):
+        return
+    found = re.search(r"retry(?:Delay)?\D{0,20}(\d+(?:\.\d+)?)\s*s", text, re.I)
+    seconds = float(found.group(1)) if found else (3600.0 if "PerDay" in text else GROUND_OFF)
+    _ground_off_until = time.monotonic() + min(max(seconds, 30.0), 3600.0)
+
+
+def _summarise(question: str, material: str, deadline: float) -> str:
+    from mint.core import llm
+    left = deadline - time.monotonic()
+    if left <= 1.0:
+        raise TimeoutError("no time left to summarise")
+    from google.genai import types
+    reply = llm.client().models.generate_content(
+        model=llm.LITE[0],
+        contents=SUMMARISE.format(today=dt.date.today().strftime("%A %-d %B %Y"), question=question,
+                                  material=material[:9000]),
+        config=types.GenerateContentConfig(temperature=0, http_options=types.HttpOptions(
+            timeout=int((left - 0.2) * 1000))))
+    return _clean(reply.text)
+
+
+def _search_and_read(question: str) -> str:
+    """No grounding: DuckDuckGo (as web_search), the top pages read in parallel, a fast text model summarises. Over
+    FALLBACK_BUDGET s the best partial answer comes back (the snippets) - never an empty FAILED for a question the
+    web could answer."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from mint.agents import tools as agent_tools
+    deadline = time.monotonic() + FALLBACK_BUDGET
+    pool = ThreadPoolExecutor(PAGES + 1)
+    try:
+        found = pool.submit(agent_tools.web_search, question, 5)
+        done, _ = wait([found], timeout=FALLBACK_BUDGET * 0.5)
+        if not done:
+            return ""
+        results = found.result()
+        urls = list(dict.fromkeys(re.findall(r"https?://[^\s)\]>\"']+", results)))[:PAGES]
+        pages = [pool.submit(agent_tools.fetch_url, url, 3000) for url in urls]
+        wait(pages, timeout=max(0.5, min(3.0, deadline - time.monotonic() - 1.5)))
+        material = results[:2500] + "".join(
+            "\n\n" + p.result()[:3000] for p in pages if p.done() and not p.exception())
+        sites = [urlparse(u).netloc.removeprefix("www.") for u in urls]
+        try:
+            text = _summarise(question, material, deadline)
+        except Exception as error:
+            log.info("web_answer summary: %s", str(error)[:120])
+            text = ""
+        if not text:
+            text = _clean(re.sub(r"https?://\S+", "", results))[:400]            # the best partial answer
+        return text + (f" (Sources: {', '.join(dict.fromkeys(sites))}.)" if sites else "")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def web_answer(question: str) -> str:
     question = " ".join(str(question or "").split())[:500]
     if not question:
         return "FAILED: no question."
+    if time.monotonic() >= _ground_off_until:
+        try:
+            text, sources = _ask(question, time.monotonic() + TIMEOUT)
+            return text + (f" (Sources: {', '.join(sources)}.)" if sources else "")
+        except Exception as error:
+            log.info("web_answer grounded: %s", str(error)[:120])
+            _grounding_failed(error)
     try:
-        text, sources = _ask(question, time.monotonic() + TIMEOUT)
+        text = _search_and_read(question)
     except Exception as error:
-        log.info("web_answer: %s", str(error)[:120])
-        return ("FAILED: the quick lookup did not answer. Use web_search, then read_url on the best result, "
-                "and say what you found.")
-    return text + (f" (Sources: {', '.join(sources)}.)" if sources else "")
+        log.info("web_answer fallback: %s", str(error)[:120])
+        text = ""
+    return text or ("FAILED: no answer found for that. Say so in one sentence; web_search and read_url may "
+                    "still find it.")
 
+
+SUMMARISE = """Today is {today}. Using only the web material below, answer the question for someone who will hear it \
+read aloud: at most three short sentences, plain words, numbers with units, no markdown, no links. If the material \
+does not contain the answer, say so in one sentence.
+
+Question: {question}
+
+Material:
+{material}"""
 
 PROMPT = """Questions that need a lookup (news, scores, prices, opening hours, who / what / when, comparisons, \
 anything current): call web_answer with the question - ONE call returns the answer in plain sentences; say it. Not a \
