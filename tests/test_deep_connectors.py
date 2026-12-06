@@ -567,6 +567,7 @@ def test_a_reference_uuid_is_kept():
 
 # --- audit 3, 4 Dec: trimming stays fast, valid and within the limit --------------------------------------------
 
+@pytest.mark.serial                     # measures time: runs alone, not next to parallel workers
 def test_trimming_a_huge_list_is_quick():
     import time as _time
     data = {"nodes": [{"title": f"t{i}", "n": i} for i in range(60000)]}
