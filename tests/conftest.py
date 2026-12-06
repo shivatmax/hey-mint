@@ -105,6 +105,14 @@ def _worker(config) -> bool:
     return hasattr(config, "workerinput")          # a pytest-xdist worker (parallel run)
 
 
+def pytest_ignore_collect(collection_path, config):
+    """`pytest -m serial` imports only the serial files: collecting all 130 modules (14 s of imports) to then deselect
+    nearly everything made the serial step cost more than its tests."""
+    if str(getattr(config.option, "markexpr", "") or "").strip() == "serial":
+        return collection_path.name.startswith("test_") and collection_path.name not in SERIAL_FILES
+    return None
+
+
 def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.path.name in SERIAL_FILES:

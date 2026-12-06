@@ -125,8 +125,9 @@ runs in the downloaded app (first-launch setup and the key dialog).
 ```sh
 make lint        # ruff (syntax errors, undefined names) and the licence header in every source file
 make test        # offline checks, in parallel (pytest-xdist), then the timing tests (marker "serial") alone
+                 # workers = min(cores, RAM in GB / 2), at least 2 (an 8 GB Mac gets 4); `make test WORKERS=6` overrides
 make test-serial # the same, one at a time: for a failure that only shows up in parallel
-make test-all    # also the checks that use the network, AppleScript and ~/Documents/Mint
+make test-all    # also the checks that use the network, AppleScript and ~/Documents/Mint (and real Vision text recognition)
 ```
 
 Tests that measure time, memory or wakeups are listed in `SERIAL_FILES` in `tests/conftest.py`; they
@@ -136,7 +137,8 @@ Fake them in the test instead.
 
 CI runs the lint and both test passes on macOS with Python 3.11-3.13 for every pull request and every
 push to `main`, plus a quick Linux job that checks licence headers and local-only files. On CI a failed test is retried up to twice (shared runners are slow); each retry shows as a
-"flaky test" warning on the run. Fix those tests: locally `make test` never retries. The checks
+"flaky test" warning on the run. Fix those tests: locally `make test` never retries.
+Keep tests fast: wait on an event or poll instead of sleeping a fixed time, shrink a timeout with `monkeypatch` instead of waiting it out, and stop test servers with `serve_forever(0.02)` (its default poll makes `shutdown()` take 0.5 s). `pytest -m serial` imports only the serial files (`SERIAL_FILES` in `tests/conftest.py`). The checks
 are scripts in `tests/checks/` that print PASS/FAIL lines; `tests/test_checks.py` runs them
 under pytest. Add a check next to the code you changed when you can.
 

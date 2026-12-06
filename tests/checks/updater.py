@@ -17,6 +17,7 @@ import os
 import pathlib
 import plistlib
 import shutil
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -183,15 +184,29 @@ def make_app(folder: pathlib.Path, version: str, signer=None, dev: bool = False)
     return app
 
 
+_dmgs: dict = {}                      # (signer sha, version inside) -> a built DMG: hdiutil takes ~4 s each time
+
+
+def build_dmg(signer, plist_version: str) -> pathlib.Path:
+    key = (signer[0] if signer else "", plist_version)
+    if key not in _dmgs:
+        folder = TMP / ("dmg-" + hashlib.sha1(repr(key).encode()).hexdigest()[:10])
+        stage = folder / "stage"
+        stage.mkdir(parents=True)
+        make_app(stage, plist_version, signer)
+        os.symlink("/Applications", stage / "Applications")
+        dmg = folder / "release.dmg"
+        run("hdiutil", "create", "-quiet", "-volname", "Hey Mint", "-srcfolder", stage, "-ov", "-format", "UDZO", dmg)
+        _dmgs[key] = dmg
+    return _dmgs[key]
+
+
 def make_release(name: str, version: str, signer=None, plist_version: str = "", bad_sha: bool = False) -> dict:
     """A DMG with the app (and an Applications link, like build_app.sh), its .sha256 and latest.json."""
     folder = TMP / name
-    stage = folder / "stage"
-    stage.mkdir(parents=True)
-    make_app(stage, plist_version or version, signer)
-    os.symlink("/Applications", stage / "Applications")
+    folder.mkdir(parents=True)
     dmg = folder / f"Hey-Mint-{version}-arm64.dmg"
-    run("hdiutil", "create", "-quiet", "-volname", "Hey Mint", "-srcfolder", stage, "-ov", "-format", "UDZO", dmg)
+    shutil.copy(build_dmg(signer, plist_version or version), dmg)
     sha = run("shasum", "-a", "256", dmg).stdout.split()[0]
     (folder / (dmg.name + ".sha256")).write_text(f"{'0' * 64 if bad_sha else sha}  {dmg.name}\n")
     (folder / "latest.json").write_text(json.dumps({"version": version, "dmg": dmg.name,
@@ -251,6 +266,9 @@ try:
     A, B = identity("Hey Mint Release Check A"), identity("Hey Mint Release Check B")
 
     started = time.time()
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool:           # the four different DMGs the scenarios need, built side by side
+        list(pool.map(lambda args: build_dmg(*args), [(None, "1.1.0"), (A, "1.1.0"), (B, "1.1.0"), (A, "1.0.5")]))
     installed = scenario("adhoc-to-adhoc", None, None, "installed")
     u.running_app = lambda: installed
     u._welcome_back()

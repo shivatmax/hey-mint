@@ -363,6 +363,7 @@ def _job_hub(monkeypatch, tmp_path, chat):
 def test_a_hung_model_step_fails_the_job_honestly(monkeypatch, tmp_path):
     monkeypatch.setattr(background, "STEP_CAP", 0.2)
     release = threading.Event()
+    threading.Timer(0.8, release.set).start()        # the hung step lets go soon: asyncio.run waits for it at shutdown
 
     def chat(*a, **k):
         release.wait(5)

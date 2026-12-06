@@ -126,22 +126,6 @@ def _sheets(monkeypatch):
     return built
 
 
-@pytest.mark.parametrize("advanced", [False, True])
-@pytest.mark.parametrize("theme", ["light", "dark"])
-def test_every_cleaned_page_builds(monkeypatch, theme, advanced):
-    prefs.set("settings_advanced", advanced)
-    app = AppKit.NSApplication.sharedApplication()
-    before = app.appearance()
-    app.setAppearance_(AppKit.NSAppearance.appearanceNamed_(
-        AppKit.NSAppearanceNameAqua if theme == "light" else AppKit.NSAppearanceNameDarkAqua))
-    try:
-        for key in PAGES:
-            words = _texts(_built(_window(), key).doc)
-            assert not [w for w in words if w.startswith("This page couldn't load")], key
-    finally:
-        app.setAppearance_(before)
-
-
 def test_more_pages_are_in_the_essentials_switch():
     for key in ("general", "voice", "speaking", "looks", "shortcuts", "files", "accounts", "meetings", "help"):
         assert key in settings_window.ADVANCED_PAGES

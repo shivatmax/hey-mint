@@ -407,7 +407,7 @@ ms.endOfStream(); })();</script>""")
         def log_message(self, *a):
             pass
     server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=lambda: server.serve_forever(0.02), daemon=True).start()
     try:
         got = vd.download(f"http://127.0.0.1:{server.server_address[1]}/", "best", tmp_path / "out", {})
     finally:

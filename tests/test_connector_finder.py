@@ -330,7 +330,7 @@ class OpenServer:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/mcp"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self.server.serve_forever(0.02), daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -477,7 +477,7 @@ class Plain(OpenServer):
             do_GET = do_POST
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/mcp"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self.server.serve_forever(0.02), daemon=True).start()
         me.status = status
 
 
@@ -522,6 +522,7 @@ def test_an_earlier_entry_stays_when_the_new_connect_fails(fake, monkeypatch):
     hub.BUILT_DIR.mkdir(parents=True)
     old = {"id": "mine", "name": "Mine", "kind": "oauth", "servers": [["mine", fake.url]]}
     (hub.BUILT_DIR / "mine.json").write_text(json.dumps(old))
+    monkeypatch.setattr(mcp_client, "LOGIN_WAIT", 0.5)          # nobody signs in: do not wait the whole 15 s
     ok, _ = finder.connect(finder.from_url(fake.url, "Zepto"), opener=lambda url: None)   # never signs in
     assert not ok
     assert (hub.BUILT_DIR / "mine.json").exists()

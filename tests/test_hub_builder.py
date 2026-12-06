@@ -65,7 +65,7 @@ class Api:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self.server.serve_forever(0.02), daemon=True).start()
 
 
 SPEC_NOTES = {"website": "", "api_base_url": "", "auth": {"type": "bearer"}, "token_page": "https://tasks.example/keys",

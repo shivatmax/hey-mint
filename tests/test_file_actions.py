@@ -682,9 +682,21 @@ def test_sizes_with_commas_and_tiny_targets():
     assert "target" not in file_ops.normalize("compress", {"target": "1.5"})
 
 
-def test_text_names_what_had_no_text(box):
+def test_text_names_what_had_no_text(box, monkeypatch):
+    """In this process with the recogniser answering "nothing" (the real Vision cold-starts in 25-30 s, and a
+    worker process would load it): the words of the refusal are what is checked."""
+    worker = __import__(file_ops.__name__.rsplit(".", 1)[0] + ".file_worker", fromlist=["op_text"])
+    convert = __import__(file_ops.__name__.rsplit(".", 1)[0] + ".convert", fromlist=["_recognise"])
+    monkeypatch.setattr(convert, "_recognise", lambda image: [])
     blank = _pdf(box / "blank.pdf", 1)
-    r = _run("text", [blank])
+    with pytest.raises(worker.Problem) as error:
+        worker.op_text([blank], {})
+    assert "blank.pdf" in str(error.value)
+
+
+@pytest.mark.skipif(not os.environ.get("MINT_INTEGRATION"), reason="real Vision in a worker process: MINT_INTEGRATION=1")
+def test_text_names_what_had_no_text_in_a_real_worker(box):
+    r = _run("text", [_pdf(box / "blank.pdf", 1)])
     assert not r["ok"] and "blank.pdf" in r["error"]
 
 
