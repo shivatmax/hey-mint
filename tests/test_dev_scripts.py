@@ -159,7 +159,10 @@ def test_a_release_never_deletes_a_release_branch_it_did_not_push(tmp_path):
 def _merged_release(tmp_path, env, version="0.9.7"):
     """A repo whose GitHub main is already at `version` (the release pull request merged)."""
     repo = _release_repo(tmp_path, local="0.9.5", remote=version)
-    subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", "origin/main"], check=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["reset", "-q", "--hard", "origin/main"], check=True)
+    subprocess.run(git + ["commit", "-q", "--amend", "-m", f"Release {version} (#11)"], check=True)
+    subprocess.run(git + ["push", "-q", "-f", "origin", "main"], check=True)
     return repo
 
 
@@ -198,3 +201,28 @@ def test_auto_merge_refused_still_reports_the_open_pull_request(tmp_path):
     left = subprocess.run(["git", "-C", str(repo), "ls-remote", "--heads", "origin", "release/v0.9.7"],
                           capture_output=True, text=True).stdout
     assert left != ""                                              # the open pull request keeps its branch
+
+
+def test_tag_marks_the_release_commit_even_after_later_merges(tmp_path):
+    """Round-7 audit (6 Dec): a pull request merged after the release one got the tag (and its code the DMG)."""
+    env = _stubs(tmp_path)
+    repo = _merged_release(tmp_path, env)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["commit", "-q", "--amend", "-m", "Release 0.9.7 (#12)"], check=True)
+    release = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "Later feature (#13)"], check=True)
+    subprocess.run(git + ["push", "-q", "-f", "origin", "main"], check=True)
+    assert _release(repo, env, "--tag", "0.9.7").returncode == 0
+    tagged = subprocess.run(git + ["rev-parse", "v0.9.7^{commit}"], capture_output=True, text=True).stdout
+    assert tagged == release
+
+
+def test_a_changelog_the_script_cannot_update_stops_the_release(tmp_path):
+    env = _stubs(tmp_path)
+    repo = _release_repo(tmp_path)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    (repo / "CHANGELOG.md").write_text("Notes\n")
+    subprocess.run(git + ["commit", "-q", "-am", "odd changelog"], check=True)
+    subprocess.run(git + ["push", "-q", "origin", "main"], check=True)
+    run = _release(repo, env, "0.9.7")
+    assert run.returncode == 1 and "CHANGELOG" in run.stderr, run.stderr

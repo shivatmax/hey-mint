@@ -28,14 +28,17 @@ if [[ -z "$TAG_ONLY" ]] && ! python3 -c "import sys; v=lambda s: tuple(map(int, 
 fi
 
 if [[ -n "$TAG_ONLY" ]]; then
-  # Tags GitHub's main itself (what went through review), never a local commit; the checkout is not touched.
+  # Tags the merged release commit on GitHub's main ("Release X.Y.Z", squash-merged), never a local commit and
+  # never a later merge; the checkout is not touched.
   [[ "$CURRENT" == "$VERSION" ]] || { echo "origin/main is at $CURRENT, not $VERSION: merge the release pull request first" >&2; exit 1; }
-  git tag -a "v$VERSION" -m "Hey Mint $VERSION" origin/main
+  COMMIT="$(git log origin/main --format='%H %s' | grep -m1 -E "^[0-9a-f]+ Release ${VERSION//./\\.}( \(#[0-9]+\))?$" | cut -d' ' -f1 || true)"
+  [[ -n "$COMMIT" ]] || { echo "No \"Release $VERSION\" commit on origin/main to tag." >&2; exit 1; }
+  git tag -a "v$VERSION" -m "Hey Mint $VERSION" "$COMMIT"
   if ! git push -q origin "refs/tags/v$VERSION"; then
     git tag -d "v$VERSION" >/dev/null               # only the tag this run just made
     echo "GitHub refused the tag v$VERSION; nothing was tagged." >&2; exit 1
   fi
-  echo "Tagged v$VERSION at origin/main: https://github.com/shivatmax/hey-mint/actions/workflows/release.yml"
+  echo "Tagged v$VERSION at ${COMMIT:0:7}: https://github.com/shivatmax/hey-mint/actions/workflows/release.yml"
   exit 0
 fi
 
@@ -76,6 +79,7 @@ else:
     text = text.replace("# Changelog\n\n", f"# Changelog\n\n## Unreleased\n\n{heading}\n\n- Updates and fixes.\n\n", 1)
 open("CHANGELOG.md", "w").write(text)
 PY
+grep -q "^## $VERSION (" CHANGELOG.md || { echo "Could not add $VERSION to CHANGELOG.md (no \"# Changelog\" or \"## Unreleased\" heading)" >&2; exit 1; }
 git commit -q -am "Release $VERSION"
 git push -q -u origin "$BRANCH"
 PUSHED=1
@@ -84,6 +88,7 @@ gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
 OPENED=1
 if gh pr merge "$BRANCH" --squash --auto; then
   echo "Release pull request opened; it merges once CI passes. Then: scripts/release.sh --tag $VERSION"
+  echo "(The local $BRANCH can go after it merges: git branch -D $BRANCH)"
 else
   echo "The release pull request is open, but auto-merge could not be turned on: merge it on GitHub once CI passes."
   echo "Then: scripts/release.sh --tag $VERSION"
