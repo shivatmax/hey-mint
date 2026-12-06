@@ -33,7 +33,7 @@ Two models, each doing what it is best at:
 
 | Model | Role |
 |---|---|
-| **Gemini Live** (`gemini-3.8-live`, falls back to `3.1-flash-live` on quota) | Listens, talks, reasons, plans, and calls tools |
+| **Gemini Live** (`gemini-3.1-flash-live-preview` first because it answers in under a second, then `gemini-3.8-live`; a model that stalls or goes silent is benched and the next takes the request; the pref `voice_models` sets your own order) | Listens, talks, reasons, plans, and calls tools |
 | **Jev** (TypeSafe `jev-latest`) | Fast, calibrated choices from real lists: which control to click, which skill fits, which memories are relevant, which app you meant, whether a remark was meant for Mint. About a second per decision |
 | Gemini Flash (lite first) | Background work: conversation summaries, fact extraction, writing skills, vision grounding |
 | GPT-6 Luna / Cody (Claude Code or Codex) | Sub-agents for long background jobs (research, code, documents, building sites) |
@@ -456,6 +456,7 @@ click it to open the chat.
 | Say | What happens |
 |---|---|
 | "good morning, brief me", "what's my day like?" | `briefing`: today's calendar, reminders due, the newest mail (who needs you), unfinished tasks, the weather and a few headlines, read out in about a minute |
+| "what's the temperature in Lisbon today?", "will it rain tomorrow?" | `weather`: one quick call (wttr.in, no key) - temperature now, today's or tomorrow's high and low, the sky and the chance of rain; no web search. Without a place it uses where you are; if the service is down it says so |
 | "every weekday at 8:30, give me my daily briefing" | an automation that runs `briefing` by itself |
 | "run my Good Night shortcut", "turn on the living room lights" | `shortcut`: runs the user's Apple Shortcuts, which is how Mint reaches Home scenes, Focus and music apps (a Mac app outside Mac Catalyst can't use HomeKit directly) |
 | "find the screenshot with the invoice number" | `find_screenshot`: the text in every screenshot is read on the Mac (Vision) and indexed; words first, Gemini only if that finds nothing |
@@ -834,6 +835,11 @@ other setting is key 1 for everything, with key 2 as backup.
   hour for a daily quota), and the same call is retried at once on the other key.
 - **The voice:** a rate-limited or refused key makes Mint reconnect on the other key, same
   model; only when both are limited does it fall back to the backup Live model.
+- **Model order and silence:** the pool is fast first (`gemini-3.1-flash-live-preview`, then `gemini-3.8-live`, then
+  newer or other models); a model that stays silent after its tool results is nudged once, then benched and the next
+  one takes the request at once. If none is ready Mint says a short sorry aloud. Long multi-step jobs run as
+  background jobs (`background_task`, the Claude brain), not in the voice model's turns. Every request writes one
+  `[turn] model first= audio= words= tools=name Ns total=` line to `mint.log`.
 
 `mint/core/gemini_keys.py`; checks in `bench/providers_bench.py`.
 
@@ -1081,6 +1087,7 @@ each description.
 | `tutor` | action, task, app | Teach the user a task on screen instead of doing it: Mint plans the steps, points at each control with an arrow and a note, waits until the user has done it, then shows the next. |
 | `meeting` | action, video, title, which, show, everyone | Record a meeting/call on this Mac without a bot (the user's microphone and the call audio as two tracks), then a transcript and notes (summary, decisions, action items, quotes) saved in Mint's Meetings folder. |
 | `briefing` | focus, news_topic | The user's day in one spoken summary: today's calendar, reminders due, the newest mail (what needs them), unfinished tasks, today's meetings, the weather and a few headlines. |
+| `weather` | place, when | The weather in one quick call: temperature now, today's high and low, the sky and the chance of rain; `when` is now/today or tomorrow. Declared in every voice session, so no `find_tools` or search first. |
 | `shortcut` | action, name, input | Run one of the user's Apple Shortcuts by name (Home scenes and lights, Focus, music, their own automations), optionally with text input, and get its output; or list them. |
 | `find_screenshot` | query, open | Find screenshots by the text or things in them (an invoice number, an error, a booking, a chat), wherever they are saved. |
 | `translate_screen` | target, show | Translate the foreign text in the front window (any language or script, even in images) and show it in place: each paragraph covered in its own colours with the translation written over it, for a minute. |

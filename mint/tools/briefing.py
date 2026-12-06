@@ -100,6 +100,44 @@ def _weather() -> str:
             f"today {today['mintempC']}-{today['maxtempC']}°C, rain chance up to {rain}%")
 
 
+WEATHER_TIMEOUT = 5.0
+
+
+def _wttr(place: str) -> dict:
+    import urllib.parse
+    url = f"https://wttr.in/{urllib.parse.quote(place)}?format=j1"
+    return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=WEATHER_TIMEOUT).read())
+
+
+def weather(place: str = "", when: str = "now") -> str:
+    """A short plain weather answer from wttr.in (no key): the temperature now, today's or tomorrow's high and low,
+    the sky and the chance of rain. One request with a small timeout; on any failure a one-line answer that says
+    so (the model then tells the user, or tries web_search) - never a long wait."""
+    place = " ".join(str(place or "").split())[:80]
+    when = str(when or "now").strip().lower()
+    day = 1 if when in ("tomorrow", "tmrw") else 0
+    try:
+        data = _wttr(place)
+        now = data["current_condition"][0]
+        days = data["weather"]
+        target = days[min(day, len(days) - 1)]
+        area = data.get("nearest_area", [{}])[0].get("areaName", [{}])[0].get("value", "")
+        where = place or area or "your area"
+        hours = target.get("hourly") or [{}]
+        rain = max(int(h.get("chanceofrain") or 0) for h in hours)
+        sky = (hours[len(hours) // 2].get("weatherDesc") or now["weatherDesc"])[0]["value"].strip() if day \
+            else now["weatherDesc"][0]["value"].strip()
+        high, low = target["maxtempC"], target["mintempC"]
+        if day:
+            return (f"Tomorrow in {where}: {low} to {high}°C, {sky.lower()}, rain chance up to {rain}%.")
+        return (f"{where} now: {now['temp_C']}°C (feels like {now.get('FeelsLikeC', now['temp_C'])}°C), "
+                f"{sky.lower()}. Today: high {high}°C, low {low}°C, rain chance up to {rain}%.")
+    except Exception as error:
+        log.info("weather %r: %s", place, str(error)[:120])
+        return (f"FAILED: the weather service did not answer for {place or 'this place'}. Say so in one sentence, "
+                "or try web_search once.")
+
+
 def _news(topic: str = "") -> str:
     import urllib.parse
     region = "hl=en-IN&gl=IN&ceid=IN:en"
@@ -185,7 +223,9 @@ def brief(focus: str = "", news_topic: str = "") -> str:
 
 PROMPT = """Briefing: "brief me", "what's my day like?", "good morning, what's up today?" -> briefing (one call \
 reads the calendar, reminders, mail, tasks, weather and headlines; then say what it returns). For every \
-morning, make an automation whose `do` is "give me my daily briefing"."""
+morning, make an automation whose `do` is "give me my daily briefing".
+Weather or temperature ("how hot is it in Lisbon?", "will it rain tomorrow?") -> weather(place, when) straight away, \
+no find_tools or web_search; say its answer in one sentence."""
 
 
 def declarations():
@@ -197,7 +237,15 @@ def declarations():
                      "(what needs them), unfinished tasks, today's meetings, the weather and a few headlines."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "focus": types.Schema(type=S, description="optional: what to focus on, e.g. 'just work'"),
-            "news_topic": types.Schema(type=S, description="optional: headlines about this, e.g. 'AI'")}))]
+            "news_topic": types.Schema(type=S, description="optional: headlines about this, e.g. 'AI'")})),
+        types.FunctionDeclaration(
+            name="weather",
+            description=("The weather, one quick call: temperature now, today's high and low, the sky and the chance "
+                         "of rain. Use it for any weather or temperature question - no search needed."),
+            parameters=types.Schema(type=types.Type.OBJECT, properties={
+                "place": types.Schema(type=S, description="city or town, e.g. 'Lisbon'; empty = where the user is"),
+                "when": types.Schema(type=S, description="'now' (default, also today) or 'tomorrow'")}))]
 
 
-HANDLERS = {"briefing": lambda a: brief(str(a.get("focus") or ""), str(a.get("news_topic") or ""))}
+HANDLERS = {"briefing": lambda a: brief(str(a.get("focus") or ""), str(a.get("news_topic") or "")),
+            "weather": lambda a: weather(str(a.get("place") or ""), str(a.get("when") or "now"))}

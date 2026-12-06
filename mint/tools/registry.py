@@ -809,7 +809,7 @@ def _power(name: str):
 
 
 _SYNC.update({name: _power(name) for name in ("edit_selection", "make_spreadsheet", "edit_spreadsheet", "tidy", "teach",
-                                                  "tutor", "meeting", "briefing", "shortcut",
+                                                  "tutor", "meeting", "briefing", "weather", "shortcut",
                                                   "find_screenshot", "translate_screen", "mail", "mac",
                                                   "screen_record", "track", "show_card", "notifications", "undo", "update", "calculate", "merge_folders", "make_image", "make_shortcut", "connector", "apps", "app_data", "ask_apps", "music", "notes", "reminders_manage", "contacts", "calendar_manage", "maps", "safari", "photos", "iwork", "agent_app", "hand_to_app", "claude_mode", "google_meet",
                                                   "dictation", "edit_video", "video_info", "download_video", "ocr_copy",

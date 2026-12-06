@@ -31,10 +31,12 @@ from mint.core import config
 
 log = logging.getLogger("mint.voice.live_models")
 
-# Best first: the smartest, the fastest, the smartest's thinking twin (its own quota; unreliable with tools). Until
-# discover() has asked Google which Live models this key has (then the newest come first on their own).
-POOL = ("models/gemini-3.8-live", "models/gemini-3.1-flash-live-preview",
+# Best first: the fastest (0.55-0.85 s to answer, most questions are simple; 7 Dec: the newest model, gemini-4-live,
+# was benched 4 times in 4 days and once went silent after a tool result), then the smartest, then its thinking twin
+# (its own quota; unreliable with tools). discover() ranks the models this key has the same way (PREFERRED first).
+POOL = ("models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live",
         "models/gemini-3.8-live-extended-thinking")
+PREFERRED = POOL[:2]
 THINKING_LEVEL = "LOW"        # a thinking model refuses a session without a level (and MINIMAL, 6 Oct)
 # Live models that are not for a conversation (or, 2.5 native audio, too old for Mint's tools and prompt).
 NOT_FOR_TALK = ("transcribe", "translate", "robotics", "native-audio", "tts", "embedding", "image")
@@ -212,15 +214,17 @@ def better(current: str, now: float | None = None) -> str:
 
 
 def rank(names) -> list[str]:
-    """Live models for a conversation, best first: the newest version, the plain model before flash (fastest),
-    a released model before a preview - and any thinking model last (its own quota, but unreliable with tools)."""
+    """Live models for a conversation, best first: PREFERRED (the fast, proven ones) in their order, then the
+    newest version, the plain model before flash, a released model before a preview - and any thinking model last
+    (its own quota, but unreliable with tools). A newer model earns its place by staying unbenched, not by its number."""
     import re
 
     def key(name: str):
         short = _short(name).lower()
         version = re.search(r"gemini-(\d+(?:\.\d+)?)", short)
+        known = next((i for i, p in enumerate(PREFERRED) if _short(p).lower() == short), len(PREFERRED))
         # Thinking last: 6 Oct, 3.8-live-extended-thinking promised tool work and then didn't call (2 of 3 runs).
-        return ("thinking" in short, -(float(version.group(1)) if version else 0.0), "flash" in short,
+        return (known, "thinking" in short, -(float(version.group(1)) if version else 0.0), "flash" in short,
                 "preview" in short, short)
     talk = [n for n in dict.fromkeys(names) if "live" in _short(n).lower()
             and not any(word in _short(n).lower() for word in NOT_FOR_TALK)]

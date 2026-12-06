@@ -22,6 +22,7 @@ import datetime as dt
 import logging
 import json
 import os
+import subprocess
 import sys
 import time
 import traceback
@@ -1237,6 +1238,32 @@ class Mint:
         if getattr(self, "_voice_watch_task", None) is None or self._voice_watch_task.done():
             self._voice_watch_task = self.loop.create_task(self._voice_watch())
 
+    def _turn_mark(self, kind: str, now: float | None = None) -> None:
+        """Timing for the one-line turn log (_turn_line): when, after the request, the first output (a tool call or
+        words), the first audio and the first words came."""
+        t0 = getattr(self, "_turn_t0", 0.0)
+        marks = self.__dict__.setdefault("_turn_marks", {})
+        if t0 and kind not in marks:
+            marks[kind] = max(0.0, (time.monotonic() if now is None else now) - t0)
+
+    def _turn_line(self, said: str = "") -> None:
+        """One line per request in mint.log (stdout, so it reaches the log at the default level): the model, how long
+        the first output, first audio and first words took, every tool hop with its duration, and the total.
+        '[turn] gemini-3.1-flash-live-preview first=0.8s audio=3.1s words=3.0s tools=weather 0.9s total=3.4s'."""
+        marks = self.__dict__.pop("_turn_marks", {})
+        hops = self.__dict__.pop("_turn_hops", [])
+        t0, self._turn_t0 = getattr(self, "_turn_t0", 0.0), 0.0
+        if not t0 or not (marks or hops):
+            return
+        from mint.voice import live_models
+        parts = [live_models.label(config.MODEL)]
+        for key in ("first", "audio", "words"):
+            if key in marks:
+                parts.append(f"{key}={marks[key]:.1f}s")
+        parts.append("tools=" + (", ".join(f"{n} {d:.1f}s" for n, d in hops) if hops else "none"))
+        parts.append(f"total={time.monotonic() - t0:.1f}s")
+        self._print("[turn] " + " ".join(parts))
+
     def _note_latency(self, now: float) -> None:
         """The model began answering: how long after the user's request (their voice ending, or the typed
         text). 6 Oct evening: gemini-3.8-live took 1-4 s with 15-17 s stalls (even with a bare config) while
@@ -1246,6 +1273,8 @@ class Mint:
             return
         self._asked_at = 0.0
         took = max(0.0, now - asked)
+        self._turn_t0 = asked
+        self._turn_mark("first", now)
         recent = getattr(self, "_latencies", None)
         if recent is None or getattr(self, "_latency_model", "") != config.MODEL:
             recent = self._latencies = []
@@ -2263,6 +2292,10 @@ class Mint:
             if not self.asleep:
                 self._converse(True)          # (no voice lock, so no end-of-words signal: the answer is the cue)
             self._note_latency(self._model_active_at)
+            if response.data:
+                self._turn_mark("audio", self._model_active_at)
+            elif response.tool_call is None:
+                self._turn_mark("words", self._model_active_at)
             # The model is answering: the user's words are in by now, so this
             # is when to ask whether they were meant for Mint at all.
             self._start_addressee_check()
@@ -2359,6 +2392,8 @@ class Mint:
                     self.loop.create_task(self._promise_watch(request, time.monotonic(), self._stop_epoch))
                 self._check_empty_done(finished_said)
                 self._check_refused_job(finished_said)
+                if not unanswered:
+                    self._turn_line(finished_said)      # (an unanswered turn goes on: the rescue's words close it)
                 if unanswered and self.loop is not None:
                     self._window.handling()          # not done: no follow-up clock, the rescue watch decides
                     self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), 5.0, leaked))
@@ -2667,7 +2702,7 @@ class Mint:
 
     # Tools that need no words of their own (the orb's faces, plan bookkeeping): no rescue for them.
     _QUIET_TOOLS = {"express", "move_orb", "clear_marks", "step_done", "react"}
-    MAX_RESCUES = 2
+    MAX_RESCUES = 1          # one nudge; if that gets nothing either, the next model takes the request
     _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
                        r"""\bdefault_api\.|\btool_code\b|\bfunction_?call\b|\{\s*["']?(args|arguments)["']?\s*:)""", re.I)
 
@@ -2684,6 +2719,31 @@ class Mint:
         self._said = ""
         self._print(f"[the model wrote a tool call as words ({chunk.strip()[:60]}): cut]")
         return True
+
+    def _hand_to_next_model(self, request: str) -> bool:
+        """The model stayed silent after its tools and after a nudge: bench it and send the request to the next
+        model now (a fresh session, the request sent again). False when there is no other model to go to."""
+        from mint.voice import live_models
+        if self.loop is None or self.session is None or getattr(self, "_speed_switching", False):
+            return False
+        live_models.strike(config.MODEL, "silent after its tool results, even when nudged")
+        if live_models.choose(config.MODEL) == config.MODEL:
+            return False
+        if request:
+            self._unanswered = request
+        self._print(f"[{live_models.label(config.MODEL)} stayed silent after its tools: asking the next model]")
+        self._speed_switching = True
+        self.loop.create_task(self._switch_model("silent after its tool results", at_once=True))
+        return True
+
+    def _speak_sorry(self, text: str) -> None:
+        """Say a short apology out loud with the Mac's own voice - for when no voice model can answer, so the user
+        is never left with only words on the screen. Never raises."""
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["/usr/bin/say", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            log.debug("could not speak the apology", exc_info=True)
 
     async def _silence_watch(self, epoch: int, since: float, wait: float, leaked: bool = False) -> None:
         """The model ran tools for the user's request and then went quiet - no words, no next call: ask it to
@@ -2714,9 +2774,13 @@ class Mint:
         request = " ".join((live.request() or "").split())[:300]
         rescues = getattr(self, "_rescues", 0)
         if rescues >= self.MAX_RESCUES:
-            self._print("[the model stayed quiet after its tools twice: telling the user]")
             self._tools_unspoken = 0
-            self.ui.assistant_said("I lost track of that one - ask me again and I'll take another run at it.")
+            if self._hand_to_next_model(request):
+                return
+            self._print("[the model stayed quiet after its tools and no other model is ready: telling the user]")
+            sorry = "Sorry, I couldn't get an answer for that. Please try again in a moment."
+            self.ui.assistant_said(sorry)
+            self._speak_sorry(sorry)
             self._window.finished(time.monotonic())
             return
         self._rescues = rescues + 1
@@ -3265,6 +3329,7 @@ class Mint:
                 if control.stopped() or self._batch_cancelled:
                     return
                 name, args = function.name, dict(function.args or {})
+                hop_started = time.monotonic()
                 # use_tool(name, args) is the hidden tool itself from here on: the guard, the phone gate, the
                 # trace, undo and the screen lease all see the real name and arguments (tool_diet.py).
                 from mint.tools import diet as tool_diet
@@ -3336,6 +3401,7 @@ class Mint:
                         if send_key:
                             sends[send_key] = (time.monotonic(), result)
                 result = tool_diet.fit(name, result)        # a huge result: head + tail, the rest in a file
+                self.__dict__.setdefault("_turn_hops", []).append((name, time.monotonic() - hop_started))
                 self._print(f"[{name}] {result[:160]}")
                 _trace(name if name == function.name else f"{name} (use_tool)", args, result)
                 from mint.app import telegram

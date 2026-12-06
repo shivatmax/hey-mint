@@ -446,10 +446,10 @@ LISTED = ["models/gemini-3.5-transcribe-live", "models/gemini-2.5-flash-native-a
 
 
 def test_rank_keeps_conversation_models_newest_first():
-    assert live_models.rank(LISTED) == ["models/gemini-3.8-live", "models/gemini-3.1-flash-live-preview",
+    assert live_models.rank(LISTED) == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live",
                                         "models/gemini-3.8-live-extended-thinking"]   # thinking: unreliable with tools
-    assert live_models.rank(LISTED + ["models/gemini-4-live-preview", "models/gemini-4-live"])[:2] == \
-        ["models/gemini-4-live", "models/gemini-4-live-preview"]          # a released model before its preview
+    assert live_models.rank(LISTED + ["models/gemini-4-live-preview", "models/gemini-4-live"])[2:4] == \
+        ["models/gemini-4-live", "models/gemini-4-live-preview"]          # the known fast two first; a released model before its preview
 
 
 def test_discover_asks_google_once_a_day_and_feeds_the_pool(models, monkeypatch):
@@ -472,7 +472,7 @@ def test_discover_asks_google_once_a_day_and_feeds_the_pool(models, monkeypatch)
                                                                      "supported_actions": ["generateContent"]})()]
     monkeypatch.setattr(gemini_keys, "client", lambda *a, **k: Client())
     found = live_models.discover()
-    assert found[0] == "models/gemini-3.8-live" and "models/x-live" not in found
+    assert found[0] == "models/gemini-3.1-flash-live-preview" and "models/x-live" not in found
     assert live_models.pool() == found
     live_models.discover()
     assert len(calls) == 1                                                  # cached for a day

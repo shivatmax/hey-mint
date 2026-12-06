@@ -40,7 +40,7 @@ log = logging.getLogger("mint.tools.diet")
 CORE = frozenset({
     "open_app", "open_url", "switch_to", "type_text", "press_key", "scroll", "media_key", "set_volume",
     "ui_act", "click_text", "click_at", "look", "read_window", "operate",
-    "get_status", "recall", "background_task", "plan_task", "step_done", "stop_listening",
+    "get_status", "weather", "recall", "background_task", "plan_task", "step_done", "stop_listening",
 })
 BRIDGE = ("find_tools", "use_tool")
 

@@ -55,6 +55,7 @@ def _mint(**kw):
     m._print = m.printed.append
     m._tools_unspoken = 1
     m._flush_playback = lambda: None
+    m.loop = None
     m.__dict__.update(kw)
     return m
 
@@ -100,13 +101,52 @@ def test_no_rescue_when_it_already_spoke_or_the_user_stopped(monkeypatch):
     assert spoke.session.sent == [] and stopped.session.sent == []
 
 
-def test_after_two_rescues_the_user_is_told_instead_of_silence(monkeypatch):
+def test_after_one_nudge_the_next_model_takes_the_request(monkeypatch):
+    """7 Dec: gemini-4-live said nothing after web_search, was nudged twice (2 x 8 s) and then the screen said "ask me
+    again". Now one nudge, then the model is benched and the request goes to the next one at once."""
     _quiet(monkeypatch)
+    from mint.voice import live_models
+    struck, moved = [], []
+    monkeypatch.setattr(live_models, "strike", lambda model, why, now=None: struck.append(model))
+    monkeypatch.setattr(live_models, "choose", lambda current="", now=None: "models/other-live")
     m = _mint(_rescues=session.Mint.MAX_RESCUES)
+
+    async def run():
+        m.loop = asyncio.get_running_loop()
+
+        async def switch(why, at_once=False):
+            moved.append((why, at_once))
+        m._switch_model = switch
+        await m._silence_watch(1, time.monotonic(), 0.2)
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert m.session.sent == []                              # no second nudge, no second wait
+    assert struck == [session.config.MODEL] and moved == [("silent after its tool results", True)]
+    assert m._unanswered == "find the build folder in the chrome extension"
+    assert m.ui.said == []                                   # never "ask me again" while another model is there
+
+
+def test_one_nudge_only_then_a_spoken_sorry_when_no_model_is_left(monkeypatch):
+    _quiet(monkeypatch)
+    from mint.voice import live_models
+    monkeypatch.setattr(live_models, "strike", lambda *a, **k: 0)
+    monkeypatch.setattr(live_models, "choose", lambda current="", now=None: current)
+    spoken = []
+    m = _mint(_rescues=session.Mint.MAX_RESCUES)
+    m._speak_sorry = spoken.append
     asyncio.run(m._silence_watch(1, time.monotonic(), 0.2))
+    assert session.Mint.MAX_RESCUES == 1
     assert m.session.sent == []
-    assert m.ui.said and "ask me again" in m.ui.said[0]
+    assert m.ui.said and "ask me again" not in m.ui.said[0] and spoken == m.ui.said     # said out loud too
     assert m._window.until != float("inf")                  # now the follow-up window may end
+
+
+def test_the_sorry_is_spoken_with_the_macs_voice(monkeypatch):
+    calls = []
+    monkeypatch.setattr(session.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
+    monkeypatch.setattr(session.sys, "platform", "darwin")
+    _mint()._speak_sorry("Sorry.")
+    assert calls == [["/usr/bin/say", "Sorry."]]
 
 
 def test_tool_call_text_is_cut_and_the_real_call_requested(monkeypatch):

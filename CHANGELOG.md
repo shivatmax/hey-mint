@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Faster simple questions:** Gemini 3.1 Live is the default voice model (answers in under a second), then 3.8; the
+  newest model is no longer first just for being newest (your `voice_models` pref still wins). New `weather` tool
+  (wttr.in, no key) is declared in every session, so "what's the temperature in ..." is one call instead of
+  `find_tools` then a web search. If the model goes quiet after its tools, it is nudged once, then benched and the next
+  model answers at once; if none can, Mint says a short sorry aloud instead of only showing "ask me again". Each
+  request writes one `[turn]` line to `mint.log` (model, time to first output/audio/words, every tool with its seconds).
 - **`make ci`:** everything GitHub's CI checks, run on your Mac before you push (Python 3.11, 3.12 and 3.13).
 
 ## 0.9.6 (2026-12-06)
