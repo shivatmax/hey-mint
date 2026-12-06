@@ -227,11 +227,36 @@ def test_a_silent_model_is_not_benched_when_there_is_nowhere_to_go_or_switching_
 
 
 def test_the_sorry_is_spoken_with_the_macs_voice(monkeypatch):
+    from mint.voice import devices
     calls = []
     monkeypatch.setattr(session.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
     monkeypatch.setattr(session.sys, "platform", "darwin")
-    _mint()._speak_sorry("Sorry.")
+    monkeypatch.setattr(devices, "mic_users", lambda exclude_pids=None: [])
+    m = _mint()
+    m.asleep = m.paused = False
+    m.meet = None
+    m._speak_sorry("Sorry.")
     assert calls == [["/usr/bin/say", "Sorry."]]
+
+
+def test_the_sorry_never_talks_over_a_call_or_a_resting_mint(monkeypatch):
+    """Audit: the Mac-voice sorry ignored a call in another app, a Meet call and a sleeping Mint."""
+    from mint.voice import devices
+    calls = []
+    monkeypatch.setattr(session.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
+    monkeypatch.setattr(session.sys, "platform", "darwin")
+    users = [[{"pid": 1, "name": "zoom.us"}]]
+    monkeypatch.setattr(devices, "mic_users", lambda exclude_pids=None: users[0])
+    m = _mint()
+    m.asleep = m.paused = False
+    m.meet = None
+    m._speak_sorry("Sorry.")                                    # another app has the mic
+    users[0] = []
+    m.asleep = True
+    m._speak_sorry("Sorry.")                                    # resting
+    m.asleep, m.meet = False, object()
+    m._speak_sorry("Sorry.")                                    # in a Meet call
+    assert calls == []
 
 
 def test_tool_call_text_is_cut_and_the_real_call_requested(monkeypatch):

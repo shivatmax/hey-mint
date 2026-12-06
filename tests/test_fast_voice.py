@@ -456,3 +456,23 @@ def test_a_slow_web_answer_is_waited_for_and_never_rescued_while_it_runs():
 def test_the_voice_model_is_told_to_say_one_moment_first():
     from mint.tools import web_answer
     assert "One moment" in web_answer.PROMPT and "One moment" in web_answer.declarations()[0].description
+
+
+def test_digits_in_the_query_never_count_as_a_block(monkeypatch):
+    """Audit: a plain 500 for "http error 429 meaning" matched 429 in the URL text and blocked search for 10 min."""
+    import httpx
+    from mint.agents import tools as agent_tools
+    request = httpx.Request("GET", "https://html.duckduckgo.com/html/?q=http+error+429+meaning")
+    error = httpx.HTTPStatusError("Server error '500' for url " + str(request.url), request=request,
+                                  response=httpx.Response(500, request=request))
+
+    def down(q, n):
+        raise error
+    blocked = []
+    monkeypatch.setattr(agent_tools, "_ddg_html", down)
+    monkeypatch.setattr(agent_tools, "_ddg_lite", down)
+    monkeypatch.setattr(agent_tools, "_ddg_block", lambda *a, **k: blocked.append(1))
+    monkeypatch.setattr(agent_tools, "_ddg_wait", lambda: None)
+    with pytest.raises(Exception):
+        agent_tools.web_search("http error 429 meaning")
+    assert blocked == []

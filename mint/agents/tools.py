@@ -264,7 +264,8 @@ def web_search(query: str, max_results: int = 6) -> str:
             rows = search(query, max_results)
         except Exception as error:
             problems.append(f"{search.__name__.strip('_')}: {str(error)[:80]}")
-            if re.search(r"\b(403|202|429)\b", str(error)):
+            status = getattr(getattr(error, "response", None), "status_code", None)
+            if status in (403, 429) or "HTTP 202" in str(error):       # the status, never digits in the query
                 _ddg_block()
                 break                          # blocked: the other page will be too
             continue

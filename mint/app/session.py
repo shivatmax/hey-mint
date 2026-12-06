@@ -2800,6 +2800,11 @@ class Mint:
         """Say a short apology out loud with the Mac's own voice - for when no voice model can answer, so the user
         is never left with only words on the screen. Never raises."""
         try:
+            if self.asleep or self.paused or self.meet is not None:
+                return                                # resting, paused or in a call: the words on screen are enough
+            from mint.voice.devices import mic_users
+            if mic_users(exclude_pids={os.getpid()}):
+                return                                # another app has the microphone (a call): never talk over it
             if sys.platform == "darwin":
                 subprocess.Popen(["/usr/bin/say", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
