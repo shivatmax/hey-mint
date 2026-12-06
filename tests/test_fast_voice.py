@@ -24,12 +24,13 @@ def pool(monkeypatch, tmp_path):
 
 
 def test_the_default_order_is_fast_first_and_the_newest_is_not_first(pool):
-    assert live_models.pool()[:2] == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live"]
+    assert live_models.pool() == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live",
+                                  "models/gemini-4-live"]
     found = ["models/gemini-4-live", "models/gemini-3.8-live", "models/gemini-3.1-flash-live-preview",
              "models/gemini-3.8-live-extended-thinking", "models/gemini-4-live-thinking", "models/other-transcribe-live"]
     ranked = live_models.rank(found)
-    assert ranked[:3] == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live", "models/gemini-4-live"]
-    assert "thinking" in ranked[-1] and "transcribe" not in " ".join(ranked)
+    assert ranked == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live", "models/gemini-4-live"]
+    assert "thinking" not in " ".join(ranked) and "transcribe" not in " ".join(ranked)     # they end turns unanswered
     assert config.MODEL.endswith("gemini-3.1-flash-live-preview")
     assert config.FALLBACK_MODEL.endswith("gemini-3.8-live")
 
@@ -99,3 +100,64 @@ def test_one_line_per_turn_has_model_timing_and_tool_hops(monkeypatch):
     assert "tools=weather 0.9s" in line and "total=" in line
     m._turn_line("")                                            # nothing happened since: no second line
     assert len(m.printed) == 1
+
+
+# --- (model, key) attempts: one policy table ----------------------------------------------------------------
+
+@pytest.fixture
+def keys3(pool, monkeypatch):
+    from mint.core import gemini_keys
+    for env in gemini_keys.ENVS:
+        monkeypatch.delenv(env, raising=False)
+    for env, key in zip(gemini_keys.ENVS, ("k1", "k2", "k3")):
+        monkeypatch.setenv(env, key)
+    monkeypatch.setattr(gemini_keys, "_bench", {})
+    monkeypatch.setattr(live_models, "POOL", ("models/a-live", "models/b-live"))
+    return gemini_keys
+
+
+def test_attempts_walk_each_model_over_every_key(keys3):
+    k1, k2, k3 = keys3.ENVS[:3]
+    assert live_models.attempts() == [("models/a-live", k1), ("models/a-live", k2), ("models/a-live", k3),
+                                      ("models/b-live", k1), ("models/b-live", k2), ("models/b-live", k3)]
+
+
+def test_quota_and_auth_try_the_next_key_on_the_same_model(keys3):
+    k1, k2, k3 = keys3.ENVS[:3]
+    live_models.record("quota", "models/a-live", k1, "429")
+    assert live_models.benched("models/a-live") == 0                   # not the model's fault
+    assert live_models.next_attempt("quota", "models/a-live", k1) == ("models/a-live", k2)
+    assert keys3.live_key("models/a-live")[0] == k2 and keys3.live_key("models/b-live")[0] == k1
+    live_models.record("auth", "models/a-live", k2, "refused")
+    assert live_models.next_attempt("auth", "models/a-live", k2) == ("models/a-live", k3)
+    live_models.record("quota", "models/a-live", k3, "429")            # no key left for a: the next model, key 1
+    assert live_models.choose("models/a-live") == "models/b-live"
+    assert live_models.next_attempt("quota", "models/a-live", k3) == ("models/b-live", k1)
+
+
+def test_silence_and_stalls_try_the_next_model_first(keys3):
+    k1 = keys3.ENVS[0]
+    live_models.record("silent", "models/a-live", k1, "silent after tools")
+    assert live_models.benched("models/a-live") > 0                    # the model, on every key
+    assert live_models.next_attempt("silent", "models/a-live", k1) == ("models/b-live", k1)
+    assert live_models.choose("models/a-live") == "models/b-live"
+
+
+def test_a_dropped_connection_hops_a_key_once_then_blames_the_model(keys3):
+    k1, k2 = keys3.ENVS[:2]
+    live_models.record("disconnect", "models/a-live", k1, "1006")
+    assert live_models.benched("models/a-live") == 0 and keys3.live_key("models/a-live")[0] == k2
+    live_models.record("disconnect", "models/a-live", k2, "1006")      # again soon: now it is the model's fault
+    assert live_models.benched("models/a-live") > 0
+
+
+def test_the_policy_is_one_table_and_one_key_falls_back_to_the_model(keys3, monkeypatch):
+    k1 = keys3.ENVS[0]
+    monkeypatch.setitem(live_models.FAILURE_POLICY, "silent", "key")   # a one-word change flips the order
+    live_models.record("silent", "models/a-live", k1, "x")
+    assert live_models.next_attempt("silent", "models/a-live", k1) == ("models/a-live", keys3.ENVS[1])
+    for env in keys3.ENVS[1:3]:
+        monkeypatch.delenv(env)
+    live_models.reset_for_tests(live_models.STATE)
+    live_models.record("quota", "models/b-live", k1, "429")            # a single key: nothing to hop to
+    assert live_models.benched("models/b-live") > 0

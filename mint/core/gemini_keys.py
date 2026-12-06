@@ -200,6 +200,17 @@ def client(use: str = "llm", **options) -> Client:
     return Client(use, **options)
 
 
-def live_key() -> tuple[str, str]:
-    """The key for the next Live voice connection."""
-    return pick("live", "live")
+def live_key(model: str = "live") -> tuple[str, str]:
+    """The key for the next Live voice connection on `model`: the first key not set aside for that model."""
+    return pick("live", model)
+
+
+def free_for(model: str) -> bool:
+    """Some key is not set aside for `model` right now (or no key is set at all: nothing to be set aside)."""
+    have = keys()
+    return not have or any(not _benched(env, model) for env, _ in have)
+
+
+def free_other(env: str, model: str) -> bool:
+    """A key other than `env` is not set aside for `model`."""
+    return any(other != env and not _benched(other, model) for other, _ in keys())

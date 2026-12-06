@@ -48,7 +48,7 @@ def _client() -> genai.Client:
     global _live_env
     from mint.core import gemini_keys
     try:
-        _live_env, key = gemini_keys.live_key()
+        _live_env, key = gemini_keys.live_key(config.MODEL)
     except KeyError:
         _live_env, key = config.API_KEY_ENV, os.environ[config.API_KEY_ENV]
     return genai.Client(http_options={"api_version": "v1beta"}, api_key=key)
@@ -1289,15 +1289,16 @@ class Mint:
         if why:
             self._move_model(why, strike=True)
 
-    def _move_model(self, why: str, strike: bool = True, at_once: bool = False) -> None:
-        """This model is misbehaving (strike) or needs a rest: use the next good one (live_models)."""
+    def _move_model(self, why: str, strike: bool = True, at_once: bool = False, kind: str = "stall") -> None:
+        """This model is misbehaving (strike) or needs a rest: use the next good one (live_models). `kind` picks
+        the policy (live_models.FAILURE_POLICY): the next model, or the same model on the next key."""
         from mint.voice import live_models
         from mint.core import prefs
         if self.loop is None or prefs.get("switch_when_slow") is False or getattr(self, "_speed_switching", False):
             return
         if strike:
-            live_models.strike(config.MODEL, why)
-        if live_models.choose(config.MODEL) == config.MODEL:
+            live_models.record(kind, config.MODEL, _live_env, why)
+        if live_models.next_attempt(kind, config.MODEL, _live_env) is None:
             return                                  # nowhere better to go
         self._speed_switching = True
         self.loop.create_task(self._switch_model(why, at_once=at_once))
@@ -1354,7 +1355,7 @@ class Mint:
                 session = self.session
                 if session is None:
                     return
-                nxt = gemini_keys.live_key()[0]
+                nxt = gemini_keys.live_key(config.MODEL)[0]
                 self._print(f"[Gemini {gemini_keys.label(_live_env)}: {why} - the voice moves to {gemini_keys.label(nxt)}]")
                 if self._job_open():
                     self._carry_note = _carry_on_note(self)
@@ -1377,9 +1378,12 @@ class Mint:
                 await self._quiet_for(1.5, time.monotonic() + 120)
             current, session = config.MODEL, self.session
             target = live_models.choose(current)
-            if target == current or session is None:
+            from mint.core import gemini_keys
+            hop = target == current and bool(_live_env) and gemini_keys.live_key(current)[0] != _live_env
+            if (target == current and not hop) or session is None:
                 return
-            self._print(f"[{live_models.label(current)}: {why} - switching to {live_models.label(target)}]")
+            self._print(f"[{live_models.label(current)}: {why} - switching to "
+                        f"{gemini_keys.label(gemini_keys.live_key(current)[0]) if hop else live_models.label(target)}]")
             log.info("switching voice model %s -> %s (%s)", current, target, why)
             if self._job_open():
                 # Mid-job (a per-minute token limit can strike between two clicks): the new session picks the job up
@@ -2269,8 +2273,8 @@ class Mint:
             if live_models.tokens(config.MODEL, spent, key=_live_env, rest_model=False):
                 # Near this key's input-tokens-a-minute limit for this model (where it starts stalling). The limit
                 # is per key: another Gemini key carries on with the same model; else another model for a bit.
-                if _live_env and gemini_keys.other_free(_live_env, "live"):
-                    gemini_keys.bench(_live_env, 60, "near its per-minute token limit", model="live")
+                if _live_env and gemini_keys.other_free(_live_env, config.MODEL):
+                    gemini_keys.bench(_live_env, 60, "near its per-minute token limit", model=config.MODEL)
                     self._move_key("near its per-minute token limit")
                 else:
                     live_models.rest(config.MODEL)
@@ -2726,8 +2730,8 @@ class Mint:
         from mint.voice import live_models
         if self.loop is None or self.session is None or getattr(self, "_speed_switching", False):
             return False
-        live_models.strike(config.MODEL, "silent after its tool results, even when nudged")
-        if live_models.choose(config.MODEL) == config.MODEL:
+        live_models.record("silent", config.MODEL, _live_env, "silent after its tool results, even when nudged")
+        if live_models.next_attempt("silent", config.MODEL, _live_env) is None:
             return False
         if request:
             self._unanswered = request
@@ -4030,11 +4034,11 @@ class Mint:
         self._state("offline", why)
         self._tell_outage(why)
         from mint.core import gemini_keys
-        if gemini_keys.failed(_live_env, message, "live"):
+        if gemini_keys.failed(_live_env, message, config.MODEL):
             # Rate-limited or refused, and a second Gemini key is set: reconnect on it at once, same model.
             print(f"  [Gemini {gemini_keys.label(_live_env)} "
                   f"{'refused' if gemini_keys.classify(message) == 'key' else 'is rate-limited'}; "
-                  f"switching to {gemini_keys.label(gemini_keys.live_key()[0])}]", flush=True)
+                  f"switching to {gemini_keys.label(gemini_keys.live_key(config.MODEL)[0])}]", flush=True)
             self._resume_handle = None         # a resumption handle may not carry across keys
             return
         if "suspended" in message or "API key" in message or "PERMISSION_DENIED" in message:
@@ -4052,6 +4056,19 @@ class Mint:
                       f"{live_models.label(nxt)}]", flush=True)
                 config.MODEL = nxt
                 self._resume_handle = None     # a resumption handle belongs to the other model
+                return
+        from mint.core import gemini_keys
+        if any(word in lowered for word in ("1006", "handshake", "timed out")) and _live_env and \
+                live_models.FAILURE_POLICY.get("disconnect", "model").startswith("key") and \
+                gemini_keys.free_other(_live_env, config.MODEL):
+            # A dropped connection or a handshake that timed out: once, the same model on the next key.
+            before = _live_env
+            live_models.record("disconnect", config.MODEL, _live_env, _short_error(message))
+            after = gemini_keys.live_key(config.MODEL)[0]
+            if after != before:
+                print(f"  [{live_models.label(config.MODEL)} dropped on {gemini_keys.label(before)}; trying "
+                      f"{gemini_keys.label(after)}]", flush=True)
+                self._resume_handle = None
                 return
         # Seen twice in one day on gemini-3.8-live: every reconnect answered
         # "1011 Internal error" until Mint gave up and quit; the relaunch,

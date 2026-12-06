@@ -33,7 +33,7 @@ Two models, each doing what it is best at:
 
 | Model | Role |
 |---|---|
-| **Gemini Live** (`gemini-3.1-flash-live-preview` first because it answers in under a second, then `gemini-3.8-live`; a model that stalls or goes silent is benched and the next takes the request; the pref `voice_models` sets your own order) | Listens, talks, reasons, plans, and calls tools |
+| **Gemini Live** (`gemini-3.1-flash-live-preview` first because it answers in under a second, then `gemini-3.8-live`, then `gemini-4-live`; a model that stalls or goes silent is benched and the next takes the request; the pref `voice_models` sets your own order) | Listens, talks, reasons, plans, and calls tools |
 | **Jev** (TypeSafe `jev-latest`) | Fast, calibrated choices from real lists: which control to click, which skill fits, which memories are relevant, which app you meant, whether a remark was meant for Mint. About a second per decision |
 | Gemini Flash (lite first) | Background work: conversation summaries, fact extraction, writing skills, vision grounding |
 | GPT-6 Luna / Cody (Claude Code or Codex) | Sub-agents for long background jobs (research, code, documents, building sites) |
@@ -835,9 +835,12 @@ other setting is key 1 for everything, with key 2 as backup.
   hour for a daily quota), and the same call is retried at once on the other key.
 - **The voice:** a rate-limited or refused key makes Mint reconnect on the other key, same
   model; only when both are limited does it fall back to the backup Live model.
-- **Model order and silence:** the pool is fast first (`gemini-3.1-flash-live-preview`, then `gemini-3.8-live`, then
-  newer or other models); a model that stays silent after its tool results is nudged once, then benched and the next
-  one takes the request at once. If none is ready Mint says a short sorry aloud. Long multi-step jobs run as
+- **Model order, keys and silence:** the pool is `gemini-3.1-flash-live-preview`, `gemini-3.8-live`, `gemini-4-live`
+  (thinking variants are left out: they answer "let me check" and stop). Mint tries each (model, key) pair in that
+  order, by the kind of trouble (`live_models.FAILURE_POLICY`, one table): quota or a refused key moves to the next key
+  on the same model; a dropped connection or handshake timeout tries the next key once, then the next model; silence
+  or a stall benches the model and the next one takes the request at once. A model that stays silent after its tool
+  results is nudged once first. If none is ready Mint says a short sorry aloud. Long multi-step jobs run as
   background jobs (`background_task`, the Claude brain), not in the voice model's turns. Every request writes one
   `[turn] model first= audio= words= tools=name Ns total=` line to `mint.log`.
 

@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- **Faster simple questions:** Gemini 3.1 Live is the default voice model (answers in under a second), then 3.8; the
-  newest model is no longer first just for being newest (your `voice_models` pref still wins). New `weather` tool
+- **Faster simple questions:** Gemini 3.1 Live is the default voice model (answers in under a second), then 3.8, then 4 (thinking variants are
+  left out: they stop after "let me check"); your `voice_models` pref still wins. Fallbacks are ordered (model, key)
+  attempts from one table: quota or a refused key tries the next key on the same model, silence or a stall the next
+  model, a dropped connection the next key once and then the next model. New `weather` tool
   (wttr.in, no key) is declared in every session, so "what's the temperature in ..." is one call instead of
   `find_tools` then a web search. If the model goes quiet after its tools, it is nudged once, then benched and the next
   model answers at once; if none can, Mint says a short sorry aloud instead of only showing "ask me again". Each

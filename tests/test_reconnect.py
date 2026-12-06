@@ -446,8 +446,7 @@ LISTED = ["models/gemini-3.5-transcribe-live", "models/gemini-2.5-flash-native-a
 
 
 def test_rank_keeps_conversation_models_newest_first():
-    assert live_models.rank(LISTED) == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live",
-                                        "models/gemini-3.8-live-extended-thinking"]   # thinking: unreliable with tools
+    assert live_models.rank(LISTED) == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live"]  # no thinking one
     assert live_models.rank(LISTED + ["models/gemini-4-live-preview", "models/gemini-4-live"])[2:4] == \
         ["models/gemini-4-live", "models/gemini-4-live-preview"]          # the known fast two first; a released model before its preview
 
@@ -527,7 +526,7 @@ def test_a_promise_kept_or_stopped_is_left_alone(models, monkeypatch):
 def test_cached_models_are_ranked_again(models, monkeypatch):
     live_models._load()["_found"] = {"at": time.time(), "models": [
         "models/gemini-3.8-live", "models/gemini-3.8-live-extended-thinking", "models/gemini-3.1-flash-live-preview"]}
-    assert live_models.pool()[-1] == "models/gemini-3.8-live-extended-thinking"
+    assert live_models.pool() == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live"]   # no thinking one
 
 
 def test_only_input_tokens_count_toward_the_limit(models, monkeypatch):

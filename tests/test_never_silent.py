@@ -107,8 +107,8 @@ def test_after_one_nudge_the_next_model_takes_the_request(monkeypatch):
     _quiet(monkeypatch)
     from mint.voice import live_models
     struck, moved = [], []
-    monkeypatch.setattr(live_models, "strike", lambda model, why, now=None: struck.append(model))
-    monkeypatch.setattr(live_models, "choose", lambda current="", now=None: "models/other-live")
+    monkeypatch.setattr(live_models, "record", lambda kind, model, env, why: struck.append((kind, model)))
+    monkeypatch.setattr(live_models, "next_attempt", lambda kind, model, env, now=None: ("models/other-live", env))
     m = _mint(_rescues=session.Mint.MAX_RESCUES)
 
     async def run():
@@ -121,7 +121,7 @@ def test_after_one_nudge_the_next_model_takes_the_request(monkeypatch):
         await asyncio.sleep(0.05)
     asyncio.run(run())
     assert m.session.sent == []                              # no second nudge, no second wait
-    assert struck == [session.config.MODEL] and moved == [("silent after its tool results", True)]
+    assert struck == [("silent", session.config.MODEL)] and moved == [("silent after its tool results", True)]
     assert m._unanswered == "find the build folder in the chrome extension"
     assert m.ui.said == []                                   # never "ask me again" while another model is there
 
@@ -129,8 +129,8 @@ def test_after_one_nudge_the_next_model_takes_the_request(monkeypatch):
 def test_one_nudge_only_then_a_spoken_sorry_when_no_model_is_left(monkeypatch):
     _quiet(monkeypatch)
     from mint.voice import live_models
-    monkeypatch.setattr(live_models, "strike", lambda *a, **k: 0)
-    monkeypatch.setattr(live_models, "choose", lambda current="", now=None: current)
+    monkeypatch.setattr(live_models, "record", lambda *a, **k: None)
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a, **k: None)
     spoken = []
     m = _mint(_rescues=session.Mint.MAX_RESCUES)
     m._speak_sorry = spoken.append
