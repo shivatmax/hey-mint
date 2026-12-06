@@ -42,7 +42,7 @@ MAX_SCAN = 65_536            # the scan is advisory: bound its time
 
 # Tools whose results carry text from outside Mint: name -> the actions that read (None: every call).
 OUTSIDE: dict[str, frozenset | None] = {
-    "web_search": None, "read_url": None, "fetch_url": None, "read_window": None, "read_email": None,
+    "web_search": None, "web_answer": None, "read_url": None, "fetch_url": None, "read_window": None, "read_email": None,
     "list_emails": None, "read_file": None, "get_selected_text": None, "ui_elements": None, "ocr_copy": None,
     "calendar_events": None, "watch_video": None, "briefing": None, "recall_history": None,
     "agent_status": None, "verify_state": None,

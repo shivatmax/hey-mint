@@ -4,6 +4,7 @@
 turn."""
 import json
 import time
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -199,3 +200,62 @@ def test_a_second_drop_blames_the_model(keys3):
     k1, k2 = keys3.ENVS[:2]
     assert live_models.record("disconnect", "models/a-live", k1, "1006") == "key"
     assert live_models.record("disconnect", "models/a-live", k2, "1006") == "model"
+
+
+def test_blaming_the_model_never_offers_the_same_model_on_another_key(keys3, monkeypatch):
+    k1 = keys3.ENVS[0]
+    monkeypatch.setattr(live_models, "POOL", ("models/a-live",))             # a one-model pool, three keys
+    assert live_models.next_attempt("silent", "models/a-live", k1) is None
+    assert live_models.next_attempt("quota", "models/a-live", k1) == ("models/a-live", keys3.ENVS[1])
+
+
+# --- web_answer: one grounded call instead of search -> read chains -----------------------------------------------
+
+def _grounded(text, sites=()):
+    chunks = [NS(web=NS(title=s, uri=f"https://{s}/x")) for s in sites]
+    return NS(text=text, candidates=[NS(grounding_metadata=NS(grounding_chunks=chunks))])
+
+
+def test_web_answer_gives_one_spoken_answer_with_sources(monkeypatch):
+    from mint.core import llm
+    from mint.tools import web_answer
+    asked = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            asked.append((model, contents, config))
+            return _grounded("**Springfield won** 3-1 on Sunday.\n\n- final", ("example.com", "news.example.org", "example.com"))
+    monkeypatch.setattr(llm, "client", lambda: NS(models=Models()))
+    out = web_answer.web_answer("Who won the Springfield match on Sunday?")
+    assert out == "Springfield won 3-1 on Sunday. - final (Sources: example.com, news.example.org.)"
+    model, contents, cfg = asked[0]
+    assert model == llm.LITE[0] and "Springfield match" in contents and "Today is" in contents
+    assert cfg.tools[0].google_search is not None                      # grounded in Google Search
+
+
+def test_web_answer_falls_back_fast_and_says_what_to_do(monkeypatch):
+    from mint.core import llm
+    from mint.tools import web_answer
+    calls = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            calls.append(model)
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+    monkeypatch.setattr(llm, "client", lambda: NS(models=Models()))
+    started = time.monotonic()
+    out = web_answer.web_answer("anything")
+    assert out.startswith("FAILED") and "web_search" in out and "read_url" in out
+    assert len(calls) == web_answer.MODELS and time.monotonic() - started < 2
+    assert web_answer.web_answer("  ").startswith("FAILED: no question")
+    assert web_answer.TIMEOUT <= 10
+
+
+def test_web_answer_is_declared_everywhere_and_the_prompts_steer_to_it():
+    from mint.core import guides
+    from mint.tools import harness
+    assert "web_answer" in diet.CORE
+    declared = {d.name: d for t in tools.tools() for d in (t.function_declarations or [])}
+    assert "web_answer" in declared and "Do NOT open a browser" in declared["web_answer"].description
+    assert "web_answer" in guides.WEB and "weather" in guides.WEB and "web_answer" in harness.PROMPT
+    assert "web_answer" in tools._SYNC

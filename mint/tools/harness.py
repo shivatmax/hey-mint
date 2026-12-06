@@ -124,7 +124,8 @@ def declarations() -> list[types.FunctionDeclaration]:
             ["action", "path"]),
         _fn("web_search",
             "Search the web and get titles, links and snippets - for facts, news, prices, docs, anything "
-            "current. Much faster than opening a browser. Follow up with read_url to read a result.",
+            "current. Much faster than opening a browser. Follow up with read_url to read a result. For a quick "
+            "answer, web_answer does both in one call.",
             {"query": STRING, "max_results": INTEGER}, ["query"]),
         _fn("read_url",
             "Fetch a web page or text URL and get its readable text, without opening it on screen. For a "
@@ -205,7 +206,8 @@ PROMPT = """
 # Harness: how to act on this Mac
 Never say you can't do something on the Mac before trying these; if one fails, take the next rung.
 Background first, the pointer last:
-1. Facts, news, prices: web_search, then read_url - no browser unless the user wants to see it.
+1. Facts, news, prices: web_answer (one call, then say it); if it fails, web_search then read_url - no browser
+   unless the user wants to see it.
 2. Files: find_files. A file they can't name ("my grocery list"): NO query first (it lists files Mint made
    and recent documents), then one content word; after three searches, ask. read_file; write_file
    (mode=replace for a small change); file_action (open, reveal, move, rename, trash). Say where you saved.

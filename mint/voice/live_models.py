@@ -3,7 +3,7 @@
 """The voice models Mint can talk through, and which one to use right now.
 
 Gemini has several Live models, each with its own quota (65K input tokens a minute on the user's key, 6 Oct). Every
-turn costs the whole conversation so far - about 23K tokens of instructions and tools before anyone speaks - so
+turn costs the whole conversation so far - about 3-4K tokens of instructions and tools before anyone speaks (7 Dec benchmark) - so
 a few quick turns fill a model's minute, and then it answers slowly (1-4 s, stalls of 15-17 s) or not at all.
 6 Oct evening: gemini-3.8-live at 78K/65K was stalling while gemini-3.8-live-extended-thinking (0.7-1.3 s) and
 gemini-3.1-flash-live (0.55-0.85 s) were idle and quick.
@@ -258,8 +258,9 @@ def next_attempt(kind: str, model: str, env: str, now: float | None = None) -> t
     """The (model, key) to try after `kind` of trouble on (model, env): by FAILURE_POLICY the same model on another
     key first, or another model first; None when nothing else is ready."""
     key_first = FAILURE_POLICY.get(kind, "model").startswith("key")
-    options = [(m, e) for m, e in attempts(now) if (m, e) != (model, env) and ready(m, e, now)]
-    options.sort(key=lambda a: (a[0] != model) if key_first else (a[0] == model))     # stable: pool order kept
+    options = [(m, e) for m, e in attempts(now) if (m, e) != (model, env) and ready(m, e, now)
+               and (key_first or m != model)]          # blaming the model: only another model will do
+    options.sort(key=lambda a: a[0] != model)           # key first: the same model's keys before the next model
     return options[0] if options else None
 
 

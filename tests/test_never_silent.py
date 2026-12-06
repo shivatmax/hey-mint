@@ -23,6 +23,9 @@ class _Live:
     async def send_realtime_input(self, text=None, **_):
         self.sent.append(text)
 
+    async def close(self):
+        self.sent.append("closed")
+
 
 class _Audio:
     playing = False
@@ -109,7 +112,8 @@ def test_after_one_nudge_the_next_model_takes_the_request(monkeypatch):
     struck, moved = [], []
     monkeypatch.setattr(live_models, "record", lambda kind, model, env, why: struck.append((kind, model)))
     monkeypatch.setattr(live_models, "next_attempt", lambda kind, model, env, now=None: ("models/other-live", env))
-    m = _mint(_rescues=session.Mint.MAX_RESCUES)
+    m = _mint(_rescues=session.Mint.MAX_RESCUES,
+              _fresh_retry="find the build folder in the chrome extension")      # (the fresh session was tried)
 
     async def run():
         m.loop = asyncio.get_running_loop()
@@ -139,6 +143,42 @@ def test_one_nudge_only_then_a_spoken_sorry_when_no_model_is_left(monkeypatch):
     assert m.session.sent == []
     assert m.ui.said and "ask me again" not in m.ui.said[0] and spoken == m.ui.said     # said out loud too
     assert m._window.until != float("inf")                  # now the follow-up window may end
+
+
+def test_first_silence_retries_in_a_fresh_session_on_the_next_key_then_the_next_model(monkeypatch):
+    """7 Dec benchmark: the silences were per session, not per model or key. First one: the same model, fresh
+    session, next key, request sent again - never a 2 minute wait."""
+    _quiet(monkeypatch)
+    from mint.core import gemini_keys
+    from mint.voice import live_models
+    for env in gemini_keys.ENVS:
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "k1")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "k2")
+    monkeypatch.setattr(gemini_keys, "_bench", {})
+    monkeypatch.setattr(session, "_live_env", "GEMINI_API_KEY")
+    struck = []
+    monkeypatch.setattr(live_models, "record", lambda kind, model, env, why: struck.append(kind))
+    monkeypatch.setattr(live_models, "next_attempt", lambda kind, model, env, now=None: ("models/other-live", env))
+    m = _mint()
+    moved = []
+
+    async def run():
+        m.loop = asyncio.get_running_loop()
+
+        async def switch(why, at_once=False):
+            moved.append(why)
+        m._switch_model = switch
+        await m._silence_watch(1, time.monotonic(), 0.2)                 # first silence
+        await asyncio.sleep(0.05)
+        assert m.session.sent == ["closed"] and m._restarting and m._resume_handle is None
+        assert m._unanswered == "find the build folder in the chrome extension" and moved == [] and struck == []
+        assert gemini_keys.live_key(session.config.MODEL)[0] == "GEMINI_API_KEY_2"        # the next key
+        m._speed_switching = False
+        await m._silence_watch(1, time.monotonic(), 0.2)                 # silent again: now the next model
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert struck == ["silent"] and moved == ["silent after its tool results"]
 
 
 def test_a_silent_model_is_not_benched_when_there_is_nowhere_to_go_or_switching_is_off(monkeypatch):
@@ -171,7 +211,7 @@ def test_tool_call_text_is_cut_and_the_real_call_requested(monkeypatch):
     assert m._leak_check(" and more words after it")         # the rest of that turn is cut too
     asyncio.run(m._silence_watch(1, time.monotonic(), 0.2, leaked=True))
     assert len(m.session.sent) == 1 and "Make the real tool call" in m.session.sent[0]
-    for text in ('{"name": "open_app"', "use_tool(name='x')", "default_api.find_files(", "tool_code"):
+    for text in ("Name:read_url}", '{"name": "open_app"', "use_tool(name='x')", "default_api.find_files(", "tool_code"):
         assert session.Mint._LEAK.search(text), text
     for text in ("Your name is Boss.", "I named the file build.zip", "Here are the arguments for it"):
         assert not session.Mint._LEAK.search(text), text

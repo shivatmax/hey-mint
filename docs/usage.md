@@ -457,6 +457,7 @@ click it to open the chat.
 |---|---|
 | "good morning, brief me", "what's my day like?" | `briefing`: today's calendar, reminders due, the newest mail (who needs you), unfinished tasks, the weather and a few headlines, read out in about a minute |
 | "what's the temperature in Lisbon today?", "will it rain tomorrow?" | `weather`: one quick call (wttr.in, no key) - temperature now, today's or tomorrow's high and low, the sky and the chance of rain; no web search. Without a place it uses where you are; if the service is down it says so |
+| "who won the match last night?", "is the pharmacy open now?", "what's the news on X?" | `web_answer`: ONE call - a fast Gemini text model with Google Search grounding answers in up to three spoken sentences and names its sources (8 s limit; if it fails Mint falls back to `web_search` then `read_url`). Voice models are poor at multi-step research, so this replaces the search-then-read chain |
 | "every weekday at 8:30, give me my daily briefing" | an automation that runs `briefing` by itself |
 | "run my Good Night shortcut", "turn on the living room lights" | `shortcut`: runs the user's Apple Shortcuts, which is how Mint reaches Home scenes, Focus and music apps (a Mac app outside Mac Catalyst can't use HomeKit directly) |
 | "find the screenshot with the invoice number" | `find_screenshot`: the text in every screenshot is read on the Mac (Vision) and indexed; words first, Gemini only if that finds nothing |
@@ -839,8 +840,9 @@ other setting is key 1 for everything, with key 2 as backup.
   (thinking variants are left out: they answer "let me check" and stop). Mint tries each (model, key) pair in that
   order, by the kind of trouble (`live_models.FAILURE_POLICY`, one table): quota or a refused key moves to the next key
   on the same model; a dropped connection or handshake timeout tries the next key once, then the next model; silence
-  or a stall benches the model and the next one takes the request at once. A model that stays silent after its tool
-  results is nudged once first. If none is ready Mint says a short sorry aloud. Long multi-step jobs run as
+  or a stall benches the model and the next one takes the request at once. A model that stays silent about 6 s after
+  its tool results gets the request again in a fresh session on the next key (the silences were per session, not per
+  model); silent again, the next model takes it. If none is ready Mint says a short sorry aloud. Long multi-step jobs run as
   background jobs (`background_task`, the Claude brain), not in the voice model's turns. Every request writes one
   `[turn] model first= audio= words= tools=name Ns total=` line to `mint.log`.
 
@@ -1090,6 +1092,7 @@ each description.
 | `tutor` | action, task, app | Teach the user a task on screen instead of doing it: Mint plans the steps, points at each control with an arrow and a note, waits until the user has done it, then shows the next. |
 | `meeting` | action, video, title, which, show, everyone | Record a meeting/call on this Mac without a bot (the user's microphone and the call audio as two tracks), then a transcript and notes (summary, decisions, action items, quotes) saved in Mint's Meetings folder. |
 | `briefing` | focus, news_topic | The user's day in one spoken summary: today's calendar, reminders due, the newest mail (what needs them), unfinished tasks, today's meetings, the weather and a few headlines. |
+| `web_answer` | question | Look something up in one call, ready to say: a few plain sentences and the sources (Google Search grounding on a fast text model, 8 s limit). Declared in every voice session; `web_search` + `read_url` are the fallback. |
 | `weather` | place, when | The weather in one quick call: temperature now, today's high and low, the sky and the chance of rain; `when` is now/today or tomorrow. Declared in every voice session, so no `find_tools` or search first. |
 | `shortcut` | action, name, input | Run one of the user's Apple Shortcuts by name (Home scenes and lights, Focus, music, their own automations), optionally with text input, and get its output; or list them. |
 | `find_screenshot` | query, open | Find screenshots by the text or things in them (an invoice number, an error, a booking, a chat), wherever they are saved. |

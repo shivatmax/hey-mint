@@ -57,7 +57,7 @@ _KIND = {
     "switch_to": "switch",
     "wait_until_done": "timer", "preview_site": "web",
     "read_file": "file", "write_file": "file", "find_files": "file", "file_action": "file", "hand_to_app": "file", "claude_mode": "code", "google_meet": "call",
-    "web_search": "search", "read_url": "search",
+    "web_search": "search", "web_answer": "search", "weather": "search", "read_url": "search",
     "browser": "web", "scroll_to": "scroll", "menu": "menu", "wait_for_text": "timer",
     "run_applescript": "code",
     "screenshot": "shot", "clipboard": "clip", "quit_mint": "system", "read_clipboard": "clip", "write_clipboard": "clip",
@@ -178,6 +178,10 @@ def phrase(name: str, args: dict) -> str:
                    f"{_quote(str(a.get('path', '')).rsplit('/', 1)[-1], 34)}"
         case "web_search":
             return f"Searching · {_quote(a.get('query', ''), 40)}"
+        case "web_answer":
+            return f"Looking up · {_quote(a.get('question', ''), 40)}"
+        case "weather":
+            return f"Weather · {_quote(a.get('place') or 'here', 30)}"
         case "edit_selection":
             return "Undoing the edit" if a.get("action") == "undo" else f"Rewriting · {_quote(a.get('instruction', ''), 34)}"
         case "make_spreadsheet":

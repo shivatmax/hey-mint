@@ -2378,6 +2378,7 @@ class Mint:
                             teach.add_narration(self._heard)      # what the user says while showing Mint
                     if self._said.strip():
                         self._answered_at = time.monotonic()
+                        self._fresh_retry = ""             # it answered: a later silence gets its own retry
                         self._print(f"mint: {' '.join(self._said.split())}")
                         from mint.app import telegram
                         telegram.on_event("reply", {"text": " ".join(self._said.split())})
@@ -2402,7 +2403,7 @@ class Mint:
                     self._turn_line(finished_said)      # (an unanswered turn goes on: the rescue's words close it)
                 if unanswered and self.loop is not None:
                     self._window.handling()          # not done: no follow-up clock, the rescue watch decides
-                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), 5.0, leaked))
+                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), self.SILENCE_WAIT, leaked))
                 elif (not self._suppress_turn or self._verdict == "act") and \
                         not (self.audio.playing or not self.audio_in.empty()):
                     # Mint is done (or its answer was only a "hmm"): the follow-up window starts.
@@ -2708,6 +2709,7 @@ class Mint:
 
     # Tools that need no words of their own (the orb's faces, plan bookkeeping): no rescue for them.
     _QUIET_TOOLS = {"express", "move_orb", "clear_marks", "step_done", "react"}
+    SILENCE_WAIT = 6.0       # seconds of nothing after a tool result before a rescue (was 5 s / 8 s)
     MAX_RESCUES = 1          # one nudge; if that gets nothing either, the next model takes the request
     _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
                        r"""\bdefault_api\.|\btool_code\b|\bfunction_?call\b|\{\s*["']?(args|arguments)["']?\s*:)""", re.I)
@@ -2725,6 +2727,38 @@ class Mint:
         self._said = ""
         self._print(f"[the model wrote a tool call as words ({chunk.strip()[:60]}): cut]")
         return True
+
+    def _retry_fresh(self, request: str) -> bool:
+        """The model went silent after its tool results (7 Dec benchmark: the silences were per session - the same
+        model and task was fine on another key). Once per request: a fresh session on the next key (the same model),
+        the request sent again. False when that is not possible here (the nudge and the next model follow)."""
+        from mint.core import gemini_keys
+        if self.loop is None or self.session is None or getattr(self, "_speed_switching", False):
+            return False
+        self._fresh_retry = request
+        self._unanswered = request
+        if _live_env and gemini_keys.free_other(_live_env, config.MODEL):
+            gemini_keys.bench(_live_env, 60, "silent after its tool results", model=config.MODEL)
+        self._print(f"[{config.MODEL.removeprefix('models/')} stayed silent after its tools: asking again in a "
+                    "fresh session]")
+        self._speed_switching = True
+        self.loop.create_task(self._reconnect_fresh())
+        return True
+
+    async def _reconnect_fresh(self) -> None:
+        try:
+            session = self.session
+            if session is None:
+                return
+            if self._job_open():
+                self._carry_note = _carry_on_note(self)
+            self._resume_handle = None             # a fresh session: no resumption handle
+            self._restarting = True
+            await session.close()
+        except Exception:
+            log.debug("the fresh session could not be opened", exc_info=True)
+        finally:
+            self._speed_switching = False
 
     def _hand_to_next_model(self, request: str) -> bool:
         """The model stayed silent after its tools and after a nudge: bench it and send the request to the next
@@ -2781,7 +2815,9 @@ class Mint:
             return
         request = " ".join((live.request() or "").split())[:300]
         rescues = getattr(self, "_rescues", 0)
-        if rescues >= self.MAX_RESCUES:
+        if not leaked and request and getattr(self, "_fresh_retry", "") != request and self._retry_fresh(request):
+            return                  # first silence for this request: the same model in a fresh session (next key)
+        if rescues >= self.MAX_RESCUES or (not leaked and request and getattr(self, "_fresh_retry", "") == request):
             self._tools_unspoken = 0
             if self._hand_to_next_model(request):
                 return
@@ -3283,7 +3319,7 @@ class Mint:
             try:
                 await self._run_batch(tool_call)
                 if self.loop is not None and (epoch is None or epoch == self._stop_epoch):
-                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), 8.0))
+                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), self.SILENCE_WAIT))
             except asyncio.CancelledError:
                 raise
             except Exception as error:

@@ -36,8 +36,9 @@ native Mac apps; in Electron apps use ui_act. Reuse what is open (list_open); ne
 or close an app, window or tab to recover from a problem."""
 
 WEB = """The web:
-- Facts, news, prices: web_search, then read_url on the best result - no browser unless the user wants to see it. \
-Answer in a few sentences and say where it came from.
+- Weather or temperature: weather. Any other question that needs a lookup (news, scores, prices, hours, who / what / \
+when, comparisons): ONE web_answer call, then say its answer - no browser tab, no search-then-read chain. Only if \
+web_answer fails: web_search, then read_url on the best result. Say where it came from.
 - Anything on a site taking more than one click (search, forms, dates, filters, opening results) is ONE web_goal \
 call with the whole goal and what counts as done - fast, in its own tab. mode window when the user wants to watch, \
 chrome for their own accounts. If web_goal says the user must click something in Chrome, tell them in plain words - \
