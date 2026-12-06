@@ -97,7 +97,7 @@ def _app_written(path: str) -> bool:
 SERIAL_FILES = {   # timing / footprint measurements: run alone, never next to other test workers (see `make test`)
     "test_mint_lite.py", "test_mint_lite_meetings.py", "test_mint_lite_stability.py", "test_perf_wakeups.py",
     "test_idle_tickers.py", "test_idle_cost.py", "test_battery_idle.py", "test_clipboard_pictures.py",
-    "test_menubar.py",
+    "test_menubar.py", "test_listening_cost.py",
 }
 
 
@@ -267,8 +267,32 @@ def _no_addon_downloads(tmp_path, monkeypatch):
     yield
 
 
+SESSION_TELEGRAM: dict | None = None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _private_telegram_session(tmp_path_factory):
+    """Between tests too, the bridge saves outside the real Mint folder: a background thread that saves after its
+    test has ended (the per-test redirect below already undone) wrote the real telegram.json (make ci, 6 Dec)."""
+    global SESSION_TELEGRAM
+    try:
+        from mint.app import telegram
+    except ImportError:
+        try:
+            from mint import telegram
+        except ImportError:
+            yield
+            return
+    folder = tmp_path_factory.mktemp("telegram-session")
+    SESSION_TELEGRAM = {"state_path": folder / "telegram.json", "audit_path": folder / "remote.log"}
+    with pytest.MonkeyPatch.context() as mp:
+        for name, value in SESSION_TELEGRAM.items():
+            mp.setattr(telegram.bridge, name, value)
+        yield
+
+
 @pytest.fixture(autouse=True)
-def _private_telegram(tmp_path, monkeypatch):
+def _private_telegram(_private_telegram_session, tmp_path, monkeypatch):
     """The Telegram bridge keeps its pairing state and audit log in tmp, never in the user's real
     ~/Library/Application Support/Mint: on a clean Mac (CI, 6 Dec) a Settings test asked for the pairing code and
     the bridge saved a new telegram.json there."""

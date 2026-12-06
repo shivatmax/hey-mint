@@ -3,7 +3,7 @@
 ## How I tested it
 <!-- e.g. `--say "…"` against the installed app (`make dev-install`), a bench script, the demo tour -->
 
-- [ ] `make lint` and `make test` pass
+- [ ] `make ci` passes locally (everything CI checks, Python 3.11-3.13)
 - [ ] I have signed the [CLA](../CLA.md) (the bot asks on your first pull request)
 - [ ] Everything here is my own work, or its source and licence are named above
 - [ ] No keys, personal settings, memory, recordings or logs are included

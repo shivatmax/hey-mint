@@ -127,7 +127,16 @@ make lint        # ruff (syntax errors, undefined names) and the licence header 
 make test        # offline checks, in parallel (pytest-xdist), then the timing tests (marker "serial") alone
 make test-serial # the same, one at a time: for a failure that only shows up in parallel
 make test-all    # also the checks that use the network, AppleScript and ~/Documents/Mint
+make ci          # everything CI checks, on Python 3.11, 3.12 and 3.13 (PYTHONS=3.13 for one)
 ```
+
+**Before you push, run `make ci`.** It runs the same steps as GitHub's CI (licence headers, no personal or
+local-only files, ruff, the Swift builds, the tests in UTC on each Python) with no retries, so a pull request
+goes up once and green. The tests run with an empty temporary home folder, like a fresh runner, so your own
+Mint files and a running Hey Mint neither change the result nor get changed (the guard against tests
+writing real files then watches that home, as on CI; `make test` watches your real folders). It lists files you have not
+added to git yet (CI won't see them). Fix what it finds, fold the fixes into your commit, then push once; please don't push
+fix after fix to an open pull request.
 
 Tests that measure time, memory or wakeups are listed in `SERIAL_FILES` in `tests/conftest.py`; they
 never run next to other workers. Tests must not depend on this Mac: its time zone, installed apps,

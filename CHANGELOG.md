@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`make ci`:** everything GitHub's CI checks, run on your Mac before you push (Python 3.11, 3.12 and 3.13).
+
 - **Open development:** Hey Mint is now developed in the open, one pull request at a time, by everyone including
   the maintainer. New: `AGENTS.md` (also read by Claude Code via `CLAUDE.md`), `NOTICE`, a licence header in every
   source file, `CODEOWNERS`, `scripts/release.sh` (releases through a pull request), `make dev-install`, and

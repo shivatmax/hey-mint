@@ -36,8 +36,9 @@ protected; nothing lands there without one.
 3. Put code in the package that matches its job ([architecture](docs/architecture.md#packages));
    new tools go in `mint/tools/` ([how](docs/development.md#where-new-code-goes)). New source files get the
    licence header: `python3 scripts/spdx_headers.py` adds it.
-4. `make lint` and `make test` must pass. CI runs them on macOS with Python 3.11-3.13, plus a quick
-   check for licence headers and local-only files.
+4. `make ci` must pass before you push: it runs everything GitHub's CI checks (licence headers, local-only
+   files, ruff, the Swift builds, the tests on Python 3.11-3.13) on your Mac. Keep a pull request to one or
+   a few tidy commits: fix locally and amend instead of pushing fix after fix.
 5. Update the docs your change affects, in the same pull request (see the list below).
 6. Open a pull request and fill in the template: what changed and how you tried it. Screen recordings
    are great for anything visual. Pull requests are squash-merged once CI passes and a maintainer

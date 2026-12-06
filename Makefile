@@ -1,6 +1,6 @@
 PY ?= .venv/bin/python
 
-.PHONY: help setup engine app install dev-install run demo test test-serial test-all lint guide clean
+.PHONY: help setup engine app install dev-install run demo test test-serial test-all ci lint guide clean
 
 help:            ## Show the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ test-serial:     ## Offline checks one at a time (slower; for debugging a parall
 
 test-all:        ## Also the checks that use the network, AppleScript and ~/Documents/Mint
 	MINT_INTEGRATION=1 $(PY) -m pytest
+
+ci:              ## Everything GitHub's CI checks, here, before you push (PYTHONS=3.13 for one version)
+	PYTHONS="$(or $(PYTHONS),3.11 3.12 3.13)" scripts/ci_local.sh
 
 lint:            ## Syntax errors, undefined names and licence headers
 	$(PY) -m ruff check mint tests scripts
