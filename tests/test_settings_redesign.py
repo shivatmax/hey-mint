@@ -1010,5 +1010,6 @@ def test_slow_parts_of_one_page_share_one_wait_not_one_each(fresh_prefs, monkeyp
     started = time.monotonic()
     base._build_page(_column(), 520)
     waited = took - (time.monotonic() - started)
-    assert waited < 0.3, f"two slow parts blocked the main thread for {waited:.2f} s (one wait is 0.2 s)"
+    # one shared wait is 0.2 s, one wait each would be 0.4 s: the line between, with room for a slow runner
+    assert waited < 0.33, f"two slow parts blocked the main thread for {waited:.2f} s (one wait is 0.2 s)"
     assert took >= 0.15, "the first slow part is still given its wait"

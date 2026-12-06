@@ -246,9 +246,12 @@ def test_no_renewal_while_nobody_is_at_the_mac_and_one_when_they_are_back(monkey
     assert len(mint.loop.made) == 1 and mint._restarting
 
 
-def test_an_expired_resumption_handle_is_not_used_a_recent_one_is():
+def test_an_expired_resumption_handle_is_not_used_a_recent_one_is(monkeypatch):
     mint = object.__new__(session.Mint)
-    now = time.monotonic()
+    # A Mac up for hours; a CI runner is minutes old, its monotonic clock under HANDLE_TTL, and "older than the
+    # TTL" became a negative time the code reads as "unknown"
+    now = 50_000.0
+    monkeypatch.setattr(session.time, "monotonic", lambda: now)
     mint._resume_handle, mint._handle_at, mint._server_at = "h-old", now - session.Mint.HANDLE_TTL - 30, 0.0
     assert mint._fresh_handle() is None
     assert mint._resume_handle is None                              # dropped for good

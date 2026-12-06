@@ -577,8 +577,8 @@ def test_bridge_keeps_the_allowed_connection_across_mint_restarts(monkeypatch):
     try:
         port_file = folder / "profile" / "DevToolsActivePort"
         deadline = _time.monotonic() + 30                          # a busy runner starts Chrome slowly
-        while _time.monotonic() < deadline:
-            if port_file.exists() and (folder / "b.key").exists():
+        while _time.monotonic() < deadline:            # Chrome creates the file first and writes it a moment later
+            if port_file.exists() and len(port_file.read_text().split()) >= 2 and (folder / "b.key").exists():
                 break
             _time.sleep(0.1)
         port, path = port_file.read_text().split()[:2]
