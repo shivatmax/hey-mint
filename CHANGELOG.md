@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`make ci`:** everything GitHub's CI checks, run on your Mac before you push (Python 3.11, 3.12 and 3.13).
+
 ## 0.9.6 (2026-12-06)
 
 - **Faster tests:** `make test` runs about a quarter faster (workers follow cores and RAM, slow waits are events or short fake timeouts, the DMG check builds its disk images side by side) and `find_tools` ranking no longer recomputes word weights per tool.
