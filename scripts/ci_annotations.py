@@ -1,41 +1,41 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Turn a pytest log (run with -rfER --reruns N) into GitHub annotations: one error per failed test (with its
-message when pytest gave one) and one "flaky test" warning per test that failed first and then passed on a retry.
+"""Turn a pytest log (run with -rfER --reruns N) into GitHub annotations: an error for every failed test (with
+its message when pytest gave one) and a "flaky test" warning for each test that failed first and then passed on
+a retry.
+
+Test ids are never parsed (they can hold spaces, brackets and " - "): an error is a FAILED/ERROR line as pytest
+wrote it, and a retried test counts as flaky only if no FAILED/ERROR line names it. When unsure, a test is
+reported as failed, never as flaky.
 
     python3 scripts/ci_annotations.py pytest.log
 """
-import re
 import sys
+
+LIMIT = 20
 
 
 def _escape(text: str) -> str:
-    return text[:600].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace("::", ": :")
+    return text[:600].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def annotations(log: str) -> list[str]:
-    failed: dict[str, str] = {}
-    reran: set[str] = set()
-    for line in log.splitlines():
-        # a test id is path::name, plus [parameters] that may hold spaces or " - "
-        m = re.match(r"^(FAILED|ERROR) ([^\s\[]+(?:\[.*?\])?)(?: - (.*))?$", line)
-        if m:
-            kind, test, why = m.groups()
-            if why or test not in failed:
-                failed[test] = f"{kind} {test}" + (f" - {why}" if why else "")
-            continue
-        if line.startswith(("FAILED ", "ERROR ")):        # an id this parser does not understand: still shown
-            failed.setdefault(line, line)
-            continue
-        m = re.match(r"^RERUN (.+?)\s*$", line)          # nothing follows the id on a RERUN line
-        if m:
-            reran.add(m.group(1))
-    texts = list(failed.values())
-    out = [f"::error title=pytest::{_escape(text)}" for text in texts[:20]]
-    if len(texts) > 20:
-        out.append(f"::error title=pytest::{len(texts) - 20} more failed tests: see the full log")
-    out += [f"::warning title=flaky test (passed on retry)::{_escape(test)}"
-            for test in sorted(reran - set(failed))[:20]]
+    lines = [line.rstrip() for line in log.splitlines()]
+    bad = list(dict.fromkeys(line for line in lines if line.startswith(("FAILED ", "ERROR "))))
+    # pytest prints "FAILED id" during the run and "FAILED id - message" in the summary: keep the fuller one
+    errors = [line for line in bad if not any(other.startswith(line + " - ") for other in bad)]
+    reran = dict.fromkeys(line[len("RERUN "):].strip() for line in lines if line.startswith("RERUN "))
+
+    def failed(test: str) -> bool:
+        return any(line.split(" ", 1)[1] == test or line.split(" ", 1)[1].startswith(test + " - ") for line in bad)
+    flaky = [test for test in reran if not failed(test)]
+
+    out = [f"::error title=pytest::{_escape(text)}" for text in errors[:LIMIT]]
+    if len(errors) > LIMIT:
+        out.append(f"::error title=pytest::{len(errors) - LIMIT} more failed tests: see the full log")
+    out += [f"::warning title=flaky test (passed on retry)::{_escape(test)}" for test in flaky[:LIMIT]]
+    if len(flaky) > LIMIT:
+        out.append(f"::warning title=flaky test (passed on retry)::{len(flaky) - LIMIT} more: see the full log")
     return out
 
 

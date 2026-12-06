@@ -272,8 +272,8 @@ def test_ci_annotations_name_each_failure_once_and_only_real_flakes():
                      "RERUN tests/test_a.py::test_broken", "FAILED tests/test_a.py::test_broken",
                      "FAILED tests/test_a.py::test_broken - assert 0 :: 100%"])
     out = module.annotations(log)
-    assert out == ["::error title=pytest::FAILED tests/test_a.py: :test_broken - assert 0 : : 100%25",
-                   "::warning title=flaky test (passed on retry)::tests/test_a.py: :test_flaky"]
+    assert out == ["::error title=pytest::FAILED tests/test_a.py::test_broken - assert 0 :: 100%25",
+                   "::warning title=flaky test (passed on retry)::tests/test_a.py::test_flaky"]
 
 
 def test_ci_annotations_keep_parametrized_ids_with_spaces_whole():
@@ -285,8 +285,8 @@ def test_ci_annotations_keep_parametrized_ids_with_spaces_whole():
     log = "\n".join(["RERUN t.py::test_p[x y]", "FAILED t.py::test_p[x y] - assert [1] == []",
                      "RERUN t.py::test_q[a - b]", "PASSED t.py::test_q[a - b]"])
     out = module.annotations(log)
-    assert out == ["::error title=pytest::FAILED t.py: :test_p[x y] - assert [1] == []",
-                   "::warning title=flaky test (passed on retry)::t.py: :test_q[a - b]"]
+    assert out == ["::error title=pytest::FAILED t.py::test_p[x y] - assert [1] == []",
+                   "::warning title=flaky test (passed on retry)::t.py::test_q[a - b]"]
 
 
 def test_ci_annotations_nested_brackets_are_not_called_flaky():
@@ -297,6 +297,24 @@ def test_ci_annotations_nested_brackets_are_not_called_flaky():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     out = module.annotations("RERUN t.py::test_p[n[1]]\nFAILED t.py::test_p[n[1]]")
-    assert out == ["::error title=pytest::FAILED t.py: :test_p[n[1]]"]
+    assert out == ["::error title=pytest::FAILED t.py::test_p[n[1]]"]
     many = module.annotations("\n".join(f"FAILED t.py::test_{i} - x" for i in range(25)))
     assert len(many) == 21 and "5 more" in many[-1]
+
+
+def test_ci_annotations_never_drop_a_failure_or_call_it_flaky():
+    """Re-audit (6 Dec): a call failure and a teardown error of one test, ids with "] - " and paths with spaces."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_annotations", ROOT / "scripts/ci_annotations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    log = "\n".join(["RERUN t.py::test_td", "FAILED t.py::test_td - assert 0", "ERROR t.py::test_td - RuntimeError: td",
+                     "RERUN t.py::test_p[a] - b]", "FAILED t.py::test_p[a] - b]",
+                     "FAILED t.py::test_p[] - ]", "FAILED t.py::test_p[]",
+                     "RERUN my dir/t.py::test_x", "FAILED my dir/t.py::test_x", "FAILED my dir/t.py::test_x - boom"])
+    out = module.annotations(log)
+    assert [o for o in out if o.startswith("::warning")] == []
+    errors = [o.split("::", 2)[2] for o in out]
+    assert errors == ["FAILED t.py::test_td - assert 0", "ERROR t.py::test_td - RuntimeError: td",
+                      "FAILED t.py::test_p[a] - b]", "FAILED t.py::test_p[] - ]",      # (reads as test_p[] too)
+                      "FAILED my dir/t.py::test_x - boom"]
