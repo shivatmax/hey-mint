@@ -54,6 +54,7 @@ __pycache__/
 /file-requests/
 
 # Editors, tools and test output
+/.ci/
 .idea/
 .vscode/
 *.swp
