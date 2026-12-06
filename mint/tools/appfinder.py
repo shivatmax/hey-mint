@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Which installed app the user means.
 
 Speech-to-text hears app names badly: in testing "Z code" (ZCode) came through

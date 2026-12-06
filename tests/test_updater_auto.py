@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """An update the user asked for (voice "update yourself", Settings' Install button) downloads at once and
 installs by itself at the first moment Mint is idle - never mid-conversation or mid-task, and never twice.
 A failed download backs off and tries again without installing anything. Nothing here touches the network

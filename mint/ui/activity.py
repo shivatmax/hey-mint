@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What a tool call looks like on screen: a kind of animation, a short phrase,
 and an icon - the app's own icon when an app is being opened."""
 

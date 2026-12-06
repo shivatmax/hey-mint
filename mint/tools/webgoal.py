@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """web_goal: Mint's fast browser engine. One goal in, a finished page out - Jev picks every step.
 
 Ported from browser-use/jev-ultrafast (MIT, Copyright (c) 2026 Browser Use) and fitted to Mint:

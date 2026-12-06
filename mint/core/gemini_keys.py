@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Up to five Gemini API keys, each the others' backup.
 
 GEMINI_API_KEY is required; GEMINI_API_KEY_2 ... _5 are optional (Settings ▸ Models & agents ▸ Add another key).

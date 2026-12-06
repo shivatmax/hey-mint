@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Downloading videos (mint/tools/video_download.py), without the network: the format yt-dlp is asked for, how
 the page finder sorts what a page loads (playlists, files, segments, ads, DRM), the order it tries things in,
 cookies passed as a private file, the saved command, and DRM never downloaded."""

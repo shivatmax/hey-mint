@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The image card: after Mint makes a picture it grows out of the orb as a small dark card to work on it.
 
     [ prompt as the title            × (•) ]      the little Mint face sits where the orb was

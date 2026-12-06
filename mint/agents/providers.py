@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """One chat() for every model an agent may use, with tool calling.
 
 Messages are kept in a neutral shape and converted per provider:

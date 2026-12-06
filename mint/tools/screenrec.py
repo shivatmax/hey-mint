@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Screen recording: a video of the screen, one window or a part of the screen.
 
     "record my screen"                          "record the Chrome window with sound"

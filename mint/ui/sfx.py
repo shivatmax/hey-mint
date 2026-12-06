@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Soft UI sounds (pref ui_sounds).
 
     sfx.play(name)   # "open", "close", "tick", "done", "error", "poke", "dizzy", "hello", "send", "drop"

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The notch's settings menu (rolls down under its button, same items as the menu it is given) and the clipboard
 window's Copy (the clip goes to the top) and bigger close button; the notch's hover timings."""
 import time

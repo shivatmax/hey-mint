@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The voices the live model can speak in, and a short spoken preview of each.
 
 Gemini Live speaks in 30 prebuilt voices (VOICES in extra_tools: name -> tone).

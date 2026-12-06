@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Audio devices and who is using them, straight from CoreAudio (ctypes).
 
 * devices()        - every microphone and speaker, with a stable UID, name,

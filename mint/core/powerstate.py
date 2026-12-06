@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Is anyone there to see? The display asleep (or the screen locked) and Low Power Mode, asked cheaply from any
 thread, so Mint's periodic loops slow down or stop while nobody looks (Dec 2026, battery: the clipboard, the notch,
 the agent watcher and the timeline kept ticking all night with the display off) - and are woken the moment the

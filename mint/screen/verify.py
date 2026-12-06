@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """verify_state: check that an action really worked by reading the Mac - never by clicking.
 
 An action's own reply ("pressed", "typed") says what Mint did, not what the app did with it. Here the

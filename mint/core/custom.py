@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Personal customisation: custom.json, next to the mint package.
 
 Edits apply without restarting: the file is re-read whenever it changes. The

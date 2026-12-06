@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Talking to the running Mint: send a request with `mint --say`, then follow mint.log until it is done.
 
 There is no machine-readable "request finished" line in the log (see README, "Hooks"), so a turn

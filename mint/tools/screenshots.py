@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Finding a screenshot by what is in it: "find the screenshot with the invoice number",
 "the screenshot of the flight booking from last week", "show me that error screenshot".
 

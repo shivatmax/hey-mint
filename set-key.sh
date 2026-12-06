@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # Put a new Gemini API key into .env and check that it actually works.
 # Usage: ./set-key.sh AIzaSy...        (or run with no argument to be prompted)
 set -euo pipefail

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The memory bank v2 and the conversation memory: migration, the prompt core, hybrid search, the write path
 (duplicates, supersede), auto extraction, the crash-safe summary cursor, checkpoint, history rotation and
 consolidation. Everything runs on temporary files; no network (embeddings and the LLM are faked)."""

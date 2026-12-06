@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A voice lock that can't read its voiceprint keeps Mint deaf to live speech (fail closed): the user is told why,
 once - not while it rebuilds itself from the saved recordings."""
 try:

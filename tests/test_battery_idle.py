@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint at rest does (nearly) nothing (Dec 2026: "it eats battery even idle, doing clipboard stuff; it starts Spotify
 when I told it not to; the animations don't need to follow my pointer").
 

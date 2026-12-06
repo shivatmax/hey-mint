@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The local test site (bench/reliability/site) on 127.0.0.1, with a few special routes.
 
 - /slow/...    served after SLOW_SECONDS (a slow network page)

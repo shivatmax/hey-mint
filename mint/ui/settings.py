@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings: one window, laid out like System Settings - a sidebar of pages, each a column of
 cards with a label on the left and its control on the right.
 

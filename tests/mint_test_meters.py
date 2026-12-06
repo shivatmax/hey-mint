@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Test helper: the usage meters (settings_art.UsageMeter) on a page, as words ("meter:Week:30% used")."""
 
 

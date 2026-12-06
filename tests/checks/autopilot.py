@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """When Mint's autopilot tells the Live model to carry on, and when it must not.
 
     .venv/bin/python tests/checks/autopilot.py

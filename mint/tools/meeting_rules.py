@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Auto-record rules per app / site: "auto record all Slack calls", "never record WhatsApp", "ask me for Teams",
 "record every standup".
 

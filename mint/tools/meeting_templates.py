@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Note templates: the shape of the notes Mint writes for a meeting.
 
 A template is a context line (what kind of meeting this is) plus ordered sections, each with one line telling the

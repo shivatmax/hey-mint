@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Meetings in Mint Lite: detect a call, offer (or auto-record), record, show the small recorder pill, hand the notes to a
 one-shot worker. The same rules the full Mint's session used (meetings.py: NEVER_MEETING, CHAT_APPS, browser tabs, the
 auto-stop grace) - this only moves where they run.

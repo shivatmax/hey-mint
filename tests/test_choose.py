@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Choosing the target: Jev's closed table (ids, cap, ranking, risky actions left out, the screen summary),
 checking Jev's answer (floor, unknown ids, lookalike ties, abstain), zoom maths, 0-999 coordinates, and
 click_at finding what it names (the ladder and the per-screenshot cache). No screen, no network."""

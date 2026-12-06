@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Live dictation text: a small dark capsule hangs under the notch (or near the orb on a Mac without one) while you
 dictate and shows the words as they are heard, Handy style. Hold fn or hands-free, the same capsule:
 

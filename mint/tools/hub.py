@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Real connectors: Mint reads and changes data in Linear, Notion, Google Sheets... through their own servers.
 
 These are not the app map (app_map.py: which apps are on this Mac and how Mint drives their windows). A

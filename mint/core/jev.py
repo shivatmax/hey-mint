@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Direct access to Jev (TypeSafe) for fast, calibrated choices.
 
 Jev picks one option from a list it is given and says how sure it is. It cannot

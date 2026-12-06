@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's menu bar face and the menu bar item of Mint Lite.
 
 Lite is always running, so its item is the one thing on screen that says "Hey Mint is installed and running", whether or

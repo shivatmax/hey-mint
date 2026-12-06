@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Fewer tools per voice session: the everyday ones declared, the rest found on demand.
 
 Every Live session used to declare ~140 tools and ~40 prompt sections (~41k tokens) before the user said a

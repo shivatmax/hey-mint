@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Sub-agents as little creatures that pop out of a toy box beside Mint.
 
 Every sub-agent gets its own original critter - an owlet, a bunny, a sprout, a

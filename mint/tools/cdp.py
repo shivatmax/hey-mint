@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Chrome DevTools Protocol for Mint's web engine (webgoal.py): one connection to a browser, many tabs.
 
 Two ways in:

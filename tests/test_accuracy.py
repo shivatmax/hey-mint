@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's coding-agent checks against real requests a person checked by hand (tests/accuracy/cases, from dotpals). A
 claim that was right must stay right: no claim kind may have more wrong answers, or fewer right ones, than
 tests/accuracy/baseline.json, and nothing wrong that isn't in it. After a real improvement,

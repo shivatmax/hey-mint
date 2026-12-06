@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Open development:** Hey Mint is now developed in the open, one pull request at a time, by everyone including
+  the maintainer. New: `AGENTS.md` (also read by Claude Code via `CLAUDE.md`), `NOTICE`, a licence header in every
+  source file, `CODEOWNERS`, `scripts/release.sh` (releases through a pull request), `make dev-install`, and
+  parallel tests (`make test`).
+- **Clipboard window:** the Paste, Copy, Pin, Save and Delete buttons size themselves to their titles, so none
+  is cut off on Macs whose system font draws wider.
+- **CI:** tests no longer depend on the Mac they run on (time zone, installed apps, ffmpeg, speed), so pull
+  requests get a true green or red.
+  Tests also ignore a contributor's own `.env` keys and never write the real Telegram pairing file or app map.
+  CI retries a failed test up to twice and flags each retry as a flaky-test warning.
+
 ## 0.9.5 (2026-12-06)
 
 - **Settings, simpler and more colourful:** pages are shorter, with coloured tiles instead of long lists.

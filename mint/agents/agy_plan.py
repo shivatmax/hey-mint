@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Gemini on the user's own Google AI Pro plan, as a thinking brain for Mint (the sibling of codex_plan.py).
 
 Pick it in Settings > Models & agents > Thinking > "Google AI Pro plan" (pref brain = "google"; the name "gemini" is the

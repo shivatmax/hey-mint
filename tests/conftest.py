@@ -1,9 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Shared test setup: nothing a test does is written to the real Mint folder, and nothing it runs can touch the
 real system (apps, processes, sound, settings): see system_guard.py."""
 import os
 
-import pytest
-import system_guard
+
+SECRET_NAME = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
+
+
+def ignore_env_secrets(path: str, environ) -> None:
+    """A contributor's own .env (their Gemini key...) must not reach the tests: with a key, background checks
+    called Google for real (6 Dec). mint/core/config.py never overrides a variable that is already set, so each
+    secret named in .env (a name with KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL in it) is set to empty here,
+    before any mint module is imported. Other settings (timeouts, thresholds) are left alone: an empty value
+    would break their defaults. CI has no .env; this makes a developer's run the same."""
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):]
+        if line and not line.startswith("#") and "=" in line:
+            name = line.split("=", 1)[0].strip()
+            if any(word in name.upper() for word in SECRET_NAME):
+                environ[name] = ""
+
+
+ignore_env_secrets(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"), os.environ)
+
+import pytest  # noqa: E402
+import system_guard  # noqa: E402
 from system_guard import SYSTEM_HITS
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -23,7 +51,8 @@ _SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "
 APP_WRITTEN = ("heartbeat", "ear", "timeline", "agents.sock", "dictations", "clipboard", "history.jsonl",
                "claude-account.json", "claude-live-limits.json", "agent-history.json", ".app-build", "memory",
                "tools.log", "mint.log", "app.log", "stderr", "stdout", "greeted.txt", "usage.json",
-               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "agy", "agy-work", "operator_last")   # the running Mint Lite
+               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "agy", "agy-work", "operator_last",
+               "mint.pid", "usage-line")   # the running Mint Lite
 _before: dict = {}
 _fakes_before = [0]
 
@@ -239,6 +268,25 @@ def _no_addon_downloads(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_telegram(tmp_path, monkeypatch):
+    """The Telegram bridge keeps its pairing state and audit log in tmp, never in the user's real
+    ~/Library/Application Support/Mint: on a clean Mac (CI, 6 Dec) a Settings test asked for the pairing code and
+    the bridge saved a new telegram.json there."""
+    try:
+        from mint.app import telegram
+    except ImportError:
+        try:
+            from mint import telegram
+        except ImportError:
+            yield
+            return
+    monkeypatch.setattr(telegram.bridge, "state_path", tmp_path / "telegram.json")
+    monkeypatch.setattr(telegram.bridge, "audit_path", tmp_path / "remote.log")
+    monkeypatch.setattr(telegram.bridge, "_state", {})
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _private_connectors(tmp_path, monkeypatch):
     """Connectors (hub.py), their vault and the app map are read from tmp, never from the user's real
     ~/Library/Application Support/Mint/connections: with Linear really connected there, a test of "an app with
@@ -263,8 +311,12 @@ def _private_connectors(tmp_path, monkeypatch):
     monkeypatch.setattr(hub, "DIR", base)
     monkeypatch.setattr(hub, "STATE", base / "state.json")
     monkeypatch.setattr(hub, "BUILT_DIR", base / "built")
+    monkeypatch.setattr(app_map, "SUPPORT", tmp_path)
     monkeypatch.setattr(app_map, "MAP_FILE", tmp_path / "app-map.json")
     monkeypatch.setattr(app_map, "CLEANUP_FLAG", base / "cleanup-v1.json")
+    # no background rebuild of the app map (app_map.check_later) unless a test starts one itself: its thread
+    # outlived a test on CI and saved into the real ~/Library/Application Support/Mint/app-map.json (6 Dec)
+    monkeypatch.setattr(app_map, "_last_check", float("inf"))
     # no background re-check of "connected" apps (hub.reverify_later) unless a test starts one itself
     monkeypatch.setattr(hub, "_reverified", {"local": 9e18, "live": 9e18}, raising=False)
     hub.reset()

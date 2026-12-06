@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Deep answers from connected apps (4 Dec 2026): per-app guides, the ask_apps reader, and the data view."""
 import json
 import os

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Brand marks, the same everywhere Mint shows a service or an AI provider: Settings' rows (keys, accounts,
 connectors, model providers) and anything else that wants them.
 

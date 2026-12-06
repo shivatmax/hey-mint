@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Merging folders the careful way: "merge acme_old and 'Acme Corp (copy)' into Acme, keep the newest".
 
 Every file under the source folders (subfolders too) moves into the target, flat. When a file with that name

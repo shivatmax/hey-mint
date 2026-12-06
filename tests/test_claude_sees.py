@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Pictures on the user's Claude plan (5 Dec: "for pictures - screen pointing, document translation - Haiku can be
 used, it's also more accurate"). llm.see / ground._generate try Claude first when it is the thinking brain, and
 Gemini answers when Claude can't. claude_plan.look keeps one warm, tool-less session."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Auto-record rules per app / site (meeting_rules.py) and the Settings row model (settings_meetings.py)."""
 import json
 import os

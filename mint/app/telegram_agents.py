@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Your coding agents on Telegram: Claude Code and Codex tell you when they need you, and you answer from the phone.
 
     🔐 Claude Code · korus wants to run:          [✅ Allow] [♾ Always] [⛔ Deny]

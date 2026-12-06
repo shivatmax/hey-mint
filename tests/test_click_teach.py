@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Clicking where the text is, and teaching: screen maths, snapping a pointed click to the named
 text, naming clicks in apps that hide their controls, never hit-testing Mint itself, and saved
 skills not being used for another app (1 Oct: VS Code, Docker extension)."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Gemini's generateContent over plain HTTPS (urllib), for Mint Lite's dictation: the google-genai SDK is ~70 MB that
 Lite would keep for good after one Gemini dictation, and a dictation needs only "audio in, text out". The same keys (with
 their failover, gemini_keys.py), the same models, the same request the SDK sends. The full Mint keeps using the SDK."""

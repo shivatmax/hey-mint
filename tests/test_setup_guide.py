@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's own setup (setup_guide.py): what is set up, the "what can you do" card, and open_setup - which opens
 Settings at the right page and part only when the thing asked for isn't set up yet."""
 import inspect

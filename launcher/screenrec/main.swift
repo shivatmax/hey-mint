@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // MintScreen - screen recording for Mint (ScreenCaptureKit + AVAssetWriter).
 //
 //   MintScreen record --out <file.mp4> [--display N] [--window-pid PID | --window-id WID]

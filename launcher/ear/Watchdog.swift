@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // The watchdog, and a way out when Mint (the Python app) stops responding.
 //
 // Mint is an accessory app: no Dock icon, not in Force Quit (⌥⌘⎋). When its main thread hung -

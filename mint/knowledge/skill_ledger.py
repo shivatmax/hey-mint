@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The skill ledger: every change to a skill file, by anyone, with the text before and after.
 
     skills/.ledger.jsonl             one line per change, oldest first

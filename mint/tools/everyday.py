@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Everyday skills: dictation, selection, status, calendar, reminders, notes, mail.
 
 Each function is synchronous, returns one plain sentence for the model, and never

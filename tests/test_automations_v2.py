@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Automations v2 (automations.py): watches that wake no model until something changes, [SILENT] runs,
 a per-automation notepad, the next run moved on before a run starts, failure streaks with one offer to
 pause, schedules as people say them, and "pause everything"."""

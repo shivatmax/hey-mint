@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Action items of a meeting: the items.json store, and finding the items in the notes.
 
 items.json sits in the meeting's folder (see plans/meetings-v2.md):

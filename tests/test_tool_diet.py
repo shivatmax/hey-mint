@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The tool diet (tool_diet.py): a fixed core set per voice session, the rest found with find_tools and run
 with use_tool through the very same checks; plus the loop detector, outage captions and big-result spill."""
 import asyncio

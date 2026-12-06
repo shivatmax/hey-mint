@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // Mint Lite: the small resident Python helper that owns dictation (fn) and the clipboard history, so the full Mint
 // loads only when the user talks to it. The Ear starts it at launch, starts it again when it exits (after 1 s, 5 s, 10 s, then every 10 s - the
 // menu bar icon is Lite's, so a Lite that is down while Mint rests means NO icon: keep that window short - while it keeps dying within a minute of starting), and stops it when the Ear quits. If the Ear is

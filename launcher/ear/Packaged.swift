@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // A downloaded Mint.app: everything Mint needs is inside the app.
 //
 // install.sh builds an app that points at a Python environment it made on this Mac

@@ -52,3 +52,26 @@ __pycache__/
 /meeting-ready.json
 /meeting.recording-here
 /file-requests/
+
+# Editors, tools and test output
+.idea/
+.vscode/
+*.swp
+.mypy_cache/
+.coverage
+htmlcov/
+pytest.log
+*.log
+node_modules/
+.env.*
+!.env.example
+/profile-*.txt
+/connections/
+/tasks.json
+/providers.json
+/update.json
+/timeline.jsonl
+/wake/
+/ear/
+/extras/
+/hey_mint_personal.json

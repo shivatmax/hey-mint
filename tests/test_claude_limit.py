@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The Claude plan's usage limit (5 Dec: "add Claude limit benching so it skips Claude when limited"). Claude's
 stream reports each turn's rate_limit_event; once it says "rejected", every Claude path skips the plan until the reset
 time it gives (or a back-off when a limit error names none), and Gemini answers meanwhile. Mint's own background
@@ -80,8 +82,11 @@ def test_a_reset_time_far_in_the_future_is_a_misread_and_backs_off_instead(signe
 
 def test_a_limit_error_with_a_clock_time_benches_until_then():
     claude_plan._classify("You've hit your limit · resets 3pm (Asia/Kolkata)", bench=True)
-    until = time.localtime(claude_plan.limit_state()["until"])
-    assert (until.tm_hour, until.tm_min) == (15, 0)
+    # 3 pm in the zone the message names, whatever this Mac's own zone is (CI runs in UTC)
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    until = datetime.fromtimestamp(claude_plan.limit_state()["until"], ZoneInfo("Asia/Kolkata"))
+    assert (until.hour, until.minute) == (15, 0)
     assert 0 < claude_plan.limit_state()["until"] - time.time() <= 86400
 
 
@@ -119,7 +124,7 @@ def test_the_bench_survives_a_restart_and_an_old_one_does_not():
     assert claude_plan.limited() == ""
 
 
-def test_look_and_one_shot_refuse_at_once_without_starting_claude(monkeypatch):
+def test_look_and_one_shot_refuse_at_once_without_starting_claude(signed_in, monkeypatch):
     claude_plan.note_rate_limit(_event("rejected", time.time() + 3600))
     monkeypatch.setattr(claude_plan, "seeing_session", lambda *a, **k: pytest.fail("a session was started"))
     monkeypatch.setattr(claude_plan, "_start_fresh_spare", lambda *a, **k: pytest.fail("a spare was started"))

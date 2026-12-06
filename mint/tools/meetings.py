@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Meetings: record a call without a bot, then write its transcript and notes.
 
     "record this meeting"                      "take notes of this call"

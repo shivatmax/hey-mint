@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """While Mint is learning a task by watching (teach), the pointer and the clicks look recorded.
 
 * A mint ring (Mint's own colour) glows round the pointer and follows it, trailing a touch, the

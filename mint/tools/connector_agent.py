@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Deep answers from connected apps: `ask_apps` reads an app's data in several steps, checks it, and shows it.
 
 One tool call answers "what's assigned to me?". It doesn't answer "what's in progress and what's blocking it",

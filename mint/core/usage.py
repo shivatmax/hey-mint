@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Token usage per model, per day: what Settings ▸ Usage shows.
 
 Every Gemini request goes through google-genai, so `install()` wraps its generate_content (sync

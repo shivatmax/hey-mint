@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The notch's alert queue and timing (notch_state, ported from dotpals' notch-state.js): needs-you first and
 held until answered, news timed from when it shows and held back while you're away, Esc snoozes, a notch you
 opened closes 8 s after the pointer leaves or after a quiet minute, `armed`, the restless peek, next_wake()."""

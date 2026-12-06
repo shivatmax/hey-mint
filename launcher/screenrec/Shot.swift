@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // Shot: one picture of one window (or a few, composited) with ScreenCaptureKit's
 // SCScreenshotManager and a desktop-independent window filter - also a window covered by
 // others or on another (ordinary) Space. On macOS 27 it fails (-3811) for a window in a

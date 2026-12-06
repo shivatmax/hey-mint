@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Render the live dictation pill (mint/voice/dictation_live.py) offscreen to PNGs, light and dark, for looking at. Nothing is
 shown on screen and no app is launched: the panel is built but never ordered front, its content view is drawn with
 NSView.cacheDisplayInRect:toBitmapImageRep: (the technique of shoot_file_ui.py) and composited under a mock notch over a

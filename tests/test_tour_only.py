@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """8 Oct: "What I can do" on its own (Settings ▸ General, the menu bar): the feature page from setup, whenever the user
 wants it. Done, Esc or the close button just put it away - setup's own state (onboarded, the saved page) is untouched."""
 import pytest

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The look the File Actions windows share (the wheel, its editor, the panel, the order sheet): the colour of each
 group of actions, tinted SF Symbols, and the action chip - a small layer-backed button with a faint fill, a hover
 and a press state, a focus ring and an accessibility label.

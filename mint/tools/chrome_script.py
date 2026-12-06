@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's web engine in the user's own Chrome through Chrome's scripting ("Allow JavaScript from Apple Events").
 
 That switch is the one way into the user's Chrome that is allowed once and stays allowed: Chrome keeps it on across

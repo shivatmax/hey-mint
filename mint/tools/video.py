@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+# Portions adapted from claude-video (MIT); see THIRD_PARTY.md.
 """Watching videos: understand a video fast and for few tokens.
 
 A model could be shown the whole video, frame after frame, but that costs about

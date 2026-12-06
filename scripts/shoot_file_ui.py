@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Render the File Actions windows (wheel, toast, order sheet, panel, wheel editor, settings page) offscreen to PNGs,
 light and dark, for looking at. Nothing is shown on screen and no app is launched: each view is put in a borderless
 window that is never ordered front, drawn with NSView.cacheDisplayInRect:toBitmapImageRep: and composited over a

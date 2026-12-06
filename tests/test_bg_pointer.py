@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's own pointer (bg_pointer): clicks, drags and wheel turns posted to one app's window through SkyLight, so the
 user's cursor never moves. Fails closed - no SkyLight, a stale or Mint-owned window, a drop outside the window - and
 then ground uses the real pointer and says so. The window server is faked: no event reaches a real app."""

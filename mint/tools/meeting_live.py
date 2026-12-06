@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Live action suggestions during a call (Meetings v2, phase 4).
 
 While a meeting records, every ~45 s the NEW audio of you.wav / others.wav (the recorder appends 16 kHz mono int16

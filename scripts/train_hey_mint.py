@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Train the shipped "Hey Mint" wake word model, and the data "Train my voice" reuses.
 
     python scripts/train_hey_mint.py /path/to/LibriSpeech/dev-clean-2

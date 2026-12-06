@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The action path: one honest effect per UI action (confirmed / partial / unverified / suspected
 no-op / failed), Accessibility before the pointer, typing without the clipboard, and window-change
 evidence. Hermetic: every Accessibility call goes to a fake; nothing touches the real screen."""

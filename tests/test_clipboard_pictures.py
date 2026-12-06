@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Perf guardian (Dec 2026): the clipboard window listed every picture at full size. Live 0.9.3: 71 retina screenshots
 (31 MB of PNG) became ~410 MB of decoded bitmaps kept in Mint Lite (582 MB footprint, budget 100). A 32 pt thumbnail
 must never cost more than a 32 pt thumbnail.

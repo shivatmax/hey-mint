@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Apple-style surfaces for Mint's panels: the caption bubble, the chat, the
 voice-training window, the critters' name tags.
 

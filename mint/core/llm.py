@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Plain Gemini requests for the background jobs (not the Live voice session).
 
 `generate` tries a chain of models and copes with what the free tier does all the

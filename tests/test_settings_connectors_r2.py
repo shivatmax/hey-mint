@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Connectors, round 2 (6 Dec 2026): what works first as coloured tiles with chips (Ready / Needs setup / Not
 tested), everything else behind one "Add a connector…" button (a searchable picker sheet), no "Suggested for you",
 every row described with its own app (never Brave as "Google Chrome is installed"), Make your own as tiles."""

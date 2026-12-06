@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A guide (Mint's skill) for each connected app: what is in it, the exact words it uses, and how to ask it.
 
 A connector gives Mint an app's tools; it doesn't say that this Linear workspace calls its states "Todo / In

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Stability fixes (Dec 2026): quit without the ggml abort, no ObjCPointerWarning, a reason for every failed
 dictation, one "is done" per agent turn, no stale resume handle, agent_watch / local_speech edge cases, and the
 packaged app's import check. No sound, no mic, nothing real is started."""

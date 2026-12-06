@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Does one file action, in its own process, then exits: `python -m mint.file_worker` with the request on stdin.
 
     {"op": "pages", "paths": ["~/Downloads/report.pdf"], "params": {"pages": "first 3"}}

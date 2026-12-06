@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Outside text can't slip past the fence by starting like Mint's own words; tools that read Mail/Notes, shell
 output and file names are fenced; notes drawn from past conversation lose lines that give orders; a skill counts
 as used only when its pack reached the model."""

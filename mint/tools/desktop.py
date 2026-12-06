@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Bridge to the Desktop Voice (jev-use) app.
 
 The app takes a plain-English goal on a distributed notification and drives the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """App-specific skills: Chrome profiles and Slack.
 
 Both follow one pattern. Anything that can be done exactly and instantly is

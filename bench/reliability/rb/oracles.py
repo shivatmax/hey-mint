@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Oracles: the correct end state for each task, made without Mint (`run.py --selftest`).
 
 A check that fails on its oracle is a broken check. Oracles only touch the sandbox and the

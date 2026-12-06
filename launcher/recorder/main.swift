@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // MintRecorder - bot-free meeting recording for Mint.
 //
 //   MintRecorder record --out <folder> [--seconds N] [--no-mic] [--no-system]

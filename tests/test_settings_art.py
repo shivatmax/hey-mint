@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings' pop-ups: options with pictures, closed titles that fit, buttons that fit, the usage-limit rows."""
 import pytest
 

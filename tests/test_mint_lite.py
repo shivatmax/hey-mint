@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint Lite (L1 + L1b, Dec 2026): the small resident helper that owns dictation and the clipboard history, so the full
 Mint only loads when the user talks to it.
 
@@ -788,8 +790,12 @@ def test_lite_watcher_records_copies(watcher, monkeypatch, scratch):
     assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY] == ["first copy"])
     watcher.put("second copy")
     assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY] == ["second copy", "first copy"])
-    saved = json.loads((clip_tools.STORE / "history.json").read_text())
-    assert [r["text"] for r in saved] == ["second copy", "first copy"], "the file the full Mint reads"
+    def saved():                                       # the history is saved a moment after it changes in memory
+        try:
+            return [r["text"] for r in json.loads((clip_tools.STORE / "history.json").read_text())]
+        except (OSError, ValueError):
+            return None
+    assert wait_for(lambda: saved() == ["second copy", "first copy"]), f"the file the full Mint reads: {saved()}"
     watcher.put("a" * 4 + "token: sk-abcdefghijklmnopqrstuvwx")        # a key: shown masked, never written
     assert wait_for(lambda: clip_tools.HISTORY[0].get("secret"))
     assert "sk-abcdef" not in (clip_tools.STORE / "history.json").read_text()

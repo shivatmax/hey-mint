@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The fn key opens the Emoji & Symbols picker (macOS "Press globe key to"): the one-click fix and the paste guard.
 Fakes only: no real windows, keys, defaults or apps."""
 import time

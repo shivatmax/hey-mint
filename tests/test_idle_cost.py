@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint at rest costs little (6 Oct: 35-45% of a core idle): the agent list isn't deep-copied every frame, the audio
 engine stops while the microphone is off, and the notch looks 10 times a second when nothing on it moves."""
 import threading

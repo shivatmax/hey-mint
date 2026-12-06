@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Screenshots for the guide: a separate Mint UI (no voice session) on a neutral
 backdrop, so nothing personal from the real screen is captured.
 Run: MINT_CAPTURE=1 <runtime python> guide/make_shots.py"""

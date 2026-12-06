@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Expressions for the orb: faces, little hands, and reactions to being teased.
 
     smile  laugh  love  blush  cry  angry  surprised  sleepy  dizzy

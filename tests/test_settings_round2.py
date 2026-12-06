@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings round 2 (6 Dec): words never squeezed into a narrow column, colour (tinted sections, a hero card on the
 key pages), one Connect per thing - Mint's own plans (Subscriptions) apart from the user's own coding apps - and
 Essentials that is truly shorter than All settings."""

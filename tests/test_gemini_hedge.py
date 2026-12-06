@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A free-tier Gemini call can hang 20-100 s and still answer "200 OK" (bench 6 Dec). llm.gemini's first pass gives
 each model first_try_limit seconds, then tries the next; the second pass gives the full CALL_TIMEOUT, so a long job
 still finishes. ground's pointing skips a model that hung for a minute."""

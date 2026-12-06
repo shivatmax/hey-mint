@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The daily briefing: "brief me", "what's my day like?", "good morning".
 
 One spoken summary of the day, from what is on this Mac and a little from the web:

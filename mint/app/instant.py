@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Instant commands: the simplest requests happen the moment the user stops talking.
 
 "volume 30", "turn it up", "next song", "pause", "mute", "lock the screen", "dark mode on"

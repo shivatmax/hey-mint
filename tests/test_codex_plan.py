@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The ChatGPT plan brain (agents/codex_plan.py): the Codex CLI on the user's own ChatGPT plan, next to the Claude plan
 brain. Everything runs against a fake `codex` that speaks the same `exec --json` / app-server protocols and records
 what it was given - the real CLI is never started (conftest keeps it away), and nothing touches ~/.codex."""

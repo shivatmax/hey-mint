@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's undo journal, offline: fake inverses, a journal in a temporary folder, nothing on the Mac touched.
 
     .venv/bin/python tests/checks/undo.py

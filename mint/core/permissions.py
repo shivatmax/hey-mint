@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The macOS permissions Mint asks for: what each one is for, whether it is allowed, and asking for it.
 
 Shared by the welcome window (onboarding's Permissions page: the six in PERMISSIONS, in its order) and

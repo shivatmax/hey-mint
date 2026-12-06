@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Skills, memories, and making every app reachable - layered over tools.py.
 
 tools.py wraps its `tools()` and `dispatch()` with this module (see the end of

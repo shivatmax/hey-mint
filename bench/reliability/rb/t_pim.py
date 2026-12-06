@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Calendar, Reminders, Notes (each in its own "Mint Bench" container) and Mail drafts."""
 
 from __future__ import annotations

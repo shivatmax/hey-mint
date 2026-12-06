@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The history search index (history_index.py) and recall_history on top of it: incremental ingest,
 history rotation, query sanitising, parts of words, time bounds, conversations and the lines around
 a hit, scrolling, and the file scan when there is no FTS5. Temporary files only; the LLM is faked."""

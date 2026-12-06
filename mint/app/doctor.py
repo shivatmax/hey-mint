@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """`mint --doctor`: a plain checklist of what Mint needs, one line each, with what to do about anything wrong.
 
     ✓  fine            !  worth a look (Mint still works)            ✗  broken: Mint can't do its job
@@ -97,9 +99,9 @@ def _in_env_file(name: str) -> bool:
 def _verify(key: str, timeout: float = NET_TIMEOUT) -> tuple[str, str]:
     """The welcome window's own check (onboarding._verify_key), given at most `timeout` seconds."""
     from mint.ui import onboarding
+    check = onboarding._verify_key         # taken now: a thread that starts late must not pick up another one
     answer: list = []
-    worker = threading.Thread(target=lambda: answer.append(onboarding._verify_key(key)), daemon=True,
-                              name="doctor-key")
+    worker = threading.Thread(target=lambda: answer.append(check(key)), daemon=True, name="doctor-key")
     worker.start()
     worker.join(timeout)
     return answer[0] if answer else ("offline", f"no answer from Google in {timeout:.0f} s")

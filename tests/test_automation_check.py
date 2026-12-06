@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """macOS's automation check can hang for good on an app that was just quit (Spotify): Mint gives up and says
 "unknown" instead of freezing Settings' apps list and the library, and doesn't ask again while it's stuck."""
 import threading

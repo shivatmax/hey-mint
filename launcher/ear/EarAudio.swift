@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // The microphone while Mint is not loaded: 16 kHz mono frames for the wake
 // word, and the last few seconds kept for the hand-over.
 //

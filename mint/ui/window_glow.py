@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A glowing border round the window Mint is working in (pref window_glow).
 
     window_glow.glow(pid=None, window_id=None, point=None, seconds=2.5)

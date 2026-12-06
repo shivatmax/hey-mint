@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The notch's "Set up" chips (notch_tips): a chip only for what isn't set up yet, most important first, at most
 MAX, never one the user closed - and nothing before the statuses are known."""
 try:

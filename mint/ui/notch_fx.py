@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Scenes for the open notch's body (plans/grokbot-notch-overhaul.md, phases 2, 3 and 5).
 
 Each scene is one self-contained view, sized to the island's body by the caller, and a small controller:

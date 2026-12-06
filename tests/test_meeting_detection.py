@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Meeting detection, the small recorder and auto-end (Dec 2026).
 
 A meeting is offered only for a native call app on the mic, or a browser while one of its tabs is a meeting site -

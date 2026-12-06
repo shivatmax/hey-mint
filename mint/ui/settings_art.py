@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings' pop-up menus: the control itself and the little pictures in its items.
 
 The control (popup()): a real NSPopUpButton - keyboard, VoiceOver and the native NSMenu all stay - whose cell

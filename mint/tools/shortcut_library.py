@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's own Apple Shortcuts, and which of the user's shortcuts Mint may run.
 
 Some things only the Shortcuts app can do (Image Playground pictures, Do Not Disturb), so Mint

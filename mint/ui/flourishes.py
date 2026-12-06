@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Small cute flourishes around Mint's orb, a different one for each kind of action.
 
 The orb already turns into the task (orb.set_badge). On top of that, each kind

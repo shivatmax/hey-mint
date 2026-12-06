@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Add any connector from plain words or a link (connector_finder.py, connector_popup.py, Settings ▸ Connectors):
 "I want to connect to Zepto MCP" or https://mcp.zepto.co.in/mcp -> the official server, checked live, then the
 user's Connect. Everything here runs against fake servers on 127.0.0.1 and fake research - nothing leaves this Mac.

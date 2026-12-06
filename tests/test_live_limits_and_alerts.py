@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Claude's plan limits read live (one tiny `claude -p` request on the user's own login), and the notch pop-up
 mode for coding agents (prefs "agent_alerts"). The CLI is faked: no network, no real claude."""
 import json

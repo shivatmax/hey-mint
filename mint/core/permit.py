@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Permissions at the moment they are needed. Seen 9 Oct: a new user asked Mint to search Telegram; it tried, failed
 and never said why, and nothing asked for anything. Now, when a request needs a permission Mint doesn't have, Mint asks
 for it right then (macOS's own box the first time, else System Settings open at the right switch), tells the model to

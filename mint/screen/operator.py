@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The operator: Mint uses the Mac like a person - looks at the screen, moves the pointer, clicks, drags, types,
 scrolls, checks what happened, and keeps going until the job is done.
 

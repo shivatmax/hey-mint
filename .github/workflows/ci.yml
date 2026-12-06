@@ -1,8 +1,27 @@
 name: CI
 # Actions are pinned by commit SHA (the tag in the comment); Dependabot keeps them current.
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions: {contents: read}
+# A new push to a pull request cancels its older run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Licence header in every source file
+        run: python3 scripts/spdx_headers.py --check
+      - name: No secrets or personal files
+        run: |
+          ! git ls-files | grep -E '(^|/)(\.env|custom\.json|settings\.json|agents\.json|history\.jsonl|memory\.md)$'
+      - name: No tracked file that .gitignore says is local-only
+        run: test -z "$(git ls-files -ci --exclude-standard)"
   test:
     runs-on: macos-latest
     # A hung test or build fails the job in minutes, not after GitHub's 6-hour limit.
@@ -15,28 +34,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with: {python-version: "${{ matrix.python }}", cache: pip}
-      - name: No secrets or personal files
-        run: |
-          ! git ls-files | grep -E '(^|/)(\.env|custom\.json|settings\.json|agents\.json|history\.jsonl|memory\.md)$'
       - name: Install
         run: |
           brew install portaudio
-          python -m pip install -r requirements.txt pytest ruff
-      - name: Wake word feature models (as packaging/build_app.sh fetches them)
-        run: |
-          python - <<'PY'
-          import os, socket
-          socket.setdefaulttimeout(60)
-          import openwakeword, openwakeword.utils as u
-          # The pip package ships without them: the wake word tests failed with "melspectrogram.onnx ... doesn't exist".
-          target = os.path.join(os.path.dirname(openwakeword.__file__), "resources", "models")
-          os.makedirs(target, exist_ok=True)
-          for model in openwakeword.FEATURE_MODELS.values():
-              url = model["download_url"].replace(".tflite", ".onnx")
-              if not os.path.exists(os.path.join(target, url.split("/")[-1])):
-                  u.download_file(url, target)
-          print(sorted(os.listdir(target)))
-          PY
+          python -m pip install -r requirements.txt pytest pytest-xdist pytest-rerunfailures ruff
+      - name: Wake word feature models (the pip package ships without them)
+        run: python scripts/fetch_wake_models.py
       - name: Build the screen-control engine (Swift)
         run: cd launcher/engine && swift build -c release
       - name: Build the meeting recorder
@@ -44,14 +47,17 @@ jobs:
       - name: Build the screen recorder
         run: swiftc -O launcher/screenrec/*.swift -o /tmp/MintScreen -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/screenrec/Info.plist
       - name: Lint (syntax errors, undefined names)
-        run: ruff check mint tests
+        run: ruff check mint tests scripts
       - name: Offline checks
         run: |
           set +e
-          python -m pytest -rfE -q > pytest.log 2>&1
-          status=$?
-          cat pytest.log
-          grep -E "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r line || [[ -n "$line" ]]; do
-            echo "::error title=pytest::$(echo "$line" | cut -c1-600 | sed 's/%/%25/g; s/::/: :/g')"
-          done
-          exit $status
+          # A slow shared runner trips a different timing test now and then: CI retries a failed test up to twice
+          # and reports every retry as a warning, so flaky tests stay visible (make test locally never retries).
+          python -m pytest -rfER -q -n auto --dist loadfile -m "not serial" --reruns 2 --reruns-delay 1 > pytest-1.log 2>&1
+          first=$?
+          python -m pytest -rfER -q -m serial --reruns 2 --reruns-delay 1 > pytest-2.log 2>&1
+          second=$?
+          cat pytest-1.log pytest-2.log
+          python3 scripts/ci_annotations.py pytest-1.log "$first"
+          python3 scripts/ci_annotations.py pytest-2.log "$second"
+          [[ $first -eq 0 && $second -eq 0 ]]

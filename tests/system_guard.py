@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The system guard: what no test may run for real (see conftest.py). Also loaded by the check scripts
 test_checks.py starts as child processes, which report their hits through MINT_GUARD_LOG."""
 import os

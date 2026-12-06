@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """File Actions (file_ops.py, file_worker.py, file_panel.py): words -> an action, the actions that fit which files,
 the worker process doing real work on scratch files, never overwriting, stopping cleanly, the Finder Quick Action,
 and the requests it leaves."""
@@ -17,6 +19,12 @@ except ImportError:                       # the private layout
     from mint import file_ops
 
 FFMPEG = file_ops.tool("ffmpeg")
+
+
+@pytest.fixture
+def with_ffmpeg(monkeypatch):
+    """GIF, trim and mute need ffmpeg; parsing is tested as on a Mac that has it (CI runners don't)."""
+    monkeypatch.setitem(file_ops._found, "ffmpeg", "/usr/local/bin/ffmpeg")
 
 
 # --- fixtures: real files made here ----------------------------------------------------------------------------
@@ -116,7 +124,7 @@ def test_sizes_and_times():
     ("summarize this", "pdf", ("summarize", {})),
     ("zip it", "pdf", ("zip", {})),
     ("strip the location", "jpg", ("strip", {}))])
-def test_parse(tmp_path, text, kind, want):
+def test_parse(tmp_path, with_ffmpeg, text, kind, want):
     path = tmp_path / f"file.{kind}"
     path.write_bytes(b"x")
     op, params = file_ops.parse(text, [path])
@@ -521,7 +529,7 @@ def test_page_sentences_with_articles(tmp_path, text):
     ("convert to small gif", "mov", ("convert", {"format": "gif"})),
     ("convert to pdf under 1 MB", "docx", ("convert", {"format": "pdf"})),
     ("make a pdf of this archive", "docx", ("convert", {"format": "pdf"}))])
-def test_explicit_format_wins_and_fits(tmp_path, text, kind, want):
+def test_explicit_format_wins_and_fits(tmp_path, with_ffmpeg, text, kind, want):
     path = tmp_path / f"file.{kind}"
     path.write_bytes(b"x")
     hit = file_ops.parse(text, [path])

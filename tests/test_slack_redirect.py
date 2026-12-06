@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Slack matches the sign-in return address exactly, port included: a random loopback port reached Slack as
 "redirect_uri did not match any configured URIs". Mint uses one fixed address for Slack, and its manifest lists it."""
 

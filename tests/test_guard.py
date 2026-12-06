@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The guard: what counts as deleting or changing, the levels, asking and answering, and Claude Code's hook."""
 import asyncio
 import json

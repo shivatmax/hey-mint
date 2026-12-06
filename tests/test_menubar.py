@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The menu bar icon (Dec 2026): Mint Lite owns it, so something on screen always says Hey Mint is installed and running.
 
 No window server: the status bar is a fake that hands out real (unattached) NSStatusItem stand-ins, the hooks are fakes,

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Accessibility helpers shared by typing, clicking and the desktop tool.
 
 The most important thing here is `unlock`. Electron and other Chromium-based

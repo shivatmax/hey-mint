@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings round 2, part 3 (6 Dec): Microphone & voice, Speaking, Shortcuts, File actions, Skills & Memory and Usage
 are colourful and short - a hero card, tiles, the rare rows behind More. Nothing here plays a sound, records audio or
 reads the real Mac."""

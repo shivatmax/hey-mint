@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The Google AI Pro plan brain (agents/agy_plan.py): the Antigravity CLI on the user's own Google AI Pro plan, next to
 the Claude and ChatGPT brains. Everything runs against a fake `agy` that records what it was given - the real CLI is
 never started (conftest keeps it away) and nothing touches ~/.gemini or the real Mint folder."""
@@ -1576,7 +1578,8 @@ def test_an_unused_spare_is_ended_after_the_idle_window(warm, monkeypatch):
     proc = agy_plan._spare[0].proc
     assert any(t.name == "agy-spare-idle" for t in threading.enumerate())
     assert _until(lambda: agy_plan._spare[0] is None and proc.poll() is not None, 5)
-    assert not agy_plan._live
+    # the process ends first and leaves the live set a moment later (a busy CI runner checked in between)
+    assert _until(lambda: not agy_plan._live, 3)
     assert _until(lambda: not any(t.name == "agy-spare-idle" for t in threading.enumerate()), 3)   # no ticker left behind
 
 

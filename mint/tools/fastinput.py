@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Tier 0: direct system calls. No model, no accessibility walk, no waiting.
 
 Everything here finishes in milliseconds. Scrolling, keys, volume, launching an

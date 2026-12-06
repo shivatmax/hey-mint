@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Coding agents' test runs read from their logs: the runners' outputs, why a test failed, when a run is unclear, risky
 steps and tests weakened to pass. Many cases are ported from dotpals' test/testout.test.js and test/story.test.js."""
 import pytest

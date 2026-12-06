@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Microphone capture and speaker playback.
 
 Note on echo: there is no acoustic echo cancellation here. On a MacBook's built-in

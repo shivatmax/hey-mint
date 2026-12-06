@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's read-only MCP server about coding agents: the JSON-RPC handshake, the tools, and check_my_work's verdicts
 (the same evidence the fix loop uses), with sessions made up in the test - never this Mac's real logs."""
 import io

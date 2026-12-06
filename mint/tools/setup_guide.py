@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint's own setup: what is set up on this Mac, what that lets it do, and Settings at the right place.
 
     "what can you do?"          setup_status(card=true): a card of what Mint does, grouped, each group marked

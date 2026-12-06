@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """ask_apps on screen and fresher app guides (4 Dec 2026).
 
 * The reader's progress ("Reading Linear · list issues") goes to the running step's line under the notch / beside

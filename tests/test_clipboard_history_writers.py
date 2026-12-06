@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The clipboard history file has two writers since Mint Lite (Lite's watcher, the full Mint's tools): neither may drop
 the other's change, publish a half-written file or delete a picture the other just saved."""
 import json

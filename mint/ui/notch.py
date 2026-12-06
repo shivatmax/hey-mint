@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Notch mode: Mint lives in the MacBook's camera notch, like the iPhone's Dynamic Island.
 
 Two looks, chosen in the menu ("Dynamic Island at the notch") or by voice ("switch to

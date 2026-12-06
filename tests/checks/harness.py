@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Offline checks for the harness tools (mint/tools/harness.py) that need no screen.
 
 Files work in a temporary folder under ~/Documents/Mint; web search and fetch use

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The video add-on (mint/core/extras.py): yt-dlp, Deno and ffmpeg are not in the app; the first download fetches
 them once with pip, says so in plain words, and never uses a half-finished install. Offline: pip is replaced by a
 small script that writes the package (or fails like pip does with no internet)."""

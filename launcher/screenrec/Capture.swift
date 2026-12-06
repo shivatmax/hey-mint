@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // Recording: an SCStream (ScreenCaptureKit) of a display, a part of it or one window, written by
 // AVAssetWriter to an .mp4 - H.264 (or HEVC) video, plus AAC tracks for the system audio and the
 // microphone when asked. Every sample is handled on one serial queue, so the writer is never

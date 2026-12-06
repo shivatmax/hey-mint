@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Exact arithmetic for totals, averages and conversions, so the model never adds up in its head.
 
 "calculate" takes an expression ("1200.50 + 85 + 310.49", "(1200 - 85) * 0.92", "round(49.99 * 0.79, 2)")

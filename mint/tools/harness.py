@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The harness: the everyday tools an assistant on a Mac needs beyond clicking.
 
 * Files     - read_file, write_file, find_files, file_action. Anything in the

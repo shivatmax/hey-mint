@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """7 Oct: with Mint asleep (only listening for "Hey Mint"), a YouTube video or an anime played quieter and the mic
 heard less: voice processing (echo cancellation) ran all the time, and macOS ducks every other app's sound while it
 does. Now it runs only in a conversation: off asleep, on once the user has said their request, off again after."""

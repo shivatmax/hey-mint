@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Apple Shortcuts from plain words: "make me a shortcut that says hello and shows today's date",
 "a shortcut that sets the volume to 30% and turns on dark mode".
 

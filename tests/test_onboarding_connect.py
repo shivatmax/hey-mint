@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The welcome window's Connect page: the Gemini key is checked with Google before it is saved, a key Google
 refused is never saved, and the app starts without a key (the session waits for it)."""
 import io

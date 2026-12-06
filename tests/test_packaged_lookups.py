@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Modules looked up by name at run time must resolve in the packaged layout (mint/ui, mint/tools, ...).
 
 The open notch once lost Search, the shelf and the calendar in the app from the DMG: notch.py imported them as

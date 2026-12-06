@@ -70,6 +70,19 @@ Your own settings files are ignored by git: `.env` (keys), `custom.json` (accoun
 workspaces, aliases; copy `custom.example.json`), `settings.json`, memory, skills you teach
 Mint, and voice recordings. Keep them out of commits.
 
+### Trying a change in the installed app
+
+`make dev-install` copies this checkout's `mint/` over the downloaded app's runtime copy
+(`~/Library/Application Support/Hey Mint/mint`, keeping `mint.backup`) and restarts Hey Mint;
+`scripts/dev_install.sh --undo` puts the app's own code back (a second install keeps that backup). The next app update replaces it again.
+
+### Branches and pull requests
+
+All changes, the maintainer's too, go through a pull request to the protected `main`: branch
+(`feat/…`, `fix/…`, `docs/…`, `perf/…`, `chore/…`), commit, push, open the pull request, let CI pass,
+squash-merge. Each pull request also updates the docs it affects (this handbook, `architecture.md`,
+`usage.md`, the README, the guide and "Unreleased" in `CHANGELOG.md`).
+
 ## Where new code goes
 
 The packages, and what belongs in each, are listed in [architecture.md](architecture.md#packages).
@@ -110,12 +123,20 @@ runs in the downloaded app (first-launch setup and the key dialog).
 ## Tests and lint
 
 ```sh
-make lint        # ruff: syntax errors and undefined names
-make test        # offline checks: imports of every module, autopilot rules, wake word features
+make lint        # ruff (syntax errors, undefined names) and the licence header in every source file
+make test        # offline checks, in parallel (pytest-xdist), then the timing tests (marker "serial") alone
+make test-serial # the same, one at a time: for a failure that only shows up in parallel
 make test-all    # also the checks that use the network, AppleScript and ~/Documents/Mint
 ```
 
-CI runs `make lint` and `make test` on macOS for every push and pull request. The checks
+Tests that measure time, memory or wakeups are listed in `SERIAL_FILES` in `tests/conftest.py`; they
+never run next to other workers. Tests must not depend on this Mac: its time zone, installed apps,
+tools such as ffmpeg, fonts, or your accounts and settings (CI runs on a clean macOS runner in UTC).
+Fake them in the test instead.
+
+CI runs the lint and both test passes on macOS with Python 3.11-3.13 for every pull request and every
+push to `main`, plus a quick Linux job that checks licence headers and local-only files. On CI a failed test is retried up to twice (shared runners are slow); each retry shows as a
+"flaky test" warning on the run. Fix those tests: locally `make test` never retries. The checks
 are scripts in `tests/checks/` that print PASS/FAIL lines; `tests/test_checks.py` runs them
 under pytest. Add a check next to the code you changed when you can.
 
@@ -193,16 +214,23 @@ With a Developer ID the hardened runtime is on, with the exceptions an embedded 
 
 ## Releasing a new version
 
-Releases are built by GitHub, not on your Mac:
+Releases go through a pull request like every other change (`main` is protected), and the app is built
+by GitHub, not on your Mac:
 
-1. Put the new version in `pyproject.toml` (`version = "0.2.0"`) and describe the changes at
-   the top of `CHANGELOG.md`.
-2. Commit, then tag and push:
+1. Make sure everything for the release is merged and "Unreleased" in `CHANGELOG.md` describes it.
+2. Open the release pull request:
 
    ```sh
-   git commit -am "Release 0.2.0"
-   git tag -a v0.2.0 -m "Hey Mint 0.2.0"
-   git push origin main v0.2.0
+   scripts/release.sh 0.9.6
+   ```
+
+   It bumps `pyproject.toml` and `mint/__init__.py`, turns "Unreleased" into `## 0.9.6 (date)`, pushes
+   `release/v0.9.6` and opens a pull request set to squash-merge itself once CI passes.
+3. After it merges, tag GitHub's `main` (the script tags `origin/main` itself, never a local commit, and
+   leaves your checkout alone):
+
+   ```sh
+   scripts/release.sh --tag 0.9.6
    ```
 
 3. `.github/workflows/release.yml` builds the app on an Apple silicon runner (about five

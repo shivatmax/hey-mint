@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Add-ons Mint fetches the first time they are needed, so the app itself stays small.
 
 Video downloads are the one add-on: yt-dlp, a JavaScript engine for YouTube's player (Deno), ffmpeg and the

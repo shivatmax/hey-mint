@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Quitting Mint completely, and starting it at login.
 
 `quit_fully` is what every Quit does (menu bar, the orb's menu, Settings, "quit

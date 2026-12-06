@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """How-to chunks of the voice instruction, fetched only when a request needs them.
 
 Gemini Live re-reads the instruction and the declared tools on every tool step (9 Oct: ~26k tokens a step against

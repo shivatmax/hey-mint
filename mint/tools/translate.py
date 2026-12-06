@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Translating what is on screen: "translate this page", "what does this say?" (a Japanese
 site, a Hindi WhatsApp message, a German PDF), "translate this window into Hindi".
 

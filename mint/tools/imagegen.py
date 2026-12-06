@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Pictures with Apple's Image Playground: "make an image of a giraffe in a hat", "draw it as
 a sketch", "make four of them", "now give it a red scarf", "open it in Image Playground".
 

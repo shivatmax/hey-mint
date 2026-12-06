@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Live dictation text (Dec 2026): words appear while the key is held, from the LOCAL model only, display only.
 No microphone and no model here: audio is a fake buffer, the engine and the view are faked."""
 import threading
@@ -605,7 +607,9 @@ def test_a_success_resets_the_error_count(monkeypatch):
     monkeypatch.setattr(dictation, "_preview_gemini", fake)
     _hold()
     dictation._live_start()
-    time.sleep(0.8)
+    deadline = time.monotonic() + 5            # a slow CI runner needs longer than a Mac for 5 previews
+    while len(calls) < 5 and time.monotonic() < deadline:
+        time.sleep(0.05)
     _release()
     assert len(calls) >= 5
 

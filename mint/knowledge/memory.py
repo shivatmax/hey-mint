@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The memory bank: what Mint knows about the user, one note per block.
 
     memory/bank.json      the blocks (source of truth, mode 600)

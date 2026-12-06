@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Tasks: multi-step work that is tracked, can grow sub-steps, and survives restarts.
 
 plan_task starts one: a goal and its ordered steps. While it runs:

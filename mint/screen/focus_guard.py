@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Focus guard: while Mint acts on an app in the background, no other app takes the front.
 
 Pressing a button through Accessibility, opening a file or launching an app in the background does not ask

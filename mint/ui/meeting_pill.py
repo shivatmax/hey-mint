@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The meeting pill of Mint Lite: a small dark capsule at the top of the screen, plain AppKit (no island, no notch).
 
     On a call:      "On a call?"  [● Record] [Not this call]

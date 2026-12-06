@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Listening: the follow-up window (how long Mint stays open) and the barrier (was that for Mint?).
 
 Offline and deterministic: times are plain numbers, Jev's answers are canned. The words are real

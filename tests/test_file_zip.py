@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """File worker: Keka-style zip (no macOS junk, UTF-8 names, links, permissions, stored vs deflated), unzip that
 skips the same junk and never lets a link point outside what was unzipped, chain messages, and the hardening of
 the tools the worker starts (a Stop can't leave one running, a timeout kills the whole group)."""

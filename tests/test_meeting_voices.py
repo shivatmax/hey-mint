@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # ruff: noqa: RUF059, DTZ005, DTZ006, DTZ011
 """meeting_voices: profiles, matching, learning, relabelling, privacy, the tool. No real audio models."""
 import json

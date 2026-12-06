@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The VS Code extension run (5 Oct): hidden search inputs, Install buttons told apart by their row, a useful
 ui_elements list, searches typed again, and no skill learned from a run the user stopped."""
 import pytest

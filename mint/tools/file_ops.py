@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """File actions: convert, shrink, cut and tidy files - from Finder's right-click menu, a shortcut, the shelf or a sentence.
 
     Finder ▸ right-click ▸ Quick Actions ▸ "Mint File Actions"   (a Quick Action Mint puts in ~/Library/Services)

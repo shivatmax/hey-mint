@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # ruff: noqa: RUF059, DTZ005, DTZ006, DTZ011
 """meeting_context: the calendar event, the index and search, people, the brief, the watch's timing, speaker names."""
 import datetime as dt

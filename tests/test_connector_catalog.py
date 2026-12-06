@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Every connector Mint offers (4 Dec 2026 review): its sign-in settings, the read that checks it, and an honest
 status. Tool shapes below are the servers' documented tool lists (Notion, Atlassian Rovo v2, Todoist, Sentry, Canva,
 Trello, Cal.com, Airtable, Google Workspace, GitHub) - the check read must be one that needs no details."""

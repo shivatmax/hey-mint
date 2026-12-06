@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // Mint.app: the launcher, and Mint Ear.
 //
 // Mint (the Python app, ~260 MB) runs as a CHILD of this process, so macOS

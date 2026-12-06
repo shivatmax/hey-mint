@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The notch's behaviour, without the drawing: which alert it shows, and when a notch you opened closes by itself.
 
 Pure Python (no AppKit, no timers), so it is unit-tested. notch.py feeds it what happened with the time

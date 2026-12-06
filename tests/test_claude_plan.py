@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Think with Claude (agents/claude_plan.py): the user's Claude plan through the Claude Code CLI, as the first model
 of Mint's long jobs. These run against a fake `claude` that speaks the same stream-json protocol, records what it
 was sent, and answers from a script."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Is some app capturing audio? - as CoreAudio events instead of a look every 3 seconds.
 
 A property listener on every input device (kAudioDevicePropertyDeviceIsRunningSomewhere, 'gone'), on the default input device

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """A wake word of the user's choosing ("Hey Jarvis"), trained on this Mac.
 
 The same recipe and the same model file as the shipped "Hey Mint"

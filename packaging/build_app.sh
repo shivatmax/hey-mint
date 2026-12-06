@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # Build "Hey Mint.app" for Apple silicon with everything inside it (Python, libraries,
 # models, Mint's code), and a DMG to share. No Xcode or Homebrew needed by the people
 # who download it.

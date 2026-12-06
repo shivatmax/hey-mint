@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The AI connector builder: "connect Cal.com" for an app Mint has no ready connector for.
 
     build(name)       finds the best way in, reads the plan back (nothing is saved yet):

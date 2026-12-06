@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Cut the guide's videos out of the full-screen scenes from make_scenes.py.
 
 Each output is a crop (in screen points, recorded at 2x) of one scene, kept sharp: H.264 at

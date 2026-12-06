@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 # Start Mint. Creates the virtualenv and installs dependencies on first run.
 set -euo pipefail
 cd "$(dirname "$0")"

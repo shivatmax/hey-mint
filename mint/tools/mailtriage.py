@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mail triage and replies in the user's own style - drafts only, never sent.
 
 "what needs my attention in my inbox?", "triage my email", "draft a reply to Nina's email

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Dictation: speech to text on this Mac (local_speech.py - Handy's engine and models) or Gemini.
 
 - Recent dictations (first, a tinted tile): the last three with a one-click Copy; See all opens the whole history

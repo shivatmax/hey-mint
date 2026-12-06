@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Tools for long tasks that cross apps.
 
 * wait_until_done - wait for an app to finish (ChatGPT still writing its

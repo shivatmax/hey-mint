@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Cody's Claude Code engine: Claude Code, run headless, builds a project for Mint (the other engine is codex.py).
 
 Same contract as the Codex engine: a project folder, progress events (a command running, a file written), a result,
