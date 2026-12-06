@@ -236,9 +236,9 @@ def _recap(session: str) -> str:
     return text + ". (Read from its log.)"
 
 
-def limits_line() -> str:
+def limits_line(live: bool = True, fetch_account: bool = True) -> str:
     """One short line for the notch, the menu and Settings: "Claude 5h 3% · week 36%   Codex 5h 12%" (used), or ""."""
-    lim = agent_watch.limits()
+    lim = agent_watch.limits(live=live, fetch_account=fetch_account)
     parts = []
     for app, name in (("claude", "Claude"), ("codex", "Codex")):
         x = lim.get(app) or {}

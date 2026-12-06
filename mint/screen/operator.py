@@ -1001,6 +1001,8 @@ def _chatgpt_ready() -> bool:
 def _google_ready() -> bool:
     try:
         from mint.agents import agy_plan
+        if not agy_plan.can_see():              # Antigravity's print mode takes no pictures: Gemini looks instead
+            return False
         state = agy_plan.status() if agy_plan.binary() else {}
         return bool(state.get("signed_in")) and not agy_plan.auth_paused() and not agy_plan.plan_blocked() and \
             not agy_plan.limited()

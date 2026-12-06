@@ -27,7 +27,6 @@ Audio is uploaded to Gemini only for a recording the user started.
 from __future__ import annotations
 
 import datetime as dt
-import difflib
 import fcntl
 import json
 import logging
@@ -1580,6 +1579,11 @@ def _name_speakers(you: list[dict], others: list[dict]) -> None:
                 r["who"] = name.strip()[:40]
 
 
+def _similar(a: str, b: str) -> float:
+    import difflib                              # (only the echo filter needs it; Lite at rest does not load it)
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
 def _words(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.lower()))
 
@@ -1596,7 +1600,7 @@ def _drop_echo(you: list[dict], others: list[dict]) -> list[dict]:
             if abs(o["s"] - row["s"]) > 6 or o["text"].startswith("["):
                 continue
             theirs = _words(o["text"])
-            if difflib.SequenceMatcher(None, mine, theirs).ratio() >= 0.6:
+            if _similar(mine, theirs) >= 0.6:
                 echo = True
             elif mine_set and len(mine_set & set(theirs.split())) / len(mine_set) >= 0.75 and len(mine_set) <= len(theirs.split()):
                 echo = True     # a fragment of their line ("Hi, yes," of "Hi, yes, loud and clear")

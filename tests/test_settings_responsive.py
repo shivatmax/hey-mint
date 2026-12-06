@@ -281,9 +281,9 @@ def test_permissions_page_lists_every_permission(fresh_prefs, monkeypatch):
     doc = _built(win).doc
     words = _texts(doc)
     assert words[0] == "Permissions"                          # first on the page
-    for _, _, _, title, _, _ in permissions.ALL:
-        assert title in words, title
-    assert words.count("Allowed ✓") == len(permissions.ALL) - 1 and words.count("Not allowed") == 1
+    for _, _, _, title, _, _ in permissions.ALL:              # missing: a row; allowed: a green chip "Title ✓"
+        assert title in words or f"{title} ✓" in words, title
+    assert "Calendars" in words and "Calendars ✓" not in words
     asked = []
     monkeypatch.setattr(permissions, "ask", lambda kind, already: asked.append(kind))
     allow = next(b for b in _buttons(doc) if str(b.title()) == "Allow")
@@ -494,17 +494,18 @@ def test_claude_blocks_name_the_account_and_say_when_it_is_unknown(fresh_prefs):
         "claude_app": {"week": 21.0, "at": now - 5 * 3600, "source": "app"}})
     words = _texts(page.doc)
     assert "Claude Code · Acme Co (Team plan)" in words and "Claude app · your plan" in words
-    assert any("sign claude in to it (claude auth login)" in w for w in words)
+    assert any("AI models & agents ▸ Subscriptions" in w for w in words)   # plain words, no CLI command
 
 
 def test_status_line_offer_row_can_turn_it_on_again(fresh_prefs):
+    """Since round 2 (6 Dec) the status line is a switch inside Claude Code's own card (Your coding apps)."""
     win = _window()
     page = settings_window._Page(win, _column(), 560)
-    page.section()
-    win._agent_more_rows(page, {"here": {"claude": True}, "statusline": False, "mcp": {}})
+    win._coding_section(page, {"here": {"claude": True}, "hooks": True, "statusline": False, "mcp": {}})
     doc = page.doc
-    assert "Claude Code's status line" in _texts(doc) and "Shows each session's context size in the notch." in _texts(doc)
-    assert "Turn on" in [str(v.title()) for v in _views(doc) if isinstance(v, AppKit.NSButton)]
+    assert "Its context size in the notch" in _texts(doc)
+    switch = [v for v in _views(doc) if isinstance(v, AppKit.NSSwitch)]
+    assert switch and all(s.state() == AppKit.NSControlStateValueOff for s in switch[:1])
 
 
 def test_status_line_confirm_button_matches_the_offer_row(fresh_prefs, monkeypatch):

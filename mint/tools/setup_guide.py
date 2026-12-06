@@ -279,7 +279,7 @@ FEATURES: list[Feature] = [
             _email_control),
     Feature("claude_code", "Claude Code", ("claude code", "claude hooks", "claude code hooks", "coding agent",
                                            "approve from the notch", "claude in the notch", "claude"),
-            "models", "claude_code", "Under Notch pop-ups from coding apps, click Connect next to Claude Code.",
+            "models", "claude_code", "Under Your coding apps, click Connect next to Claude Code.",
             "Claude Code's questions and permission requests come to the notch: Allow or Deny from there.",
             "connect Claude Code", _claude_code),
     Feature("apple_shortcuts", "Apple Shortcuts", ("shortcut", "shortcuts", "apple shortcuts", "shortcuts app",

@@ -20,94 +20,12 @@ from mint.ui import effects
 from mint.core import hotkeys
 from mint.core import prefs
 from mint.ui.hud import HUD
+from mint.ui.menubar import DOT, DOT_AT, FACE, FACES, GLYPHS, LABELS, FaceView, face_image   # noqa: F401 - the face moved to menubar.py
 
 log = logging.getLogger("mint.ui.presence")
 
-# state -> menu bar glyph
-GLYPHS = {
-    "starting": "◌", "sleeping": "○", "awake": "●", "thinking": "◐",
-    "working": "◈", "speaking": "◉", "paused": "⏸", "offline": "⊘",
-}
-LABELS = {
-    "starting": "Starting…", "sleeping": "Asleep — say the wake word",
-    "awake": "Listening", "thinking": "Thinking…", "working": "Working on the screen",
-    "speaking": "Speaking", "paused": "Microphone off", "offline": "Disconnected",
-}
-# The menu bar face (pref menubar_face): state -> (eyes, mouth, dot colour, dot blinks).
-FACES = {
-    "starting": ("open", "w", None, False),
-    "sleeping": ("closed", "w", None, False),
-    "awake": ("open", "w", (0.24, 0.86, 0.62), False),          # mint: listening
-    "thinking": ("up", "w", (0.62, 0.45, 1.0), False),          # violet, eyes up
-    "working": ("open", "w", (0.28, 0.6, 1.0), True),           # blue, blinking
-    "speaking": ("open", "talk", None, False),
-    "paused": ("closed", "w", (0.62, 0.62, 0.66), False),       # grey: microphone off
-    "offline": ("dash", "flat", (1.0, 0.62, 0.22), False),      # orange
-    "error": ("dash", "flat", (1.0, 0.3, 0.32), False),         # red
-    "done": ("happy", "w", (0.3, 0.84, 0.42), False),           # green
-}
 LITE_LOOK_EVERY = 30.0      # seconds between full looks at what Mint Lite owns (see watch_lite)
-FACE = 18.0                 # points; drawn in code, crisp at any scale
-DOT = 4.6
-DOT_AT = (2.7, 2.7)         # the dot's centre, from the image's top left
-
-
-def face_image(eyes: str, mouth: str = "w", gap: bool = False):
-    """Mint's round face as an 18 pt template image (the menu bar tints it for light and dark): a disc
-    with the eyes and ω mouth cut out of it, and with `gap`, a notch cut for the status dot."""
-    def draw(rect):
-        AppKit.NSColor.blackColor().set()
-        AppKit.NSBezierPath.bezierPathWithOvalInRect_(AppKit.NSMakeRect(1.5, 1.5, 15.0, 15.0)).fill()
-        AppKit.NSGraphicsContext.currentContext().setCompositingOperation_(
-            AppKit.NSCompositingOperationDestinationOut)
-
-        def line(points, width=1.35, curve=None):
-            path = AppKit.NSBezierPath.bezierPath()
-            path.setLineWidth_(width)
-            path.setLineCapStyle_(AppKit.NSLineCapStyleRound)
-            path.setLineJoinStyle_(AppKit.NSLineJoinStyleRound)
-            path.moveToPoint_(points[0])
-            if curve is None:
-                for p in points[1:]:
-                    path.lineToPoint_(p)
-            else:
-                start = points[0]
-                for (end, c) in curve:            # a quadratic curve through `c`, as a cubic
-                    c1 = (start[0] + 2 / 3 * (c[0] - start[0]), start[1] + 2 / 3 * (c[1] - start[1]))
-                    c2 = (end[0] + 2 / 3 * (c[0] - end[0]), end[1] + 2 / 3 * (c[1] - end[1]))
-                    path.curveToPoint_controlPoint1_controlPoint2_(end, c1, c2)
-                    start = end
-            path.stroke()
-
-        for cx in (6.3, 11.7):
-            if eyes in ("open", "up"):
-                h = 4.4 if eyes == "open" else 3.8
-                cy = 7.9 if eyes == "open" else 6.7
-                cx += 0.0 if eyes == "open" else 0.5             # looking up and away: thinking
-                AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                    AppKit.NSMakeRect(cx - 1.15, cy - h / 2, 2.3, h), 1.15, 1.15).fill()
-            elif eyes == "closed":                               # ‿ asleep
-                line([(cx - 1.5, 7.9)], curve=[((cx + 1.5, 7.9), (cx, 9.7))])
-            elif eyes == "happy":                                # ∩ done
-                line([(cx - 1.5, 8.6)], curve=[((cx + 1.5, 8.6), (cx, 6.4))])
-            else:                                                # – error
-                line([(cx - 1.3, 8.0), (cx + 1.3, 8.0)])
-        if mouth == "talk":
-            AppKit.NSBezierPath.bezierPathWithOvalInRect_(AppKit.NSMakeRect(7.7, 10.9, 2.6, 2.2)).fill()
-        elif mouth == "flat":
-            line([(7.8, 12.0), (10.2, 12.0)], width=1.15)
-        else:                                                    # ω
-            line([(7.0, 11.2)], width=1.1, curve=[((9.0, 11.4), (8.0, 13.0)), ((11.0, 11.2), (10.0, 13.0))])
-        if gap:
-            r = DOT / 2 + 0.95
-            AppKit.NSColor.blackColor().set()
-            AppKit.NSBezierPath.bezierPathWithOvalInRect_(
-                AppKit.NSMakeRect(DOT_AT[0] - r, DOT_AT[1] - r, 2 * r, 2 * r)).fill()
-        return True
-    image = AppKit.NSImage.imageWithSize_flipped_drawingHandler_(AppKit.NSMakeSize(FACE, FACE), True, draw)
-    image.setTemplate_(True)
-    image.setAccessibilityDescription_(prefs.name())
-    return image
+# The menu bar face (FACES, face_image, FaceView) lives in menubar.py: Mint Lite draws it too.
 
 
 THEME_NAMES = {"mint": "Mint", "blue": "Classic blue", "aurora": "Aurora", "sunset": "Sunset",
@@ -122,6 +40,10 @@ TOGGLES = (("face", "Face on the orb"), ("word_animation", "Word-by-word caption
            ("auto_emotions", "Expressions during conversation"),
            ("notch_mode", "Dynamic Island at the notch"),
            ("share_visible", "Visible in screen sharing"))
+
+
+def _status_bar():
+    return AppKit.NSStatusBar.systemStatusBar()
 
 
 class _Handler(AppKit.NSObject):
@@ -146,6 +68,12 @@ class _Handler(AppKit.NSObject):
             self.owner.watch_lite()
         except Exception:
             pass
+        try:
+            from mint.tools import automations
+            if automations.flag_differs():          # Mint Lite's menu paused / resumed everything by the flag file
+                threading.Thread(target=automations.follow_flag, daemon=True, name="pause-flag").start()
+        except Exception:
+            pass
 
 
 class Presence:
@@ -159,10 +87,13 @@ class Presence:
         self.log_path = log_path
         self.callbacks: dict[str, callable] = {}
         self._item = None
-        self._faces: dict = {}             # (eyes, mouth, gap) -> NSImage, drawn once
-        self._face_key = None              # what the menu bar shows now
+        self._view = None                  # FaceView of our own item (None while Lite owns the menu bar icon)
         self._flash = None                 # (face, until): "done" / "error" for a moment
-        self._dot = None
+        self._lite_owned = frozenset()
+        self._push_lock = threading.Lock()
+        self._face_want = None
+        self._face_sent = None             # the face Lite was last told
+        self._pushing = False
         self._state = "starting"
         self._note = ""
         self._hotkeys = None
@@ -170,19 +101,12 @@ class Presence:
     # --- construction (main thread) ------------------------------------------
 
     def build(self) -> None:
-        bar = AppKit.NSStatusBar.systemStatusBar()
-        self._item = bar.statusItemWithLength_(AppKit.NSVariableStatusItemLength)
-        self._item.button().setTitle_(GLYPHS["starting"])
-        self._item.button().setToolTip_(prefs.name())
-        self._apply_face()
-        prefs.on_change(lambda key, value: key == "menubar_face" and AppHelper.callAfter(self._apply_face))
-
         self._handler = _Handler.alloc().initWithOwner_(self)
-        menu = AppKit.NSMenu.alloc().init()
-        menu.setAutoenablesItems_(False)
-        menu.setDelegate_(self._handler)
-        self._fill_menu(menu)
-        self._item.setMenu_(menu)
+        self._look_for_lite()
+        self._sync_item()
+        self._observe_lite()
+        prefs.on_change(lambda key, value: key in ("menubar_face", "menubar_icon")
+                        and AppHelper.callAfter(self._sync_item))
         self.callbacks.setdefault("log", self._open_log)
         self.callbacks.setdefault("settings", self._open_settings)
 
@@ -195,6 +119,95 @@ class Presence:
         # Hand edits to settings.json apply within two seconds.
         AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             2.0, self._handler, "poll:", None, True).setTolerance_(1.0)
+
+    # --- the menu bar item: Mint Lite's when it runs (menubar.py), this one only as the fallback ------------------------
+
+    def _lite_has_menubar(self) -> bool:
+        return "menubar" in getattr(self, "_lite_owned", frozenset())
+
+    def _observe_lite(self) -> None:
+        """Mint Lite says "the icon is mine" the moment it shows it: drop our fallback then, not at the next 2 s poll."""
+        from Foundation import NSDistributedNotificationCenter, NSOperationQueue
+        self._lite_observer = NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+            "local.mint.lite-owns-menubar", None, NSOperationQueue.mainQueue(), lambda _note: self._lite_took_menubar())
+
+    def _lite_took_menubar(self) -> None:
+        from mint.app import lite_client
+        self._lite_owned = frozenset(self._lite_owned) | (lite_client.owned_jobs() & {"menubar"})
+        self._face_sent = None
+        self._sync_item()
+
+    def _sync_item(self) -> None:
+        """Main thread: this Mint has its own menu bar item only when the user wants one (pref menubar_icon) and no live
+        Lite owns it - never two icons (Lite's announcement removes ours at once; the 2 s poll is the backstop). Lite owns it: its face follows this Mint's state through `_push_face`."""
+        want = prefs.get("menubar_icon") is not False and not self._lite_has_menubar()
+        if want and self._item is None:
+            from mint.app import lite_client
+            if "menubar" in lite_client.owned_jobs():       # a Lite published it since our last look: never two icons
+                self._lite_owned = frozenset(self._lite_owned) | {"menubar"}
+                return self._apply_face()
+            bar = _status_bar()
+            self._item = bar.statusItemWithLength_(AppKit.NSVariableStatusItemLength)
+            self._item.button().setTitle_(GLYPHS["starting"])
+            self._item.button().setToolTip_(prefs.name())
+            self._view = FaceView(self._item.button())
+            menu = AppKit.NSMenu.alloc().init()
+            menu.setAutoenablesItems_(False)
+            menu.setDelegate_(self._handler)
+            self._fill_menu(menu)
+            self._item.setMenu_(menu)
+        elif not want and self._item is not None:
+            _status_bar().removeStatusItem_(self._item)
+            self._item = self._view = None
+        self._apply_face()
+
+    def _push_face(self, state: str) -> None:
+        """Tell Lite (which draws the one menu bar icon) what this Mint is doing. Any thread; the newest state wins and
+        one worker sends it, so a burst of changes is one or two small socket calls."""
+        with self._push_lock:
+            self._face_want = state
+            if self._pushing or state == self._face_sent:
+                return
+            self._pushing = True
+        threading.Thread(target=self._push_loop, daemon=True, name="menubar-face").start()
+
+    def refresh_usage(self) -> None:
+        """From the 2 s poll (no timer of its own): while Lite draws the icon, write the usage line again when the last one is
+        a minute old - the file is only trusted for ten minutes, so an idle Mint keeps it fresh. A thread: it reads caches
+        but is not for the main thread."""
+        if self._lite_has_menubar() and time.monotonic() - getattr(self, "_usage_at", -1e9) >= 60:
+            threading.Thread(target=self._push_usage, daemon=True, name="usage-line").start()
+
+    def _push_usage(self) -> None:
+        """Write the plan-usage line (from agent_checks' cache, no network) where Lite's menu reads it, at most once a minute."""
+        now = time.monotonic()
+        if now - getattr(self, "_usage_at", -1e9) < 60:
+            return
+        self._usage_at = now
+        try:
+            from mint.tools import agent_checks
+            from mint.app import lite_client
+            lite_client.write_usage(agent_checks.limits_line(live=False, fetch_account=False))
+        except Exception:
+            log.debug("usage line", exc_info=True)
+
+    def _push_loop(self) -> None:
+        import os
+
+        from mint.app import lite_client
+        self._push_usage()
+        while True:
+            with self._push_lock:
+                want = self._face_want
+                if want == self._face_sent:
+                    self._pushing = False
+                    return
+            answer = lite_client.request("face", 1.0, state=want, pid=os.getpid())
+            with self._push_lock:
+                if not answer.get("ok"):
+                    self._pushing = False              # Lite is busy or gone: the next change (or its return) tries again
+                    return
+                self._face_sent = want
 
     def register_shortcuts(self) -> None:
         """(Re)register the global shortcuts from settings.json."""
@@ -263,6 +276,7 @@ class Presence:
         never stop working - and steps aside when Lite is back (watch_lite below)."""
         from mint.app import lite_client
         self._lite_owned = lite_client.owned_jobs()
+        self._lite_pid = int((lite_client.read_owner() or {}).get("pid") or 0)
         self._lite_look = (lite_client.pid_stamp(), time.monotonic())
 
     def _register_dictation(self, keys: dict) -> None:
@@ -282,15 +296,24 @@ class Presence:
         """From the 2 s settings poll: one stat of lite.pid; a full look when it was replaced or removed, and every 30 s
         (a Lite that was killed leaves its file behind). The shortcuts move to whoever owns them now."""
         from mint.app import lite_client
+        self.refresh_usage()
+        if self._lite_has_menubar() and (self._face_want is None or self._face_sent != self._face_want):
+            self._apply_face()                     # a push that failed (Lite busy) is tried again here
         stamp, looked = getattr(self, "_lite_look", (None, 0.0))
         now = time.monotonic()
         current = lite_client.pid_stamp()
-        if current == stamp and now - looked < LITE_LOOK_EVERY:
-            return
+        dead = self._lite_has_menubar() and bool(getattr(self, "_lite_pid", 0)) and not lite_client.alive(self._lite_pid)
+        if current == stamp and now - looked < LITE_LOOK_EVERY and not dead:
+            return                                 # (a killed Lite is found here, by one kill(pid, 0) per poll - not 30 s later)
         was = getattr(self, "_lite_owned", frozenset())
         self._lite_look = (current, now)
+        if current != stamp:
+            self._face_sent = None                 # a new Lite (even one owning the same jobs) knows nothing of our state yet
         if lite_client.owned_jobs() != was:
             self.register_shortcuts()
+            self._sync_item()
+        elif current != stamp:
+            self._apply_face()
 
     # --- menus --------------------------------------------------------------------
 
@@ -433,12 +456,19 @@ class Presence:
         if action == "console" and self.hud is not None:
             AppHelper.callAfter(self._toggle_console)
             return
+        if action == "console_open" and self.hud is not None:
+            AppHelper.callAfter(self._open_console)            # open it; never close one that is already open
+            return
         if action == "hide" and self.hud is not None:
             self.hud.toggle_hidden()                 # main thread inside
             return
         callback = self.callbacks.get(action)
         if callback:
             threading.Thread(target=callback, args=args, daemon=True).start()
+
+    def _open_console(self) -> None:
+        if not self.hud.console_open:
+            self._toggle_console()
 
     def _toggle_console(self) -> None:
         opening = not self.hud.console_open
@@ -481,63 +511,16 @@ class Presence:
         AppHelper.callLater(seconds + 0.05, self._apply_face)
 
     def _apply_face(self) -> None:
-        if self._item is None:
-            return
-        import time
-        button = self._item.button()
         state = self._state
         if self._flash is not None:
             if time.monotonic() < self._flash[1]:
                 state = self._flash[0]
             else:
                 self._flash = None
-        if not prefs.get("menubar_face"):
-            if self._face_key is not None:
-                button.setImage_(None)
-                self._face_key = None
-                self._show_dot(None, False)
-            button.setTitle_(GLYPHS.get(self._state, "○"))
-            return
-        eyes, mouth, colour, blink = FACES.get(state, FACES["starting"])
-        key = (eyes, mouth, colour, blink)
-        if key == self._face_key:
-            return                         # redraw only when the face changes
-        self._face_key = key
-        shape = (eyes, mouth, colour is not None)
-        if shape not in self._faces:
-            self._faces[shape] = face_image(*shape)
-        button.setTitle_("")
-        button.setImage_(self._faces[shape])
-        button.setImagePosition_(AppKit.NSImageOnly)
-        self._show_dot(colour, blink)
-
-    def _show_dot(self, colour, blink: bool) -> None:
-        """The state dot at the face's top left: a coloured layer over the template image, so the
-        face keeps the menu bar's own tint and the dot keeps its colour."""
-        import Quartz
-
-        from mint.ui import kinetics
-        button = self._item.button()
-        if colour is None:
-            if self._dot is not None:
-                self._dot.setHidden_(True)
-            return
-        if self._dot is None:
-            self._dot = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, DOT, DOT))
-            self._dot.setWantsLayer_(True)
-            self._dot.layer().setCornerRadius_(DOT / 2)
-            button.addSubview_(self._dot)
-        bounds = button.bounds()
-        ox = (bounds.size.width - FACE) / 2 + DOT_AT[0] - DOT / 2
-        top = (bounds.size.height - FACE) / 2 + DOT_AT[1] - DOT / 2
-        y = top if button.isFlipped() else bounds.size.height - top - DOT
-        self._dot.setFrame_(AppKit.NSMakeRect(round(ox * 2) / 2, round(y * 2) / 2, DOT, DOT))
-        self._dot.setHidden_(False)
-        layer = self._dot.layer()
-        layer.setBackgroundColor_(Quartz.CGColorCreateSRGB(*colour, 1.0))
-        layer.removeAnimationForKey_("blink")
-        if blink and not kinetics.reduce_motion():
-            kinetics.pulse(layer, key="blink", seconds=1.1, low=0.25, high=1.0)
+        if self._lite_has_menubar():
+            self._push_face(state)                 # Lite draws it
+        elif self._view is not None:
+            self._view.apply(state)
 
     def set_paused(self, paused: bool) -> None:
         self.set_state("paused" if paused else ("sleeping" if self.hands_free else "awake"))

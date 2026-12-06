@@ -214,13 +214,48 @@ def _codex_problem() -> str:
 
 def page(win, page, facts: dict) -> None:
     """AI models & agents, in the order people need it: the keys, what happens when a model can't answer, the plans
-    you pay for (sign in once), which one thinks, Cody's engine, the other agents, and the coding apps' pop-ups."""
+    you pay for (sign in once), which one thinks, Cody's engine, the other agents, and the coding apps' pop-ups. A hero
+    card on top says, at a glance, what thinks and what to do first."""
+    _hero(win, page, facts)
     _keys_section(win, page, facts)
     _backups_section(win, page, facts)
     win._anchor(page, "plans")
     win._part(page, "plans", lambda p, f: _plans_part(win, p, f), "Subscriptions")
     _agents_section(win, page, facts)
-    win._part(page, "coding", win._coding_section, "Notch pop-ups from coding apps")
+    win._part(page, "coding", win._coding_section, "Your coding apps")
+
+
+def _hero(win, page, facts: dict) -> None:
+    """The top of the page: no Gemini key -> the one thing to do; else what thinks (and its model), who codes, and
+    how many keys. Reads prefs, the environment and the plans' facts already cached (nothing slow)."""
+    from mint.core import gemini_keys
+    from mint.core import prefs
+    from mint.ui import settings as sw
+    tint = sw.PAGE_TINTS["models"]
+    if not gemini_keys.keys():
+        win._hero(page, "Add your Gemini key to start", "Mint's voice runs on it. It's free at "
+                  "aistudio.google.com/apikey - paste it here and Mint can talk.", tint, "key.fill",
+                  [("Add key…", 100, lambda: _ask_key(win, "GEMINI_API_KEY", "Gemini Key 1", required=True), True)])
+        page.end()
+        return
+    brain = prefs.get("brain")
+    name = dict(BRAINS).get(brain, "Gemini (default)").replace(" (default)", "")
+    bits = []
+    if brain in MODEL_PREFS:
+        model = dict(_model_options(brain)).get(prefs.get(MODEL_PREFS[brain]) or "", "")
+        if model:
+            bits.append(model.split(" - ")[0].split(" (")[0])
+    cached = sw._FACTS_CACHE.get("plans")
+    plans = cached[1][1] if cached and cached[1][0] else {}
+    cody = plans.get("cody") or {}
+    if cody.get("engine") in registry.ENGINE_NAMES and not (plans.get("coder") or {}).get("off"):
+        bits.append(f"Cody codes with {registry.ENGINE_NAMES[cody['engine']]}")
+    keys = len(gemini_keys.keys()) + sum(1 for p in KEYED if os.environ.get(catalog.PROVIDERS[p]["env"], "").strip())
+    bits.append(f"{keys} API key{'s' if keys != 1 else ''}")
+    words = " · ".join(bits) + ". Gemini is the voice, and answers whenever " + \
+        ("the plan can't." if brain in PLAN_NAMES else "it's asked.")
+    win._hero(page, f"Mint thinks with {name}", words, tint, "brain.head.profile.fill")
+    page.end()
 
 
 def _plans_part(win, page, facts: dict) -> None:
@@ -421,7 +456,9 @@ def _used_for(kind: str, facts: dict) -> list[str]:
 def _subscriptions_section(win, page, facts: dict) -> None:
     """One row per plan - Claude, ChatGPT, Google AI Pro - each signed in once, for everything here (the thinking
     brain, Cody). Connect… when signed out, Disconnect when signed in, Details… for the model, limits and Test."""
-    page.section("Subscriptions", icon=("person.badge.key.fill", (0.55, 0.45, 0.95)))
+    from mint.ui import settings as sw
+    page.section("Subscriptions", icon=("person.badge.key.fill", sw.PLANS_TINT))
+    sw._tint(page.card, sw.PLANS_TINT, 0.05, 0.25)          # Mint's own sign-ins: purple; your coding apps: orange
     for kind, title, icon, app in PLANS:
         state = plan_state(kind, facts.get(kind) or {})
         used = _used_for(kind, facts)
@@ -1418,8 +1455,10 @@ def _agents_section(win, page, facts: dict) -> None:
         if registry.is_coder(agent):
             continue
         models = agent.get("models") or []
-        detail = (f"{agent.get('role', '')}\nModel: {models[0] if models else '?'}"
-                  + (f"  ·  backups: {', '.join(models[1:])}" if models[1:] else ""))
+        detail = agent.get("role", "")
+        if win._advanced():                  # the models only with All settings (Edit… shows them anyway)
+            detail += (f"\nModel: {models[0] if models else '?'}"
+                       + (f"  ·  backups: {', '.join(models[1:])}" if models[1:] else ""))
         buttons = [("Edit…", 80, lambda a=agent["name"]: _edit_agent(win, a))]
         if agent["name"].lower() not in BUILT_IN:
             buttons.append(("Remove", 84, lambda a=agent["name"]: _remove_agent(win, a)))

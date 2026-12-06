@@ -1,6 +1,6 @@
 // Mint Lite: the small resident Python helper that owns dictation (fn) and the clipboard history, so the full Mint
-// loads only when the user talks to it. The Ear starts it at launch, starts it again when it exits (after 1 s, 5 s, 30 s,
-// then every 2 min while it keeps dying within a minute of starting), and stops it when the Ear quits. If the Ear is
+// loads only when the user talks to it. The Ear starts it at launch, starts it again when it exits (after 1 s, 5 s, 10 s, then every 10 s - the
+// menu bar icon is Lite's, so a Lite that is down while Mint rests means NO icon: keep that window short - while it keeps dying within a minute of starting), and stops it when the Ear quits. If the Ear is
 // killed instead, Lite sees its parent go (a kernel event) and exits by itself.
 // Exit 78 means another Lite holds lite.pid: no respawn loop - wait (a cheap kill(pid, 0) every 2 minutes) until that pid
 // is gone. A Lite whose main thread is wedged keeps its pid but stops beating lite.pid (a main-run-loop timer): while the
@@ -14,8 +14,9 @@ import CoreGraphics
 import Foundation
 
 final class LiteSupervisor {
-    /// Seconds to wait before starting it again after the 1st, 2nd, 3rd, 4th (and every later) quick exit.
-    static let backoff: [Double] = [1, 5, 30, 120]
+    /// Seconds to wait before starting it again after the 1st, 2nd, 3rd, 4th (and every later) quick exit. Never more than 10 s:
+    /// Lite owns the menu bar icon, and while Mint rests nothing else shows (a crash loop still ends in giveUpWait).
+    static let backoff: [Double] = [1, 5, 10, 10]
     /// Ran this long and then exited: a fresh start, not a crash loop.
     static let healthy: TimeInterval = 60
     /// A beat (lite.pid's modification time) older than this, with the display awake, is a wedged Lite: 3 beats of 30 s and a margin.
@@ -39,6 +40,7 @@ final class LiteSupervisor {
     private var lastWake = Date.distantPast
     private var wakeObserver: NSObjectProtocol?
     var pidFile: String { Bundled.root + "/lite.pid" }
+    var onChange: (() -> Void)?       // Lite stopped (the Ear's own small icon may be needed now)
 
     /// The module to run: the packaged layout's, or the flat one of a source checkout.
     static func module(root: String) -> String {
@@ -167,6 +169,7 @@ final class LiteSupervisor {
         guard process?.processIdentifier == pid else { return }
         process = nil
         guard !stopping else { return }
+        onChange?()
         if let startedAt, Date().timeIntervalSince(startedAt) > Self.healthy { failures = 0 }
         if status == 78 && reason == .exit {
             // Another Lite holds lite.pid (a leftover of an Ear that was killed, a second Ear). Not a crash: wait for it to go.

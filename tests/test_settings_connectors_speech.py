@@ -99,14 +99,14 @@ def test_dictation_page_leads_with_the_common_things_and_hides_the_rest(fresh_pr
     win = _window()
     doc = _build(win, "speech", SPEECH).doc
     words, buttons = _texts(doc), _buttons(doc)
-    for wanted in ("Dictate key", "Language you speak", "Names, product words, jargon"):
+    for wanted in ("Recent dictations", "Dictate key", "Language you speak", "Names, product words, jargon"):
         assert wanted in words
-    assert words.index("Dictate key") < words.index("Names, product words, jargon")
-    # rarely used groups are one row each, with a button, not rows of their own
-    for title in ("Models on this Mac", "Meetings and helpers", "History"):
-        assert title in words
-    assert "Model 2" not in words and "Meeting transcripts" not in words and "Keep the recordings" not in words
-    assert buttons.count("Show") == 3
+    assert words.index("Recent dictations") < words.index("Dictate key") < words.index("Names, product words, jargon")
+    # one speech model, and the rarely used rows are one More row with a button
+    assert "Model 1  ✓ in use" in words and "Model 2" not in words
+    assert "Storage and more" in words
+    assert "Meeting transcripts" not in words and "Keep the recordings" not in words
+    assert "Show other models" in buttons and buttons.count("Show") == 1
 
 
 def test_dictation_more_rows_open_sheets_with_the_hidden_rows(fresh_prefs, theme):
@@ -117,16 +117,17 @@ def test_dictation_more_rows_open_sheets_with_the_hidden_rows(fresh_prefs, theme
     settings_sheets.open_sheet = lambda w, title, build, *a, **k: opened.append(
         (title, real(w, title, build, present=False)))
     try:
-        for button in [v for v in _views(page.doc) if isinstance(v, AppKit.NSButton) and str(v.title()).rstrip("….") == "Show"]:
-            button.performClick_(None)
+        for name in ("Show other models", "Show"):
+            for button in [v for v in _views(page.doc) if isinstance(v, AppKit.NSButton)
+                           and str(v.title()).rstrip("….") == name]:
+                button.performClick_(None)
     finally:
         settings_sheets.open_sheet = real
-    assert [t for t, _ in opened] == ["Models on this Mac", "Meetings and helpers", "History"]
+    assert [t for t, _ in opened] == ["Speech models", "Storage and more"]
     sheet_words = {t: _texts(s.doc) for t, s in opened}
-    assert "Model 2" in sheet_words["Models on this Mac"] and "Model 1  ✓ in use" in sheet_words["Models on this Mac"]
-    assert "Meeting transcripts" in sheet_words["Meetings and helpers"] and "Model 4" in sheet_words[
-        "Meetings and helpers"]
-    assert "Keep the recordings" in sheet_words["History"]
+    assert "Model 2" in sheet_words["Speech models"] and "Model 1  ✓ in use" in sheet_words["Speech models"]
+    assert "Meeting transcripts" in sheet_words["Storage and more"] and "Model 4" in sheet_words["Storage and more"]
+    assert "Keep the recordings" in sheet_words["Storage and more"]
 
 
 def test_dictation_all_settings_shows_everything_inline(fresh_prefs, theme):
@@ -134,7 +135,7 @@ def test_dictation_all_settings_shows_everything_inline(fresh_prefs, theme):
     win = _window()
     doc = _build(win, "speech", SPEECH).doc
     words = _texts(doc)
-    for wanted in ("Model 2", "Meeting transcripts", "Keep the recordings", "Model 4"):
+    for wanted in ("Meeting transcripts", "Keep the recordings", "Model 4"):
         assert wanted in words
     assert "Show" not in _buttons(doc)
 
@@ -175,35 +176,36 @@ def test_connectors_page_is_short_with_show_all_rows(fresh_prefs, theme):
     win = _window()
     doc = _build(win, "connectors", _facts()).doc
     words, buttons = _texts(doc), _buttons(doc)
-    assert words.index("Add a connector") < words.index("Connected") < words.index("Ready to connect")
-    for title in ("Connected App 0", "Connected App 3", "Mac App 0", "Mac App 2", "Suggested 0"):
-        assert title in words
-    for hidden in ("Connected App 5", "Mac App 6", "Suggested 5"):
-        assert hidden not in words
-    assert "Show all 7" in buttons
-    assert any(b.startswith("Show all") for b in buttons)
-    # the rarely used actions are More… rows
-    assert "Your app actions" in words and "Teach Mint an app's actions" in words
-    assert "Plan it" not in buttons and "Show" in buttons
+    assert "Add a connector" in buttons                          # the hero's one button; the long list is behind it
+    assert words.index("Connected") < words.index("On this Mac") < words.index("Make your own")
+    for title in ("Connected App 0", "Connected App 6", "Mac App 0", "Mac App 3"):
+        assert title in words                                    # tiles: what works, then installed apps
+    for hidden in ("Mac App 4", "Mac App 8", "Suggested 0", "iCloud"):
+        assert hidden not in words                               # the rest is in the Add a connector picker
+    assert not any("Suggested" in w for w in words)
+    # the rarely used actions are a More… row
+    assert "Teach Mint an app's actions" in words and "Plan it" not in buttons and "Open" in buttons
 
 
-def test_connectors_show_all_opens_every_row_in_a_sheet(fresh_prefs, theme):
+def test_connectors_picker_opens_the_rest_in_a_sheet(fresh_prefs, theme, monkeypatch):
+    data = _facts()                                              # (the sheet reads the page's facts again: ours)
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_connectors", lambda self: data)
     win = _window()
-    page = _build(win, "connectors", _facts())
+    page = _build(win, "connectors", data)
     opened = []
     real = settings_sheets.open_sheet
     settings_sheets.open_sheet = lambda w, title, build, *a, **k: opened.append(
         (title, real(w, title, build, present=False)))
     try:
         for button in [v for v in _views(page.doc) if isinstance(v, AppKit.NSButton)
-                       and str(v.title()).startswith("Show all")]:
+                       and str(v.title()).startswith("Add a connector")]:
             button.performClick_(None)
     finally:
         settings_sheets.open_sheet = real
-    titles = [t for t, _ in opened]
-    assert any(t.startswith("Apps on this Mac") for t in titles)
-    sheet = dict(opened)[next(t for t in titles if t.startswith("Apps on this Mac"))]
-    assert {f"Connected App {i}" for i in range(7)} <= set(_texts(sheet.doc))
+    assert [t for t, _ in opened] == ["Add a connector"]
+    words = set(_texts(dict(opened)["Add a connector"].doc))
+    assert {"Mac App 4", "Mac App 8", "Suggested 0", "Suggested 5", "iCloud"} <= words
+    assert not words & {f"Connected App {i}" for i in range(7)}   # those are tiles on the page
 
 
 def test_connectors_all_settings_builds_the_make_your_own_rows_inline(fresh_prefs, theme):
@@ -230,4 +232,4 @@ def test_no_connector_is_listed_twice(fresh_prefs, theme):
 def test_connectors_page_without_any_apps_builds(fresh_prefs, theme):
     win = _window()
     doc = _build(win, "connectors", {"snap": {"custom": []}, "groups": {}, "real": []}).doc
-    assert "Add a connector" in _texts(doc) and "Connected" in _texts(doc)
+    assert "Add a connector" in _buttons(doc) and "Nothing connected yet" in _texts(doc)

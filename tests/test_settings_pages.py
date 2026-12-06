@@ -149,18 +149,23 @@ def test_general_has_no_duplicate_advanced_switch_and_one_closing_card():
     words = _texts(_built(_window(), "general").doc)
     assert "Show advanced settings" not in words and "Settings window" not in words
     assert "More behaviour options" in words and "Ask before deleting or changing" not in words
-    assert "Getting to know Mint" in words and "Quit Mint" in words and "Restart Mint" in words
+    assert "Getting to know Mint" in words and "Restart or quit Mint" in words and "Quit Mint" not in words
     assert "Behaviour" in words and "Assistant" in words
+    assert "Mint in the menu bar" in words and "Personality" not in words   # Essentials: the basics (menu bar visible)
 
 
 def test_general_more_row_opens_the_technical_rows_in_a_sheet(monkeypatch):
     built = _sheets(monkeypatch)
     win = _window()
     page = _built(win, "general")
-    row = next(b for b in _buttons(page.doc) if _plain(b.title()) == "Show")
-    _press(win, row)
-    assert built and "Ask before deleting or changing" in _texts(built[0].doc)
-    assert "Visible in screen sharing" in _texts(built[0].doc)
+    for row in [b for b in _buttons(page.doc) if _plain(b.title()) == "Show"]:
+        _press(win, row)
+    sheets = {s.title: s for s in built}
+    assert "Ask before deleting or changing" in _texts(sheets["More behaviour options"].doc)
+    assert "Visible in screen sharing" in _texts(sheets["More behaviour options"].doc)
+    assert "Mint in the menu bar" not in _texts(sheets["More behaviour options"].doc)    # it is on the page itself
+    assert "Personality" in _texts(sheets["Personality and about you"].doc)
+    assert "Quit Mint" in _texts(sheets["Restart or quit Mint"].doc)
 
 
 def test_more_rows_are_inline_with_all_settings():
@@ -176,24 +181,25 @@ def test_more_rows_are_inline_with_all_settings():
 def test_looks_groups_view_and_sounds():
     words = _texts(_built(_window(), "looks").doc)
     assert "View" in words and "Sounds" in words and "Little sounds" in words and "Volume" in words
-    for more in ("Face and animation", "Notch parts", "Which sounds"):
+    for more in ("More view options", "Face and animation", "Notch parts", "Which sounds"):
         assert more in words
     for rare in ("Face on the orb", "Words in the notch", "Hear them", "Expressions during conversation"):
         assert rare not in words
     assert "Open the full notch after" not in words                # only in notch mode
     prefs.set("notch_mode", True)
+    assert "Open the full notch after" not in _texts(_built(_window(), "looks").doc)      # behind More view options
+    prefs.set("settings_advanced", True)
     assert "Open the full notch after" in _texts(_built(_window(), "looks").doc)
 
 
 def test_voice_keeps_the_basics_and_folds_the_technical_rows():
     words = _texts(_built(_window(), "voice").doc)
-    for basic in ("Microphone test", "Your voice", "Wake word", "Microphone and speaker", "Calls and meetings",
-                  "During calls", "Sensitivity", "Voice lock"):
+    for basic in ("Is Mint hearing me?", "Voice lock", "Wake word", "Microphone and speaker", "Calls and meetings",
+                  "During calls", "Sensitivity"):                     # round 2: the test and training are the hero
         assert basic in words, basic
     for rare in ("Echo cancellation", "Voice lock strictness", "Ignore talk meant for others", "New wake phrase"):
         assert rare not in words, rare
-    for more in ("More voice lock options", "Your own wake phrase", "More microphone options", "Other call apps"):
-        assert more in words, more
+    assert "More voice options" in words                                  # round 2: one More… row
     prefs.set("settings_advanced", True)
     words = _texts(_built(_window(), "voice").doc)
     assert "Echo cancellation" in words and "New wake phrase" in words and "Voice lock strictness" in words
@@ -216,8 +222,7 @@ def test_shortcuts_and_files_do_not_repeat_each_other():
     assert "Open the clipboard" in _texts(_built(_window(), "shortcuts").doc)
     prefs.set("settings_advanced", False)
     files = _texts(_built(_window(), "files").doc)
-    assert {"On or off", "Works on", "Wheel", "AI actions", "Wheel shortcut", "Full card shortcut",
-            "Finder details"} <= set(files)
+    assert {"Wheel", "AI actions", "Wheel shortcut", "Full card shortcut"} <= set(files)   # round 2: hero + More
     assert "Shortcuts" not in files and "In Finder" not in files and "Try it" not in files
 
 
@@ -236,21 +241,32 @@ def test_accounts_has_no_api_key_rows_but_a_link_to_the_ai_page(monkeypatch):
     assert "keys" in win._anchors and {"google", "meet", "telegram", "email"} <= set(win._anchors)
 
 
-def test_accounts_telegram_and_email_are_one_row_each_and_open_sheets(monkeypatch):
+def _tiles(doc):
+    return [v for v in _views(doc) if isinstance(v, settings_window._SettingsTile)]
+
+
+def test_accounts_google_telegram_and_email_are_tiles_that_open_sheets(monkeypatch):
     built = _sheets(monkeypatch)
     win = _window()
     page = _built(win, "accounts")
     words = _texts(page.doc)
-    assert "Control Mint from anywhere" in words
-    assert "Telegram remote control" not in words and "Email control" not in words        # their cards are sheets
-    assert any(w.startswith("Not set up.") and "Telegram" in w for w in words)
-    set_up = [b for b in _buttons(page.doc) if _plain(b.title()) == "Set up"]
-    assert len(set_up) >= 2
-    for button in set_up:
-        _press(win, button)
+    assert "Your accounts" in words
+    assert "Telegram remote control" not in words        # their cards are sheets
+    tiles = {t.item["title"]: t for t in _tiles(page.doc)}
+    assert set(tiles) == {"Google", "Telegram", "Email control"}
+    assert tiles["Telegram"].chip.label.stringValue() == "Set up"
+    for tile in tiles.values():
+        tile.on_click(tile)
     sheets = {s.title: s for s in built}
     assert "Telegram remote control" in _texts(sheets["Telegram"].doc)
     assert "Email control" in _texts(sheets["Email control"].doc)
+    assert "Gmail and Calendar" in _texts(sheets["Google"].doc)
+
+
+def test_accounts_google_rows_are_inline_with_all_settings():
+    prefs.set("settings_advanced", True)
+    words = _texts(_built(_window(), "accounts").doc)
+    assert "Gmail and Calendar" in words and "Google Meet (sign in once)" in words
 
 
 def test_accounts_row_says_where_telegram_stands():
@@ -275,29 +291,32 @@ def test_select_with_a_telegram_anchor_opens_its_sheet(monkeypatch):
     assert [s.title for s in built] == ["Telegram"] and "telegram" not in win._opened
 
 
-def test_meetings_are_grouped():
-    page = _built(_window(), "meetings")
-    words = _texts(page.doc)
-    assert {"Taking notes", "During and after the call", "Recording details"} <= set(words)
-    assert "Offer to take notes on calls" in words and "Record meetings automatically" in words
-    assert "Suggest actions during the call" in words and "Brief me before meetings" in words
-    for rare in ("Stop recording after the call ends", "Keep the recording", "Keep meetings for", "Recognise voices",
-                 "Transcribe with"):
-        assert rare not in words, rare
+def test_meetings_have_a_hero_call_tiles_and_one_more_row():
     win = _window()
-    _built(win, "meetings")
-    assert "meetings" in win._anchors
+    page = _built(win, "meetings")
+    words = _texts(page.doc)
+    assert words[0] == "Meeting notes" and "Record meetings automatically" in words
+    assert "Open Mint notes" in _titles(page.doc)
+    assert {"Zoom", "Google Meet", "Microsoft Teams"} <= {t.item["title"] for t in _tiles(page.doc)}
+    assert "More meeting options" in words
+    for rare in ("Offer to take notes on calls", "Suggest actions during the call", "Brief me before meetings",
+                 "Add a site…", "Stop recording after the call ends", "Keep the recording", "Recognise voices"):
+        assert rare not in words, rare
+    assert {"meetings", "meeting_rules"} <= set(win._anchors)
     prefs.set("settings_advanced", True)
     words = _texts(_built(_window(), "meetings").doc)
-    for rare in ("Stop recording after the call ends", "Keep the recording", "Keep meetings for", "Recognise voices",
-                 "Transcribe with"):
+    for rare in ("Offer to take notes on calls", "Suggest actions during the call", "Brief me before meetings",
+                 "Add a site…", "Calendar events", "Recording log", "Stop recording after the call ends",
+                 "Keep the recording", "Keep meetings for", "Recognise voices", "Transcribe with"):
         assert rare in words, rare
 
 
 def test_storage_merges_clipboard_and_privacy():
     words = _texts(_built(_window(), "storage").doc)
     assert "Clipboard and privacy" in words and "Clipboard" not in words and "Privacy" not in words
-    assert "Activity timeline" in words and "Screenshots go to" in words
+    assert "Activity timeline" in words and "Screenshots go to" not in words and "8 of 8 allowed" in words
+    prefs.set("settings_advanced", True)
+    assert "Screenshots go to" in _texts(_built(_window(), "storage").doc)
 
 
 def test_help_keeps_editable_files_in_the_advanced_sheet():
@@ -305,7 +324,8 @@ def test_help_keeps_editable_files_in_the_advanced_sheet():
     for advanced in (False, True):
         prefs.set("settings_advanced", advanced)
         words = _texts(_built(_window(), "help").doc)
-        assert "Advanced" in words and "Edit settings as text" not in words and "What Mint did" not in words
+        assert ("Advanced" in words) == advanced and ("Troubleshooting" in words) != advanced
+        assert "Edit settings as text" not in words and "What Mint did" not in words
 
 
 def test_pages_stay_quick(monkeypatch):

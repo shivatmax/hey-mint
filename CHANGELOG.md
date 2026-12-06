@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.5 (2026-12-06)
+
+- **Settings, simpler and more colourful:** pages are shorter, with coloured tiles instead of long lists.
+  AI models & agents keeps "Your coding apps" (Claude Code, Codex) apart from "Subscriptions" (Claude, ChatGPT,
+  Google AI Pro), each with one Connect button. Dictation shows only the model you use (others under "More") and a
+  recent-dictations tile at the top to copy one again. Connectors shows the ones you connected as tiles, plus a picker
+  to add more; "Suggested for you" and the confusing "Not checked" text are gone, and the Brave row no longer talks
+  about Chrome. Meetings is shorter: call apps as tiles and a "Mint notes" button. Permissions show as chips.
+- **Mint is always in the menu bar:** a small Mint icon stays in the menu bar even when Mint is resting. Its menu has
+  Talk to Mint, Meeting notes, Record meeting, Clipboard history, File actions, Pause everything and Settings.
+  Opening the Hey Mint app again opens Settings. You can hide the icon in General ▸ Behaviour.
+- **Google AI Pro works:** signing in no longer ends in a "missing event field" error. Mint uses Google's model for
+  text only, with every tool switched off (checked before each run); Gemini still looks at pictures. Still Beta.
+  Faster: Mint starts Google's app while you are still speaking, so an answer takes about 3 s instead of 8.
+- **Lighter:** Mint Lite starts with fewer imports, the usage line reads a small file instead of asking Claude, and
+  Mint no longer checks your Claude account while idle.
+
 ## 0.9.4 (2026-12-06)
 
 - **Settings, rebuilt:** pages in four groups with a search field; most-used first. AI models & agents is now short:

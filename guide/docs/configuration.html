@@ -26,6 +26,7 @@
     <tr><td><code>.env</code></td><td>Your API keys and the <a href="#config-env">environment variables</a>, one <code>NAME=value</code> per line, readable only by you. Settings ▸ AI models &amp; agents ▸ API keys writes it for you.</td></tr>
     <tr><td><code>custom.json</code></td><td>Your accounts, Slack workspaces, aliases and routines (copy <code>custom.example.json</code> to start). Open it from Settings ▸ Updates &amp; Help ▸ Advanced ▸ <em>Edit your own names and routines</em>.</td></tr>
     <tr><td><code>providers.json</code></td><td>The agents' model choices from Settings ▸ AI models &amp; agents: custom OpenAI-compatible endpoints, the Ollama address, backup models.</td></tr></table></div>
+  <figure class="clip"><div class="frame" style="--w:460px"><picture><source srcset="../media/fa/settings-sheet-keys-dark.webp" media="(prefers-color-scheme: dark)"><img src="../media/fa/settings-sheet-keys-light.webp" width="1300" height="933" loading="lazy" alt="Settings ▸ AI models &amp;amp; agents ▸ Add or remove keys… writes .env for you."></picture></div><figcaption>Settings ▸ AI models &amp; agents ▸ <em>Add or remove keys…</em> writes <code>.env</code> for you.</figcaption></figure>
   <p>The downloaded app keeps these in <code>~/Library/Application Support/Hey Mint</code>; an app built from source with <code>./install.sh</code> keeps them in <code>~/Library/Application Support/Mint</code>. Updating or reinstalling keeps them.</p>
   <p class="note">Keys such as <code>shortcuts.toggle</code> live inside an object in the file: <code>"shortcuts": {"toggle": "cmd+j"}</code>. Values marked <i>empty</i> are <code>""</code> or <code>[]</code>, which means “use the built-in choice” as described.</p>
 </section>
@@ -165,6 +166,7 @@
     <tr id="set-settings-advanced"><td><code>settings_advanced</code></td><td>off</td><td>Show the advanced rows in Settings.</td></tr>
     <tr id="set-settings-goto"><td><code>settings_goto</code></td><td><i>empty</i></td><td>A Settings page another part of Mint asked to open (kept by Mint, read once).</td></tr>
     <tr id="set-stay-hidden"><td><code>stay_hidden</code></td><td>off</td><td>Hidden until needed: a plain notch until you point at it, hold the talk keys or Mint answers.</td></tr>
+    <tr id="set-menubar-icon"><td><code>menubar_icon</code></td><td>on</td><td>Mint in the menu bar: a small icon that shows Mint is running, even while it rests; its menu opens Settings, the clipboard and File actions, and quits (Settings ▸ General ▸ Behaviour).</td></tr>
     <tr id="set-bluetooth-mic"><td><code>bluetooth_mic</code></td><td>off</td><td>Listen with a Bluetooth headset's own mic instead of the Mac's (for a closed lid).</td></tr>
     <tr id="set-screenshot-to"><td><code>screenshot_to</code></td><td><code>both</code></td><td>Where screenshots go: <code>both</code> (a file and the clipboard), <code>clipboard</code> or <code>file</code>.</td></tr>
     <tr id="set-shortcuts-blocked"><td><code>shortcuts_blocked</code></td><td><i>empty</i></td><td>Apple Shortcuts Mint may not run, by name. Empty = all allowed.</td></tr>

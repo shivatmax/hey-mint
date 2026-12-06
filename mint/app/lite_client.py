@@ -28,7 +28,7 @@ SOCK_MAX = 100                  # sockaddr_un.sun_path is 104 bytes on macOS
 
 def lite_dir() -> Path:
     override = os.environ.get("MINT_LITE_DIR")
-    if override:
+    if override and os.path.isabs(override):          # (a relative one would mean "wherever the cwd happens to be": ignored)
         return Path(override)
     from mint.core import config
     return config.PROJECT_ROOT
@@ -57,6 +57,75 @@ def mint_recording() -> bool:
         return alive(int(json.loads(recording_here_path().read_text()).get("pid", 0)))
     except (OSError, ValueError, TypeError, AttributeError):
         return False
+
+
+def mint_path() -> Path:
+    """The full Mint writes {"pid", "pstart"} here while it runs, so Lite knows it is up without having been told its state."""
+    return lite_dir() / "mint.pid"
+
+
+def write_mint_pid(pid: int | None = None) -> None:
+    pid = os.getpid() if pid is None else pid
+    try:
+        path = mint_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"pid": pid, "pstart": process_start(pid)}))
+    except OSError:
+        pass
+
+
+def clear_mint_pid() -> None:
+    try:
+        mint_path().unlink()
+    except OSError:
+        pass
+
+
+def mint_running() -> int:
+    """The pid of the full Mint when it is up (its own pid file, a live process that is the one that wrote it), else 0."""
+    try:
+        row = json.loads(mint_path().read_text())
+        pid = int(row.get("pid", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+    return pid if pid > 1 and alive(pid) and same_process(row) else 0
+
+
+USAGE_MAX_AGE = 600.0            # a plan-usage line older than this is not shown
+
+
+def usage_path() -> Path:
+    """The full Mint writes its one-line plan usage here (agent_checks.limits_line, from its cache, refreshed by its 2 s poll at most once a minute) so
+    Lite's menu can show it without any network or any usage code of its own."""
+    return lite_dir() / "usage-line"
+
+
+def write_usage(line: str) -> None:
+    """An empty line removes the file (never a 0-byte one). The path is always absolute under lite_dir()."""
+    try:
+        path = usage_path()
+        if not line.strip():
+            path.unlink(missing_ok=True)
+            return
+        try:
+            if path.read_text() == line and time.time() - path.stat().st_mtime < USAGE_MAX_AGE / 3:
+                return                       # unchanged and fresh: no write while idle (renewed before it goes stale)
+        except OSError:
+            pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(line)
+    except OSError:
+        pass
+
+
+def read_usage() -> str:
+    try:
+        path = usage_path()
+        if time.time() - path.stat().st_mtime > USAGE_MAX_AGE:
+            return ""
+        return path.read_text().strip()[:200]
+    except OSError:
+        return ""
 
 
 def busy_path() -> Path:

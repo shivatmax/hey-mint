@@ -65,11 +65,32 @@ def _app_written(path: str) -> bool:
     return any(part == name or part.startswith(name) for name in APP_WRITTEN for part in rel.split(os.sep))
 
 
+SERIAL_FILES = {   # timing / footprint measurements: run alone, never next to other test workers (see `make test`)
+    "test_mint_lite.py", "test_mint_lite_meetings.py", "test_mint_lite_stability.py", "test_perf_wakeups.py",
+    "test_idle_tickers.py", "test_idle_cost.py", "test_battery_idle.py", "test_clipboard_pictures.py",
+    "test_menubar.py",
+}
+
+
+def _worker(config) -> bool:
+    return hasattr(config, "workerinput")          # a pytest-xdist worker (parallel run)
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if item.path.name in SERIAL_FILES:
+            item.add_marker(pytest.mark.serial)
+
+
 def pytest_configure(config):
     import tempfile
-    fd, log = tempfile.mkstemp(prefix="mint-guard-", suffix=".log")
-    os.close(fd)
-    os.environ["MINT_GUARD_LOG"] = log
+    config.addinivalue_line("markers", "serial: measures time or memory; run without parallel workers")
+    if _worker(config) and os.environ.get("MINT_GUARD_LOG"):
+        log = os.environ["MINT_GUARD_LOG"]          # (the controller's: it reads every worker's hits at the end)
+    else:
+        fd, log = tempfile.mkstemp(prefix="mint-guard-", suffix=".log")
+        os.close(fd)
+        os.environ["MINT_GUARD_LOG"] = log
     config._mint_guard_log = log
     system_guard.install()
     _before.update(_snapshot())
@@ -289,6 +310,15 @@ def pytest_unconfigure(config):
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
     """Fail the run when a test reached the real system or changed the user's real Mint files."""
+    if _worker(session.config):                      # parallel: hand the hits to the controller, which checks files
+        try:
+            with open(session.config._mint_guard_log, "a") as f:
+                for test, what in SYSTEM_HITS:
+                    f.write(f"{test}: {what}\n")
+        except (OSError, AttributeError):
+            pass
+        session.config._mint_exit_status = int(exitstatus)
+        return
     problems = []
     for test, what in SYSTEM_HITS:
         problems.append(f"system guard hit by {test}: {what}")

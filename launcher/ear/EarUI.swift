@@ -1,5 +1,4 @@
-// What Mint looks like while only the Ear is running: the same menu-bar glyph,
-// the orb where it was (the picture Mint took of itself before unloading,
+// What Mint looks like while only the Ear is running: the orb where it was (the picture Mint took of itself before unloading,
 // breathing gently), and the ⌘J shortcut. Any of them brings Mint back.
 
 import AppKit
@@ -26,32 +25,9 @@ final class EarUI: NSObject {
     // --- menu bar ------------------------------------------------------------------
 
     func show(name: String, paused: Bool, shortcut: String, notchMode: Bool = false) {
-        if item == nil {
-            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        }
-        item?.button?.title = paused ? "⏸" : "○"
-        item?.button?.toolTip = name
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let state = NSMenuItem(title: paused ? "Microphone off" : "Asleep — say the wake word", action: nil, keyEquivalent: "")
-        state.isEnabled = false
-        menu.addItem(state)
-        menu.addItem(.separator())
-        let open = NSMenuItem(title: "Open \(name)", action: #selector(openConsole), keyEquivalent: "")
-        open.target = self
-        if let parsed = EarUI.parse(shortcut) {
-            open.keyEquivalent = parsed.char
-            open.keyEquivalentModifierMask = parsed.flags
-        }
-        menu.addItem(open)
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-        settings.target = self
-        menu.addItem(settings)
-        menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit \(name)", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
-        item?.menu = menu
+        // The menu bar icon is Mint Lite's (mint/ui/menubar.py), loaded or not; the Ear's own (syncItem) exists only while
+        // Lite does not own one. The orb, the notch and the shortcut below are the Ear's while Mint is resting.
+        _ = (name, paused)
         if notchMode {
             hideOrb()
             showNotch()
@@ -61,6 +37,35 @@ final class EarUI: NSObject {
             showOrb()
         }
         register(shortcut)
+    }
+
+    /// The Ear's small icon: shown only while no live Lite owns the menu bar icon (a Lite that is down or still starting),
+    /// removed the moment one does. `wanted` is that check plus the user's menubar_icon setting (Controller.syncItem).
+    func syncItem(wanted: Bool, name: String) {
+        guard wanted else {
+            if let item { NSStatusBar.system.removeStatusItem(item) }
+            item = nil
+            return
+        }
+        guard item == nil else { return }
+        let made = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        made.button?.title = "○"
+        made.button?.toolTip = name
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let state = NSMenuItem(title: "\(name) is starting…", action: nil, keyEquivalent: "")
+        state.isEnabled = false
+        menu.addItem(state)
+        menu.addItem(.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Hey Mint", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+        made.menu = menu
+        item = made
     }
 
     func hide() {

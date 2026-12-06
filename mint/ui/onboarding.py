@@ -380,7 +380,7 @@ def _pop(view) -> None:
 
 SUBSCRIPTIONS = (
     # brain value, title, one line of what it is for, SF symbol, colour, where to get it, the app's name
-    ("google", "Google AI Pro", "Beta. Gemini 4 Hydrogen through the Antigravity app. Quick, and it can see and hear.",
+    ("google", "Google AI Pro", "Beta. Gemini 4 Hydrogen through the Antigravity app, for thinking in text. Gemini still looks at pictures.",
      "sparkles", BLUE, "https://antigravity.google/download", "Antigravity app"),
     ("claude", "Claude", "Your Claude plan: careful reasoning, and the bigger jobs.",
      "asterisk", ORANGE, "https://claude.com/download", "Claude app"),

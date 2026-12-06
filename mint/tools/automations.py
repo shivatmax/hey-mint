@@ -740,6 +740,21 @@ def _stop_all() -> int:
         return 0
 
 
+def flag_differs() -> bool:
+    """The pause flag file says something other than what this process believes (one stat)."""
+    try:
+        return _halt_file().exists() != halted()
+    except OSError:
+        return False
+
+
+def follow_flag() -> None:
+    """Someone else (Mint Lite's menu while it could not reach this Mint) wrote or removed the pause flag: apply it here too
+    (`_halted` is cached). Called from Mint's 2 s settings poll - one stat; the halt itself stops jobs, so not on the main thread."""
+    if flag_differs():
+        halt(_halt_file().exists(), "the flag file")
+
+
 def refused() -> str:
     """'' or why new work may not start now (background.start and the hub ask this)."""
     if halted():

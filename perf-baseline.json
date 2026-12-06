@@ -28,7 +28,8 @@
       "budget": "floor+15 and <=120",
       "version": "0.9.3",
       "status": "FAIL",
-      "how": "footprint -p <Lite pid>; vmmap: 413 MB 'Image IO' = decoded clipboard thumbnails (71 retina PNGs, 31 MB on disk). Fixed in source 2026-12-06 (gfx.picture)."
+      "how": "footprint -p <Lite pid>; vmmap: 413 MB 'Image IO' = decoded clipboard thumbnails (71 retina PNGs, 31 MB on disk). Fixed in source 2026-12-06 (gfx.picture).",
+      "note_0_9_4": "installed 0.9.4 read 108 MB right after install (floor 98.5 on 27.0)"
     },
     "live_lite_cpu_pct_120s": {
       "value": 0.01,
@@ -124,24 +125,24 @@
       "how": "Lite(hotkeys_on=False).init() wall clock in a scratch process"
     },
     "scratch_lite_footprint_idle_mb": {
-      "value": 38.4,
-      "after_120s": 111.1,
-      "budget": "floor(99.3)+15 = 114.3, <=120",
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "0.9.4 candidate (export perf6) with .pyc present, Lite(hotkeys_on=False).init()+start_background(), 3 s, scratch HOME: 38.4 MB = floor 26.6 + 11.8 (0.9.3 source: 38 on the same boot, no change). Without .pyc (PYTHONDONTWRITEBYTECODE=1) the same run reads 49 MB: compiling tools/clipboard.py costs ~10 MB that malloc keeps - the installed app writes pyc to ~/Library/Caches/Hey Mint/pycache, so measure with pyc",
-      "floor_mb": 26.6
+      "value": 36.4,
+      "before_fix": 40.3,
+      "budget": "floor(26.8)+15 = 41.8, <=120",
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "fp3-style harness (Lite(hotkeys_on=False, fake status bar).init()+start_background, 3 s, scratch HOME, pyc present): floor 26.8, no icon 38.7, icon 40.3 (+1.5 for the icon), after lazy urllib.request/difflib 36.4 (+9.6 over floor). Real icon + app run loop after the 45 s trim: 40 MB (footprint -p). Fix: local_speech imported urllib.request (-> http.client, email, ssl: 2.2 MB) and meetings imported difflib at module top",
+      "floor_mb": 26.8
     },
     "scratch_lite_cpu_pct_120s": {
-      "value": 0.08,
+      "value": 0.049,
       "budget": 0.3,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "proc_pid_rusage delta 120 s, python -m-like driver (hotkeys off)"
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "proc_pid_rusage delta 120 s, real menu bar icon, run loop (/tmp/p9/lite_run.py)"
     },
     "scratch_lite_wakeups_per_s": {
-      "value": 1.32,
+      "value": 1.33,
       "budget": 5,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "ri_interrupt_wakeups delta 120 s, same run"
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "ri_interrupt_wakeups delta 120 s, real icon (0.9.4 candidate without icon: 1.32)"
     },
     "scratch_lite_children": {
       "value": 0,
@@ -175,38 +176,39 @@
       "how": "Not changed. Tap is installTapOnBus bufferSize 4800 (100 ms at 48 kHz) = 10 tap callbacks/s, each doing call_soon_threadsafe into asyncio = ~10 more loop wakeups/s; that is most of the 22. Quiet bypass of voice processing already exists (engine.QUIET_FOR 3 s) and VP is only built when speakers are used. Proposal: bufferSize 9600 (200 ms, within AVAudioNode's 100-400 ms range): ~11/s, no change to rate or model (wake.py re-chunks to 1280 samples); costs up to +100 ms wake latency. Not implemented: needs a live accuracy check, and a scratch VP engine would silence the user's live mic"
     },
     "settings_window_open_ms": {
-      "value": 115,
+      "value": 105,
       "budget": 300,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "SettingsWindow.show('general') cold in a scratch process (HOME temp, system_guard), /tmp/perf6tools/settings_measure.py"
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "SettingsWindow.show('general') cold, scratch HOME, system_guard (/tmp/p9/settings_measure.py)"
     },
     "settings_page_switch_ms_main_thread": {
       "value": {
-        "models": 150,
-        "speaking": 170,
-        "files": 95,
-        "connectors": 90,
-        "all_others": "<=75"
-      },
-      "before_fix": {
-        "models": 190,
-        "speaking": 130
+        "models": 165,
+        "files": 91,
+        "speaking": 72,
+        "voice": 66,
+        "storage": 66,
+        "accounts": 62,
+        "connectors": 62,
+        "shortcuts": 60,
+        "meetings": 49,
+        "all_others": "<=40"
       },
       "budget": 300,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "win.select(page) first visit, each page in turn; includes the 50 ms LOAD_WAIT (shared per page build since the fix) and skeleton bones (~2.5 ms each, shimmer layers). Over the 50 ms main-thread guideline on first visits; revisits use cached facts"
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "win.select(page) first visit, all 15 pages; models/files over the 50 ms guideline on first visit (same as 0.9.4: 150/95)"
     },
     "settings_footprint_after_all_pages_mb": {
-      "value": 139,
+      "value": 151,
       "budget": 350,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "phys_footprint of the scratch process after visiting all 15 pages (includes the 55 MB AppKit/mint import base), autorelease pool per page as the run loop does"
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "phys_footprint after visiting all 15 pages (0.9.4 candidate: 139; the 57.8 MB import base was 55); round-2 heroes/tiles/tinted symbols cost ~+9 MB, not trimmed"
     },
     "settings_open_close_leak_mb_per_20": {
-      "value": 0.0,
+      "value": 2.3,
       "budget": 5,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "20 show/close cycles after warm-up: +9 MB in the first 5 cycles (AppKit caches), then flat over 70 cycles (-1.3 MB net). Needs an autorelease pool per cycle like the app's run loop: a bare script loop without one reads +75 MB (harness artefact)"
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "20 show/close cycles with an autorelease pool per cycle (0.9.4: 0.0 over a longer warm-up)"
     },
     "settings_leftover_threads": {
       "value": 0,
@@ -223,15 +225,27 @@
       "how": "python -X importtime, Lite init + file_panel: no module over 30 ms self; no numpy/PIL/httpx/google/pydantic/anthropic; no settings*, agents.*, meeting_* other than those two"
     },
     "export_size_mb": {
-      "value": 88,
-      "previous_release_export": null,
-      "version": "source 0.9.4 candidate 2026-12-06",
-      "how": "du -sh /tmp/mint-x/perf6 (r32: 89); mint/ source 8.7 MB vs 8.0 MB in the 0.9.3 tag; requirements.txt and pyproject deps unchanged vs 0.9.3, so the app bundle stays ~302 MB (+0.7 MB)"
+      "value": 90,
+      "previous_release_export": 88,
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "du -sh /tmp/mint-x/perf9; mint/ 8.8 MB vs 8.7 (0.9.4 tag); requirements/pyproject deps unchanged, app bundle 303 MB (installed 0.9.4) +~0.1"
     },
     "pycache_dir_mb": {
       "value": 107,
       "version": "0.9.3 installed",
       "how": "du ~/Library/Caches/Hey Mint (pycache 107, web-profile 2.5): bounded by the code (one pyc per source file, unchecked-hash), not growing"
+    },
+    "menubar_icon_leak_mb_per_500": {
+      "value": 0.0,
+      "budget": 5,
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "500 x (set_state + menu fill + set_state) on MenuBarItem with a fake bar, after 30 warm-up"
+    },
+    "usage_file_writes": {
+      "before": "1 per minute while the full Mint is loaded",
+      "after": "1 per 200 s at most, only when the words are unchanged; immediately when they change",
+      "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
+      "how": "lite_client.write_usage skips an unchanged line younger than USAGE_MAX_AGE/3"
     }
   }
 }

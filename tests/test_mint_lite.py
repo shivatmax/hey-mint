@@ -55,7 +55,7 @@ def scratch(monkeypatch, tmp_path):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-OWNS = ("dictation", "clipboard", "clipboard_key", "files", "meetings")
+OWNS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar")
 
 
 def write_owner(folder, pid=None, age=0.0, owns=OWNS):
@@ -86,7 +86,21 @@ except ImportError:
 scratch = Path(sys.argv[1]) / "data"
 dictation.HISTORY = scratch / "d.jsonl"; dictation.RECORDINGS = scratch / "dd"      # (not the user's files)
 clip_tools.STORE = scratch / "clip"
-helper = lite.Lite(hotkeys_on=False).init()
+import AppKit
+
+
+class _Item:
+    def __init__(self): self._b = AppKit.NSButton.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 30, 24))
+    def button(self): return self._b
+    def setMenu_(self, menu): self.menu = menu
+
+
+class _Bar:                                     # (a real status item would flash in the user's menu bar for the test)
+    def statusItemWithLength_(self, n): return _Item()
+    def removeStatusItem_(self, item): pass
+
+
+helper = lite.Lite(hotkeys_on=False, menubar_on=True, bar=_Bar()).init()      # with its menu bar icon: it is part of the budget
 try:
     from mint.ui import file_panel
 except ImportError:
@@ -103,6 +117,9 @@ helper.cleanup()
 """
 
 DENY = ("numpy", "PIL", "httpx", "google", "requests", "pydantic", "websockets", "pyaudio")
+# The network stack (urllib.request pulls http.client, email and ssl: ~2 MB of the ~13 MB Lite adds) and difflib (meetings'
+# echo filter) are loaded by the one call that needs them, not at start-up.
+DENY_MODULES = ("urllib.request", "http.client", "ssl", "difflib")
 
 
 BASELINE = """
@@ -115,9 +132,16 @@ print(round(buf[9] / 1048576, 1))
 
 
 def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
-    done = subprocess.run([sys.executable, "-c", BUDGET, str(scratch)], cwd=ROOT, capture_output=True, text=True,
-                          timeout=90, env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path)))
-    assert done.returncode == 0, done.stderr[-800:]
+    # Measured the way the app runs: from compiled bytecode (the build ships it; compiling the sources in the process costs
+    # ~10 MB that nobody ever pays). A shell with PYTHONDONTWRITEBYTECODE would otherwise count the compiler: so the first run
+    # fills a scratch bytecode cache and the second, measured one reads it.
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+    env.update(PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path), PYTHONPYCACHEPREFIX=str(scratch / "pyc"))
+    for _ in range(2):
+        done = subprocess.run([sys.executable, "-c", BUDGET, str(scratch)], cwd=ROOT, capture_output=True, text=True,
+                              timeout=90, env=env)
+        assert done.returncode == 0, done.stderr[-800:]
+        (scratch / "lite.pid").unlink(missing_ok=True)
     report = json.loads(done.stdout.strip().splitlines()[-1])
     assert report["genai"] is False and report["heavy"] == [], report["heavy"]
     names = " ".join(report["mint"])
@@ -129,13 +153,14 @@ def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
     for stage in ("after_init", "all"):                  # at init, and after the watcher, detector and heartbeat have run
         loaded = {n.split(".")[0] for n in report[stage]}
         assert not loaded & set(DENY), (stage, sorted(loaded & set(DENY)))
+        assert not set(report[stage]) & set(DENY_MODULES), (stage, sorted(set(report[stage]) & set(DENY_MODULES)))
     # Memory as Activity Monitor counts it (phys_footprint), against a bare `import AppKit, Quartz` in the same Python: the
     # PyObjC bridge alone is ~90 MB on macOS 27 (it was ~40 MB earlier - the OS decides), so the budget is what LITE ADDS
-    # on top of it: ~8 MB measured, 25 allowed. Peak resident also counts the shared frameworks: capped loosely.
+    # on top of it: ~10 MB measured (menu bar icon included), 15 allowed, 120 in all. Peak resident also counts the shared frameworks: capped loosely.
     base = subprocess.run([sys.executable, "-c", BASELINE], capture_output=True, text=True, timeout=60)
     floor = float(base.stdout.strip().splitlines()[-1])
-    assert report["footprint"] is not None and report["footprint"] - floor < 25, (report["footprint"], floor)
-    assert report["rss"] < 115 + max(0.0, floor - 50), report["rss"]
+    assert report["footprint"] is not None and report["footprint"] - floor < 15 and report["footprint"] < 120, (report["footprint"], floor)   # (with the menu bar icon: ~10)
+    assert report["rss"] < 125 + max(0.0, floor - 50), report["rss"]      # (the icon's drawing frameworks: ~5 MB shared)
     assert json.loads(report["owner"])["owns"] == list(OWNS)
     assert not (scratch / "lite.pid").exists(), "cleanup removes the ownership file"
 
@@ -191,6 +216,10 @@ def presence(monkeypatch):
     for name in ("_look_for_lite", "_register_dictation", "watch_lite", "register_shortcuts"):
         setattr(me, name, types.MethodType(getattr(ui.Presence, name), me))
     me._register_talk_hold = lambda keys: None
+    me._lite_has_menubar = lambda: False
+    me.refresh_usage = lambda: None
+    me._face_sent = me._face_want = None
+    me._sync_item = lambda: None                                    # (the menu bar icon: test_menubar.py)
     me.fire = lambda *a: None
     monkeypatch.setattr(ui.prefs, "get", lambda key: {"toggle": "", "dictate": "fn", "clipboard": "ctrl+option+v",
                                                    "files": "ctrl+option+f"} if key == "shortcuts" else None)
@@ -882,7 +911,7 @@ def test_every_ear_start_restart_and_stop_of_lite_is_in_the_swift_ear():
     assert "lite.start()" in launch and launch.index("lite.start()") < launch.index('launch(reason: "launch")')
     assert "lite.stop()" in main.split("func quitAll()")[1].split("func askRestart")[0]
     assert "lite.stop()" in main.split("func applicationWillTerminate")[1].split("// --- Mint Ear")[0]
-    assert "static let backoff: [Double] = [1, 5, 30, 120]" in sup
+    assert "static let backoff: [Double] = [1, 5, 10, 10]" in sup
     assert 'Bundled.root + "/.venv/bin/python"' in sup and "mint.app.lite" in sup
     assert "currentDirectoryURL = URL(fileURLWithPath: Bundled.root)" in sup
     assert 'environment["PYTHONUNBUFFERED"] = "1"' in sup and 'environment["MINT_LITE"] = "1"' in sup
@@ -896,7 +925,7 @@ def test_every_ear_start_restart_and_stop_of_lite_is_in_the_swift_ear():
 
 def test_lite_exits_with_a_code_the_ear_understands():
     assert lite.EXIT_ALREADY_RUNNING == 78
-    assert lite.JOBS == ("dictation", "clipboard", "clipboard_key", "files", "meetings")
+    assert lite.JOBS == ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar")
 
 
 # --- audit round 2 -----------------------------------------------------------------------------------------------------

@@ -95,6 +95,7 @@ DEFAULTS: dict = {
     "notch_open_after": 0.5,    # notch mode: resting on the small row this long (s) opens the full notch
     "notch_close_after": 1.0,   # notch mode: an opened notch folds this long (s) after the pointer leaves it
     "notch_open_to": "auto",    # notch mode: the tab the open notch shows first - auto / home / search / shelf / agents
+    "menubar_icon": True,       # Mint's icon in the menu bar at all (Mint Lite shows it, loaded or not); off: none anywhere
     "menubar_face": True,       # the menu bar icon is Mint's face and shows its state
     # Claude mode (notch_agents): Claude Code and Codex in the notch. quiet = only a pop-up when one asks you something
     # or finishes (the default since 8 Oct) / auto = also live while they work / on = the Agents tab always / off.

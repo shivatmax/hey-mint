@@ -477,6 +477,7 @@ def test_no_kinds_stays_no_kinds_in_the_settings_page():
     import AppKit
     sw = _settings_mod()
     prefs.set("file_actions_kinds", [])
+    prefs.set("settings_advanced", True)          # (since the Settings round 2 the kinds are a More… row: inline here)
     win, column = _page(sw)
     boxes = [v for v in _walk(column) if isinstance(v, AppKit.NSButton) and v.title() in
              ("PDFs", "Pictures", "Videos", "Audio", "Documents", "Sheets", "Slides", "Zip files", "Folders", "Anything else")]
@@ -606,6 +607,7 @@ def test_null_kinds_mean_all_kinds_everywhere(tmp_path):
     assert not file_ops.wheel_blocked(_files(tmp_path, "a.pdf"), {"file_actions_kinds": None})
     sw = _settings_mod()
     prefs._values["file_actions_kinds"] = None
+    prefs.set("settings_advanced", True)          # (the kinds are a More… row: inline with All settings)
     win, column = _page(sw)
     boxes = [v for v in _walk(column) if isinstance(v, AppKit.NSButton) and v.title() == "PDFs"]
     assert boxes and boxes[0].state() == AppKit.NSControlStateValueOn

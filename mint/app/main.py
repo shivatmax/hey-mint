@@ -24,6 +24,11 @@ def _will_terminate(mint) -> None:
     the native speech model is freed and its helper stopped - exit() would otherwise run ggml's Metal teardown with the
     model still loaded and abort (SIGABRT in ggml_abort on every quit)."""
     try:
+        from mint.app import lite_client
+        lite_client.clear_mint_pid()
+    except Exception:
+        pass
+    try:
         mint.close()
     finally:
         try:
@@ -300,6 +305,74 @@ def _memory_profile() -> None:
                     f"{'/'.join(f.filename.split('/')[-2:])}:{f.lineno}" for f in list(stat.traceback)[:6]))
             print("\n".join(lines), flush=True)
     threading.Thread(target=report, name="memory-profile", daemon=True).start()
+
+
+PENDING_MAX_AGE = 120.0
+PENDING_MAX_LINES = 20
+
+
+def take_pending_opens(folder) -> list:
+    """Read and remove the Ear's queued notes (one small file each, pending-open.<n>.<what>; always removed, so a stale one
+    never replays at a later start). A note the Ear writes while this runs is either read or lost, never replayed later: there
+    is no file to rewrite. -> the newest PENDING_MAX_LINES lines, oldest first."""
+    lines = []
+    try:
+        files = sorted(folder.glob("pending-open.*"))
+    except OSError:
+        return []
+    for path in files:
+        try:
+            lines.append(path.read_text().strip())
+        except OSError:
+            pass
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return lines[-PENDING_MAX_LINES:]
+
+
+def run_pending_opens(lines, fire, now: float | None = None, launch_reason: str = "", since: float | None = None) -> list:
+    """The Ear queues "<epoch ms> <what>" for what it was asked while Mint loaded; the answer happens here once Mint is up. A line
+    counts when it is 0..120 s old (a future stamp is refused) and was queued before the observers began (`since`, taken just
+    before they were registered: a later ask was heard live by them); each action runs once (its last occurrence decides the
+    order); Settings is not opened again when the launch already opened it. -> the reasons acted on."""
+    now = time.time() if now is None else now
+    last: dict = {}
+    for index, line in enumerate(lines[-PENDING_MAX_LINES:]):
+        stamp, _, what = line.partition(" ")
+        try:
+            asked = float(stamp) / 1000.0              # the Ear stamps in milliseconds
+            age = now - asked
+            heard = since is not None and asked >= since
+        except ValueError:
+            continue
+        what = what.strip()
+        if 0 <= age <= PENDING_MAX_AGE and not heard and what in ("settings", "talk", "console"):
+            last[what] = index
+    done = []
+    for what in sorted(last, key=last.get):
+        if what == launch_reason:
+            continue
+        fire({"settings": "open_settings", "talk": "wake", "console": "console_open"}[what])
+        done.append(what)
+    return done
+
+
+def halt_from_menu(on: bool) -> None:
+    """The menu bar icon (Mint Lite) asked to pause or resume everything: automations.halt stops running jobs, so off the main thread."""
+    from mint.tools import automations
+    threading.Thread(target=automations.halt, args=(on, "menu bar"), daemon=True).start()
+
+
+def reopen_response(setup_unfinished: bool, resume_setup, fire) -> str:
+    """The app opened again while Mint runs (Dock, Spotlight, Launchpad): something visible must answer. Setup not
+    finished: setup again, where it was left. Otherwise Settings - the console would show nothing for a Mint that stays hidden."""
+    if setup_unfinished:
+        resume_setup()
+        return "setup"
+    fire("open_settings")
+    return "settings"
 
 
 def main() -> int:
@@ -841,9 +914,21 @@ def main() -> int:
             presence.fire("open_settings")
         # A Settings page asked for while Mint already runs (Mint Lite's file wheel: "Turn on in Settings"). The Ear
         # only launches Mint for this note when Mint is not running, so a running Mint answers it itself.
+        began = time.time()            # BEFORE the observers: a queued ask stamped before this is replayed, a later one was heard live
         observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
             "local.mint.open", "settings", __import__("Foundation").NSOperationQueue.mainQueue(),
             lambda _note: presence.fire("open_settings")))
+        observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+            "local.mint.open", "talk", __import__("Foundation").NSOperationQueue.mainQueue(),
+            lambda _note: presence.fire("wake")))
+        for what, action in (("console", "console_open"), ("sleep", "sleep")):       # the icon's "Open chat…" / "Go to sleep"
+            observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+                "local.mint.open", what, __import__("Foundation").NSOperationQueue.mainQueue(),
+                lambda _note, action=action: presence.fire(action)))
+        for what, on in (("pause", True), ("resume", False)):       # the menu bar icon's "Pause / Resume everything"
+            observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+                "local.mint.open", what, __import__("Foundation").NSOperationQueue.mainQueue(),
+                lambda _note, on=on: halt_from_menu(on)))
         # NSApplication's terminate exits the process directly, so a `finally`
         # never runs; this notification fires on every way of quitting (menu,
         # logout, SIGTERM) and is where memory gets its last summary.
@@ -859,16 +944,25 @@ def main() -> int:
         elif not fastinput.has_accessibility():
             fastinput.request_accessibility()
         # The app icon clicked (Dock, Launchpad, Finder) while Mint runs: the launcher forwards it. Setup not
-        # finished: setup again, where it was left. Otherwise the console. (It used to do nothing.)
+        # finished: setup again, where it was left. Otherwise Settings (always visible, even when Mint is set to stay
+        # hidden). The menu bar icon's "Talk to Mint" (Mint Lite) posts local.mint.open "talk": wake it.
         from Foundation import NSDistributedNotificationCenter, NSOperationQueue
 
         def reopened(note):
-            if onboarding.needed():
-                onboarding.resume()
-            else:
-                presence.fire("console")
+            reopen_response(onboarding.needed(), onboarding.resume, presence.fire)
         observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
             "local.mint.reopen", None, NSOperationQueue.mainQueue(), reopened))
+        # The observers above exist now: say so FIRST (the Ear then stops queueing and notes answer themselves), then answer
+        # what the Ear queued before (a note the observers also heard live is skipped: it is stamped at or after `began`),
+        # then tell Lite this Mint is up (mint.pid).
+        NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(
+            "local.mint.opens-ready", None, None, True)
+        from mint.app import lite_client
+        try:
+            run_pending_opens(take_pending_opens(lite_client.lite_dir()), presence.fire, launch_reason=reason, since=began)
+        except Exception:
+            logging.getLogger("mint").exception("pending opens")
+        lite_client.write_mint_pid()
         # Last: the main thread's heartbeat for Mint.app's watchdog (a hung Mint is restarted, its
         # stack logged) - see ear.py.
         from mint.app import ear

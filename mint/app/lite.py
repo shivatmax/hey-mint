@@ -40,7 +40,7 @@ log = logging.getLogger("mint.app.lite")
 EXIT_ALREADY_RUNNING = 78          # another Lite holds the key: the Ear tries again later (with its backoff)
 MAX_LINE = 64 * 1024
 PING_WAIT = 5.0                    # the ping is answered by the main thread: a wedged main loop fails it
-JOBS = ("dictation", "clipboard", "clipboard_key", "files", "meetings")   # what Lite owns (lite.pid): the full Mint does these only when Lite is gone
+JOBS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar")   # what Lite owns (lite.pid): the full Mint does these only when Lite is gone
 KEY_RETRY = (3.0, 10.0, 30.0)  # the full Mint's fallback may still hold the shortcut for a moment after Lite is back
 
 
@@ -245,10 +245,17 @@ class Server:
 # --- the helper itself -----------------------------------------------------------------------------------------------------
 
 class Lite:
-    def __init__(self, getppid=os.getppid, parent: int | None = None, hotkeys_on: bool = True, trusted=None) -> None:
+    def __init__(self, getppid=os.getppid, parent: int | None = None, hotkeys_on: bool = True, trusted=None,
+                 menubar_on: bool | None = None, bar=None) -> None:
         self.started = time.time()
         self.pid = os.getpid()
         self.hotkeys_on = hotkeys_on
+        self.menubar_on = hotkeys_on if menubar_on is None else menubar_on   # (tests keep a real icon out of the user's menu bar)
+        self.bar = bar                             # the NSStatusBar (a fake in the tests)
+        self.menubar = None                        # menubar.MenuBarItem while the icon is shown
+        self.mint_pid = 0                          # the full Mint, once it said so ("face"); 0: not loaded
+        self.mint_state = "starting"
+        self._mint_watch = 0
         self.hold = None
         self.hot = None
         self.clip_key_ok = True
@@ -270,7 +277,7 @@ class Lite:
         self.closed = False
         self.meetings = None
         self.handlers = {"ping": self._ping, "status": self._status, "open_clipboard": self._open_clipboard,
-                         "close_clipboard": self._close_clipboard}
+                         "close_clipboard": self._close_clipboard, "face": self._face}
         self.pid_file = lite_client.pid_path()
 
     # --- ownership --------------------------------------------------------------------------------------------------------
@@ -298,7 +305,8 @@ class Lite:
         """What Lite does now: the dictation key, the clipboard and the meetings always; a shortcut's job only while Lite holds
         that key (or is still trying to: the full Mint's fallback lets go of it when it sees the claim)."""
         return [j for j in JOBS if not (j == "clipboard_key" and not self.clip_claim)
-                and not (j == "files" and not self.files_claim)]
+                and not (j == "files" and not self.files_claim)
+                and not (j == "menubar" and self.menubar is None)]
 
     def publish_owns(self) -> None:
         """Write lite.pid again (a new file: Mint looks at once) when what Lite owns changed."""
@@ -339,6 +347,7 @@ class Lite:
         """Every 30 s: the heartbeat, a look at the parent and at settings.json (the kernel watch is the main way)."""
         if self.parent.check():
             return
+        self._on_main(self.check_mint)
         try:
             if self.mine():
                 os.utime(self.pid_file)
@@ -511,6 +520,7 @@ class Lite:
             self.hot = hotkeys.HotKeys()
             self.register()
         prefs.on_change(self._prefs_changed)
+        self.sync_menubar()
         from mint.app import lite_meetings
         from mint.tools import meetings
         meetings.LITE = True                       # recordings end in a notes worker, not in this process
@@ -630,7 +640,216 @@ class Lite:
         self._retry = timer
         timer.start()
 
+    # --- the menu bar item (main thread) ----------------------------------------------------------------------------------
+
+    def menu_hooks(self) -> dict:
+        """What the menu's rows do. Talk and Settings ask the Ear (through the full Mint when it is up) - they load the full
+        Mint when it is resting; Clipboard and File actions are Lite's own windows; Quit ends the whole app."""
+        from mint.ui import clipboard_window
+        from mint.tools import file_ops
+        return {"talk": safe(lambda: file_ops._post_open("talk")),
+                "clipboard": safe(clipboard_window.show),
+                "files": safe(file_ops.hotkey),
+                "notes": safe(self.open_notes),
+                "record": safe(self.toggle_recording),
+                "chat": safe(lambda: file_ops._post_open("console")),
+                "sleep": safe(lambda: file_ops._post_open("sleep")),
+                "restart": safe(lambda: self.post_note("local.mint.restart")),
+                "more_settings": safe(lambda: file_ops.open_settings("general")),
+                "log": self._background(lambda: self.open_log()),
+                "report": self._background(lambda: self.report_problem()),
+                "pause": safe(self.toggle_pause),
+                "settings": safe(lambda: file_ops.open_settings("general")),
+                "quit": safe(self.quit_app)}
+
+    @staticmethod
+    def _background(call):
+        """A menu row whose work (a subprocess, the log excerpt) must not hold the main thread: it runs on a thread."""
+        def run():
+            threading.Thread(target=safe(call), daemon=True, name="lite-menu").start()
+        return run
+
+    def sync_menubar(self) -> None:
+        """Show or hide the icon: shown unless the user turned it off (pref menubar_icon). Lite is the one owner - the
+        full Mint draws no icon of its own while this one is listed in lite.pid's "owns"."""
+        if threading.current_thread() is not threading.main_thread() and self.running:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(safe(self.sync_menubar))
+            return
+        from mint.core import prefs
+        want = self.menubar_on and prefs.get("menubar_icon") is not False and not self.stopped.is_set()
+        if want and self.menubar is None:
+            from mint.ui import menubar
+            self.menubar = menubar.MenuBarItem(self.menu_hooks(), bar=self.bar, paused=self.paused,
+                                            recording=self.recording_seconds, usage=self.usage_line,
+                                            check=self.check_mint)
+            self.publish_owns()                    # the full Mint must know the icon is Lite's BEFORE it can be seen
+            try:
+                self.menubar.show()
+            except Exception:
+                log.warning("menu bar icon would not show; the full Mint keeps its own", exc_info=True)
+                self.menubar = None
+                self.publish_owns()                # give the icon back, or nobody draws one
+                return
+            self.menubar.set_state(self.mint_state, self.mint_pid > 0)
+            self.adopt_mint()
+            self.announce_menubar()
+        elif not want and self.menubar is not None:
+            self.menubar.hide()
+            self.menubar = None
+        elif self.menubar is not None:
+            self.menubar.refresh()                 # (the face / glyph pref may have changed)
+        self.publish_owns()
+
+    @staticmethod
+    def pause_flag():
+        """The file automations.py keeps "pause everything" in (automations.halted() reads it; it survives a restart)."""
+        from mint.core import config
+        return config.PROJECT_ROOT / "automation-state" / "paused-everything"
+
+    def paused(self) -> bool:
+        try:
+            return self.pause_flag().exists()
+        except OSError:
+            return False
+
+    def toggle_pause(self) -> None:
+        """Pause or resume everything Mint does by itself. The full Mint up: it does it (it also stops running jobs and
+        sub-agents); either way Lite writes or removes the flag itself, which is all a resting Mint needs (it finds it at start)."""
+        on = not self.paused()
+        loaded = self.mint_loaded()
+        path = self.pause_flag()
+        if on:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"at": time.time(), "source": "menu bar (Lite)"}))
+        else:
+            path.unlink(missing_ok=True)
+        if loaded:                                 # the full Mint also stops running jobs; its follow_flag settles any race
+            _file_ops()._post_open("pause" if on else "resume")
+
+    @staticmethod
+    def post_note(name: str, what=None) -> None:
+        from Foundation import NSDistributedNotificationCenter
+        NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(
+            name, what, None, True)
+
+    def announce_menubar(self) -> None:
+        """The icon is shown and lite.pid says it is Lite's: the full Mint drops its fallback icon at once, and the Ear its
+        small one (never two icons, and not for the 2 s of the full Mint's poll)."""
+        self.post_note("local.mint.lite-owns-menubar")
+
+    def usage_line(self) -> str:
+        return lite_client.read_usage() if self.mint_loaded() else ""
+
+    def check_mint(self) -> None:
+        """Is the full Mint still there? One kill(pid, 0): when its exit watch could not be set (anything but "already
+        gone"), when the menu opens and on Lite's heartbeat - no timer of its own."""
+        pid = self.mint_pid
+        if pid > 0 and not lite_client.alive(pid):
+            self.mint_gone(pid)
+
+    def mint_loaded(self) -> bool:
+        """The full Mint is up: it said so ("face"), or its own pid file names a live process (a Lite that just restarted)."""
+        return (self.mint_pid > 0 and lite_client.alive(self.mint_pid)) or bool(lite_client.mint_running())
+
+    def adopt_mint(self) -> None:
+        """A full Mint that was running before this Lite: show it as up at once (its state follows with its next push)."""
+        pid = lite_client.mint_running()
+        if pid and not self.mint_pid:
+            self.mint_is(pid, self.mint_state)
+
+    def recording_seconds(self):
+        try:
+            from mint.tools import meetings
+            return meetings.elapsed() if meetings.is_recording() else None
+        except Exception:
+            return None
+
+    def toggle_recording(self) -> None:
+        """Record meeting / Stop recording: Lite owns the meetings, so it does it (off the main thread: starting takes a moment)."""
+        if self.meetings is None:
+            return
+        call = self.meetings.cmd_stop if self.recording_seconds() is not None else self.meetings.cmd_start
+        threading.Thread(target=safe(lambda: call({})), daemon=True, name="lite-record").start()
+
+    @staticmethod
+    def open_log() -> None:
+        import subprocess
+        from pathlib import Path
+        subprocess.run(["open", "-a", "Console", str(Path.home() / "Library" / "Logs" / "Mint" / "mint.log")], check=False)
+
+    @staticmethod
+    def report_problem() -> None:
+        from mint.app import report
+        report.open_issue()
+
+    @staticmethod
+    def open_notes() -> None:
+        """Mint's Notes window (meetings by day); it only reads the notes files, so Lite opens it itself."""
+        from mint.ui import meeting_notes_window
+        meeting_notes_window.open_notes()
+
+    def quit_app(self) -> None:
+        """Quit Hey Mint: ask the Ear (the app) to quit - it stops this Lite and the full Mint. Started by hand (no Ear): quit
+        Lite itself."""
+        try:
+            import AppKit
+            app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.parent.parent) \
+                if self.parent.watching() else None
+            if app is not None and app.terminate():
+                return
+        except Exception:
+            log.debug("asking the Ear to quit", exc_info=True)
+        self.quit()
+
+    def _face(self, request: dict) -> dict:
+        """The full Mint says what it is doing ({"state", "pid"}); Lite draws it on the one icon."""
+        from mint.ui import menubar
+        state, pid = request.get("state"), request.get("pid")
+        if state not in menubar.FACES or not isinstance(pid, int) or pid <= 1 or not lite_client.alive(pid):
+            return {"ok": False, "error": "bad face"}
+        self._on_main(lambda: self.mint_is(pid, state))
+        return {"ok": True}
+
+    def _on_main(self, call) -> None:
+        """Run `call` on the main thread; with no run loop yet (the tests, --selftest) right here."""
+        if not self.running:
+            safe(call)()
+            return
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(safe(call))
+
+    def mint_is(self, pid: int, state: str) -> None:
+        """Main thread. The full Mint (pid) is up and in `state`; a kernel event tells us when it is gone."""
+        self.mint_pid, self.mint_state = pid, state
+        if self.menubar is not None:
+            self.menubar.set_state(state, True)
+        if self._mint_watch != pid:
+            self._mint_watch = pid
+            threading.Thread(target=self._wait_mint, args=(pid,), daemon=True, name="lite-mint-exit").start()
+
+    def _wait_mint(self, pid: int) -> None:
+        try:
+            kq = select.kqueue()
+            kq.control([select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                      fflags=select.KQ_NOTE_EXIT)], 1, None)       # returns when it exits (at once if it has)
+        except OSError as error:
+            if error.errno != errno.ESRCH:
+                log.warning("full Mint watch failed: %s", error)
+                return
+        self._on_main(lambda: self.mint_gone(pid))
+
+    def mint_gone(self, pid: int) -> None:
+        if pid != self.mint_pid:
+            return                                 # (a newer Mint took over)
+        self.mint_pid, self.mint_state, self._mint_watch = 0, "starting", 0
+        if self.menubar is not None:
+            self.menubar.set_state("sleeping", False)
+
     def _prefs_changed(self, key: str, value) -> None:
+        if key in ("menubar_icon", "menubar_face"):
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(safe(self.sync_menubar))
         if key in ("shortcuts", "file_actions_on"):
             from PyObjCTools import AppHelper
             AppHelper.callAfter(safe(self.register, on_error=self.publish_owns))

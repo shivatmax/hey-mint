@@ -2006,10 +2006,11 @@ def _fresh(x, now: float | None = None, keep: dict | None = None):
     return out if ("5h" in out or "week" in out or out.get("extra")) else None
 
 
-def limits(live: bool = True) -> dict:
+def limits(live: bool = True, fetch_account: bool = True) -> dict:
     """Usage limits that are true now, percent used: {"codex": {...}, "claude": {...}} with "5h", "week",
     "5h_resets", "week_resets" (epoch seconds), "at" and "live"; an app is left out when nothing about it is known
-    for sure. Cheap (any thread): a live Codex reading is fetched in the background (`live`)."""
+    for sure. Cheap (any thread): a live Codex reading is fetched in the background (`live`). `fetch_account=False`
+    reads only what is cached: it never starts `claude auth status` (an idle caller must not start a process)."""
     if live:
         refresh_live()
     out = {}
@@ -2019,7 +2020,7 @@ def limits(live: bool = True) -> dict:
     # One fail-closed rule: Claude Code's numbers are live readings stamped with the account that `claude auth
     # status` confirmed in this session and that is still the current one. (The status-line file isn't used for
     # limits at all: it has no account on it.) The Claude app's samples join only when their org is that account.
-    acct = claude_account()
+    acct = claude_account() if fetch_account else claude_account_peek()
     confirmed = claude_account_state() == "ok"
     cli_org = (acct.get("orgId") or "") if confirmed else ""
     cli = claude_live_reading()

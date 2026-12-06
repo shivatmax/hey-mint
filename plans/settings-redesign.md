@@ -120,3 +120,45 @@ background result arrives. In tests: built offscreen (present=False).
   agent_watch.installed) are never made on the main thread while every page and every sheet is built.
 - skeleton shows while a read is slow and is replaced by the real rows; cached facts build without waiting.
 - page_for / ALIASES / ANCHOR_PAGES / setup_guide features all resolve to a page (and anchors exist there).
+
+# Round 2 (6 Dec, after trying 0.9.4): concise, colourful, clear for a new user
+
+Before shots: /tmp/mint-x/shots/r2-before/ (all 15 pages, light + dark, window + full page). Shot tools:
+/tmp/mint-x/shots/tools/settings_shots.py (real data, temp prefs) and jarvis/guide/make_settings_shots.py (demo data).
+
+## Principles (every page)
+- **Hero tile on key pages** (AI models, Dictation, Meetings, Connectors): a coloured card with the one thing to know
+  and the one or two things to do (e.g. "Mint thinks with Claude plan · Haiku 5.5", "Open Mint notes").
+- **Tiles and chips** for quick actions and status: coloured chips Ready / Needs setup / Not tested / Connected;
+  tiles in a grid for connectors and call apps. Details live in sheets.
+- **Tinted section icons** on every section (page colour when a section has none).
+- **Essentials is truly minimal**: what a new user needs; everything else behind one "More…" row per card (All
+  settings shows it inline).
+- **Text never wraps into a narrow column**: a row whose controls leave its words less than MIN_TEXT_W (220 pt)
+  puts the controls on their own line under the words (_Page.row "stacked" rows; callers unchanged).
+- No duplicate connect controls anywhere.
+
+## Pages
+- **AI models & agents**: hero (thinking brain + model, Cody's engine, key status); API keys; Backups;
+  **Subscriptions** (purple: Mint's own sign-ins - Claude plan, ChatGPT plan, Google AI Pro - for Mint's thinking and
+  Cody); Thinking brain; Cody; Agents; **Your coding apps** (orange: the user's own Claude Code and Codex on this Mac)
+  - ONE card per app with its single Connect/Disconnect (Claude Code: notch pop-ups hook; Codex: "let it ask Mint")
+  and its options inside (Claude Code: let it ask Mint, status line); then one small **Coding app options** card
+  (which pop-ups, Telegram, check their work, send back to fix tests). No "Let them ask Mint" row elsewhere.
+- **Dictation**: hero = **Recent dictations** tile (last 3 with one-click Copy, See all → history sheet with Copy,
+  Again, Delete); the dictate key; the **selected speech model** as one card (Show other models → sheet); Words to
+  spell exactly; More… (history keep/recordings/speaker labels → storage sheet).
+- **Connectors**: hero with counts + **Add a connector…** (searchable picker sheet with everything not connected);
+  connected/working ones as compact coloured tiles with status chips (Ready / Needs setup / Not tested), details in
+  a sheet; "Suggested for you" removed; "Make your own" as tiles (one-line summary + "3 actions · tested" chip,
+  details in a sheet). Bug: a browser row (Brave) said "Google Chrome is installed" - the check uses the row's own
+  app.
+- **Meetings**: hero with **Open Mint notes** and the last few meetings; Which calls to record as a grid of app
+  chips (each chip: app name + Always / Ask / Never, click to change); the rest in More….
+- **All other pages**: the same rules (concise Essentials, coloured icons, tiles for quick actions, sheets for
+  details).
+
+## Tests (publish/overlay/tests/test_settings_round2.py, first)
+Every page builds light + dark; no row's text column narrower than MIN_TEXT_W; no duplicate Connect for Claude
+Code / Codex / the plans; "Suggested for you" gone; the Brave row never mentions Chrome; the dictation tile's Copy
+puts the text on the clipboard (a fake pasteboard); Essentials shows fewer rows than All settings on every page.

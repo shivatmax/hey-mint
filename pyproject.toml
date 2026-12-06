@@ -1,6 +1,6 @@
 [project]
 name = "hey-mint"
-version = "0.9.4"
+version = "0.9.5"
 description = "Hey Mint: an open-source, Jarvis-style voice assistant for macOS"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -40,7 +40,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-xdist>=3.5", "ruff>=0.6"]
 # Fetched by Mint itself the first time a video is downloaded (mint/core/extras.py); listed for completeness.
 video = ["yt-dlp[default,deno,curl-cffi]>=2026.8.19", "imageio-ffmpeg>=0.6"]
 

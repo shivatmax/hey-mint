@@ -23,7 +23,6 @@ import logging
 import os
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 log = logging.getLogger("mint.voice.local_speech")
@@ -288,6 +287,8 @@ class _Cancelled(Exception):
 
 
 def _fetch(url: str, part: Path, model: dict, on_change, job: dict) -> None:
+    import urllib.request                       # (the download is the only network call; Lite at rest never loads it: ~2 MB)
+
     have = part.stat().st_size if part.exists() else 0
     if have > model["size"]:
         part.unlink()

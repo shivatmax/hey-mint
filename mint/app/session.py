@@ -66,6 +66,11 @@ def _warm_claude() -> None:
         claude_plan.warm()
     except Exception:
         log.debug("Claude warm-up failed", exc_info=True)
+    try:                                     # Google AI Pro: a spare agy past its 5 s start-up (one pref read when it isn't the brain)
+        from mint.agents import agy_plan
+        agy_plan.prewarm()
+    except Exception:
+        log.debug("Google warm-up failed", exc_info=True)
 
 
 def _claude_note() -> str:

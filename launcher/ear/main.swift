@@ -44,6 +44,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var listenerInput: FileHandle?
     var listening = false             // Mint is not loaded: the Ear stands in
     var launching = false
+    var opensUp = false               // Mint says its local.mint.open observers exist (mint/app/main.py); until then asks are queued
     var quitting = false
     var pendingSay: [String] = []
     var prefsStamp: Date?
@@ -81,10 +82,21 @@ final class Controller: NSObject, NSApplicationDelegate {
         // and scripts, like `mint --say`.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.open"), object: nil,
                                                             queue: .main) { [weak self] note in
-            guard let self, self.child == nil else { return }
+            guard let self else { return }
+            let asked = note.object as? String ?? ""
+            // Not for the Ear: pause / resume (Mint Lite writes the flag itself while Mint rests; a loaded Mint answers) and
+            // sleep (only a loaded Mint can).
+            if asked == "pause" || asked == "resume" || asked == "sleep" { return }
+            if self.child != nil {
+                // Mint is still loading and cannot hear it yet: keep it, Mint answers when it is up (pending-open). Once
+                // Mint said its observers are up (opens-ready) nothing is queued: they answer it themselves.
+                if !self.opensUp { self.queueOpen(asked) }
+                return
+            }
             // "files": Finder's Quick Action (mint/tools/file_ops.py) left a request - Mint opens File Actions, not the chat.
-            let asked = note.object as? String
-            self.launch(reason: asked == "settings" ? "settings" : asked == "files" ? "files" : "console")
+            // "talk": the menu bar icon's Talk to Mint - start Mint, then wake it (queued).
+            if asked == "talk" { self.queueOpen("talk") }
+            self.launch(reason: asked == "settings" ? "settings" : asked == "files" ? "files" : asked == "talk" ? "launch" : "console")
         }
         // Restart Mint from a script or a test, like ⌃⌥⌘M but without asking.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.restart"), object: nil,
@@ -92,25 +104,82 @@ final class Controller: NSObject, NSApplicationDelegate {
             guard let self, let child = self.child, child.isRunning else { return }
             self.restartMint(child, reason: "local.mint.restart")
         }
+        // Mint's observers for local.mint.open exist (it posts this after "ready", once it has answered what was queued).
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.opens-ready"), object: nil,
+                                                            queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.opensUp = true
+            // Mint answers what was queued right after this note; anything left two seconds on is stale: gone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.clearQueued() }
+        }
+        // Mint Lite shows (and owns) the menu bar icon: the Ear's small one goes; when Lite stops it may come back.
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.lite-owns-menubar"), object: nil,
+                                                            queue: .main) { [weak self] _ in self?.syncItem() }
+        lite.onChange = { [weak self] in self?.syncItem() }
         // Mint's own "ready" (it posts it whether or not a listener handed over).
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.ready"), object: nil,
                                                             queue: .main) { [weak self] _ in self?.fromListener("READY") }
+        // The Ear's own small icon only if Lite has not taken the icon within a few seconds (a start, not a poll).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.syncItem() }
         lite.start()                      // before Mint: fn works while Mint is still loading, and when it is unloaded
         launch(reason: "launch")          // opening Mint.app opens Mint, as always
         // Automations (mint/tools/automations.py): Mint writes when the next one is due (`automations-next`); the Ear
         // sleeps until then (scheduleAutomations, from listen()) instead of looking every 30 s.
     }
 
-    /// The app icon clicked while Hey Mint already runs (Dock, Launchpad, Finder, `open`). Not running Mint:
-    /// start it, onto the console. Running: Mint shows setup again if unfinished, else the console.
+    /// The app icon clicked while Hey Mint already runs (Dock, Launchpad, Spotlight, Finder, `open`). Not running Mint:
+    /// start it, onto Settings (the one window that always shows, even for a Mint that stays hidden). Running: Mint shows
+    /// setup again if unfinished, else Settings.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if child == nil {
-            launch(reason: "console")
+            launch(reason: "settings")
+        } else if !opensUp {
+            queueOpen("settings")                       // still loading: Mint opens Settings when it is up (pending-open)
         } else {
             DistributedNotificationCenter.default().postNotificationName(
                 Notification.Name("local.mint.reopen"), object: nil, userInfo: nil, deliverImmediately: true)
         }
         return false
+    }
+
+    /// What was asked while Mint is not up yet: "<epoch> <what>" lines in pending-open, which Mint reads and answers at
+    /// start (mint/app/main.py run_pending_opens; lines older than two minutes are dropped).
+    func queueOpen(_ what: String) {
+        guard ["settings", "talk", "console"].contains(what) else { return }    // only what Mint can answer; never the raw string
+        let folder = Bundled.root
+        let millis = Int(Date().timeIntervalSince1970 * 1000)
+        // One small file per ask, "<epoch ms> <what>": written aside under a name the pending-open.* glob cannot match, then
+        // renamed into place - Mint never reads half a line, and nothing is rewritten, so Mint removing the queue can never
+        // bring an old line back (a note is read once or lost).
+        let name = "pending-open.\(String(format: "%013d", millis)).\(what)"
+        let temp = folder + "/.tmp-pending-open-\(millis)"
+        guard (try? "\(millis) \(what)".write(toFile: temp, atomically: false, encoding: .utf8)) != nil else { return }
+        if rename(temp, folder + "/" + name) != 0 { try? FileManager.default.removeItem(atPath: temp) }
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasPrefix("pending-open.") }.sorted()
+        for old in files.dropLast(20) { try? FileManager.default.removeItem(atPath: folder + "/" + old) }   // at most 20
+    }
+
+    func clearQueued() {
+        let folder = Bundled.root
+        for name in ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []) where name.hasPrefix("pending-open.") {
+            try? FileManager.default.removeItem(atPath: folder + "/" + name)
+        }
+    }
+
+    /// Does a live Lite own the menu bar icon (lite.pid names a living process and lists "menubar")? The Ear's small icon
+    /// and Lite's are mutually exclusive by this one check.
+    func liteOwnsMenubar() -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: Bundled.root + "/lite.pid")),
+              let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let pid = row["pid"] as? Int, kill(Int32(pid), 0) == 0,
+              let owns = row["owns"] as? [String], owns.contains("menubar") else { return false }
+        return true
+    }
+
+    func syncItem() {
+        let prefs = Settings.read()
+        let wanted = (prefs["menubar_icon"] as? Bool ?? true) && !liteOwnsMenubar() && !quitting
+        ui.syncItem(wanted: wanted, name: Settings.name(prefs))
     }
 
     /// The next due time Mint wrote, or nil (no automation, or no file).
@@ -164,6 +233,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     func launch(reason: String) {
         guard child == nil else { return }
         launching = true
+        opensUp = false
         ui.unregister()                   // Mint registers ⌘J itself
         if reason != "wake", reason != "launch" { tellListener("ARM \(reason)") }
         let process = Process()

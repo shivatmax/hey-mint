@@ -35,6 +35,7 @@ class SheetBuilder(_sw.SettingsWindow):
         self.parent, self.title, self.build, self.width = parent, title, build, width
         self.target = _sw._SettingsTarget.alloc().initWithOwner_(self)
         self._jobs, self._jobs_lock = parent._jobs, parent._jobs_lock     # the page's reads (Try again, slow)
+        self.page_key = parent.page_key                                    # its colour, for section symbols
         self.panel = None
         self.doc = None
         self.page = None
@@ -71,9 +72,15 @@ class SheetBuilder(_sw.SettingsWindow):
         self.window = panel
 
     def refresh(self, keep_scroll: bool = False) -> None:
-        """(Re)build the sheet's contents in place."""
+        """(Re)build the sheet's contents in place. A field being typed in that the build puts back (a search box kept
+        across rebuilds) keeps the focus and the caret."""
         if self.panel is None:
             self._make_panel()
+        typing, caret = None, None
+        first = self.panel.firstResponder()
+        if isinstance(first, AppKit.NSTextView) and first.isFieldEditor() and \
+                isinstance(first.delegate(), AppKit.NSTextField):
+            typing, caret = first.delegate(), first.selectedRange()
         scroll_y = 0.0
         old = getattr(self, "_scroll", None)
         if keep_scroll and old is not None:
@@ -127,6 +134,11 @@ class SheetBuilder(_sw.SettingsWindow):
         frame = self.panel.frame()
         if abs(frame.size.height - height) > 0.5 or abs(frame.size.width - width) > 0.5:
             self.panel.setContentSize_(AppKit.NSMakeSize(width, height))
+        if typing is not None and typing.window() is self.panel:
+            self.panel.makeFirstResponder_(typing)
+            editor = typing.currentEditor()
+            if editor is not None and caret is not None:
+                editor.setSelectedRange_(caret)
         if scroll_y:
             clip = scroll.contentView()
             clip.scrollToPoint_(AppKit.NSMakePoint(0, min(scroll_y, max(0.0, body_h - clip.bounds().size.height))))

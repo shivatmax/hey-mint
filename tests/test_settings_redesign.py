@@ -224,7 +224,7 @@ def _fake_facts(monkeypatch):
         "usage": {"rows": [], "daily": [("2026-12-01", 0)] * 14, "claude_limits": {}, "claude_app_limits": {}},
         "help": {"info": {"current": "0.9.4"}, "can_restart": False},
         "brain": {"skills": 2, "reliable": 1, "facts": 3, "fixed": 1},
-        "files": {"installed": False},
+        "files": {"installed": False}, "meetings": {"recent": []},
     }
     for key, value in fakes.items():
         if hasattr(settings_window.SettingsWindow, f"_facts_{key}"):
@@ -269,7 +269,10 @@ def test_meetings_rows_left_permissions_for_their_own_page(fresh_prefs, monkeypa
     storage = _texts(_built(win, "storage").doc)
     assert "Record meetings automatically" not in storage
     meetings = _texts(_built(win, "meetings").doc)
-    assert "Record meetings automatically" in meetings and "Offer to take notes on calls" in meetings
+    assert "Record meetings automatically" in meetings          # Essentials (round 2: the rest is in More…)
+    prefs.set("settings_advanced", True)
+    meetings = _texts(_built(win, "meetings").doc)
+    assert "Offer to take notes on calls" in meetings
 
 
 # --- subscriptions: one row each, Connect and Disconnect -------------------------------------------------------
@@ -624,13 +627,13 @@ def test_a_stalled_screen_probe_never_holds_general_or_permissions(fresh_prefs, 
             assert time.monotonic() - started < 1.0, key
             if key == "storage":                       # a skeleton, or the rows already (the read is quick now)
                 assert any(isinstance(v, settings_window._SettingsSkeleton) for v in _views(doc)) or \
-                    "Screen Recording" in _texts(doc)
+                    "Screen Recording ✓" in _texts(doc)
             for job in list(win._jobs.values()):
                 assert job["done"].wait(4.0), f"{key}: a permissions read waited on the screen probe"
             words = _texts(win._build_page(_column(), 520).doc)
             assert not any(w in ("Loading…", "Still loading…") for w in words)
             if key == "storage":
-                assert "Screen Recording" in words and "Permissions" in words
+                assert "Screen Recording ✓" in words and "Permissions" in words      # an allowed chip
         assert len(probes) == 1 and probes == [False]          # one probe, on its own thread, never repeated
     finally:
         stuck.set()
