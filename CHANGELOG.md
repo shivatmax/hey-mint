@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.7 (2026-12-07)
+
 - **Spoken tool syntax:** the leading-comma form (",name:web_goal}") is cut too.
 - **Faster simple questions:** Gemini 3.1 Live is the default voice model (answers in under a second), then 3.8, then 4 (thinking variants are
   left out: they stop after "let me check"); your `voice_models` pref still wins. Fallbacks are ordered (model, key)
