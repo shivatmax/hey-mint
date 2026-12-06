@@ -31,7 +31,7 @@ if [[ -n "$TAG_ONLY" ]]; then
   # Tags the merged release commit on GitHub's main ("Release X.Y.Z", squash-merged), never a local commit and
   # never a later merge; the checkout is not touched.
   [[ "$CURRENT" == "$VERSION" ]] || { echo "origin/main is at $CURRENT, not $VERSION: merge the release pull request first" >&2; exit 1; }
-  COMMIT="$(git log origin/main --format='%H %s' | grep -m1 -E "^[0-9a-f]+ Release ${VERSION//./\\.}( \(#[0-9]+\))?$" | cut -d' ' -f1 || true)"
+  COMMIT="$(git log --first-parent origin/main --format='%H %s' | grep -m1 -E "^[0-9a-f]+ Release ${VERSION//./\\.}( \(#[0-9]+\))?$" | cut -d' ' -f1 || true)"
   [[ -n "$COMMIT" ]] || { echo "No \"Release $VERSION\" commit on origin/main to tag." >&2; exit 1; }
   git tag -a "v$VERSION" -m "Hey Mint $VERSION" "$COMMIT"
   if ! git push -q origin "refs/tags/v$VERSION"; then
@@ -69,13 +69,17 @@ git checkout -q -b "$BRANCH" origin/main
 sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
 sed -i '' "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" mint/__init__.py
 python3 - "$VERSION" <<'PY'
-import datetime, sys
+import datetime, re, sys
 version = sys.argv[1]
 text = open("CHANGELOG.md").read()
 heading = f"## {version} ({datetime.date.today().isoformat()})"
-if "\n## Unreleased\n" in text:
-    text = text.replace("\n## Unreleased\n", f"\n## Unreleased\n\n{heading}\n", 1)
-else:
+unreleased = re.search(r"^## Unreleased[ \t]*$", text, re.M)
+if unreleased:
+    # The notes gathered under "Unreleased" become this version's; a fresh, empty "Unreleased" stays on top.
+    text = text[:unreleased.start()] + f"## Unreleased\n\n{heading}" + text[unreleased.end():]
+elif re.search(r"^#+ *Unreleased", text, re.M | re.I):
+    sys.exit('CHANGELOG.md has an "Unreleased" heading this script does not recognise: make it "## Unreleased"')
+elif "# Changelog\n\n" in text:
     text = text.replace("# Changelog\n\n", f"# Changelog\n\n## Unreleased\n\n{heading}\n\n- Updates and fixes.\n\n", 1)
 open("CHANGELOG.md", "w").write(text)
 PY

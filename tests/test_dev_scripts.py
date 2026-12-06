@@ -226,3 +226,36 @@ def test_a_changelog_the_script_cannot_update_stops_the_release(tmp_path):
     subprocess.run(git + ["push", "-q", "origin", "main"], check=True)
     run = _release(repo, env, "0.9.7")
     assert run.returncode == 1 and "CHANGELOG" in run.stderr, run.stderr
+
+
+def test_tag_only_looks_at_mains_own_line(tmp_path):
+    """Round-8 audit (6 Dec): with the release branch merged by a merge commit, --tag found the branch-side
+    "Release" commit (without a feature merged to main meanwhile). Only main's own commits count."""
+    env = _stubs(tmp_path)
+    repo = _release_repo(tmp_path, local="0.9.5", remote="0.9.5")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["checkout", "-q", "-b", "release/v0.9.7"], check=True)
+    (repo / "pyproject.toml").write_text('[project]\nversion = "0.9.7"\n')
+    subprocess.run(git + ["commit", "-q", "-am", "Release 0.9.7"], check=True)
+    subprocess.run(git + ["checkout", "-q", "main"], check=True)
+    (repo / "feature.txt").write_text("x")
+    subprocess.run(git + ["add", "feature.txt"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "Feature (#20)"], check=True)
+    subprocess.run(git + ["merge", "-q", "--no-ff", "-m", "Merge pull request #21", "release/v0.9.7"], check=True)
+    subprocess.run(git + ["push", "-q", "origin", "main"], check=True)
+    run = _release(repo, env, "--tag", "0.9.7")
+    tags = subprocess.run(git + ["tag", "-l", "v0.9.7"], capture_output=True, text=True).stdout
+    assert run.returncode == 1 and tags == "", run.stdout + run.stderr      # refused: no release commit on main
+
+
+def test_an_unreleased_heading_with_trailing_spaces_still_gets_the_version(tmp_path):
+    env = _stubs(tmp_path)
+    repo = _release_repo(tmp_path)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    (repo / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased  \n\n- A real note.\n")
+    subprocess.run(git + ["commit", "-q", "-am", "spaces"], check=True)
+    subprocess.run(git + ["push", "-q", "origin", "main"], check=True)
+    assert _release(repo, env, "0.9.7").returncode == 0
+    text = subprocess.run(git + ["show", "origin/release/v0.9.7:CHANGELOG.md"], capture_output=True, text=True).stdout
+    assert text.count("Unreleased") == 1 and "Updates and fixes" not in text
+    assert text.index("## 0.9.7 (") < text.index("- A real note.")
