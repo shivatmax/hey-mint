@@ -313,6 +313,9 @@ def _private_connectors(tmp_path, monkeypatch):
     monkeypatch.setattr(hub, "BUILT_DIR", base / "built")
     monkeypatch.setattr(app_map, "MAP_FILE", tmp_path / "app-map.json")
     monkeypatch.setattr(app_map, "CLEANUP_FLAG", base / "cleanup-v1.json")
+    # no background rebuild of the app map (app_map.check_later) unless a test starts one itself: its thread
+    # outlived a test on CI and saved into the real ~/Library/Application Support/Mint/app-map.json (6 Dec)
+    monkeypatch.setattr(app_map, "_last_check", float("inf"))
     # no background re-check of "connected" apps (hub.reverify_later) unless a test starts one itself
     monkeypatch.setattr(hub, "_reverified", {"local": 9e18, "live": 9e18}, raising=False)
     hub.reset()
