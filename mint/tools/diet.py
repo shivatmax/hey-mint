@@ -167,10 +167,18 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("tidy", "merge")},
     "meetings and Google Meet calls": {
         "label": "meetings",
-        "tools": ("meeting", "google_meet"),
+        "tools": ("meeting", "google_meet", "meeting_rules", "meeting_voices"),
         "words": "meeting call record notes transcript zoom teams huddle facetime google meet join share screen "
-                 "action items standup",
-        "prompts": ("meetings", "meet_call")},
+                 "action items standup auto record always never rule rules recording log consent whatsapp slack "
+                 "speaker voice voices",
+        "prompts": ("meetings", "meet_call", "meeting_rules", "meeting_voices")},
+    "meeting notes, minutes, action items and past meetings": {
+        "label": "meeting notes and action items",
+        "tools": ("meeting_review", "meeting_live", "meeting_notes", "meeting_search", "note_templates"),
+        "words": "notes minutes meeting notes open notes take minutes action items action item review do skip "
+                 "unskip assign ticket linear jira notion todoist reminder follow up ok do it go ahead promised "
+                 "decided open still brief template standup interview days window past meetings",
+        "prompts": ("meeting_review", "meeting_live", "meeting_window", "meeting_context", "meeting_templates")},
     "automations, routines and Shortcuts": {
         "label": "automations and Shortcuts",
         "tools": ("automation", "run_routine", "shortcut", "make_shortcut", "pause_everything"),
@@ -219,10 +227,11 @@ FAMILIES: dict[str, dict] = {
         "tools": ("apps",),
         "words": "apps installed app map mac scan remap actions applescript scripting things textedit keka",
         "prompts": ("app_map",)},
-    "delegating to sub-agents (Astra, Luna, Sage, Codex)": {
+    "delegating to sub-agents (Astra, Luna, Sage, Cody)": {
         "label": "sub-agents",
         "tools": ("delegate_task",),
-        "words": "agent agents astra luna sage codex delegate ask give hand research build write sub-agent team",
+        "words": "agent agents astra luna sage cody codex claude delegate ask give hand research build write "
+                 "sub-agent team",
         "prompts": ("orchestrator.prompt_text", "orchestrator")},    # the roster (live) and the rules
     "orb expressions (smile, dance, wave)": {
         "label": "orb expressions",
@@ -547,6 +556,13 @@ def _sources() -> dict:
     from mint.tools import video
     from mint.tools import video_download
     from mint.tools import video_edit
+    from mint.tools import meeting_rules
+    from mint.tools import meeting_review
+    from mint.tools import meeting_context
+    from mint.tools import meeting_live
+    from mint.tools import meeting_templates
+    from mint.tools import meeting_window
+    from mint.tools import meeting_voices
     from mint.agents import orchestrator
     found = dict(locals())
     return {name: module for name, module in found.items() if not name.startswith("_")}

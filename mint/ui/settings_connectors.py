@@ -7,14 +7,15 @@ over connectors.py), and teaching Mint an app's own actions (connector_maker.py)
     Connected            connected ones (Test, Disconnect; added ones: Remove)
     Ready to connect     Mint's checked catalog (Linear, Notion, Google, Slack...): Connect signs in in the
                          browser; Set up… opens the steps and Mint's own form (hub_setup.py)
-    Apps Mint can use    what works on this Mac now: compact rows, the app's icon and a ✓ badge (+N more opens
-                         the app library window)
-    On your Mac          installed apps Mint can work with after a one-time OK (the first few; Show all)
+    Apps on this Mac     what works on this Mac now (compact rows, ✓ badge, Test)
+    On your Mac          apps and accounts (iCloud, Microsoft) Mint can work with after a one-time OK
     Suggested for you    common apps that aren't on this Mac: Get it, and Use in browser when Mint can
-    Accounts on this Mac iCloud, Microsoft (Internet Accounts) - only while one isn't set up
     Browse all apps…     the app library window (library_window.py), with search and categories
-    Your app actions     advanced: scripted actions made from plain words: Test, Remove
-    Teach an app         advanced: "Things": Plan it (read back here), then Create
+    Make your own        Your app actions (Test, Remove) and Teach Mint an app's actions ("Things": Plan it, then
+                         Create): More… rows - a sheet, or inline with All settings
+
+Every list shows its first few rows, then "Show all N…" opens the rest in a sheet. An app never appears twice (an
+app that is also a data connector above, or in an earlier list, is left out of the later one).
 
 The page is built from app_library.groups() and hub's state, read off the main thread by `facts`.
 """
@@ -35,7 +36,7 @@ from mint.ui import settings_art
 ICON = 28
 STATUS_W = 150
 BUTTONS_W = 96
-FIRST = 6                      # rows per group before "+N more" / Show all
+FIRST = 4                      # rows per group before the "Show all N…" row (which opens a sheet)
 # A row's state -> the colour of its status badge (settings_window.TONES).
 _TONES = {"connected": "ok", "ready": "info", "setup": "warn", "get": "off", "web": "off", "missing": "off",
           "scriptable": "info"}
@@ -103,6 +104,11 @@ def page(win, page, facts: dict) -> None:
         AppHelper.callAfter(run)
 
     def refresh() -> None:
+        sheet = state.get("sheet")
+        if sheet is not None and sheet.panel is not None:      # a Show all… / More… sheet is open: it follows
+            state.pop("jump", False)
+            sheet.refresh(keep_scroll=True)
+            return
         to = state.get("jump_y") if state.pop("jump", False) else None     # after Plan it: show the plan
         _refresh_keep(win, to)
 
@@ -126,9 +132,11 @@ def page(win, page, facts: dict) -> None:
         background(run, "connectors-deep")
 
     # --- one row -------------------------------------------------------------------------------------------
-    def row(item: dict, buttons: list, detail: str, compact: bool = False) -> None:
-        """Icon, name, what Mint does with it (unless compact), a status badge, and its buttons."""
-        buttons = [(text, settings_art.button_width(text, w), *rest) for text, w, *rest in buttons]   # fit titles
+    def row(item: dict, buttons: list, detail: str, compact: bool = False, w=None, p=None) -> None:
+        """Icon, name, what Mint does with it (unless compact), a status badge, and its buttons.
+        `w`, `p`: the window and page to draw in (a Show all… sheet's own)."""
+        w, p = w or win, p or page
+        buttons = [(text, settings_art.button_width(text, bw), *rest) for text, bw, *rest in buttons]   # fit titles
         widths = sum(b[1] for b in buttons) + 8 * max(0, len(buttons) - 1)
         words = ((detail[:40] + " ✓") if item.get("state") == "connected" else detail[:40]) if detail else ""
         # the badge as wide as its words (never "Add in Internet Accou…"), at least STATUS_W
@@ -136,18 +144,18 @@ def page(win, page, facts: dict) -> None:
         status_w = badge_w                                       # no badge: the words get its room
         control_w = status_w + (12 if status_w and buttons else 0) + (max(widths, BUTTONS_W) if buttons else 0)
         label_x = 16 + ICON + 12
-        label_w = page.width - label_x - 16 - control_w - 12
+        label_w = p.width - label_x - 16 - control_w - 12
         hint = state["msgs"].get(item["id"]) or ("" if compact else item.get("what") or item.get("enables") or "")
         hint_h = _text_height(hint, 11, label_w) if hint else 0      # the whole hint: never cut off with "…"
         height = max(40 if compact and not hint else 54, 18 + hint_h + 22)
-        card, top, x, h = page.row("", height=height, control_w=control_w)
+        card, top, x, h = p.row("", height=height, control_w=control_w)
         _icon(card, item, 16, top + (h - ICON) / 2)
         title_y = top + (h - (18 + (hint_h + 2 if hint else 0))) / 2
-        win._label(card, item["name"], label_x, title_y, label_w, h=18, size=13).setLineBreakMode_(
+        w._label(card, item["name"], label_x, title_y, label_w, h=18, size=13).setLineBreakMode_(
             AppKit.NSLineBreakByTruncatingTail)
         if hint:
-            note = win._label(card, hint, label_x, title_y + 19, label_w, h=hint_h, size=11,
-                              alpha=0.85 if item["id"] in state["msgs"] else 0.55, lines=0)
+            note = w._label(card, hint, label_x, title_y + 19, label_w, h=hint_h, size=11,
+                            alpha=0.85 if item["id"] in state["msgs"] else 0.55, lines=0)
             if item["id"] in state["msgs"]:
                 note.setTextColor_(AppKit.NSColor.controlAccentColor())
             item["_note"] = note
@@ -157,9 +165,9 @@ def page(win, page, facts: dict) -> None:
                            max_w=badge_w)
             badge.setToolTip_(detail)
         bx = x + control_w - widths
-        for text, w, handler, *style in buttons:
-            win._button(card, text, bx, top + (h - 28) / 2, w, handler, primary=bool(style and style[0]))
-            bx += w + 8
+        for text, bw, handler, *style in buttons:
+            w._button(card, text, bx, top + (h - 28) / 2, bw, handler, primary=bool(style and style[0]))
+            bx += bw + 8
 
     def say(item: dict, words: str) -> None:
         state["msgs"][item["id"]] = words
@@ -257,16 +265,6 @@ def page(win, page, facts: dict) -> None:
 
     groups = facts.get("groups") or {}
 
-    def more_row(words: str, button: str, handler) -> None:
-        win._row_buttons(page, "", [(button, max(110, 22 + 7.5 * len(button)), handler)], hint=words)
-
-    _real_connectors(win, page, state, facts, row, say, later, refresh, background, name)
-
-    # --- Apps Mint can use on this Mac ---
-    connected = list(groups.get("connected") or [])
-    page.section("Apps on this Mac")
-    page.text(f"Apps {name} can use right now on this Mac - through macOS accounts, app scripting, links and "
-              "their windows. (Not data connectors: these open and drive the app.)", size=12, alpha=0.7)
     def check(item: dict) -> None:
         from mint.tools import app_library
         say(item, "Testing…")
@@ -277,54 +275,62 @@ def page(win, page, facts: dict) -> None:
             later(refresh)
         background(run, "app-check")
 
-    for item in map(dict, connected[:FIRST]):
-        row(item, [("Test", 64, lambda i=item: check(i))], item.get("detail") or "Ready", compact=True)
-    if len(connected) > FIRST:
-        more_row(", ".join(r["name"] for r in connected[FIRST:FIRST + 5]) + ("…" if len(connected) > FIRST + 5
-                                                                               else ""),
-                 f"+{len(connected) - FIRST} more", library)
-    if not connected:
-        page.text("Nothing yet - connect one below.", size=12, alpha=0.6)
-    page.end("Mint never sends a message or email, pays, or deletes anything through an app unless you asked for "
-             "exactly that.")
+    # No connector twice: one row per app, and an app that is already a data connector above (Linear, Notion…) is
+    # not offered again below it.
+    taken = _hub_names(facts)
+    lists = {}
+    for key in ("connected", "on_mac", "suggested", "accounts"):
+        keep = []
+        for item in groups.get(key) or []:
+            n = _norm(item.get("name"))
+            if item.get("id") == "telegram" or not n or n in taken:     # (Telegram: Accounts page)
+                continue
+            taken.add(n)
+            keep.append(item)
+        lists[key] = keep
+    connected = lists["connected"]
+    on_mac = lists["accounts"] + lists["on_mac"]                  # accounts to set up and apps to set up: one list
+    suggested = lists["suggested"]
 
-    # --- On your Mac ---
-    on_mac = list(groups.get("on_mac") or [])
-    page.section("On your Mac", icon=("desktopcomputer", (0.2, 0.6, 1.0)))
-    if not on_mac:
-        page.text("Everything Mint knows on this Mac is ready." if not state["deep_busy"] else
-                  "Checking your apps…", size=12, alpha=0.7)
-    for item in map(dict, on_mac[:FIRST]):
-        row(item, [(f"{item.get('button') or 'Set up'}…", 100, lambda i=item: connect(i), True)],
-            item.get("how_words") or "")
-    if len(on_mac) > FIRST:
-        more_row(f"{len(on_mac) - FIRST} more apps on this Mac Mint can work with.", f"Show all {len(on_mac)}",
-                 lambda: library("mac"))
-    page.end("Set up asks macOS once, or shows what Mint will be able to do before anything is saved.")
+    _real_connectors(win, page, state, facts, row, say, later, refresh, background, name)
+
+    # --- Apps Mint can use on this Mac ---
+    if connected:
+        page.section("Apps on this Mac")
+        page.text(f"Apps {name} can use right now - through macOS accounts, app scripting, links and their windows. "
+                  "(Not data connectors: these open and drive the app.)", size=12, alpha=0.7)
+        def app_row(i: dict, w, p) -> None:
+            i = dict(i)
+            row(i, [("Test", 64, lambda: check(i))], i.get("detail") or "Ready", compact=True, w=w, p=p)
+        _limited(win, state, page, connected, "Apps on this Mac", app_row)
+        page.end("Mint never sends a message or email, pays, or deletes anything through an app unless you asked "
+                 "for exactly that.")
+
+    # --- Apps still to set up (on this Mac, and the accounts) ---
+    if on_mac:
+        page.section("On your Mac", icon=("desktopcomputer", (0.2, 0.6, 1.0)))
+        def mac_row(i: dict, w, p) -> None:
+            i = dict(i)
+            row(i, [(f"{i.get('button') or 'Set up'}…", 100, lambda: connect(i), True)],
+                i.get("how_words") or i.get("detail") or "", w=w, p=p)
+        _limited(win, state, page, on_mac, "On your Mac", mac_row)
+        page.end("Set up asks macOS once, or shows what Mint will be able to do before anything is saved.")
 
     # --- Suggested for you ---
-    suggested = list(groups.get("suggested") or [])
     if suggested:
-        page.section("Suggested for you", icon=("star.fill", (1.0, 0.7, 0.1)))
-        for item in map(dict, suggested):
-            if item.get("state") == "web":
-                buttons = [("Use in browser", 124, lambda i=item: in_browser(i), True)]
+        def suggest_row(i: dict, w, p) -> None:
+            i = dict(i)
+            if i.get("state") == "web":
+                buttons = [("Use in browser", 124, lambda: in_browser(i), True)]
             else:
-                buttons = [("Get it…", 84, lambda i=item: connect(i), True)]
-                if item.get("browser_ok"):
-                    buttons.insert(0, ("Use in browser", 124, lambda i=item: in_browser(i)))
-            row(item, buttons, "")
+                buttons = [("Get it…", 84, lambda: connect(i), True)]
+                if i.get("browser_ok"):
+                    buttons.insert(0, ("Use in browser", 124, lambda: in_browser(i)))
+            row(i, buttons, "", w=w, p=p)
+        page.section("Suggested for you", icon=("star.fill", (1.0, 0.7, 0.1)))
+        _limited(win, state, page, suggested, "Suggested for you", suggest_row)
         page.end("Get it opens the App Store or the maker's page. Use in browser: Mint works in the web app, where "
                  "you are signed in.")
-
-    # --- Accounts not set up ---
-    accounts = [r for r in groups.get("accounts") or [] if r.get("id") != "telegram"]   # (Telegram: Accounts page)
-    if accounts:
-        page.section("Accounts on this Mac", icon=("person.crop.circle.fill", (0.55, 0.45, 0.95)))
-        for item in map(dict, accounts):
-            row(item, [(f"{item.get('button') or 'Set up'}…", 100, lambda i=item: connect(i), True)],
-                item.get("detail") or "Not set up")
-        page.end()
 
     page.section()
     count = sum(len(groups.get(k) or []) for k in ("connected", "on_mac", "get", "browser", "more_on_mac"))
@@ -334,11 +340,7 @@ def page(win, page, facts: dict) -> None:
     page.end()
 
     snap = facts.get("snap") or {"custom": []}
-    advanced = win._advanced()
     deep_refresh()
-
-    # Making connectors is advanced - but a plan already under way (a Make… click) stays on screen.
-    making = advanced or bool(state["plan"] or state["planning"] or state["creating"])
     views = {"field": None, "status": None}
 
     def plan_it(words: str | None = None) -> None:
@@ -381,12 +383,13 @@ def page(win, page, facts: dict) -> None:
             later(refresh)
         background(run, "connector-create")
 
-    # --- Your connectors ---
-    if making:
-        page.section("Your app actions")
+    # --- Your own app actions (rarely used): the ones made so far, and teaching Mint a new app ---
+    def mine_rows(p) -> None:
+        w = p.owner
+        state["sheet"] = w if w is not win else None
         if not snap["custom"]:
-            page.text(f"None yet. Make one below - {name} reads the app's scripting dictionary and plans a few "
-                      "actions for you to check.", size=12, alpha=0.7)
+            p.text(f"None yet. Teach {name} an app below - it reads the app's scripting dictionary and plans a few "
+                   "actions for you to check.", size=12, alpha=0.7)
         for item in snap["custom"]:
             acts = item.get("actions") or []
             item = dict(item, enables=(item.get("enables") or "") + (f" · {', '.join(acts[:4])}" if acts else ""))
@@ -395,33 +398,30 @@ def page(win, page, facts: dict) -> None:
                 failed = item["id"] in state["custom_failed"]
             row(dict(item, state="setup" if failed else "connected"), [("Test", 64, lambda i=item: test(i)),
                                                                        ("Remove", 84, lambda i=item: remove(i))],
-                "Didn't work last check" if failed else item["detail"])
-        page.end("Saved in ~/Library/Application Support/Mint/connectors. Say “what can you connect to?” to hear "
-                 "them.")
+                "Didn't work last check" if failed else item["detail"], w=w, p=p)
 
-    # --- Connect any app ---
-    if making:
-        state["jump_y"] = max(0.0, page.y - 40)
-        page.section("Teach Mint an app's actions")
-        page.text(f"Name an app on this Mac. {name} reads what the app can be told to do (its scripting "
-                  "dictionary and links) and plans a few actions; nothing is saved until Create. For an app's data "
-                  "(Linear, Notion, Zepto…), use Add a connector above.",
-                  size=12, alpha=0.7)
-        card, top, x, h = page.row("", height=52, control_w=page.width - 32)
-        field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 14, page.width - 32 - 212, 24))
+    def teach_rows(p) -> None:
+        w = p.owner
+        state["sheet"] = w if w is not win else None
+        state["jump_y"] = max(0.0, p.y - 40)
+        p.text(f"Name an app on this Mac. {name} reads what the app can be told to do (its scripting dictionary and "
+               "links) and plans a few actions; nothing is saved until Create. For an app's data (Linear, Notion, "
+               "Zepto…), use Add a connector above.", size=12, alpha=0.7)
+        card, top, x, h = p.row("", height=52, control_w=p.width - 32)
+        field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(16, top + 14, p.width - 32 - 212, 24))
         field.setStringValue_(state["desc"])
         field.setPlaceholderString_("An app on this Mac, e.g. Things")
         field.setBezelStyle_(AppKit.NSTextFieldRoundedBezel)
         field.cell().setUsesSingleLineMode_(True)
         field.cell().setScrollable_(True)
-        field.setDelegate_(win.target)
-        win._handlers[objc.pyobjc_id(field)] = lambda c: state.update(desc=str(c.stringValue()))
+        field.setDelegate_(w.target)
+        w._handlers[objc.pyobjc_id(field)] = lambda c: state.update(desc=str(c.stringValue()))
         card.addSubview_(field)
         views["field"] = field
-        plan_button = win._button(card, "Plan it", page.width - 16 - 196, top + 12, 96, lambda: plan_it(), primary=True)
+        plan_button = w._button(card, "Plan it", p.width - 16 - 196, top + 12, 96, lambda: plan_it(), primary=True)
         result = state["plan"]
         ready = bool(result and result.get("actions") and not result.get("created"))
-        create_button = win._button(card, "Create", page.width - 16 - 92, top + 12, 92, lambda: create())
+        create_button = w._button(card, "Create", p.width - 16 - 92, top + 12, 92, lambda: create())
         create_button.setEnabled_(ready and not state["creating"])
         plan_button.setEnabled_(not state["planning"])
         if result:
@@ -432,11 +432,64 @@ def page(win, page, facts: dict) -> None:
             if result.get("actions"):
                 words = words.split("\n", 1)[-1] if "\n" in words else words
                 words = f"{result['name']}: {result.get('summary') or ''}\n{words}"
-            page.text(words, size=12, alpha=0.85)
-        views["status"] = page.text(state["status"] or ("Plan it reads the plan back here first." if not result else
-                                                         "Not saved yet." if ready else " "), size=11, alpha=0.6)
-        page.end("Actions that change things only run when you ask for them. Mint leaves out anything that could "
-                 "delete for good, run shell commands that change the system, or type into other apps.")
+            p.text(words, size=12, alpha=0.85)
+        views["status"] = p.text(state["status"] or ("Plan it reads the plan back here first." if not result else
+                                                      "Not saved yet." if ready else " "), size=11, alpha=0.6)
+        p.text("Actions that change things only run when you ask for them. Mint leaves out anything that could "
+               "delete for good, run shell commands that change the system, or type into other apps.", size=11,
+               alpha=0.6)
+
+    # A plan under way (Plan it, Create) stays on screen on the page itself, whatever happens to the sheet.
+    under_way = bool(state["plan"] or state["planning"] or state["creating"])
+    n_mine = len(snap["custom"])
+    page.section("Make your own")
+    if under_way and not win._advanced():
+        mine_rows(page)
+        teach_rows(page)
+    else:
+        win._more(page, "Your app actions", mine_rows,
+                  f"{n_mine} made from plain words (Test, Remove)." if n_mine else "None yet.", "Show…")
+        win._more(page, "Teach Mint an app's actions", teach_rows,
+                  f"Name an app on this Mac and {name} plans actions for it, for you to check.", "Open…")
+    page.end()
+
+
+def _norm(name) -> str:
+    return "".join(ch for ch in str(name or "").lower() if ch.isalnum())
+
+
+def _hub_names(facts: dict) -> set:
+    """The data connectors' names (Linear, Notion…): an app of the same name is not listed again."""
+    names = set()
+    for entry in facts.get("real") or []:
+        try:
+            names.add(_norm(entry["service"].name))
+        except (KeyError, AttributeError):
+            pass
+    return names
+
+
+def _limited(win, state: dict, page, items: list, title: str, build, limit: int = FIRST) -> None:
+    """The first `limit` rows of a long list in the open card, then one row - Show all N… - that opens every row
+    in a sheet. `build(item, window, page)` draws one row."""
+    for item in items[:limit]:
+        build(item, win, page)
+    if len(items) <= limit:
+        return
+    rest = items[limit:]
+
+    def show_all() -> None:
+        from mint.ui import settings_sheets
+
+        def fill(sheet, sheet_page) -> None:
+            state["sheet"] = sheet
+            sheet_page.section()
+            for item in items:
+                build(item, sheet, sheet_page)
+            sheet_page.end()
+        settings_sheets.open_sheet(win, f"{title} ({len(items)})", fill)
+    names = ", ".join(str(r.get("name") or "") for r in rest[:5]) + ("…" if len(rest) > 5 else "")
+    win._row_buttons(page, f"{len(rest)} more", [(f"Show all {len(items)}…", 120, show_all)], hint=names)
 
 
 def _custom_failed(item: dict) -> bool | None:
@@ -584,11 +637,15 @@ def _real_connectors(win, page, state, facts, row, say, later, refresh, backgrou
 
     rest = [x for x in items if x[0] not in ("connected", "failing", "needs_signin")]
     if rest:
+        by_item = {id(x[1]): x for x in rest}
+
+        def ready_row(item: dict, w, p) -> None:
+            _st, item, buttons, detail = by_item[id(item)]
+            row(item, buttons, detail, w=w, p=p)
         page.section("Ready to connect", icon=("bolt.horizontal.circle.fill", (0.1, 0.72, 0.5)))
         page.text("Checked to work with Mint. Connect signs in once in your browser; most need nothing pasted.",
                   size=12, alpha=0.7)
-        for _st, item, buttons, detail in rest:
-            row(item, buttons, detail)
+        _limited(win, state, page, [x[1] for x in rest], "Ready to connect", ready_row)
         page.end()
 
 

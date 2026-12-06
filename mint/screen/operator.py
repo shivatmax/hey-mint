@@ -52,33 +52,25 @@ SETTLE = 0.45                   # after an action, before the next look
 GEMINI_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash"]
 RISKY_WORDS = re.compile(r"\b(delete|remove|erase|trash|bin|send|submit|buy|pay|purchase|order|checkout|transfer|"
                          r"empty|format|uninstall|sign out|log out|discard|don'?t save|overwrite|replace|quit|close|"
-                         r"hide|minimi[sz]e|rm)\b", re.I)
-# Only these, in the user's own request, count as asking for such a step ("sort them in alphabetical order" is not
-# asking to place an order); anything else needs the user's own OK (operate confirm=...).
-STRONG = {"delete", "remove", "erase", "trash", "empty", "send", "submit", "buy", "pay", "purchase", "checkout",
-          "transfer", "uninstall", "format", "discard", "overwrite", "quit", "close", "hide", "minimize", "minimise",
-          "sign out", "log out"}
-_NEGATION = re.compile(r"\b(don'?t|do not|never|not|no|without|cancel|stop|avoid|nothing|wait)\b", re.I)
-_YES = re.compile(r"\b(yes|yeah|yep|ok|okay|sure|go ahead|do it|confirm(ed)?|approved?|fine|please do)\b", re.I)
+                         r"hide|minimi[sz]e|rm|post|publish|share|reply|unsubscribe|reset|shut down|restart|install|"
+                         r"merge|deactivate|revoke)\b", re.I)
+# Anything hesitant in the user's answer means it is not a yes: no, not, don't/won't/shouldn't/can't..., never,
+# cancel, wait, actually, hold on.
+_NEGATION = re.compile(r"\b(don'?t|can'?t|won'?t|shouldn'?t|isn'?t|wouldn'?t|couldn'?t|doesn'?t|didn'?t|aren'?t|"
+                       r"haven'?t|hadn'?t|wasn'?t|weren'?t|needn'?t|mustn'?t|ain'?t|cannot|never|not|no|nope|"
+                       r"without|cancel|stop|avoid|nothing|wait|actually|hold on|instead)\b", re.I)
+_YES = re.compile(r"\b(yes|yeah|yep|yup|ok|okay|sure|go ahead|do it|confirm(ed)?|approved?|fine|please do)\b", re.I)
+# A yes is a plain yes: affirmatives and these plain words only (a restatement like "yes, empty the bin" adds the
+# step's own risky words). Anything else - "nah", "maybe", "but", "only", "hang on", a question mark - asks again.
+_YES_WORDS = set("""yes yeah yep yup ok okay sure go ahead do it confirm confirmed approve approved fine please
+thanks thank you i want that it it's its the this these those them one all right correct exactly absolutely
+definitely that's current an a important file files count content sent now i'm im am you can and for me my
+go ahead please just""".split())
 
 
 def _plain(text: str) -> str:
     """Curly quotes and odd spaces made plain, so "Don’t Save" reads like "Don't Save"."""
     return str(text or "").replace("’", "'").replace("‘", "'").replace("\u00a0", " ")
-
-
-def _words_meant(text: str) -> set[str]:
-    """Risky words a sentence really asks for: a word right after "don't" / "never" / "no" doesn't count."""
-    out = set()
-    # A "don't" covers the rest of its clause ("don't open the file, or send it"); a new sentence, or "but" /
-    # "then", starts afresh.
-    for clause in re.split(r"[.;!?]+|\b(?:but|then)\b", _plain(text), flags=re.I):
-        negated = _NEGATION.search(clause)
-        for m in RISKY_WORDS.finditer(clause):
-            if negated and negated.start() < m.start():
-                continue
-            out.add(m.group(0).lower().replace("minimise", "minimize"))
-    return out
 
 
 _KEY_WORDS = {"q": "quit", "w": "close", "h": "hide", "m": "minimize", "delete": "delete", "backspace": "delete"}
@@ -222,12 +214,14 @@ def capture(display: int | None = None, desktop_only: bool = False) -> Shot:
     shot = Shot(_shots, image, (area[0], area[1]), area[2] / image.width, image.size, index,
                 "the Desktop (windows hidden in this picture)" if desktop_only
                 else app.localizedName() if app is not None else "")
-    try:
-        (Path.home() / "Library" / "Logs" / "Mint").mkdir(parents=True, exist_ok=True)
-        image.save(Path.home() / "Library" / "Logs" / "Mint" / "operator_last.jpg", quality=70)
-    except OSError:
-        pass
+    _keep_last(shot)
     return shot
+
+
+def _keep_last(shot: Shot) -> None:
+    """Nothing is kept: screenshots can hold passwords, mail, chats. (Test runs keep theirs, on purpose, in the
+    report folder the user asked for.)"""
+    return None
 
 
 def read_elements(shot: Shot) -> None:
@@ -238,7 +232,7 @@ def read_elements(shot: Shot) -> None:
     except Exception:
         log.debug("inventory failed", exc_info=True)
         return
-    shot.title = " ".join(str(inv.get("title") or "").split())[:120]
+    shot.title = " ".join(str(inv.get("title") or "").split())[:300]
     out = []
     for e in inv.get("elements") or []:
         if len(out) >= MAX_ELEMENTS:
@@ -399,6 +393,170 @@ class ClaudeBrain:
         if self.session is not None:
             self.session.close()
             self.session = None
+
+
+class ChatGPTBrain:
+    """ChatGPT on the user's own plan (agents/codex_plan.see: the Codex CLI locked down to text + the picture, no
+    tools). One `codex exec` per step: the request, a recap of the steps so far, the newest screenshot."""
+    name = "chatgpt"
+
+    def __init__(self, goal: str) -> None:
+        self.goal = goal
+        self.history: list[str] = []
+        self.model = ""
+
+    def decide(self, shot: Shot, note: str) -> dict:
+        import tempfile
+
+        from mint.agents import codex_plan
+        text = (f"The user's request: {self.goal}\n"
+                + ("Steps so far:\n" + "\n".join(self.history[-20:]) + "\n" if self.history else "")
+                + f"Screenshot (attached) {shot.size[0]}x{shot.size[1]} px. Front app: {shot.app or '?'}"
+                + (f" - window \"{shot.title}\"" if shot.title else "") + ".\n"
+                + (f"Result of your last action: {note}\n" if note else "")
+                + f"Elements:\n{elements_text(shot)}\nYour next action (one JSON object):")
+        folder = Path(tempfile.mkdtemp(prefix="mint-see-", dir="/tmp"))     # a plain path (no commas) for -i
+        picture = folder / "screen.jpg"
+        try:
+            picture.write_bytes(base64.b64decode(shot.jpeg_b64()))
+            self.model = codex_plan.model()
+            reply = codex_plan.see(text, [str(picture)], SYSTEM, timeout=90)
+        finally:
+            for f in folder.iterdir():
+                f.unlink()
+            folder.rmdir()
+        return _decision(reply) or {"action": "fail", "reason": "ChatGPT didn't answer with an action"}
+
+    def record(self, line: str) -> None:
+        self.history.append(line)
+
+    def close(self) -> None:
+        pass
+
+
+class GoogleBrain:
+    """Gemini on the user's own Google AI Pro plan (agents/agy_plan.see: the Antigravity CLI locked down to text + the
+    picture, no tools). One run per step: the request, a recap of the steps so far, the newest screenshot."""
+    name = "google"
+
+    def __init__(self, goal: str) -> None:
+        self.goal = goal
+        self.history: list[str] = []
+        self.model = ""
+
+    def decide(self, shot: Shot, note: str) -> dict:
+        from mint.agents import agy_plan
+        text = (f"The user's request: {self.goal}\n"
+                + ("Steps so far:\n" + "\n".join(self.history[-20:]) + "\n" if self.history else "")
+                + f"Screenshot (attached) {shot.size[0]}x{shot.size[1]} px. Front app: {shot.app or '?'}"
+                + (f" - window \"{shot.title}\"" if shot.title else "") + ".\n"
+                + (f"Result of your last action: {note}\n" if note else "")
+                + f"Elements:\n{elements_text(shot)}\nYour next action (one JSON object):")
+        self.model = agy_plan.model()
+        reply = agy_plan.see(text, [(base64.b64decode(shot.jpeg_b64()), "image/jpeg")], SYSTEM, timeout=90)
+        return _decision(reply) or {"action": "fail", "reason": "Google AI Pro didn't answer with an action"}
+
+    def record(self, line: str) -> None:
+        self.history.append(line)
+
+    def close(self) -> None:
+        pass
+
+
+_LIVE_FIELDS = ("action", "thought", "x", "y", "to_x", "to_y", "element", "to_element", "button", "clicks", "text",
+                "enter", "keys", "direction", "amount", "path", "app", "name", "seconds", "by", "keep", "answer",
+                "reason", "question", "risky")
+
+
+class GeminiLiveBrain:
+    """Gemini Live (Mint's voice model, no rate limit on this key): it can't answer in text, so it answers by calling
+    one function, `act`, with x/y in 0-1000 of the screenshot. A fresh short session per step (~1.6 s measured):
+    the request, a recap of the steps so far, the newest screenshot."""
+    name = "gemini-live"
+
+    def __init__(self, goal: str) -> None:
+        self.goal = goal
+        self.history: list[str] = []
+        self.model = ""
+
+    def _declaration(self):
+        from google.genai import types
+        S, N, B = types.Type.STRING, types.Type.NUMBER, types.Type.BOOLEAN
+        kinds = {"x": N, "y": N, "to_x": N, "to_y": N, "element": N, "to_element": N, "clicks": N, "amount": N,
+                 "seconds": N, "enter": B, "keep": B, "risky": B}
+        props = {f: types.Schema(type=kinds.get(f, S)) for f in _LIVE_FIELDS}
+        props["action"] = types.Schema(type=S, enum=["click", "drag", "type", "key", "scroll", "move", "menu",
+                                                     "open_app", "look_desktop", "arrange_desktop", "wait", "done",
+                                                     "fail", "ask"])
+        return types.FunctionDeclaration(name="act", description="Do ONE action on the screen (x, y, to_x, to_y in "
+                                         "0-1000 across the screenshot).",
+                                         parameters=types.Schema(type=types.Type.OBJECT, properties=props,
+                                                                 required=["action"]))
+
+    def decide(self, shot: Shot, note: str) -> dict:
+        import asyncio
+
+        from google import genai
+        from google.genai import types
+
+        from mint.core import config
+        from mint.core import gemini_keys
+        _env, key = gemini_keys.live_key()
+        client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
+        system = (SYSTEM.replace("Reply with ONE action as a JSON object and nothing else:",
+                                 "Never speak. Answer ONLY by calling the function act once, with the fields below "
+                                 "(x/y/to_x/to_y are 0-1000 across the screenshot, not pixels; an app's name goes "
+                                 "in name, e.g. \"Finder\"; always fill thought):"))
+        text = (f"The user's request: {self.goal}\n"
+                + ("Steps so far:\n" + "\n".join(self.history[-20:]) + "\n" if self.history else "")
+                + f"Front app: {shot.app or '?'}" + (f" - window \"{shot.title}\"" if shot.title else "") + ".\n"
+                + (f"Result of your last action: {note}\n" if note else "")
+                + "Elements (their (x, y) are pixels of a " + f"{shot.size[0]}x{shot.size[1]} picture; prefer "
+                "element ids):\n" + elements_text(shot) + "\nCall act once.")
+        config_ = types.LiveConnectConfig(response_modalities=["AUDIO"], system_instruction=system,
+                                          tools=[types.Tool(function_declarations=[self._declaration()])])
+        picture = base64.b64decode(shot.jpeg_b64())
+
+        async def ask(model: str) -> dict | None:
+            async with client.aio.live.connect(model=model, config=config_) as session:
+                await session.send_client_content(turns=[types.Content(role="user", parts=[
+                    types.Part.from_bytes(data=picture, mime_type="image/jpeg"), types.Part(text=text)])],
+                    turn_complete=True)
+                async for message in session.receive():
+                    if message.tool_call and message.tool_call.function_calls:
+                        return dict(message.tool_call.function_calls[0].args or {})
+                    if message.server_content and message.server_content.turn_complete:
+                        return None
+            return None
+
+        last = None
+        for model in (config.MODEL, config.FALLBACK_MODEL):
+            model = str(model).removeprefix("models/")
+            try:
+                args = asyncio.run(asyncio.wait_for(ask(model), 45))
+                self.model = model
+                break
+            except Exception as error:
+                last, args = error, None
+        else:
+            raise RuntimeError(f"Gemini Live didn't answer ({last})")
+        if not args:
+            return {"action": "fail", "reason": "Gemini Live didn't choose an action"}
+        a = {k: v for k, v in args.items() if k in _LIVE_FIELDS}
+        w, h = shot.size
+        for kx, ky in (("x", "y"), ("to_x", "to_y")):          # 0-1000 -> this picture's pixels
+            if a.get(kx) is not None and a.get(ky) is not None:
+                try:
+                    a[kx], a[ky] = float(a[kx]) / 1000 * w, float(a[ky]) / 1000 * h
+                except (TypeError, ValueError):
+                    return {"action": "invalid", "reason": f"{kx}/{ky} aren't numbers"}
+        return a
+
+    def record(self, line: str) -> None:
+        self.history.append(line)
+
+    def close(self) -> None:
+        pass
 
 
 class GeminiBrain:
@@ -774,7 +932,15 @@ def act(a: dict, shot: Shot) -> str:
         return said[:300]
     if kind == "open_app":
         from mint.tools import macos
-        said = str(macos.open_app(str(a.get("name") or "")))[:200]
+        name = str(a.get("name") or a.get("app") or a.get("text") or "").strip()
+        if not name:
+            raise ValueError("open_app needs the app's name in \"name\"")
+        if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+){2,}", name, re.I):       # a bundle id: com.apple.finder
+            import AppKit
+            url = AppKit.NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_(name)
+            if url is not None:
+                name = str(url.path())
+        said = str(macos.open_app(name))[:200]
         if re.match(r"(could not|couldn't|can't|cannot|no app|failed|not found|unknown)", said.strip(), re.I):
             raise ValueError(said)
         time.sleep(1.0)                          # its window opens with an animation: let it land before looking
@@ -810,15 +976,63 @@ _run: Run | None = None
 _lock = threading.Lock()
 
 
-def _brain(goal: str):
-    """Claude on the user's plan when Think with Claude is ready, else Gemini's computer use."""
+def _claude_ready() -> bool:
     try:
         from mint.agents import claude_plan
-        if claude_plan.enabled() and not claude_plan.problem():
-            return ClaudeBrain(goal)
+        state = claude_plan.status() if claude_plan.binary() else {}
+        return bool(state.get("loggedIn")) and not claude_plan.auth_paused() and not claude_plan.limited() and \
+            str(state.get("authMethod") or "") not in ("api_key", "apiKey")
     except Exception:
-        log.debug("claude check", exc_info=True)
-    return GeminiBrain(goal)
+        log.debug("claude ready", exc_info=True)
+        return False
+
+
+def _chatgpt_ready() -> bool:
+    try:
+        from mint.agents import codex_plan
+        state = codex_plan.status() if codex_plan.binary() else {}
+        return bool(state.get("loggedIn")) and str(state.get("authMethod") or "chatgpt") == "chatgpt" and \
+            not codex_plan.auth_paused() and not codex_plan.plan_blocked()
+    except Exception:
+        log.debug("chatgpt ready", exc_info=True)
+        return False
+
+
+def _google_ready() -> bool:
+    try:
+        from mint.agents import agy_plan
+        state = agy_plan.status() if agy_plan.binary() else {}
+        return bool(state.get("signed_in")) and not agy_plan.auth_paused() and not agy_plan.plan_blocked() and \
+            not agy_plan.limited()
+    except Exception:
+        log.debug("google ready", exc_info=True)
+        return False
+
+
+def _brains() -> list:
+    """Who decides, in order: the user's chosen thinking brain when it is one of their plans (Settings ▸ Thinking:
+    Claude, ChatGPT or Google AI Pro - one at a time, never the other one as a backup: the user's rule, 5 Dec), then Gemini's
+    computer-use model, then - last, when Gemini's quota is out - Gemini Live (no rate limit, but a voice model:
+    measured 5 Dec, it wandered where the others went straight)."""
+    chosen = ""
+    try:
+        from mint.core import prefs
+        chosen = str(prefs.get("brain") or "")
+    except Exception:
+        pass
+    chain = []
+    if chosen == "claude" and _claude_ready():
+        chain.append(ClaudeBrain)
+    elif chosen == "chatgpt" and _chatgpt_ready():
+        chain.append(ChatGPTBrain)
+    elif chosen == "google" and _google_ready():
+        chain.append(GoogleBrain)
+    return chain + [GeminiBrain, GeminiLiveBrain]
+
+
+def _brain(goal: str):
+    """The first brain (kept for callers and tests)."""
+    return _brains()[0](goal)
 
 
 def _signature(a: dict) -> str:
@@ -846,6 +1060,34 @@ def _element_at(shot: Shot, sx: float, sy: float) -> str:
     return " ".join(hits)
 
 
+_CHAT_APPS = re.compile(r"^(slack|messages|whatsapp|telegram|discord|signal|mail|microsoft outlook|outlook|"
+                        r"microsoft teams|teams|messenger|wechat|line|skype|zoom\.us|zoom|spark|airmail|superhuman|"
+                        r"beeper|texts|viber|element|google chat|notion|mimestream|canary mail|thunderbird)\b", re.I)
+# In a browser: a chat or mail site anywhere in the window title (WhatsApp, "Chat | Microsoft Teams", Gmail...).
+_CHAT_TITLES = re.compile(r"(gmail|outlook|slack|whatsapp|discord|messenger|teams|telegram|linkedin|google chat|"
+                          r"\bchat|inbox|mail\b|\bmessages?\b|\bdms?\b|direct|instagram|facebook|reddit|\bmeet\b|"
+                          r"^x\b|/ x$|\bx /|twitter|threads|bluesky|mastodon|protonmail|fastmail|hey\.com|zoho|"
+                          r"zulip|mattermost|front|missive|intercom|crisp|pumble|basecamp)",
+                          re.I)
+# Browsers by name, betas and other editions included ("Google Chrome Canary", "Brave Browser Beta").
+_BROWSERS = re.compile(r"(chrome|chromium|safari|\barc\b|brave|edge|firefox|opera|vivaldi|orion|\bdia\b|comet|"
+                       r"\bzen\b|duckduckgo|sigmaos|floorp|waterfox|librewolf|thorium|\bbrowser\b|yandex|"
+                       r"ladybird|helium|\bisland\b|\bmin\b|whale|epic)", re.I)
+
+
+def _enter_words(shot: Shot) -> list[str]:
+    """What pressing Return (or ⌘Return) can do here: an open dialog's buttons (it presses the default one), and in
+    a chat or mail app, send."""
+    out = [label for _i, role, label, _p, e in shot.elements
+           if isinstance(e, dict) and e.get("in_dialog") and "button" in role.lower()]
+    app, title = str(shot.app or "").strip(), str(shot.title or "").strip()
+    in_browser = bool(_BROWSERS.search(app))
+    # a browser page it can't name counts as a chat too: an extra OK is the cheap mistake
+    if _CHAT_APPS.match(app) or (in_browser and (not title or _CHAT_TITLES.search(title))):
+        out.append("send")
+    return out
+
+
 def _risk_text(a: dict, shot: Shot) -> str:
     """What an action would act on, in words: the labels it presses or drops onto (by id and every labelled
     element under the pixels), the menu command, the text it types (and the field it clicks first), the shortcut."""
@@ -861,6 +1103,8 @@ def _risk_text(a: dict, shot: Shot) -> str:
         said.append(str(a.get("path") or ""))
     if kind == "type":
         said.append(str(a.get("text") or ""))
+        if a.get("enter") or re.search(r"[\r\n]", str(a.get("text") or "")):   # a newline types a Return
+            said += _enter_words(shot)
         if "click_x" in a:
             try:
                 said.append(_element_at(shot, *shot.to_screen(float(a["click_x"]), float(a["click_y"]))))
@@ -872,6 +1116,9 @@ def _risk_text(a: dict, shot: Shot) -> str:
         said.append("+".join(parts))
         if "command" in parts:
             said += [_KEY_WORDS[p] for p in parts if p in _KEY_WORDS]
+        pressed = ([p for p in parts if p not in _MODS] or parts[-1:])[-1:] if parts else []
+        if pressed and pressed[0] in ("return", "enter", "space", "keypadenter"):    # what act() really presses
+            said += _enter_words(shot)
     return _plain(" ".join(said))
 
 
@@ -880,7 +1127,7 @@ def _risk_words(a: dict, shot: Shot) -> set[str]:
     kind = str(a.get("action") or "").lower()
     text = _risk_text(a, shot)
     if kind == "key":
-        text = " ".join(w for w in text.split() if "+" not in w)     # only the cmd+q -> "quit" words, not "q"
+        text = " ".join(w for w in text.split() if "+" not in w or " " in w)    # the words, not "q" of cmd+q
     words = {m.lower().replace("minimise", "minimize") for m in RISKY_WORDS.findall(text)}
     if kind not in ("click", "drag", "menu", "type", "key"):
         words = set()
@@ -889,46 +1136,55 @@ def _risk_words(a: dict, shot: Shot) -> set[str]:
     return words
 
 
-_paused: dict = {}          # the last step a run paused on: {"goal", "words", "step"}
+_paused: dict = {}          # the step the last run paused on: {"at", "words", "step"}
+PAUSE_KEEPS = 600           # seconds a pause waits for the user's yes
 
 
 def _remember_pause(run: Run, words: set[str], step: str) -> None:
     _paused.clear()
-    _paused.update(goal=" ".join(run.goal.lower().split()), words=frozenset(words), step=step)
+    _paused.update(at=time.time(), words=frozenset(words), step=step)
 
 
 def _carry_pause(run: Run) -> None:
-    """A new run of the same request with the user's plain yes: the very step it paused on (same action, same
-    target) is approved, once. Any "don't" / "cancel" / "wait" anywhere in their answer: nothing is."""
+    """The next run, with the user's plain yes (operate confirm=...) within PAUSE_KEEPS: the very step the last run
+    paused on (same action, same target) is approved - once. Anything hesitant in the answer ("don't", "wait",
+    "shouldn't", "actually no") and nothing is. The pause is used up either way."""
     said = _plain(run.confirmed)
-    same = _paused.get("goal") == " ".join(run.goal.lower().split())
-    if same and said and _YES.search(said) and not _NEGATION.search(said):
+    fresh = bool(_paused) and time.time() - float(_paused.get("at") or 0) < PAUSE_KEEPS
+    words = re.findall(r"[a-z']+", said.lower())
+    other_letters = re.search(r"[^\W\d_]", re.sub(r"[A-Za-z']", "", said))     # any letter beyond a-z: ask again
+    step_words = {part for w in (_paused.get("words") or ()) for part in str(w).split()}   # "sign out" -> sign, out
+    plain_yes = bool(words) and "?" not in said and not other_letters and all(
+        w in _YES_WORDS or w in step_words for w in words)
+    if fresh and said and _YES.search(said) and plain_yes and not _NEGATION.search(said):
         run.approved_step = (_paused.get("words"), _paused.get("step"))
+    if run.confirmed:
+        _paused.clear()
 
 
 def _approved(run: Run, words: set[str], step: str = "") -> bool:
-    """Risky words the user OKed: their plain yes to the exact step a run paused on (once), the words of their own
-    OK (operate confirm=..., e.g. "yes, empty the bin"), or - plain destructive verbs only - what their request
-    itself asked for. "don't delete" never counts as asking to delete."""
+    """A risky step runs only with the user's own yes to exactly it: every irreversible step pauses first (Gemini's
+    require_confirmation rule), whatever the request said - reading approval out of the request's wording was
+    fooled by "won't delete", "in alphabetical order"... (audit, 5 Dec)."""
     if not words:
         return True
     if run.approved_step is not None and run.approved_step == (frozenset(words), step):
         run.approved_step = None                                  # used up
         return True
-    real = words - {"risky"}
-    confirmed = _plain(run.confirmed)
-    meant = _words_meant(confirmed)
-    if "bin" in meant or "trash" in meant:
-        meant |= {"bin", "trash", "empty"} & real
-    if confirmed and _YES.search(confirmed) and real and real <= meant:
-        return True
-    asked = _words_meant(run.goal) & STRONG
-    return "risky" not in words and bool(real) and real <= asked
+    return False
 
 
 def _step_key(a: dict, shot: Shot) -> str:
     """What a step is, for approving exactly it: the kind and what it acts on (labels, path, text, keys)."""
-    return f"{str(a.get('action') or '').lower()}|{' '.join(_risk_text(a, shot).split())[:200]}"
+    said = " ".join(_risk_text(a, shot).split())[:200]
+    where = ""
+    if not said.strip():                     # nothing named: the place itself (20 px cells) tells steps apart
+        try:
+            sx, sy, _ = _point(shot, a)
+            where = f"@{round(sx / 20)},{round(sy / 20)}"
+        except (ValueError, KeyError):
+            where = "@?"
+    return f"{str(a.get('action') or '').lower()}|{shot.app}|{said}{where}"
 
 
 def _stopped(run: Run, generation: int) -> bool:
@@ -943,6 +1199,7 @@ def _loop(run: Run) -> None:
     generation = control.generation()
     brain = _brain(run.goal)
     run.brain_name = brain.name
+    fallbacks = [f for f in _brains() if getattr(f, "name", None) != brain.name]
     note, before, previous = "", None, None
     recent: list[tuple[str, bool]] = []          # (signature, changed nothing or failed) of the last steps
     errors_in_a_row = 0
@@ -968,20 +1225,28 @@ def _loop(run: Run) -> None:
             if recent:
                 recent[-1] = (recent[-1][0], recent[-1][1] or unchanged)
             run.doing = "thinking"
-            try:
-                a = brain.decide(shot, note)
-            except Exception as error:
-                if isinstance(brain, ClaudeBrain):            # Claude failed: Gemini carries on, told what was done
-                    log.info("operator: Claude failed (%s); Gemini instead", error)
+            a = None
+            while a is None:
+                try:
+                    a = brain.decide(shot, note)
+                except Exception as error:                   # this brain can't: the next one carries on
+                    if not fallbacks:
+                        raise
+                    log.info("operator: %s failed (%s); %s instead", brain.name, error, fallbacks[0].name)
                     history = list(getattr(brain, "history", []))
                     brain.close()
-                    brain = GeminiBrain(run.goal)
+                    while True:
+                        make = fallbacks.pop(0)
+                        try:
+                            brain = make(run.goal)
+                            break
+                        except Exception as problem:     # can't even start: the one after it
+                            log.info("operator: %s didn't start (%s)", getattr(make, "name", "?"), problem)
+                            if not fallbacks:
+                                raise
                     if hasattr(brain, "history"):
-                        brain.history = history
-                    run.brain_name = "gemini (Claude failed)"
-                    a = brain.decide(shot, note)
-                else:
-                    raise
+                        brain.history = history       # told what was already done
+                    run.brain_name = f"{brain.name} (after {run.brain_name} failed)"
             kind = str(a.get("action") or "").lower()
             thought = " ".join(str(a.get("thought") or "").split())[:200]
             if run.folder is not None:

@@ -859,7 +859,7 @@ def _generate_text(prompt: str, models: list[str]) -> tuple[str, str]:
         from mint.core import gemini_rest
         return gemini_rest.generate([prompt], models)
     from mint.core import llm
-    return llm.generate(prompt, models)
+    return llm.generate(prompt, models, kind="dictation tidy")
 
 
 def transcribe(pcm: bytes, app: str = "") -> str:

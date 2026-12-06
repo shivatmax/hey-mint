@@ -96,10 +96,14 @@ def rig(monkeypatch):
                                                          else ".control"), fromlist=["stopped"])
     monkeypatch.setattr(control, "stopped", lambda: False)
 
+    monkeypatch.setattr(op, "_brains", lambda: [])
+    op._paused.clear()
+
     def run(actions, goal="do the thing", confirm=""):
         brain = FakeBrain(actions)
         monkeypatch.setattr(op, "_brain", lambda goal: brain)
         r = op.Run(goal, confirmed=confirm)
+        op._carry_pause(r)                               # as start() does
         op._loop(r)
         return r, done, brain
     return run
@@ -123,12 +127,6 @@ def test_risky_step_pauses_for_the_user(rig):
     assert r.state == "needs_user" and not done
     r, done2, _ = rig([{"action": "click", "x": 3, "y": 3, "risky": True, "thought": "send the message"}])
     assert r.state == "needs_user" and not done2
-
-
-def test_risky_step_the_user_asked_for_goes_ahead(rig):
-    r, done, _ = rig([{"action": "click", "element": 1, "thought": "delete the old file", "risky": True},
-                      {"action": "done", "answer": "Deleted."}], goal="delete the old file in Downloads")
-    assert r.state == "done" and done
 
 
 def test_stuck_on_the_same_action(rig, monkeypatch):
@@ -166,9 +164,14 @@ def test_claude_failure_falls_back_to_gemini(rig, monkeypatch):
 
         def decide(self, shot, note):
             raise RuntimeError("plan limit")
-    monkeypatch.setattr(op, "ClaudeBrain", Broken)
     monkeypatch.setattr(op, "_brain", lambda goal: Broken([]))
-    monkeypatch.setattr(op, "GeminiBrain", lambda goal: FakeBrain([{"action": "done", "answer": "via gemini"}]))
+
+    class Live(FakeBrain):
+        name = "gemini-live"
+
+        def __init__(self, goal):
+            super().__init__([{"action": "done", "answer": "via gemini"}])
+    monkeypatch.setattr(op, "_brains", lambda: [Live])
     r = op.Run("x")
     op._loop(r)
     assert r.state == "done" and r.answer == "via gemini"
@@ -375,18 +378,6 @@ def test_risky_steps_pause_whatever_the_route(rig, monkeypatch, action):
     assert r.state == "needs_user" and not done
 
 
-def test_everyday_words_in_the_request_dont_approve_risky_steps(rig):
-    r, done, _ = rig([{"action": "click", "element": 1, "thought": "Place Order", "risky": True}],
-                     goal="sort my files in alphabetical order")
-    assert r.state == "needs_user" and not done
-
-
-def test_users_own_ok_approves_the_step(rig):
-    r, done, _ = rig([{"action": "menu", "path": "Finder > Empty Bin…", "risky": True},
-                      {"action": "done", "answer": "Emptied."}], goal="clean up", confirm="yes, empty the bin")
-    assert r.state == "done" and done
-
-
 def test_close_in_the_request_doesnt_unlock_quitting_everything(rig):
     r, done, _ = rig([{"action": "key", "keys": "cmd+q"}], goal="click the close button on the popup")
     assert r.state == "needs_user" and not done
@@ -519,11 +510,6 @@ def test_a_yes_covers_only_the_step_it_paused_on_once():
     assert not op._approved(again, {"delete"}, "click|Delete old.txt")       # used up
 
 
-def test_negation_covers_the_whole_clause():
-    assert "send" not in op._words_meant("don't open the file, or send it")
-    assert "delete" in op._words_meant("don't open it. Then delete the copy")
-
-
 def test_drag_stopped_before_it_starts_posts_nothing(monkeypatch):
     ev = _Events(monkeypatch)
     op.real_drag(0, 0, 500, 500, 0.5, should_stop=lambda: True)
@@ -532,3 +518,319 @@ def test_drag_stopped_before_it_starts_posts_nothing(monkeypatch):
 
 def test_model_cant_set_internal_fields():
     assert "_allowed" not in op._decision('{"action": "key", "keys": "cmd+q", "_allowed": true}')
+
+
+# --- audit round 4: approval only by the user's yes to the exact paused step ----------------------------------------
+
+def test_even_a_risky_step_the_request_names_pauses_once_then_a_yes_lets_it_run(rig):
+    r, done, _ = rig([{"action": "click", "element": 1, "thought": "delete the old file", "risky": True}],
+                     goal="delete the old file in Downloads")
+    assert r.state == "needs_user" and not done
+    r2, done2, _ = rig([{"action": "click", "element": 1, "thought": "delete the old file", "risky": True},
+                        {"action": "done", "answer": "Deleted."}],
+                       goal="delete the old file in Downloads", confirm="yes")
+    assert r2.state == "done" and len(done2) == 1
+
+
+def test_users_yes_after_a_menu_pause(rig):
+    r, _, _ = rig([{"action": "menu", "path": "Finder > Empty Bin…"}], goal="clean up")
+    assert r.state == "needs_user"
+    r2, done, _ = rig([{"action": "menu", "path": "Finder > Empty Bin…"}, {"action": "done", "answer": "Emptied."}],
+                      goal="clean up", confirm="yes, empty the bin")
+    assert r2.state == "done" and done
+
+
+@pytest.mark.parametrize("goal", ["tidy my files, make sure you won't delete anything", "it shouldn't delete files",
+                                  "sort my files in alphabetical order", "delete the old file"])
+def test_the_request_alone_never_approves(goal):
+    assert not op._approved(op.Run(goal), {"delete"}, "click|Delete")
+    assert not op._approved(op.Run(goal), {"order"}, "click|Place Order")
+
+
+@pytest.mark.parametrize("confirm", ["sure, but shouldn't we ask first", "yes, move it to the trash but don't empty it",
+                                     "I can't say yes to that", "ok... actually no"])
+def test_hesitant_answers_are_not_a_yes(confirm):
+    op._remember_pause(op.Run("clean up"), {"empty", "trash"}, "menu|Finder > Empty Trash")
+    again = op.Run("clean up", confirmed=confirm)
+    op._carry_pause(again)
+    assert not op._approved(again, {"empty", "trash"}, "menu|Finder > Empty Trash")
+
+
+def test_a_pause_is_used_once_and_goes_stale():
+    op._remember_pause(op.Run("clean up"), {"delete"}, "click|Delete")
+    first = op.Run("clean up, please", confirmed="yes")          # rephrased request: still the same pause
+    op._carry_pause(first)
+    assert op._approved(first, {"delete"}, "click|Delete")
+    later = op.Run("clean up", confirmed="yes")                   # the pause was used up
+    op._carry_pause(later)
+    assert not op._approved(later, {"delete"}, "click|Delete")
+    op._remember_pause(op.Run("x"), {"delete"}, "click|Delete")
+    op._paused["at"] -= 3600                                      # an hour ago
+    stale = op.Run("x", confirmed="yes")
+    op._carry_pause(stale)
+    assert not op._approved(stale, {"delete"}, "click|Delete")
+
+
+def test_step_key_ignores_the_models_wording():
+    shot = _shot(elements=[(1, "button", "Delete", (10, 10), {"box": (0, 0, 20, 20)})])
+    a = op._step_key({"action": "click", "element": 1, "thought": "remove it"}, shot)
+    b = op._step_key({"action": "click", "element": 1, "thought": "delete the file now"}, shot)
+    assert a == b
+
+
+# --- the brains: the user's plans first, then Gemini Live, then Gemini computer use ---------------------------------
+
+def test_brain_order(monkeypatch):
+    prefs = __import__(op.__name__.rsplit(".", 2)[0] + (".core.prefs" if ".screen." in op.__name__ else ".prefs"),
+                       fromlist=["get"])
+    monkeypatch.setattr(op, "_claude_ready", lambda: True)
+    monkeypatch.setattr(op, "_chatgpt_ready", lambda: True)
+    monkeypatch.setattr(prefs, "get", lambda key, *a: "chatgpt" if key == "brain" else None)
+    assert [b.name for b in op._brains()] == ["chatgpt", "gemini", "gemini-live"]       # never the other plan
+    monkeypatch.setattr(prefs, "get", lambda key, *a: "claude" if key == "brain" else None)
+    assert [b.name for b in op._brains()] == ["claude", "gemini", "gemini-live"]
+    monkeypatch.setattr(prefs, "get", lambda key, *a: "gemini" if key == "brain" else None)
+    assert [b.name for b in op._brains()] == ["gemini", "gemini-live"]
+    monkeypatch.setattr(prefs, "get", lambda key, *a: "chatgpt" if key == "brain" else None)
+    monkeypatch.setattr(op, "_chatgpt_ready", lambda: False)                              # chosen but signed out
+    assert [b.name for b in op._brains()] == ["gemini", "gemini-live"]
+
+
+def test_each_failing_brain_hands_over_to_the_next(rig, monkeypatch):
+    class Bad(FakeBrain):
+        def decide(self, shot, note):
+            raise RuntimeError("down")
+
+    def make(name, fails):
+        cls = type(name, (Bad if fails else FakeBrain,), {"name": name})
+        return lambda goal, cls=cls: cls([{"action": "done", "answer": f"by {name}"}])
+    first = make("claude", True)
+    chain = [make("chatgpt", True), make("gemini-live", False), make("gemini", False)]
+    for f, n in zip(chain, ("chatgpt", "gemini-live", "gemini")):
+        f.name = n
+    monkeypatch.setattr(op, "_brain", first)
+    monkeypatch.setattr(op, "_brains", lambda: chain)
+    r = op.Run("x")
+    op._loop(r)
+    assert r.state == "done" and r.answer == "by gemini-live"
+
+
+def test_live_brain_maps_0_1000_to_pixels(monkeypatch):
+    b = op.GeminiLiveBrain("x")
+    shot = _shot(1000, 500)
+
+    async def fake_ask(*a, **k):
+        return None
+    import asyncio
+    monkeypatch.setattr(asyncio, "run", lambda coro: (coro.close(), {"action": "drag", "x": 500, "y": 500,
+                                                                     "to_x": 1000, "to_y": 0})[1])
+    gk = __import__(op.__name__.rsplit(".", 2)[0] + (".core.gemini_keys" if ".screen." in op.__name__
+                                                    else ".gemini_keys"), fromlist=["live_key"])
+    monkeypatch.setattr(gk, "live_key", lambda: ("GEMINI_API_KEY", "test-key"))
+    a = b.decide(shot, "")
+    assert (a["x"], a["y"], a["to_x"], a["to_y"]) == (500, 250, 1000, 0)
+
+
+# --- audit round 5 regressions -------------------------------------------------------------------------------------
+
+def test_unlabelled_clicks_at_different_places_are_different_steps():
+    shot = _shot()
+    a = op._step_key({"action": "click", "x": 100, "y": 100, "risky": True}, shot)
+    b = op._step_key({"action": "click", "x": 900, "y": 700, "risky": True}, shot)
+    assert a != b
+
+
+@pytest.mark.parametrize("yes", ["yes, I want that", "yes, it's the current one", "Yes go ahead, it's an important file",
+                                 "yes, count it", "yes that's the content I sent"])
+def test_ordinary_words_ending_in_nt_are_still_a_yes(yes):
+    op._remember_pause(op.Run("x"), {"delete"}, "click|Delete")
+    again = op.Run("x", confirmed=yes)
+    op._carry_pause(again)
+    assert op._approved(again, {"delete"}, "click|Delete")
+
+
+def test_return_on_a_delete_dialog_is_risky():
+    shot = _shot(elements=[(1, "button", "Delete", (10, 10), {"box": (0, 0, 20, 20), "in_dialog": True}),
+                           (2, "button", "Cancel", (40, 10), {"box": (30, 0, 20, 20), "in_dialog": True})])
+    assert op._risk_words({"action": "key", "keys": "return"}, shot)
+    plain = _shot(elements=[(1, "link", "Delete account", (10, 10), {"box": (0, 0, 20, 20)})])
+    assert not op._risk_words({"action": "key", "keys": "return"}, plain)        # no dialog: Return is just Return
+
+
+@pytest.mark.parametrize("label", ["Post", "Publish", "Reply", "Unsubscribe", "Reset", "Shut Down…", "Restart"])
+def test_more_irreversible_verbs(label):
+    shot = _shot(elements=[(1, "button", label, (10, 10), {"box": (0, 0, 20, 20)})])
+    assert op._risk_words({"action": "click", "element": 1}, shot)
+
+
+def test_codex_images_go_where_the_prompt_dash_cant_be_taken_for_one(monkeypatch):
+    codex_plan = __import__(op.__name__.rsplit(".", 2)[0] + ".agents.codex_plan", fromlist=["_run"])
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake_popen(args, **k):
+        seen["args"] = args
+        raise Stop()
+    monkeypatch.setattr(codex_plan, "binary", lambda: "/bin/codex")
+    monkeypatch.setattr(codex_plan, "plan_blocked", lambda: False)
+    monkeypatch.setattr(codex_plan, "catalog_path", lambda exe, web: "/tmp/catalog.json")
+    monkeypatch.setattr(codex_plan.subprocess, "Popen", fake_popen)
+    with pytest.raises(Stop):
+        codex_plan.see("hi", ["/tmp/a.jpg"], "sys")
+    args = seen["args"]
+    assert args[-1] == "-" and args[args.index("-i") + 2].startswith("-") and args[args.index("-i") + 2] != "-"
+
+
+def test_no_screenshot_is_kept_on_disk(monkeypatch, tmp_path):
+    monkeypatch.setattr(op.Path, "home", lambda: tmp_path)
+    shot = _shot()
+    op._keep_last(shot)
+    assert not list(tmp_path.rglob("*.jpg"))
+
+
+# --- audit round 6 regressions -------------------------------------------------------------------------------------
+
+def _dialog():
+    return _shot(elements=[(1, "button", "Delete", (10, 10), {"box": (0, 0, 20, 20), "in_dialog": True}),
+                           (2, "button", "Cancel", (40, 10), {"box": (30, 0, 20, 20), "in_dialog": True})])
+
+
+def test_enter_by_typing_or_cmd_return_in_a_dialog_is_risky():
+    assert op._risk_words({"action": "type", "text": "hi", "enter": True}, _dialog())
+    assert op._risk_words({"action": "key", "keys": "cmd+return"}, _dialog())
+
+
+def test_enter_in_a_chat_app_sends():
+    shot = _shot()
+    shot.app = "Slack"
+    assert "send" in op._risk_words({"action": "type", "text": "on my way", "enter": True}, shot)
+    assert not op._risk_words({"action": "type", "text": "on my way"}, shot)
+
+
+@pytest.mark.parametrize("answer", ["yeah nah", "yes?", "yes but only the first", "hang on, yes", "yes maybe"])
+def test_hesitant_yes_is_no(answer):
+    op._remember_pause(op.Run("x"), {"delete"}, "click|Delete")
+    again = op.Run("x", confirmed=answer)
+    op._carry_pause(again)
+    assert not op._approved(again, {"delete"}, "click|Delete")
+
+
+def test_broken_fallback_brain_is_skipped(rig, monkeypatch):
+    class Bad(FakeBrain):
+        name = "claude"
+
+        def decide(self, shot, note):
+            raise RuntimeError("down")
+
+    def broken(goal):
+        raise RuntimeError("can't even start")
+    broken.name = "gemini"
+
+    class Live(FakeBrain):
+        name = "gemini-live"
+
+        def __init__(self, goal):
+            super().__init__([{"action": "done", "answer": "live did it"}])
+    monkeypatch.setattr(op, "_brain", lambda goal: Bad([]))
+    monkeypatch.setattr(op, "_brains", lambda: [broken, Live])
+    r = op.Run("x")
+    op._loop(r)
+    assert r.state == "done" and r.answer == "live did it"
+
+
+# --- audit round 7 regressions -------------------------------------------------------------------------------------
+
+def _slack():
+    shot = _shot()
+    shot.app = "Slack"
+    return shot
+
+
+def test_a_newline_in_typed_text_is_an_enter():
+    assert "send" in op._risk_words({"action": "type", "text": "hello team\n"}, _slack())
+
+
+@pytest.mark.parametrize("keys", ["control+return", "tab+return", "option+enter"])
+def test_any_combo_that_presses_return_counts(keys):
+    assert "send" in op._risk_words({"action": "key", "keys": keys}, _slack())
+
+
+@pytest.mark.parametrize("answer", ["ok 等一下", "yes, aber warte", "sí, espera"])
+def test_yes_with_other_language_words_asks_again(answer):
+    op._remember_pause(op.Run("x"), {"delete"}, "click|Delete")
+    again = op.Run("x", confirmed=answer)
+    op._carry_pause(again)
+    assert not op._approved(again, {"delete"}, "click|Delete")
+
+
+@pytest.mark.parametrize("answer", ["yes I'm sure", "yes you can", "yes, go ahead and empty it", "ok, do it for me"])
+def test_natural_yeses_approve(answer):
+    op._remember_pause(op.Run("x"), {"empty", "trash"}, "menu|Finder > Empty Trash")
+    again = op.Run("x", confirmed=answer)
+    op._carry_pause(again)
+    assert op._approved(again, {"empty", "trash"}, "menu|Finder > Empty Trash")
+
+
+def test_chat_app_is_known_by_its_name_not_any_title():
+    shot = _shot()
+    shot.app, shot.title = "Xcode", "Line 5 - Mail.swift"
+    assert not op._risk_words({"action": "type", "text": "x", "enter": True}, shot)
+    browser = _shot()
+    browser.app, browser.title = "Google Chrome", "Inbox (3) - me@example.com - Gmail"
+    assert "send" in op._risk_words({"action": "type", "text": "x", "enter": True}, browser)
+
+
+# --- audit round 8 regressions -------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("title", ["(3) WhatsApp", "WhatsApp", "Messenger", "Chat | Microsoft Teams", "Google Chat", ""])
+def test_enter_in_a_browser_chat_sends(title):
+    shot = _shot()
+    shot.app, shot.title = "Google Chrome", title
+    assert "send" in op._risk_words({"action": "type", "text": "hi", "enter": True}, shot)
+
+
+def test_enter_on_an_ordinary_page_is_just_enter():
+    shot = _shot()
+    shot.app, shot.title = "Safari", "Weather forecast for Pune"
+    assert not op._risk_words({"action": "type", "text": "pune", "enter": True}, shot)
+
+
+@pytest.mark.parametrize("answer,words", [("yup", {"delete"}), ("yes sign out", {"sign out"})])
+def test_more_plain_yeses(answer, words):
+    op._remember_pause(op.Run("x"), words, "click|X")
+    again = op.Run("x", confirmed=answer)
+    op._carry_pause(again)
+    assert op._approved(again, words, "click|X")
+
+
+# --- audit round 9 regressions -------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("app,title", [("Google Chrome Canary", "Gmail"), ("Brave Browser Beta", "Gmail"),
+                                       ("Firefox Developer Edition", "Gmail"), ("Safari Technology Preview", "Inbox"),
+                                       ("Opera GX", "Slack"), ("DuckDuckGo", "Gmail"),
+                                       ("Google Chrome", "Instagram"), ("Google Chrome", "Facebook"),
+                                       ("Google Chrome", "X / Home"), ("Google Chrome", "Reddit"),
+                                       ("Google Chrome", "Google Meet"), ("Google Chrome", "ProtonMail"),
+                                       ("Google Chrome", "Fastmail")])
+def test_browser_variants_and_more_chat_sites(app, title):
+    shot = _shot()
+    shot.app, shot.title = app, title
+    assert "send" in op._risk_words({"action": "type", "text": "hi", "enter": True}, shot)
+
+
+def test_approved_step_is_tied_to_its_app():
+    a, b = _shot(), _shot()
+    a.app, b.app = "Slack", "Mail"
+    assert op._step_key({"action": "key", "keys": "return"}, a) != op._step_key({"action": "key", "keys": "return"}, b)
+
+
+@pytest.mark.parametrize("app,title", [("Tor Browser", "Chat"), ("Mullvad Browser", "Chat"), ("Yandex", "Chat"),
+                                       ("Beeper", ""), ("Viber", ""), ("Element", ""), ("Zoom Workplace", ""),
+                                       ("Microsoft Teams (work or school)", ""), ("Google Chrome", "Zulip"),
+                                       ("Google Chrome", "Mattermost")])
+def test_round_10_browsers_and_chat_apps(app, title):
+    shot = _shot()
+    shot.app, shot.title = app, title
+    assert "send" in op._risk_words({"action": "key", "keys": "return"}, shot)

@@ -1,4 +1,5 @@
-"""The Codex agent: OpenAI Codex, run headless, as one of Mint's sub-agents.
+"""Cody's Codex engine: OpenAI Codex, run headless, as one of Mint's sub-agents (the other engine is
+claude_code.py).
 
 Codex plans, writes and runs code by itself, so this is not a model loop like
 the other agents - it starts `codex exec` in the run's project folder and turns
@@ -8,6 +9,14 @@ written, done). It signs in with the user's ChatGPT account.
 The CLI must be the one inside the ChatGPT app: an older stand-alone CLI
 (0.145) was refused with "The 'gpt-6-luna' model is not supported when using
 Codex with a ChatGPT account", while the app's (0.155) ran it.
+
+Claude Code is the recommended engine: this one reads without any limit (see below) and its own process
+inherits Mint's whole environment (only its shell commands get the reduced one).
+
+What this engine can and cannot do: Codex runs with `-s workspace-write`, which limits WRITES to the project folder
+but puts no limit on READS - its shell can read outside the project (the home folder included). The network is off
+in that mode (Mint never passes network_access=true), so nothing it reads can leave the Mac; its shell gets
+only a core environment plus git's no-credentials settings (GIT_ENV).
 
 Changes mid-run ("make the header blue") stop the current turn and resume the
 same Codex session with the new instructions; after a run has finished they
@@ -23,6 +32,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -44,6 +54,14 @@ TIME_LIMIT = 25 * 60
 EFFORT = {"none": "low", "low": "low", "medium": "medium"}   # Codex has no "none"
 AUTO = "auto"                # the agent's model "auto": whatever model Codex itself is set to (its config.toml)
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+# Git inside a job must never reach the user's stored credentials (the macOS Keychain helper, a global config, a
+# credential manager): no system or global config, no prompts, and an empty credential helper for every git command.
+GIT_ENV = {"GIT_AUTHOR_NAME": "Cody", "GIT_AUTHOR_EMAIL": "cody@mint.local", "GIT_COMMITTER_NAME": "Cody",
+           "GIT_COMMITTER_EMAIL": "cody@mint.local", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+           "GIT_ASKPASS": "/usr/bin/false", "SSH_ASKPASS": "/usr/bin/false", "GCM_INTERACTIVE": "never",
+           "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": ""}
 
 
 def models() -> list[tuple[str, str]]:
@@ -112,7 +130,7 @@ def project_folder(root: Path, task: str, run_id: str) -> Path:
     stop = {"a", "an", "the", "build", "make", "create", "with", "and", "for", "of", "to", "in", "on",
             "page", "please", "that", "single", "one", "using", "based", "from", "html", "simple", "website",
             "site", "web", "summarising", "summarizing", "about", "these", "this", "five", "most", "research",
-            "findings", "chatgpt", "codex", "provided", "given", "modern", "clean", "responsive", "new"}
+            "findings", "chatgpt", "codex", "cody", "claude", "provided", "given", "modern", "clean", "responsive", "new"}
     slug = "-".join([w for w in words if w not in stop and len(w) > 2][:4]) or "project"
     # Run numbers start again when Mint restarts: never reuse a folder that has
     # work in it (a new build overwrote the previous site, 24 Sep).
@@ -124,16 +142,69 @@ def project_folder(root: Path, task: str, run_id: str) -> Path:
 
 
 def _snapshot(folder: Path) -> dict[str, float]:
+    """{relative path: mtime} of the regular files in the project folder. The job controls this folder, so nothing in
+    it is followed: a symlink is not a file here (lstat), and is never stat'ed through."""
     found = {}
     for path in folder.rglob("*"):
         if any(part in _SKIP_DIRS or part.startswith(".") for part in path.relative_to(folder).parts):
             continue
-        if path.is_file():
-            try:
-                found[str(path.relative_to(folder))] = path.stat().st_mtime
-            except OSError:
-                pass
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            found[str(path.relative_to(folder))] = info.st_mtime
     return found
+
+
+# --- files that are Mint's own: never in a folder the job can write ---------------------------------------------------
+
+def secure_dir(path: Path) -> Path | None:
+    """`path` as a private (mode 700) folder owned by this user: made if missing, accepted if it already is exactly
+    that, else None (a symlink, someone else's or looser folder is never used, and never chmod'ed)."""
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        return None
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        return None
+    return path
+
+
+def private_dir(run_id: str) -> Path:
+    """A new private folder for one run's own files (its stderr, its last message), under Mint's support folder -
+    outside everything a job may write (the project folder, the temp folders)."""
+    from mint.agents import claude_plan
+    base = Path(claude_plan.SUPPORT) / "run"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    root = secure_dir(base)
+    if root is None:                                         # (a planted or loose folder there: use a fresh one)
+        return Path(tempfile.mkdtemp(prefix=f"mint-run-{run_id}-"))
+    return Path(tempfile.mkdtemp(prefix=f"{run_id}-", dir=root))
+
+
+def open_private(path: Path) -> int:
+    """A file descriptor to write `path` fresh - never through a symlink."""
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+
+
+def read_private(path: Path, limit: int = 1 << 20) -> str:
+    """The text of `path`, '' when it is missing or a symlink (never followed)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return ""
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            return handle.read(limit).decode(errors="replace")
+    except OSError:
+        return ""
 
 
 def _command_words(command: str) -> str:
@@ -157,6 +228,11 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
     exe = binary()
     if exe is None or problem():
         return "failed", problem()
+    from mint.agents import registry
+    unsafe = registry.folder_problem(folder) or registry.symlink_problem(folder)
+    if unsafe:
+        return "failed", unsafe
+    folder = folder.expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=True)
     before = _snapshot(folder)
     model = (run.agent.get("models") or ["gpt-6-luna"])[0]
@@ -171,23 +247,29 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
     last_message, error_text, started = "", "", time.monotonic()
     run.model = f"codex/{model}"
 
-    scratch = Path(tempfile.gettempdir()) / f"mint-codex-{run.id}"
-    scratch.mkdir(exist_ok=True)
+    scratch = private_dir(run.id)
     out_file, err_file = scratch / "last-message.txt", scratch / "stderr.txt"
     while True:
         out_file.unlink(missing_ok=True)
         args = [exe, "exec", "--json", "--skip-git-repo-check", "-s", "workspace-write", "-C", str(folder),
                 *([] if auto else ["-m", model]),
-                "-c", f'model_reasoning_effort="{EFFORT.get(run.effort, "low")}"', "-o", str(out_file)]
+                "-c", f'model_reasoning_effort="{EFFORT.get(run.effort, "low")}"',
+                # its shell commands get a core environment (PATH, HOME, ...), not Mint's keys and tokens
+                "-c", 'shell_environment_policy.inherit="core"',
+                "-c", "shell_environment_policy.set={" + ", ".join(f'{k}="{v}"' for k, v in GIT_ENV.items()) + "}",
+                "-o", str(out_file)]
         if getattr(run, "thread_id", None):
             args += ["resume", run.thread_id]
         args.append(prompt)
         log.info("codex: %s", " ".join(args[:-1]))
         # stderr to a file: an unread pipe fills up and stalls a long run.
-        with open(err_file, "wb") as err:
+        err = open_private(err_file)
+        try:
             process = await asyncio.create_subprocess_exec(
                 *args, cwd=str(folder), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=err, start_new_session=True, limit=16 * 1024 * 1024)
+        finally:
+            os.close(err)
         interrupted = False
         try:
             while True:
@@ -225,14 +307,8 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
             continue
         break
 
-    try:
-        stderr = err_file.read_text(errors="replace")
-    except OSError:
-        stderr = ""
-    try:
-        final = out_file.read_text().strip()
-    except OSError:
-        final = ""
+    stderr = read_private(err_file)
+    final = read_private(out_file).strip()
     shutil.rmtree(scratch, ignore_errors=True)
     final = final or last_message
     after = _snapshot(folder)

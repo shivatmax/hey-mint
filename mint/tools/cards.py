@@ -20,12 +20,15 @@ TINTS = ("mint", "blue", "orange", "green", "purple", "red", "teal")
 
 
 def show(title: str, number=None, unit: str = "", subtitle: str = "", items: list | None = None, icon: str = "",
-         tint: str = "mint", more: int = 0, seconds: float = 20.0) -> None:
+         tint: str = "mint", more: int = 0, seconds: float = 20.0, notice: bool = False) -> None:
+    """notice=True: a card Mint shows by itself (island.show_notice) - it waits behind an answer card, never
+    replaces it."""
     try:
         from mint.ui.island import island
-        island.show_card({"title": title, "number": number, "unit": unit, "subtitle": subtitle,
-                          "items": list(items or [])[:12], "icon": icon or "sparkles",
-                          "tint": tint if tint in TINTS else "mint", "more": more}, seconds)
+        data = {"title": title, "number": number, "unit": unit, "subtitle": subtitle,
+                "items": list(items or [])[:12], "icon": icon or "sparkles",
+                "tint": tint if tint in TINTS else "mint", "more": more}
+        (island.show_notice if notice else island.show_card)(data, seconds)
     except Exception as error:
         log.info("card: %s", error)
 

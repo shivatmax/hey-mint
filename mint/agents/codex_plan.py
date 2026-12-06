@@ -236,6 +236,12 @@ def _rpc(calls: list[tuple[str, dict | None]], timeout: float = RPC_TIMEOUT) -> 
     return out
 
 
+def _cli(args: list, timeout: float, **kw) -> subprocess.CompletedProcess:
+    """A short CLI call that ends its whole process group when it times out (claude_plan.run_group)."""
+    from mint.agents import claude_plan
+    return claude_plan.run_group(args, timeout=timeout, **kw)
+
+
 def _stop(proc: subprocess.Popen) -> None:
     """End a process Mint started (its own group, so nothing it started stays behind)."""
     try:
@@ -264,8 +270,8 @@ def _login_status() -> dict | None:
     """The older way (`codex login status`: rc 0 = signed in) for a CLI whose app-server can't answer."""
     exe = binary()
     try:
-        out = subprocess.run([exe, "login", "status", "-c", STORE], capture_output=True, text=True, timeout=20,
-                             env=_env(), cwd=str(work_dir()), stdin=subprocess.DEVNULL)
+        out = _cli([exe, "login", "status", "-c", STORE], 20, env=_env(), cwd=str(work_dir()),
+                   stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
     said = f"{out.stdout} {out.stderr}".lower()
@@ -402,8 +408,8 @@ def sign_out() -> bool:
         _stop(pending)                       # a sign-in still waiting in the browser must not finish after this
     try:
         if exe:
-            ok = subprocess.run([exe, "logout", "-c", STORE], env=_env(), cwd=str(work_dir()),
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0
+            ok = _cli([exe, "logout", "-c", STORE], 20, env=_env(), cwd=str(work_dir()),
+                      stdin=subprocess.DEVNULL).returncode == 0
     except (OSError, subprocess.SubprocessError) as error:
         log.info("codex logout failed: %s", error)
     finally:
@@ -531,8 +537,7 @@ _catalog_lock = threading.Lock()
 
 def _version(exe: str) -> str:
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20, env=_env(),
-                             cwd=str(work_dir()), stdin=subprocess.DEVNULL)
+        out = _cli([exe, "--version"], 20, env=_env(), cwd=str(work_dir()), stdin=subprocess.DEVNULL)
         return (out.stdout or "").strip()[:60]
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -566,8 +571,7 @@ def catalog_path(exe: str, web: bool) -> str:
         if path and Path(path).is_file():
             return path
         try:
-            out = subprocess.run([exe, "debug", "models"], capture_output=True, text=True, timeout=30, env=_env(),
-                                 cwd=str(work_dir()), stdin=subprocess.DEVNULL)
+            out = _cli([exe, "debug", "models"], 30, env=_env(), cwd=str(work_dir()), stdin=subprocess.DEVNULL)
             models = lock_down(json.loads(out.stdout).get("models") or [], web)
             if out.returncode != 0 or not models or any(m.get("shell_type") != "disabled" for m in models):
                 return ""
@@ -713,8 +717,9 @@ def _count_usage(which: str, usage) -> None:
         pass
 
 
-def _run(prompt: str, system: str, which: str, web: bool, timeout: float) -> str:
-    """One `codex exec` on the user's plan, text only -> the answer text. CodexError when it can't run or failed."""
+def _run(prompt: str, system: str, which: str, web: bool, timeout: float, images: tuple = ()) -> str:
+    """One `codex exec` on the user's plan, text only (plus pictures attached to the prompt with -i, when given) ->
+    the answer text. CodexError when it can't run or failed."""
     exe = binary()
     if not exe:
         raise CodexError("The ChatGPT app / Codex CLI isn't installed on this Mac.", "missing")
@@ -724,6 +729,9 @@ def _run(prompt: str, system: str, which: str, web: bool, timeout: float) -> str
     if not catalog:
         raise CodexError("Codex can't be locked down to text only on this version, so Mint doesn't run it.", "unsafe")
     args = exec_args(exe, which, system, catalog, web)
+    if images:                                   # attached to the prompt itself - no tool to read files
+        # right after "exec": -i takes several values, so the next token must be an option, never the prompt's "-"
+        args = args[:2] + [part for path in images for part in ("-i", str(path))] + args[2:]
     config_dir().mkdir(parents=True, exist_ok=True)
     try:
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -777,6 +785,12 @@ def _run(prompt: str, system: str, which: str, web: bool, timeout: float) -> str
         raise _classify(state["error"])
     _count_usage(which, state["usage"])
     return state["text"]
+
+
+def see(prompt: str, images: list, system: str, which: str | None = None, timeout: float = 90.0) -> str:
+    """Pictures + text to ChatGPT, nothing else (the same locked-down, tool-less run as think): for Mint's
+    operator, which sends a screenshot each step. CodexError when it can't."""
+    return _run(prompt, system, which or model(), False, timeout, tuple(images))
 
 
 def ask_web(prompt: str, timeout: float = 120.0, which: str | None = None) -> str:

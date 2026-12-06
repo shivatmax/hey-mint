@@ -127,14 +127,10 @@ def test_the_usage_page_redraws_itself_when_counts_change(monkeypatch):
     assert drawn == [True]                                   # another page: never
 
 
-def test_claude_rows_in_models_carry_claudes_logo(monkeypatch):
-    calls = []
-
-    class Win:
-        def _row_buttons(self, page, title, buttons, hint="", icon=""):
-            calls.append(icon)
-    settings_models._claude_buttons(Win(), None, "Claude Code", [], hint="x")
-    assert calls == ["anthropic"]
+def test_claude_rows_in_models_carry_claudes_logo():
+    """The Claude plan's row (Subscriptions) and its sheet wear Claude's logo."""
+    assert settings_models.PLAN_ICONS["claude"] == "anthropic"
+    assert settings_models.PLAN_ICONS["chatgpt"] == "openai"
 
 
 def test_claude_model_aliases_are_grouped_under_claude():
@@ -158,7 +154,7 @@ def test_a_one_shot_run_is_counted_from_its_json_result(monkeypatch, fresh_usage
     reply = ('{"type": "result", "result": "answer", "usage": {"input_tokens": 10, "cache_read_input_tokens": 90, '
              '"output_tokens": 4}, "modelUsage": {"claude-haiku-5-5": {"inputTokens": 100, "outputTokens": 4}}}')
     monkeypatch.setattr(claude_plan, "binary", lambda: "/fake/claude")
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, reply, ""))
+    monkeypatch.setattr(claude_plan, "run_group", lambda *a, **k: subprocess.CompletedProcess(a, 0, reply, ""))
     assert claude_plan.ask_web("q", which="haiku") == "answer"
     row = next(r for r in usage.totals(1) if r["model"] == "claude-haiku-5-5")
     assert row["requests"] == 1 and row["input"] == 100 and row["output"] == 4

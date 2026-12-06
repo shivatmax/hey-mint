@@ -805,9 +805,10 @@ def test_chatgpt_usage_is_grouped_apart_from_openai(monkeypatch, tmp_path):
 
 # --- Settings ------------------------------------------------------------------------------------------------------
 
-def test_the_thinking_choice_has_three_options_and_a_short_label_each():
-    assert [value for value, _ in settings_models.BRAINS] == ["gemini", "claude", "chatgpt"]
-    assert [words for _, words in settings_models.BRAINS] == ["Gemini (default)", "Claude plan", "ChatGPT plan"]
+def test_the_thinking_choice_has_four_options_and_a_short_label_each():
+    assert [value for value, _ in settings_models.BRAINS] == ["gemini", "claude", "chatgpt", "google"]
+    assert [words for _, words in settings_models.BRAINS] == ["Gemini (default)", "Claude plan", "ChatGPT plan",
+                                                              "Google AI Pro plan"]
     for words in [w for _, w in settings_models.BRAINS]:
         assert len(words) <= 20
     assert list(codex_plan.MODELS)[0] == codex_plan.DEFAULT_MODEL == "gpt-6-luna"
@@ -874,36 +875,30 @@ STATES = {
 @pytest.mark.parametrize("width", [settings_window.W - settings_window.SIDEBAR - 2 * settings_window.PAD])
 @pytest.mark.parametrize("chosen", ["gemini", "claude", "chatgpt"])
 @pytest.mark.parametrize("state", list(STATES))
-def test_thinking_section_builds_and_nothing_overlaps(brain, monkeypatch, state, chosen, width):
+def test_subscriptions_and_brain_build_and_nothing_overlaps(brain, monkeypatch, state, chosen, width):
+    """Since the Settings redesign (6 Dec): one Subscriptions row per plan (Connect… / Disconnect / Get it…, and
+    Details…), then the Thinking brain pop-up."""
     monkeypatch.setattr(settings_models, "_limits_in_background", lambda *a, **k: None)
     brain.set("brain", chosen)
     win = settings_window.SettingsWindow({"audio_status": lambda: "ok"})
     win.target = settings_window._SettingsTarget.alloc().initWithOwner_(win)
     page = settings_window._Page(win, settings_window._SettingsFlipped.alloc().initWithFrame_(
         AppKit.NSMakeRect(0, 0, width, 10)), width)
-    settings_models._thinking_section(win, page, STATES[state])
+    settings_models._plans_part(win, page, STATES[state])
     words = _texts(page.doc)
-    assert "Thinking" in words and "Mint thinks with" in words
-    assert any(w.startswith("ChatGPT plan · ") for w in words) and any(w.startswith("Claude plan · ") for w in words)
+    assert "Subscriptions" in words and "Thinking brain" in words and "Mint thinks with" in words
+    assert words.count("Claude plan") == 1 and words.count("ChatGPT plan") == 1
     if state == "signed in":
-        assert "ChatGPT plan · Signed in as Pro plan" in words and "[Sign out]" in words
+        assert any(w.startswith("Connected · Plus") or w.startswith("Connected · Pro plan") for w in words), words
+        assert words.count("[Disconnect]") == 2
     if state == "signed out":
-        assert "ChatGPT plan · Sign in" in words, [w[:30] for w in words][4:]
-        assert "[Sign in]" in words, [w[:30] for w in words][4:]
+        assert words.count("[Connect]") == 2
     if state == "not installed":
-        assert "ChatGPT plan · Not installed" in words and "Install the ChatGPT app or the Codex CLI." in words
+        assert words.count("[Get it]") >= 2
     if state == "no codex in the plan":
-        assert codex_plan.PLAN_WORDS in words
-    if chosen == "chatgpt" and state == "signed in":
-        assert "[Refresh limits]" in words or any("Refresh limits" in w for w in words)
-        assert any(w == "ChatGPT plan · Pro plan" for w in words)               # the bars' title
-    for label in (v for v in _walk(page.doc) if isinstance(v, AppKit.NSTextField)):
-        text = str(label.stringValue())
-        if text.startswith(("ChatGPT plan · ", "Claude plan · ")):                 # a row title: shown whole
-            assert label.attributedStringValue().size().width <= label.frame().size.width + 1, \
-                f"{text!r} is cut off at width {width}"
+        assert any("doesn't include Codex" in w for w in words)
     popups = [v for v in _walk(page.doc) if isinstance(v, AppKit.NSPopUpButton)]
-    assert popups and [str(popups[0].itemTitleAtIndex_(i)) for i in range(popups[0].numberOfItems())] \
+    assert popups and [str(popups[0].itemTitleAtIndex_(i)) for i in range(popups[0].numberOfItems())][:3] \
         == ["Gemini (default)", "Claude plan", "ChatGPT plan"]
     for card in {v.superview() for v in _walk(page.doc) if isinstance(v, (AppKit.NSButton, AppKit.NSPopUpButton))}:
         controls = [v for v in card.subviews() if isinstance(v, (AppKit.NSButton, AppKit.NSPopUpButton))
@@ -921,6 +916,19 @@ def test_thinking_section_builds_and_nothing_overlaps(brain, monkeypatch, state,
                 assert not AppKit.NSIntersectsRect(frame, seen), \
                     f"{name!r} ({frame.origin.x:.0f}+{frame.size.width:.0f}) runs over {str(label.stringValue())!r} " \
                     f"({seen.origin.x:.0f}+{seen.size.width:.0f})"
+
+
+def test_chatgpt_sheet_shows_the_limits_with_refresh(brain, monkeypatch):
+    monkeypatch.setattr(settings_models, "_limits_in_background", lambda *a, **k: None)
+    win = settings_window.SettingsWindow({"audio_status": lambda: "ok"})
+    win.target = settings_window._SettingsTarget.alloc().initWithOwner_(win)
+    facts = dict(STATES["signed in"])
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_plans", lambda self: dict(facts))
+    settings_window._FACTS_CACHE["plans"] = (time.monotonic(), (True, dict(facts)))
+    sheet = settings_models.open_plan_sheet(win, "chatgpt", present=False)
+    words = _texts(sheet.panel.contentView())
+    assert "Usage limits" in words and "[Refresh limits]" in words
+    assert any(w == "Pro plan" for w in words)                                    # the bars' title
 
 
 # --- audit round 1 -------------------------------------------------------------------------------------------------

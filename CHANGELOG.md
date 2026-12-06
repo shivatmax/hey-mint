@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.4 (2026-12-06)
+
+- **Settings, rebuilt:** pages in four groups with a search field; most-used first. AI models & agents is now short:
+  API keys as a compact list (add or remove in a sheet), backups right after them, then one Subscriptions list -
+  Claude, ChatGPT and Google AI Pro, each signed in once with Connect/Disconnect and a Details sheet (model, test,
+  limits) - then "Mint thinks with", then Cody. Rarely used options sit behind "More…"; the raw settings files moved
+  to Updates & Help ▸ Advanced. Pages show at once with placeholder rows and fill in behind them: General and
+  Permissions & Privacy went from ~21 s to under 1 s (a screen-permission check that took a test picture held them;
+  it now runs in the background and never blocks a page). Meetings has its own page.
+- **Cody, the coding agent:** the Codex agent is now Cody, and you pick its engine - Claude Code (on your Claude plan)
+  or Codex (on your ChatGPT plan). Upgrading keeps a working Codex setup on Codex. Claude Code jobs run in a sandbox:
+  only the project folder is readable and writable (plus its own caches), the rest of your Mac, Mint's own folders,
+  credentials and other drives are off limits, the network is limited to package registries and GitHub, and the job
+  gets none of Mint's keys. Cody refuses system, private and Mint folders with a plain reason, and works in iCloud
+  Drive, Google Drive/OneDrive/Dropbox, external drives and the Mac's shared-folder projects.
+- **Google AI Pro plan (Beta):** think with your Google AI Pro plan (Gemini 4 Hydrogen through Antigravity), with
+  Mint's own Google sign-in - paste the code Google shows. Text only, no tools; it can look at a picture or listen to
+  audio you ask about. Its limits show in Settings; when it can't answer, Gemini does.
+- **Onboarding:** a new optional step, "Connect a subscription" - Google AI Pro, Claude or ChatGPT.
+- **Meetings:** per-app recording rules (always, ask, never) with a consent check for outside guests; action items
+  after a call that you approve before anything runs; "OK, do it" during a call; a Notes window with search,
+  transcript and action-item tabs; 15 or 30 days of audio; calendar matching.
+- **Claude plan limits:** when your Claude plan hits its limit Mint says so once, uses Gemini until the reset, and
+  goes back on its own. A slow Gemini answer is raced so you're not left waiting.
+- **Memory:** clipboard history no longer decodes every saved screenshot at full size (Mint Lite was reaching 580 MB
+  with 70 screenshots; opening the history now costs ~10 MB), and redraws reuse unchanged rows.
+
 ## 0.9.3 (2026-12-05)
 
 - **Think with your ChatGPT plan:** Settings ▸ Models ▸ "Mint thinks with" now offers Gemini (default), your Claude

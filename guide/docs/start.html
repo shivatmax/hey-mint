@@ -35,9 +35,11 @@
   <h3>Then</h3>
   <ol class="steps">
     <li>The welcome window takes it from there: your name, what to call Mint and where it lives (in the notch or floating), then <b>Connect</b>: open <a href="https://aistudio.google.com/apikey">Google AI Studio</a>, click <b>Create API key</b> (free), and press <b>Paste</b>. Mint checks the key with Google before saving it on this Mac. The next page is optional: a <b>Jev</b> key for faster, surer clicking - open <a href="https://console.typesafe.ai/keys">TypeSafe's console</a>, create a key, press <b>Paste</b> (or <b>Skip</b>; without Jev, Gemini makes those choices).</li>
-    <li>Then a voice, the permissions (each with why, and an Allow button), your shortcuts and a short tour. Change the key any time in Settings ▸ Models &amp; agents.</li>
+    <li>Another optional page, <b>Connect a subscription</b>, lets Mint think with a plan you already pay for. See <a href="#onboarding-plan">below</a>.</li>
+    <li>Then a voice, the permissions (each with why, and an Allow button), your shortcuts and a short tour. Change the key any time in Settings ▸ AI models &amp; agents ▸ API keys.</li>
   </ol>
   <figure class="clip"><div class="frame" style="--w:1080px"><video src="../media/onboarding.mp4" poster="../media/onboarding.jpg" width="1440" height="968" style="--ar:1440/968" preload="none" muted loop playsinline aria-label="The welcome window: hello, your name, connecting Gemini, a voice, permissions, shortcuts, the tour, and you&#x27;re set. Esc skips it; Welcome tour… in the menu bar brings it back."></video></div><figcaption>The welcome window: hello, your name, connecting Gemini, a voice, permissions, shortcuts, the tour, and you're set. Esc skips it; <b>Welcome tour…</b> in the menu bar brings it back.</figcaption></figure>
+  <p id="onboarding-plan"><strong>Connect a subscription (optional).</strong> Three cards: <b>Google AI Pro</b>, <b>Claude</b> and <b>ChatGPT</b>. Each says where it stands: signed in, not signed in, or that its app isn't on this Mac yet. Click one and your browser opens so you can sign in; Mint then uses that plan for its long jobs. Pick one, since only one thinks at a time. For Google, the last page of the sign-in shows a code: a box appears under the cards, so paste the code there and press <b>Done</b>. <b>Skip</b> keeps Gemini doing the thinking. Gemini always stays the voice, and answers whenever a plan can't. Nothing here is permanent: Settings ▸ AI models &amp; agents ▸ Subscriptions changes it later. <a href="agents#think-with-claude">More</a></p>
   <p><strong>Skipped a permission? Mint asks when it needs it.</strong> Mint knows which permissions it has from the start of every conversation. Ask for something that needs one it's missing - typing in Telegram needs Accessibility - and it asks right then: macOS's own box the first time, or System Settings open at the right switch, while it tells you in one sentence what to switch on. Once you do, it carries on by itself. Said no? Ask again and it says plainly it can't without it, and opens the switch again. If macOS shows its own box (Allow / Open System Settings), that one is yours to answer; Mint tells you what it's asking.</p>
   <p><strong>Just what it can do.</strong> Settings ▸ General ▸ <em>Getting to know Mint</em> ▸ <strong>Show me</strong> (or <em>What Mint can do…</em> in the menu bar) opens setup's “What I can do” page on its own, any time: each thing Mint can do, with what to say. <em>Done</em> puts it away; nothing from setup changes.</p>
   <details><summary>Optional keys, and what they unlock</summary>
@@ -45,7 +47,7 @@
       <tr><td>OpenAI or OpenRouter</td><td>Agents: research, reports, code</td></tr>
       <tr><td>TypeSafe (Jev)</td><td>The <code>desktop</code> tool for multi-step clicking in any app, and surer picks of buttons, skills and memories</td></tr>
       <tr><td>Exa or Tavily</td><td>Better web search (DuckDuckGo otherwise)</td></tr>
-      <tr><td>ChatGPT app</td><td>Codex, the agent that builds websites and apps</td></tr></table></div>
+      <tr><td>ChatGPT app</td><td>Codex, one of the two engines Cody can build with (the other is Claude Code)</td></tr></table></div>
   </details>
   <details><summary>Build from source instead</summary>
 <pre>git clone https://github.com/shivatmax/hey-mint.git && cd hey-mint

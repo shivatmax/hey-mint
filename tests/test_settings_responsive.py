@@ -44,7 +44,7 @@ USAGE = {"rows": [{"model": "gemini-test", "requests": 3, "input": 120, "output"
 # --- every page reads its facts off the main thread -------------------------------------------------
 
 def test_every_page_reads_off_the_main_thread():
-    pure = {"shortcuts", "looks"}               # prefs and key names only
+    pure = {"shortcuts", "looks", "meetings"}   # prefs and key names only
     for key, _, _ in settings_window.PAGES:
         builder = getattr(settings_window.SettingsWindow, f"_page_{key}")
         assert list(inspect.signature(builder).parameters)[1:] == ["page", "facts"], key
@@ -66,6 +66,8 @@ BLOCKING = ("subprocess.", "shortcut_library.installed(", "user_shortcuts(", "co
     settings_window.SettingsWindow._email_card, settings_window.SettingsWindow._looks_more_rows,
     settings_connectors.page, settings_models.page, settings_models._gemini_section,
     settings_models._providers_section, settings_models._backups_section, settings_models._agents_section,
+    settings_models._keys_section, settings_models._plans_part, settings_models._subscriptions_section,
+    settings_models._brain_section, settings_models._cody_section, settings_window.SettingsWindow._coding_section,
 ], ids=lambda f: f.__name__)
 def test_page_builders_do_not_call_slow_things(source):
     """What can block (a command, CoreAudio, another module's lock, files, the network) belongs in the
@@ -88,7 +90,8 @@ def test_page_builders_do_not_call_slow_things(source):
     assert not found, f"{source.__name__} calls {found} on the main thread"
 
 
-def test_slow_page_shows_loading_then_fills_in(monkeypatch):
+def test_slow_page_shows_a_skeleton_then_fills_in(monkeypatch):
+    """Since 6 Dec: shimmering placeholder rows (a skeleton) instead of a "Loading…" spinner."""
     monkeypatch.setattr(settings_window, "LOAD_WAIT", 0.05)
     release = threading.Event()
 
@@ -99,13 +102,14 @@ def test_slow_page_shows_loading_then_fills_in(monkeypatch):
     win = _window()
     win.page_key = "usage"
     started = time.monotonic()
-    words = _texts(win._build_page(_column(), 480).doc)
+    doc = win._build_page(_column(), 480).doc
     assert time.monotonic() - started < 1.0, "the main thread waited for a slow read"
-    assert "Loading…" in words
+    assert any(isinstance(v, settings_window._SettingsSkeleton) for v in _views(doc))
     release.set()
     win._jobs["usage"]["done"].wait(5)
-    words = _texts(win._build_page(_column(), 480).doc)
-    assert "Loading…" not in words
+    doc = win._build_page(_column(), 480).doc
+    words = _texts(doc)
+    assert not any(isinstance(v, settings_window._SettingsSkeleton) for v in _views(doc))
     assert "gemini-test" in words and "Total" in words
 
 
@@ -191,6 +195,16 @@ def _views(view, out=None):
     return out
 
 
+def _built(win, width=480):
+    """The page once every read it started has arrived (the first build may show skeletons)."""
+    win._build_page(_column(), width)
+    for _ in range(2):
+        for job in list(win._jobs.values()):
+            job["done"].wait(5)
+        page = win._build_page(_column(), width)
+    return page
+
+
 def test_advanced_rows_show_only_when_asked(fresh_prefs, monkeypatch):
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_general", lambda self: {"login": False,
                                                                                        "can_restart": False})
@@ -200,8 +214,8 @@ def test_advanced_rows_show_only_when_asked(fresh_prefs, monkeypatch):
         win.page_key = key
         words = _texts(win._build_page(_column(), 480).doc)
         assert technical not in words, key
-        assert ("Show advanced settings" in words if key == "general"
-                else any(w.startswith("More settings: ") for w in words))
+        assert "Show advanced settings" not in words          # since 6 Dec: the switch at the top only
+        assert any(w.startswith("More ") for w in words), key  # the rare rows sit behind a More… row
     win.page_key = "voice"
     buttons = [str(v.title()) for v in _views(win._build_page(_column(), 480).doc) if isinstance(v, AppKit.NSButton)]
     assert "Test microphone" in buttons and "Train my voice" in buttons and "Test" not in buttons
@@ -236,14 +250,20 @@ def test_needs_your_ok_shows_only_missing_important_permissions(fresh_prefs, mon
     allowed = {kind: "allowed" for kind in permissions.IMPORTANT}
     facts = {"login": False, "can_restart": False, "perms": allowed}
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_general", lambda self: dict(facts))
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_perms_important",
+                        lambda self: {"perms": dict(facts["perms"])})
     win = _window()
     win.page_key = "general"
+    _built(win)
     words = _texts(win._build_page(_column(), 480).doc)
     assert "Needs your OK" not in words and "Microphone" not in words
     assert win._perm_seen == ("important", allowed)          # the watch compares against what is shown
 
     facts["perms"] = dict(allowed, microphone="ask", screen="denied")
-    doc = win._build_page(_column(), 480).doc
+    settings_window._FACTS_CACHE.clear()
+    win = _window()
+    win.page_key = "general"
+    doc = _built(win).doc
     words = _texts(doc)
     assert words[:1] == ["Needs your OK"]                     # at the top of General
     assert "Microphone" in words and "Screen Recording" in words and "Accessibility" not in words
@@ -254,11 +274,11 @@ def test_needs_your_ok_shows_only_missing_important_permissions(fresh_prefs, mon
 def test_permissions_page_lists_every_permission(fresh_prefs, monkeypatch):
     statuses = {kind: "allowed" for kind, *_ in permissions.ALL}
     statuses["calendar"] = "ask"
-    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_storage",
-                        lambda self: {"folder": "/tmp", "perms": dict(statuses)})
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_storage", lambda self: {"folder": "/tmp"})
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_perms_all", lambda self: {"perms": dict(statuses)})
     win = _window()
     win.page_key = "storage"
-    doc = win._build_page(_column(), 480).doc
+    doc = _built(win).doc
     words = _texts(doc)
     assert words[0] == "Permissions"                          # first on the page
     for _, _, _, title, _, _ in permissions.ALL:
@@ -272,7 +292,8 @@ def test_permissions_page_lists_every_permission(fresh_prefs, monkeypatch):
 
 
 def test_permission_snapshot_reads_each_kind(monkeypatch):
-    monkeypatch.setattr(permissions, "status", lambda kind, asked=(): "denied" if kind == "screen" else "allowed")
+    monkeypatch.setattr(permissions, "status",
+                        lambda kind, asked=(), wait=0.0: "denied" if kind == "screen" else "allowed")
     snap = permissions.snapshot((), permissions.IMPORTANT)
     assert set(snap) == set(permissions.IMPORTANT)
     assert permissions.missing_important(snap) == ["screen"]
@@ -297,25 +318,24 @@ MODELS = {"gemini_status": {}, "gemini_keys": 1, "keys": {p: "" for p in setting
           "custom": {}, "agents": [], "codex_problem": "", "codex_models": {}}
 
 
-def test_more_providers_open_in_place(fresh_prefs, monkeypatch):
+def test_every_provider_is_in_the_keys_sheet(fresh_prefs, monkeypatch):
+    """Since 6 Dec the page lists only the keys that are set (slim rows); Add or remove keys… opens a sheet with
+    every provider - a set one shows its last four characters, the rest Not set and Add key…."""
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_abcdefgh1234")
+    for env in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY"):
+        monkeypatch.delenv(env, raising=False)
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_models",
                         lambda self: {**MODELS, "keys": dict(MODELS["keys"], groq="gsk_abcdefgh1234")})
     monkeypatch.setattr(settings_window.AppHelper, "callAfter", lambda fn, *a: fn(*a))
     win = _window()
-    win.page_key = "models"
     win.refresh = lambda keep_scroll=False: None
-    doc = win._build_page(_column(), 480).doc
-    words = _texts(doc)
-    assert "OpenAI" in words and "Groq" in words              # the common one, and one with a key
-    assert "Anthropic (Claude)" not in words and "More providers…" in words
+    settings_window._FACTS_CACHE["models"] = (time.monotonic(), (True, {**MODELS, "keys": dict(
+        MODELS["keys"], groq="gsk_abcdefgh1234")}))
+    words = _texts(settings_models.open_keys_sheet(win, present=False).doc)
+    for name in ("OpenAI", "Anthropic (Claude)", "Groq", "xAI Grok", "Ollama (on this Mac)", "TypeSafe (Jev)"):
+        assert name in words, name
     assert "Set ••••1234 ✓" in words and "Not set" in words
-    assert "Add key" in [str(b.title()) for b in _buttons(doc)]
-    more = next(b for b in _buttons(doc) if str(b.title()).startswith("Show ") and str(b.title()).endswith(" more"))
-    win._changed(more)
-    words = _texts(win._build_page(_column(), 480).doc)
-    assert "Anthropic (Claude)" in words and "xAI Grok" in words and "Ollama (on this Mac)" in words
-    assert "More providers…" not in words
-    assert not prefs.get("settings_advanced")                 # opened without All settings
+    assert not prefs.get("settings_advanced")
 
 
 def test_icon_tiles_know_every_brand():
@@ -350,12 +370,15 @@ def test_setup_guide_anchors_exist(fresh_prefs, monkeypatch):
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_models", lambda self: dict(MODELS))
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_coding", lambda self: {
         "here": {"claude": True, "codex": True}, "hooks": False, "statusline": False, "mcp": {}, "limits": {}})
-    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_storage", lambda self: {
-        "folder": "/tmp", "perms": {kind: "allowed" for kind, *_ in permissions.ALL}})
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_plans", lambda self: {})
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_storage", lambda self: {"folder": "/tmp"})
+    monkeypatch.setattr(settings_window.SettingsWindow, "_facts_perms_all", lambda self: {
+        "perms": {kind: "allowed" for kind, *_ in permissions.ALL}})
     win = _window()
-    for page_key, anchor in (("voice", "voice"), ("models", "claude_code"), ("storage", "permissions")):
+    for page_key, anchor in (("voice", "voice"), ("models", "claude_code"), ("storage", "permissions"),
+                             ("models", "keys"), ("models", "plans"), ("meetings", "meetings")):
         win.page_key = page_key
-        doc = win._build_page(_column(), 480).doc
+        doc = _built(win).doc
         assert anchor in win._anchors, (page_key, anchor)
         if page_key == "models":                  # connecting Claude Code is in the basic view
             assert "Connect" in [str(b.title()) for b in _buttons(doc)]
@@ -514,3 +537,136 @@ def test_status_line_confirm_button_matches_the_offer_row(fresh_prefs, monkeypat
     monkeypatch.setattr(settings_window.AppKit, "NSAlert", FakeAlert)
     _window()._toggle_limits()
     assert titles[0] == "Turn on"
+
+
+# --- Settings ▸ Models & agents ▸ Agents: Cody's row (engine, model, switch) -------------------------------
+
+CODY = {"name": "Cody", "color": "#10A37F", "runner": "cody", "off": False,
+        "role": "Coding: builds websites, apps and scripts in a project folder, runs and checks them, and takes "
+                "follow-up changes. Works with Claude Code or Codex."}
+
+
+def _cody_facts(engine="claude", model="auto", claude="", codex_="", offered=None, off=False):
+    return {**MODELS, "agents": [dict(CODY, off=off)], "pals": {}, "codex_problem": codex_,
+            "codex_models": offered if offered is not None else
+            {"list": [("gpt-6-luna", "GPT-6 Luna"), ("gpt-6.1-sol", "GPT-6.1 Sol"), ("gpt-6-astra", "GPT-6 Astra")],
+             "selected": ""},
+            "cody": {"engine": engine, "model": model, "problems": {"claude": claude, "codex": codex_}}}
+
+
+def _cody_page(facts, width=550):
+    win = _window()
+    win.refresh = lambda keep_scroll=False: None
+    page = settings_window._Page(win, _column(), width)
+    settings_models._cody_section(win, page, dict(facts, coder=facts["agents"][0]))
+    return win, page
+
+
+def _popups(doc):
+    return [v for v in _views(doc) if isinstance(v, AppKit.NSPopUpButton)]
+
+
+def _titles(popup):
+    return [str(t) for t in popup.itemTitles()]
+
+
+def test_cody_has_an_engine_popup_and_the_models_of_that_engine(fresh_prefs):
+    _, page = _cody_page(_cody_facts("claude"))
+    engine, model = _popups(page.doc)
+    assert _titles(engine) == ["Claude Code", "Codex"] and str(engine.titleOfSelectedItem()) == "Claude Code"
+    assert _titles(model) == ["Auto (Claude Code's default)", "Sonnet 5.5", "Opus 5.5", "Haiku 5.5"]
+    _, page = _cody_page(_cody_facts("codex"))
+    engine, model = _popups(page.doc)
+    assert str(engine.titleOfSelectedItem()) == "Codex"
+    assert _titles(model) == ["Auto (Codex's default)", "GPT-6 Luna", "GPT-6.1 Sol", "GPT-6 Astra"]
+    words = _texts(page.doc)
+    assert "Cody" in words and "Codex" not in words              # the row's name is Cody
+    assert any(isinstance(v, AppKit.NSSwitch) for v in _views(page.doc))
+
+
+def test_cody_popup_values_and_choices(fresh_prefs):
+    assert settings_models.ENGINES == [("claude", "Claude Code"), ("codex", "Codex")]
+    assert [v for v, _ in settings_models.cody_models("claude", {})] == \
+        ["auto", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+    assert settings_models.cody_models("codex", {"list": [("a", "A")], "selected": "a"})[0] == ("auto", "Auto (A)")
+    # a model the engine no longer lists is still shown, so the choice is never silently changed
+    assert ("old-model", "old-model") in settings_models.cody_models("codex", {"list": [("a", "A")]}, "old-model")
+
+
+def test_picking_an_engine_or_a_model_is_saved(fresh_prefs, monkeypatch):
+    from mint.agents import registry
+    calls = []
+    monkeypatch.setattr(registry, "set_engine", lambda *a: calls.append(("engine",) + a))
+    monkeypatch.setattr(registry, "set_model", lambda *a: calls.append(("model",) + a))
+    monkeypatch.setattr(registry, "set_on", lambda *a: calls.append(("on",) + a))
+    win, page = _cody_page(_cody_facts("claude"))
+    engine, model = _popups(page.doc)
+    engine.selectItemAtIndex_(1)
+    win._changed(engine)
+    model.selectItemAtIndex_(2)
+    win._changed(model)
+    switch = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSSwitch))
+    switch.setState_(AppKit.NSControlStateValueOff)
+    win._changed(switch)
+    assert calls == [("engine", "Cody", "codex"), ("model", "Cody", "claude-opus-5-5"), ("on", "Cody", False)]
+
+
+@pytest.mark.parametrize("width", [480, 550, 700])
+@pytest.mark.parametrize("engine,claude,codex_", [("claude", "", ""), ("codex", "", ""),
+                                                  ("claude", "Claude Code isn't signed in.", ""),
+                                                  ("codex", "", "Codex is not installed (it comes with the ChatGPT app).")])
+def test_cody_row_fits_two_popups_and_the_switch(fresh_prefs, width, engine, claude, codex_):
+    """Both pop-ups and the switch sit inside the card, clear of each other and of the row's words, and each
+    pop-up is wide enough for its longest title (no "Auto (Claude Co…")."""
+    facts = _cody_facts(engine, claude=claude, codex_=codex_)
+    _, page = _cody_page(facts, width)
+    card = _popups(page.doc)[0].superview()
+    controls = [v for v in _views(card) if isinstance(v, (AppKit.NSPopUpButton, AppKit.NSSwitch))]
+    assert len(controls) == 3
+    for view in controls:
+        frame = view.frame()
+        assert frame.origin.x >= 0 and frame.origin.x + frame.size.width <= card.frame().size.width - 16 + 0.5
+        assert frame.origin.y >= 0 and frame.origin.y + frame.size.height <= card.frame().size.height + 0.5
+    labels = [v for v in _views(card) if isinstance(v, AppKit.NSTextField)]
+    for i, one in enumerate(controls):
+        for other in controls[i + 1:] + labels:
+            assert not AppKit.NSIntersectsRect(one.frame(), other.frame()), (one, other)
+    font = AppKit.NSFont.systemFontOfSize_(13)
+    for popup in (v for v in controls if isinstance(v, AppKit.NSPopUpButton)):
+        widest = max(AppKit.NSAttributedString.alloc().initWithString_attributes_(
+            t, {AppKit.NSFontAttributeName: font}).size().width for t in _titles(popup))
+        assert popup.frame().size.width >= widest + 36, (_titles(popup), popup.frame().size.width)
+    for label in labels:                              # words keep a readable measure beside the controls
+        if str(label.stringValue()).startswith("Coding"):
+            assert label.frame().size.width >= 200
+
+
+def test_cody_row_says_why_an_engine_cant_run_and_offers_the_sign_in(fresh_prefs, monkeypatch):
+    """Since 6 Dec the button opens the Claude plan's sheet (one sign-in for the brain and Cody), not a second
+    Sign in… row."""
+    signed = []
+    monkeypatch.setattr(settings_models, "open_plan_sheet", lambda win, kind, present=True: signed.append(kind))
+    win, page = _cody_page(_cody_facts("claude", claude="Claude Code isn't signed in."))
+    words = _texts(page.doc)
+    assert any("Claude Code isn't signed in" in w for w in words)
+    connect = next(b for b in _buttons(page.doc) if str(b.title()).startswith("Connect Claude plan"))
+    win._changed(connect)
+    assert signed == ["claude"]
+    switch = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSSwitch))
+    engine, model = _popups(page.doc)
+    assert not switch.isEnabled() and not model.isEnabled()
+    assert engine.isEnabled()                         # the other engine can still be picked
+    _, page = _cody_page(_cody_facts("codex", codex_="Codex is not installed (it comes with the ChatGPT app). "
+                                                     "The user needs to install the ChatGPT app."))
+    assert any("Codex comes with the ChatGPT app" in w or "comes with the ChatGPT app" in w for w in _texts(page.doc))
+    assert not any(str(b.title()).startswith(("Sign in", "Connect")) for b in _buttons(page.doc))
+
+
+def test_cody_facts_resolve_the_engine_and_each_ones_problem(fresh_prefs, monkeypatch):
+    from mint.agents import claude_code, codex, registry
+    monkeypatch.setattr(claude_code, "problem", lambda: "Claude Code isn't signed in.")
+    monkeypatch.setattr(codex, "problem", lambda: "")
+    agent = dict(CODY, models=["auto"], engine_models={})
+    facts = settings_models._cody_facts(agent)
+    assert facts["engine"] == "codex" == registry.engine_of(agent)
+    assert facts["problems"] == {"claude": "Claude Code isn't signed in.", "codex": ""}

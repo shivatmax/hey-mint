@@ -113,18 +113,19 @@ def _coding(win, facts):
 
 
 def test_usage_limits_rows(fresh_prefs, monkeypatch):
+    """The limit meters (since 6 Dec on the Usage page, not beside the coding apps' pop-ups)."""
     import time
     now = time.time()
-    facts = {"here": {"claude": True, "codex": True}, "hooks": False, "statusline": False, "mcp": {},
-             "limits": {"claude": {"5h": 23.0, "week": 91.0, "5h_resets": now + 3600, "at": now - 60, "live": True}}}
     win = _window()
-    doc = _coding(win, facts)
-    meters = [v for v in _views(doc) if isinstance(v, settings_art.UsageMeter)]
+    column = settings_window._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 500, 10))
+    page = settings_window._Page(win, column, 480)
+    page.section()
+    win._claude_blocks(page, {"claude": {"5h": 23.0, "week": 91.0, "5h_resets": now + 3600, "at": now - 60,
+                                         "live": True}})
+    page.end()
+    meters = [v for v in _views(column) if isinstance(v, settings_art.UsageMeter)]
     assert [(m.label, m.used) for m in meters] == [("5 hours", 23.0), ("Week", 91.0)]
     assert meters[0].note.startswith("resets in") and str(meters[1].accessibilityValue()).startswith("91% used")
-    texts = [str(v.stringValue()) for v in _views(doc) if isinstance(v, AppKit.NSTextField)]
-    assert "Codex" in texts and any(t in texts for t in ("Live", "Updated just now"))   # (wording since 5 Dec)
-    assert "Not seen yet" not in texts                         # Codex's limits unknown: no row, no old number
     assert settings_art.tone_rgb(10) == settings_art.GREEN and settings_art.tone_rgb(70) == settings_art.AMBER
     assert settings_art.tone_rgb(90) == settings_art.RED
     assert settings_art.until(now + 90 * 60, now) == "resets in 1 h 30 min"
@@ -136,13 +137,15 @@ def test_coding_agents_only_what_is_here(fresh_prefs, monkeypatch):
     texts = lambda doc: [str(v.stringValue()) for v in _views(doc) if isinstance(v, AppKit.NSTextField)]
     buttons = lambda doc: [str(v.title()) for v in _views(doc) if isinstance(v, AppKit.NSButton)]
     doc = _coding(win, {"here": {"claude": False, "codex": False}, "limits": {}})
-    assert "Not on this Mac" in texts(doc) and "Pop up when one finishes" not in texts(doc)
+    assert "Not on this Mac" in texts(doc) and "Notch pop-ups" not in texts(doc)
     doc = _coding(win, {"here": {"claude": False, "codex": True}, "limits": {}, "hooks": False})
     assert "Codex" in texts(doc) and "Claude Code" not in texts(doc) and "Connect" not in buttons(doc)
+    assert "Followed" in texts(doc)                            # Codex needs nothing connected
     doc = _coding(win, {"here": {"claude": True, "codex": False}, "limits": {}, "hooks": True, "statusline": False})
-    assert "Disconnect" in buttons(doc) and "Claude Code · checking account…" in texts(doc) and "Codex" not in texts(doc)
+    assert "Disconnect" in buttons(doc) and "Codex" not in texts(doc)
+    assert not any(t.startswith("Claude Code · ") for t in texts(doc))   # Claude's account is in Subscriptions
     doc = _coding(win, {"here": {"claude": True, "codex": False}, "limits": {}, "hooks": False, "statusline": True})
-    assert "Connect" in buttons(doc) and "Its usage limits" not in texts(doc)    # (no status-line offer any more)
+    assert "Connect" in buttons(doc) and "Its usage limits" not in texts(doc)
 
 
 def test_every_drawn_picture_draws(monkeypatch):

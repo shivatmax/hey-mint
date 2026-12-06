@@ -231,6 +231,7 @@ class ClipboardWindow:
         self.hover_id, self.hover_since, self.left_at = "", 0.0, 0.0
         self.sticky = False                    # opened with Space: stays until Space or Esc
         self.copied_id, self.copied_at = "", 0.0
+        self._rows: dict = {}                  # look -> its row view: a rebuild keeps the rows that look the same
 
     # --- building -------------------------------------------------------------------------------
 
@@ -571,16 +572,35 @@ class ClipboardWindow:
                 text, {AppKit.NSForegroundColorAttributeName: AppKit.NSColor.blackColor() if on
                        else _ns(INK, 0.8), AppKit.NSFontAttributeName: _font(12, AppKit.NSFontWeightSemibold)}))
 
+    def _look(self, h: dict, width: float) -> tuple:
+        """Everything a row shows (not where it sits): rows with the same look are kept across a rebuild. Building one
+        costs ~3 KB of AppKit memory that is not given back (50 rebuilds of 100 rows: +17 MB, measured Dec 2026)."""
+        title, detail = self._words(h)
+        chosen = h["id"] in self.selected
+        just = h["id"] == self.copied_id and time.monotonic() - self.copied_at < 1.4
+        return (h["id"], round(width), title, detail, h.get("source", "you"), _ago(h.get("at", 0)),
+                self.selected.index(h["id"]) + 1 if chosen else 0, just, h.get("image") or "", tuple(gfx.accent()))
+
     def rebuild(self) -> None:
-        for view in list(self.list.subviews()):
-            view.removeFromSuperview()
         rows = self.clips()
         self.shown_ids = [h["id"] for h in rows]
         self.selected = [i for i in self.selected if i in self.shown_ids]
         width = self.scroll.contentSize().width
         self.list.setFrame_(AppKit.NSMakeRect(0, 0, width, max(len(rows) * ROW + 8, self.scroll.contentSize().height)))
+        old, kept = self._rows, {}
         for i, h in enumerate(rows):
-            self._row(h, i, width)
+            look = self._look(h, width)
+            view = old.pop(look, None)
+            if view is None:
+                view = self._row(h, i, width)
+            else:
+                view.setFrame_(AppKit.NSMakeRect(10, 2 + i * ROW, width - 20, ROW - 4))
+            kept[look] = view
+        self._rows = kept
+        keep = {id(v) for v in kept.values()}
+        for view in list(self.list.subviews()):
+            if id(view) not in keep:
+                view.removeFromSuperview()
         if not rows:
             words = {"pinned": f"No pins yet. Select clips and press Pin (up to {MAX_PINS}).",
                      "mint": "Nothing from Mint yet."}.get(self.filter, "Copy something (⌘C) or take a screenshot.")
@@ -594,7 +614,7 @@ class ClipboardWindow:
         self._paint_tabs()
         self._paint_bar()
 
-    def _row(self, h: dict, i: int, width: float) -> None:
+    def _row(self, h: dict, i: int, width: float):
         mint = tuple(gfx.accent())
         row = _ClipboardRow.alloc().initWithFrame_(AppKit.NSMakeRect(10, 2 + i * ROW, width - 20, ROW - 4))
         row.owner, row.clip_id = self, h["id"]
@@ -614,7 +634,7 @@ class ClipboardWindow:
         thumb.layer().setMasksToBounds_(True)
         if h.get("image") and Path(h["image"]).exists():
             thumb.setImageScaling_(AppKit.NSImageScaleAxesIndependently)
-            thumb.setImage_(AppKit.NSImage.alloc().initWithContentsOfFile_(h["image"]))
+            thumb.setImage_(gfx.picture(h["image"], 96) or AppKit.NSImage.alloc().initWithContentsOfFile_(h["image"]))
         elif h["kind"] == "files" and h.get("files"):
             thumb.setImage_(AppKit.NSWorkspace.sharedWorkspace().iconForFile_(h["files"][0]))
         else:
@@ -654,6 +674,7 @@ class ClipboardWindow:
         copy.setToolTip_("Copy - it goes to the top, ready to paste with ⌘V")
         row.addSubview_(copy)
         row.setToolTip_("Rest here for a preview · ⧉ copies · ◯ picks several")
+        return row
 
     @staticmethod
     def _words(h: dict) -> tuple[str, str]:
@@ -936,7 +957,7 @@ class ClipboardWindow:
                 and Path(c["files"][0]).exists():
             picture = c["files"][0]
         if picture:
-            image = AppKit.NSImage.alloc().initWithContentsOfFile_(picture)
+            image = gfx.picture(picture, 2 * PREVIEW_W) or AppKit.NSImage.alloc().initWithContentsOfFile_(picture)   # (small: the card is 340 pt)
             size = image.size() if image is not None else AppKit.NSMakeSize(1, 1)
             scale = min(inner_w / max(size.width, 1), (PREVIEW_MAX_H - 64) / max(size.height, 1), 1.0 if
                         size.width > 120 else 3.0)
@@ -1037,7 +1058,7 @@ class ClipboardWindow:
     def drag_picture(self, clip_id: str):
         c = self._find(clip_id) or {}
         if c.get("image") and Path(c["image"]).exists():
-            return AppKit.NSImage.alloc().initWithContentsOfFile_(c["image"])
+            return gfx.picture(c["image"], 256) or AppKit.NSImage.alloc().initWithContentsOfFile_(c["image"])
         if c.get("files"):
             return AppKit.NSWorkspace.sharedWorkspace().iconForFile_(c["files"][0])
         return gfx.symbol("text.alignleft", 24)

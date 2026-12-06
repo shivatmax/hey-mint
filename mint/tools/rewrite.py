@@ -63,7 +63,7 @@ def edit_selection(instruction: str, replace: bool = True) -> str:
               "formatting style (plain text stays plain text; no Markdown unless the text already uses it). "
               "Return ONLY the new text - no quotes, no preamble, no explanation.\n\nTEXT:\n" + selected)
     try:
-        new, _model = llm.generate(prompt)
+        new, _model = llm.generate(prompt, kind="rewrite")
     except Exception as error:
         return f"FAILED: could not rewrite it: {error}"
     new = new.strip("\n")

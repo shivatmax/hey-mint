@@ -346,6 +346,18 @@ class MeetingScene(Scene):
         self.last_mode = ""
 
     # which state the meeting is in
+    def _offer_mode(self, meetings, call: dict) -> str:
+        """The call's record rule ("ask" shows the offer), worked out once per call - this runs every frame."""
+        key = (call.get("since"), call.get("app"))
+        cached = getattr(self, "_mode_for", None)
+        if cached is None or cached[0] != key:
+            try:
+                mode = meetings.record_mode(str(call.get("app") or ""), audit=False)
+            except Exception:
+                mode = "ask"
+            self._mode_for = cached = (key, mode)
+        return cached[1]
+
     def current(self, now: float) -> str:
         from mint.tools import meetings
         from mint.core import prefs
@@ -363,7 +375,7 @@ class MeetingScene(Scene):
             self.done_folder, self.done_until = str(ready["folder"]), ready["at"] + self.DONE_FOR
             return "done"
         call = meetings.on_call()
-        if call and call.get("since") != self.dismissed_call and prefs.get("meeting_offer"):
+        if call and call.get("since") != self.dismissed_call and self._offer_mode(meetings, call) == "ask":
             return "offer"
         return ""
 
@@ -1483,6 +1495,23 @@ class InfoCard(Scene):
             self.label(view, f"+ {extra} more", 48, y + 2, 200, size=11, weight="semibold", rgb=DIM)
 
 
+
+class NoticeCard(InfoCard):
+    """A card Mint shows by itself ("Claude is resting"): its own slot, so it never replaces an answer card the user
+    is reading (InfoCard's), and below it - it shows once that card is gone, while its own time lasts."""
+
+    key = "notice"
+    priority = 20                 # under every other card and scene (the lowest, a tracker that just started, is 25)
+    WAIT = 600.0                  # s it may wait behind other cards before it is dropped unseen
+    shown_for = 12.0              # s on screen once it is first shown
+
+    def __init__(self, data: dict) -> None:
+        super().__init__(data)
+        self.seen, self.made = False, time.time()
+
+    def signature(self) -> str:
+        return f"notice:{id(self)}"
+
 class ScheduleCard(Scene):
     """The day at a glance: shown with a briefing or a look at today's calendar."""
 
@@ -1743,6 +1772,10 @@ class Island:
         """An answer as a card (see InfoCard): a count, a list of files, emails, things."""
         AppHelper.callAfter(self._push, InfoCard(data), seconds)
 
+    def show_notice(self, data: dict, seconds: float = 30.0) -> None:
+        """A notice Mint gives by itself (NoticeCard): never replaces an answer card - it waits behind it."""
+        AppHelper.callAfter(self._push, NoticeCard(data), seconds)
+
     def dismiss(self, scene: Scene) -> None:
         self.pushed = [(s, until) for s, until in self.pushed if s is not scene]
 
@@ -1799,7 +1832,22 @@ class Island:
         signatures = {s.signature() for s in found}
         self.hidden &= signatures                      # changed or over: the next one shows again
         found = [s for s in found if s.signature() not in self.hidden]
-        return max(found, key=lambda s: s.priority) if found else None
+        picked = max(found, key=lambda s: s.priority) if found else None
+        self._hold_notices(picked, wall)
+        return picked
+
+    def _hold_notices(self, picked, wall: float) -> None:
+        """A NoticeCard's time starts when it is first on screen: behind other cards it waits (up to
+        NoticeCard.WAIT), so a recording or an answer never makes it run out unseen."""
+        held = []
+        for scene, until in self.pushed:
+            if isinstance(scene, NoticeCard):
+                if scene is picked and not scene.seen:
+                    scene.seen, until = True, wall + scene.shown_for
+                elif not scene.seen and wall - scene.made < NoticeCard.WAIT:
+                    until = max(until, wall + 5)
+            held.append((scene, until))
+        self.pushed = held
 
     def tick(self) -> None:
         try:

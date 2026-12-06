@@ -72,6 +72,13 @@ def _tasks() -> str:
 
 def _meetings() -> str:
     try:
+        from mint.tools import meeting_context            # today's calendar meetings: recorded or not, open action items
+        lines = meeting_context.today()
+        if lines:
+            return "; ".join(lines)
+    except Exception:
+        pass
+    try:
         from mint.tools import meetings
         today = dt.date.today().strftime("%Y-%m-%d")
         rows = [m for m in meetings.list_meetings()[:10] if str(m.get("started", "")).startswith(today)]

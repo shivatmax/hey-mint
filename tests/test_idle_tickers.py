@@ -228,6 +228,12 @@ def test_no_loop_sleeps_a_fixed_beat_again():
 
 
 def test_the_clipboard_watcher_stops_while_nobody_is_there_and_looks_at_once_on_wake(monkeypatch):
+    # The wake notice below runs every wake listener: ones that earlier tests left behind belong to event loops that
+    # are closed by now ("Event loop is closed", seen in full runs). This test's wake is for the watcher alone.
+    monkeypatch.setattr(powerstate, "_wake_fns", [])
+    # The real keyboard/mouse idle time: a long full run with nobody at the Mac takes the "idle" branch instead.
+    monkeypatch.setattr(clip_tools, "_input_idle", lambda: 0.0)
+    powerstate._notice(asleep=False, locked=False)            # (an earlier test may have left "asleep" behind)
     naps = []
     monkeypatch.setattr(powerstate, "nap", _only_here(powerstate.nap, naps.append))
     clip_tools._watch_pause()
@@ -242,7 +248,16 @@ def test_the_clipboard_watcher_stops_while_nobody_is_there_and_looks_at_once_on_
     real_nap = powerstate.nap
     monkeypatch.setattr(powerstate, "nap",                      # (Mint's own loops from other tests keep the real one)
                         lambda s, *a: naps.append(s) if threading.get_ident() in mine else real_nap(s, *a))
+    waiting = threading.Event()
+    real_wait = powerstate.wait_present
+
+    def wait_present(*a, **k):
+        waiting.set()                                         # (the watcher is blocked in the wait: wake it now -
+        return real_wait(*a, **k)                             # waking before it got there raced in loaded full runs)
+    monkeypatch.setattr(powerstate, "wait_present", wait_present)
     done, _ = _in_thread(lambda: (mine.append(threading.get_ident()), clip_tools._watch_pause())[1])
+    assert waiting.wait(5)
+    time.sleep(0.05)
     powerstate._notice(asleep=False)                          # blocks while away ... then returns at once
     assert done.wait(5)                                       # ... and the next look (the change count) is at once
     assert naps == []                                         # (no timed looks in between)

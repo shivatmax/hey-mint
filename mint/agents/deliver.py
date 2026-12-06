@@ -22,6 +22,8 @@ import re
 import shutil
 from pathlib import Path
 
+from mint.agents import safe_open
+
 log = logging.getLogger("mint.agents")
 
 HOME = Path.home()
@@ -169,12 +171,37 @@ def put(target: Path, data: bytes | str) -> str:
 
 # --- the end of a run ---------------------------------------------------------------------------
 
+def _relative(path: Path, workspace: Path) -> Path | None:
+    for base in (workspace, workspace.resolve()):
+        try:
+            return path.relative_to(base)
+        except ValueError:
+            continue
+    return None
+
+
+def _own_file(path: Path, workspace: Path) -> bool:
+    """Is `path` a plain file that really lives in the workspace? The job controls that folder: a symlink, a file
+    reached through a symlinked folder, a hard link (the same file may live elsewhere), a FIFO or an enormous file is
+    not the run's output and is never copied (agents/safe_open.py)."""
+    rel = _relative(path, workspace)
+    return rel is not None and safe_open.is_safe_file(workspace, rel)
+
+
+def _read_own(path: Path, workspace: Path) -> bytes:
+    """The bytes of a file found by _own_file, opened without following any link (it may have changed since)."""
+    rel = _relative(path, workspace)
+    if rel is None:
+        raise OSError("not in the workspace")
+    return safe_open.read_under(workspace, rel)
+
+
 def _outputs(files: list[str], workspace: Path) -> list[Path]:
-    """The files the run made, oldest first, that still exist (not the team board)."""
+    """The files the run made, oldest first, that still exist (not the team board, and nothing that is a link)."""
     found = []
     for name in dict.fromkeys(files):
         path = Path(name) if os.path.isabs(name) else workspace / name
-        if path.is_file() and path.name != "board.md" and path not in found:
+        if _own_file(path, workspace) and path.name != "board.md" and path not in found:
             found.append(path)
     return found
 
@@ -189,7 +216,10 @@ def deliver(dest: Destination, files: list[str], workspace: Path, result: str) -
                 or next((p for p in reversed(outputs) if p.suffix.lower() == dest.path.suffix.lower()), None)
                 or next((p for p in reversed(outputs) if p.suffix.lower() in _TEXT), None))
         if pick is not None:
-            said = put(dest.path, pick.read_bytes())
+            try:
+                said = put(dest.path, _read_own(pick, workspace))
+            except OSError:
+                return [], "an output file changed while it was being copied"
         elif result.strip() and dest.path.suffix.lower() in _TEXT:
             said = put(dest.path, result.strip() + "\n")     # it answered in text only
         else:
@@ -201,7 +231,11 @@ def deliver(dest: Destination, files: list[str], workspace: Path, result: str) -
             relative = path.relative_to(workspace)
         except ValueError:
             relative = Path(path.name)
-        said = put(dest.path / relative, path.read_bytes())
+        try:
+            said = put(dest.path / relative, _read_own(path, workspace))
+        except OSError:
+            problems.append(f"{path.name} changed while it was being copied")
+            continue
         if said.startswith("Wrote"):
             placed.append(dest.path / relative)
         else:

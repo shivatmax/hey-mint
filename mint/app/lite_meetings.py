@@ -137,6 +137,35 @@ class Detector:
             return str(user.get("name") or user.get("bundle") or "Call")
         return str(meeting["name"])
 
+    def rule_for(self, app: str, audit: bool = True) -> str:
+        """"auto", "ask" or "never" for this call: the user's rule for the app or site and the calendar event's rules
+        (meeting_rules.py), else the two old switches (meeting_auto_record, meeting_offer). Logged."""
+        legacy = ("auto" if self.prefs_get("meeting_auto_record") else
+                  "ask" if self.prefs_get("meeting_offer") is not False else "never")
+        try:
+            from mint.tools import meeting_rules
+            if meeting_rules.is_ignored(app):
+                return "never"                   # the user said this app is not a meeting
+            key = meeting_rules.key_for(app, None)
+            event = None
+            if legacy == "auto" or (self.prefs_get("meeting_rules") or {}).get(key) or \
+                    self.prefs_get("meeting_event_rules"):
+                try:
+                    from mint.tools import meeting_context
+                    event = meeting_context.event_now()
+                except Exception:
+                    pass
+            if not ((self.prefs_get("meeting_rules") or {}).get(key) or self.prefs_get("meeting_event_rules")):
+                external = bool(event and event.get("external")) and self.prefs_get("meeting_external_ask") is not False
+                return "ask" if legacy == "auto" and external else legacy
+            mode = meeting_rules.decide(key, event)
+            if audit:
+                meeting_rules.audit({"auto": "auto_started", "never": "skipped"}.get(mode, "offered"), key, app, mode)
+            return mode
+        except Exception:
+            log.info("meeting rule", exc_info=True)
+            return "ask" if legacy == "auto" else legacy      # unsure: ask rather than record by itself
+
     def offer(self, app: str, now: float) -> None:
         """A meeting has held the mic for a while: the pill offers to record (Settings turns the offer off) - or, with
         meeting_auto_record, recording simply starts."""
@@ -149,11 +178,12 @@ class Detector:
                 return                          # the full Mint's own recorder is running: no second recording over it
         except Exception:
             pass
-        if self.prefs_get("meeting_auto_record"):
+        mode = self.rule_for(app)
+        if mode == "auto":
             self.offers.append(f"auto:{app}")
             self.start()
             return
-        if not self.prefs_get("meeting_offer"):
+        if mode == "never":
             return
         if now - self.last_offer < OFFER_EVERY:
             return
@@ -290,8 +320,26 @@ class Service:
             late = {}
         if late and (problem is None or late.get("at", 0) > problem[1]):
             problem = (late["text"], late["at"])
-        return pill_state(self.m, time.time(), self.dismissed_call, self.done_dismissed,
-                          bool(self.prefs_get("meeting_offer")), problem)
+        return pill_state(self.m, time.time(), self.dismissed_call, self.done_dismissed, self.offer_on(), problem)
+
+    def offer_on(self) -> bool:
+        """The pill offers to record only when the call's rule is "ask" (meeting_rules.py) - worked out once per call:
+        the pill redraws often."""
+        try:
+            call = self.m.on_call() or {}
+        except Exception:
+            call = {}
+        if not call.get("app"):
+            return bool(self.prefs_get("meeting_offer"))
+        key = (call.get("since"), call.get("app"))
+        cached = getattr(self, "_mode_for", None)
+        if cached is None or cached[0] != key:
+            try:
+                mode = self.detector.rule_for(str(call["app"]), audit=False)
+            except Exception:
+                mode = "ask" if self.prefs_get("meeting_offer") else "never"
+            self._mode_for = cached = (key, mode)
+        return cached[1] == "ask"
 
     def refresh(self) -> None:
         """Any thread: redraw the pill (on the main thread, coalesced). Nothing when the pill was never needed."""

@@ -75,9 +75,10 @@ def title(kind: str) -> str:
     return next((t for k, _, _, t, _, _ in ALL if k == kind), kind)
 
 
-def status(kind: str, asked=()) -> str:
+def status(kind: str, asked=(), wait: float = 2.0) -> str:
     """'allowed', 'denied' (only System Settings can change it) or 'ask'. Never prompts. `asked`: the kinds
-    already asked for here - one macOS can't report on that is still not allowed then counts as denied."""
+    already asked for here - one macOS can't report on that is still not allowed then counts as denied. `wait`: how
+    long the Screen Recording "can it really see?" probe may take (0 = the last answer, never wait - Settings)."""
     try:
         if kind == "microphone":
             import AVFoundation
@@ -92,7 +93,7 @@ def status(kind: str, asked=()) -> str:
                 # macOS says yes, but its answer can be stale: switched on, yet every picture is grey but for Mint's
                 # own windows (10 Oct, after its monthly check / an update). Then it is not allowed in any way that
                 # matters - so the Set up chips, Settings and the ask flow all treat it as off.
-                return "denied" if screen_blind() else "allowed"
+                return "denied" if screen_blind(wait) else "allowed"
         elif kind == "input":
             if Quartz.CGPreflightListenEventAccess():
                 return "allowed"
@@ -112,26 +113,78 @@ def status(kind: str, asked=()) -> str:
 
 _blind_seen = {"at": -1e9, "blind": False}
 BLIND_RECHECK = 30.0        # seconds a "can it really see?" answer is kept (it takes a picture)
+_blind_lock = threading.Lock()
+_blind_job: dict = {"thread": None, "done": None, "started": -1e9}
 
 
-def screen_blind() -> bool:
-    """Screen Recording is on for macOS but captures show only Mint's own windows (vision.sees_other_apps)."""
+def screen_blind(wait: float = 2.0) -> bool:
+    """Screen Recording is on for macOS but captures show only Mint's own windows (vision.sees_other_apps). The probe
+    takes a picture of another app's window, and on some macOS versions that call hangs for ~30 s: it runs on its own
+    thread (one at a time, at most every BLIND_RECHECK s), and this waits at most `wait` seconds for it - else the
+    last answer (not blind, before the first) stands. Settings passes wait=0: a permission row never waits on it."""
     import time
     now = time.monotonic()
-    if now - _blind_seen["at"] < BLIND_RECHECK:
+    with _blind_lock:
+        if now - _blind_seen["at"] < BLIND_RECHECK:
+            return _blind_seen["blind"]
+        job = _blind_job
+        if job["thread"] is None or not job["thread"].is_alive():     # one probe at a time, even a hung one
+            done = threading.Event()
+
+            def probe() -> None:
+                try:
+                    from mint.screen import vision
+                    blind = vision.sees_other_apps() is False
+                except Exception:
+                    blind = False
+                with _blind_lock:
+                    _blind_seen.update(at=time.monotonic(), blind=blind)
+                done.set()
+            job.update(thread=threading.Thread(target=probe, daemon=True, name="screen-blind-probe"), done=done,
+                       started=now)
+            job["thread"].start()
+        done = job["done"]
+    if wait > 0 and done is not None:
+        done.wait(wait)
+    with _blind_lock:
         return _blind_seen["blind"]
-    try:
-        from mint.screen import vision
-        blind = vision.sees_other_apps() is False
-    except Exception:
-        blind = False
-    _blind_seen.update(at=now, blind=blind)
-    return blind
 
 
-def snapshot(asked=(), kinds=None) -> dict:
-    """{kind: status} for every permission (or `kinds`). Off the main thread (Automation asks other apps)."""
-    return {kind: status(kind, asked) for kind in (kinds or [k for k, *_ in ALL])}
+KIND_TIMEOUT = 3.0          # snapshot(): one permission that takes longer than this doesn't hold the others
+
+
+def snapshot(asked=(), kinds=None, wait: float = 0.0) -> dict:
+    """{kind: status} for every permission (or `kinds`). Off the main thread (Automation asks other apps). The kinds
+    are read side by side, each given KIND_TIMEOUT: a slow one keeps its last answer ("ask" before the first).
+    `wait`: see status() - 0 by default, so the screen probe never holds a page."""
+    import time
+    kinds = list(kinds or [k for k, *_ in ALL])
+    out: dict = {}
+
+    def read(kind: str) -> None:
+        value = status(kind, asked, wait)
+        _last_status[kind] = value
+        out[kind] = value
+    threads = []
+    with _inflight_lock:
+        for kind in kinds:
+            running = _inflight.get(kind)
+            if running is not None and running.is_alive():
+                continue                     # still asking (a hung Automation request): its last answer stands
+            thread = threading.Thread(target=read, args=(kind,), daemon=True, name=f"permission-{kind}")
+            _inflight[kind] = thread
+            threads.append(thread)
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + KIND_TIMEOUT
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    return {kind: out.get(kind, _last_status.get(kind, "denied" if kind in asked else "ask")) for kind in kinds}
+
+
+_last_status: dict = {}
+_inflight: dict = {}         # kind -> the thread asking about it now (one at a time per kind)
+_inflight_lock = threading.Lock()
 
 
 def missing_important(statuses: dict) -> list[str]:

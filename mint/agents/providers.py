@@ -187,8 +187,11 @@ def _direct(models: list[str]) -> list[str]:
 def chain(agent: dict) -> list[tuple[str, str]]:
     """The models an agent tries, in order: its own, then the backups set for every agent. Deduplicated."""
     from mint.agents import catalog
-    if agent.get("provider") == "codex" or agent.get("runner") == "codex":
-        return [("codex", m.split("/", 1)[-1]) for m in (agent.get("models") or ["gpt-6-luna"])]
+    if agent.get("runner") in ("cody", "codex") or agent.get("provider") in ("codex", "claudecode"):
+        # Cody runs through its engine's own runner (claude_code.py / codex.py), not a model loop.
+        from mint.agents import registry
+        agent = registry.resolve_coder(agent) if registry.is_coder(agent) else agent
+        return [(agent["provider"], m.split("/", 1)[-1]) for m in (agent.get("models") or ["auto"])]
     default = agent.get("provider") or ""
     refs = list(agent.get("models") or [])
     fb = agent.get("fallback")
@@ -222,6 +225,9 @@ def _problem(provider: str) -> str:
     if provider == "codex":
         from mint.agents import codex
         return codex.problem()
+    if provider == "claudecode":
+        from mint.agents import claude_code
+        return claude_code.problem()
     if provider == "claude":
         from mint.agents import claude_plan
         return claude_plan.problem()
@@ -307,7 +313,8 @@ def chat(agent: dict, system: str, messages: list[dict], tools: list[dict], effo
             time.sleep(wait)
         any_transient = False
         for provider, model in entries:
-            problem = _problem(provider) if provider != "codex" else "Codex runs through the Codex runner."
+            problem = (_problem(provider) if provider not in ("codex", "claudecode")
+                       else "Cody runs through its own coding runner.")
             if problem:
                 if round_ == 0:
                     reasons.append(f"{provider}/{model}: {problem}")

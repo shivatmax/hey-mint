@@ -143,8 +143,8 @@ def translate_screen(target: str = "English", show: bool = True) -> str:
               '(0-1000 of the image) instead of "lines". At most 16 blocks, in reading order. Nothing foreign: '
               '{"language": "", "blocks": []}.')
     try:
-        text, _ = llm.generate([types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"), prompt],
-                               MODELS, json_mode=True)
+        text, _ = llm.see([types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg"), prompt],
+                               MODELS, json_mode=True, kind="translate screen")
         data = llm.parse_json(text)
     except Exception as error:
         return f"FAILED: could not read and translate the screen: {error}"

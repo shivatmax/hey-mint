@@ -9,10 +9,13 @@ pointing at the screen within seconds.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import json as _json
 import logging
 import os
 import re
+import threading
 import time
 
 log = logging.getLogger("mint.core.llm")
@@ -52,13 +55,55 @@ def _make_client():
 
 
 def generate(contents, models: list[str] | None = None, json_mode: bool = False,
-             config_extra: dict | None = None, budget: float | None = None) -> tuple[str, str]:
-    """First model in `models` that answers -> (text, model). Gives up (RuntimeError) once `budget` seconds
-    (BUDGET) are spent; each request is capped at CALL_TIMEOUT and at what is left of the budget."""
+             config_extra: dict | None = None, budget: float | None = None, kind: str = "") -> tuple[str, str]:
+    """One answer -> (text, model). The user's Claude plan first when it is their thinking brain and covers
+    everything (5 Dec: "use Claude for everything" - text, pictures, documents); Gemini (`models`) when Claude
+    can't, and always for what only Gemini takes: audio, video, or Gemini settings (config_extra: search
+    grounding, tools). Gives up (RuntimeError) once `budget` seconds (BUDGET) are spent."""
+    one_named = models is not None and len(models) == 1      # a caller that picked one model on purpose (a race)
+    if not config_extra and not one_named and not getattr(_local, "gemini_only", False) and claude_thinks(kind):
+        try:
+            from mint.agents import claude_plan
+            started = time.monotonic()
+            timeout = 60.0 if budget is None else max(2.0, min(60.0, float(budget)))
+            try:
+                which = claude_model(kind)
+                return (_claude_look(contents, json_mode, reuse=kind == "pointing", timeout=timeout, which=which),
+                        which)
+            finally:
+                if budget is not None:               # one budget for both: Gemini gets what is left (>= 2 s)
+                    budget = max(2.0, float(budget) - (time.monotonic() - started))
+        except Exception as error:
+            log.info("generate %s on Claude: %s; Gemini instead", kind or "", str(error)[:160])
+    return gemini(contents, models, json_mode, config_extra, budget, hurry=bool(kind) and kind.startswith(HURRY))
+
+
+_local = threading.local()
+
+
+@contextlib.contextmanager
+def _gemini_only():
+    """Inside: generate() goes straight to Gemini (think()'s backup after Claude already failed - never twice)."""
+    _local.gemini_only = True
+    try:
+        yield
+    finally:
+        _local.gemini_only = False
+
+
+def gemini(contents, models: list[str] | None = None, json_mode: bool = False,
+           config_extra: dict | None = None, budget: float | None = None, hurry: bool = False) -> tuple[str, str]:
+    """Gemini only: the first model in `models` that answers -> (text, model). Gives up (RuntimeError) once
+    `budget` seconds (BUDGET) are spent; each request is capped at CALL_TIMEOUT and at what is left of the budget."""
     from google.genai import types
     models = models or LITE
     last = None
     deadline = time.monotonic() + (BUDGET if budget is None else budget)
+    # Only one model that can be asked now: nothing to give way to - it gets the whole time.
+    hurry = hurry and len({m for m in models if time.monotonic() >= _busy.get(m, 0)}) > 1
+    hedge = first_try_limit(contents) if hurry else CALL_TIMEOUT
+    slow_here: set[str] = set()                  # models that hung on this request's first pass
+    tried = False
     for attempt in range(2):
         for model in models:
             if time.monotonic() < _busy.get(model, 0):
@@ -69,7 +114,13 @@ def generate(contents, models: list[str] | None = None, json_mode: bool = False,
                                    f"{str(last)[:160]}")
             extra = dict(config_extra or {})
             if "http_options" not in extra:
-                extra["http_options"] = types.HttpOptions(timeout=max(1000, int(min(CALL_TIMEOUT, remaining) * 1000)))
+                # First pass: a free-tier call can hang 20-100 s and still answer "200 OK" (bench 6 Dec) - past
+                # first_try_limit the next model is tried. Second pass: the whole CALL_TIMEOUT (a long job is real).
+                # Only the first model tried is hurried: a long job that is simply slow loses one hedge at most.
+                cap = min(CALL_TIMEOUT, remaining, hedge if hurry and attempt == 0 and not slow_here and not tried
+                          else CALL_TIMEOUT)
+                tried = True
+                extra["http_options"] = types.HttpOptions(timeout=max(1000, int(cap * 1000)))
             try:
                 reply = client().models.generate_content(
                     model=model, contents=contents,
@@ -80,6 +131,9 @@ def generate(contents, models: list[str] | None = None, json_mode: bool = False,
             except Exception as error:
                 last, text = error, str(error)
                 log.info("%s: %s", model, text[:120])
+                if attempt == 0 and hurry and _timed_out(error) and "http_options" not in (config_extra or {}):
+                    slow_here.add(model)              # this request only: another may name just this model
+                    continue
                 if "PerDay" in text:
                     _busy[model] = time.monotonic() + 3600
                 elif any(code in text for code in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND")):
@@ -91,6 +145,46 @@ def generate(contents, models: list[str] | None = None, json_mode: bool = False,
                 break
             time.sleep(3)
     raise RuntimeError(f"no Gemini model answered: {str(last)[:160]}")
+
+
+SLOW_FIRST = 20.0      # s: the first try at a text / picture answer (Lite answers in 1-5 s when the key is healthy)
+_AV = ("audio/", "video/")
+
+
+def first_try_limit(contents) -> float:
+    """How long the first pass waits for one model before trying the next: SLOW_FIRST, +10 s per 10,000 characters
+    and +5 s per picture or PDF (a long answer is slower), at most CALL_TIMEOUT. Audio and video always get
+    CALL_TIMEOUT (transcribing takes 20-40 s)."""
+    chars, media = 0, 0
+    for part in contents if isinstance(contents, (list, tuple)) else [contents]:
+        inline = getattr(part, "inline_data", None)
+        if str(getattr(part, "mime_type", "") or "").startswith(_AV):          # an uploaded file (client.files)
+            return float(CALL_TIMEOUT)
+        if isinstance(part, str):
+            chars += len(part)
+        elif isinstance(part, (bytes, bytearray)):
+            media += 1
+        elif inline is not None and getattr(inline, "data", None):
+            if str(getattr(inline, "mime_type", "") or "").startswith(_AV):
+                return float(CALL_TIMEOUT)
+            media += 1
+        elif getattr(part, "file_data", None) is not None:
+            if str(getattr(part.file_data, "mime_type", "") or "").startswith(_AV):
+                return float(CALL_TIMEOUT)
+            media += 1
+        elif getattr(part, "text", None):
+            chars += len(str(part.text))
+        else:
+            return float(CALL_TIMEOUT)            # something it can't size (a Content, an uploaded file): no hurry
+    return float(min(CALL_TIMEOUT, SLOW_FIRST + 10.0 * chars / 10000 + 5.0 * media))
+
+
+def _timed_out(error: Exception) -> bool:
+    """A request that hung (httpx ReadTimeout / ConnectTimeout, "timed out", DEADLINE_EXCEEDED), not one that was
+    refused - never a bare number in the text ("token count 150432")."""
+    text = str(error).lower()
+    return "timeout" in type(error).__name__.lower() or any(
+        w in text for w in ("timed out", "deadline_exceeded", "deadline exceeded"))
 
 
 def parse_json(text: str):
@@ -131,9 +225,31 @@ def claude_thinks(kind: str = "") -> bool:
     blocks on a sign-in check: unknown counts as no (and a check starts in the background)."""
     try:
         from mint.agents import claude_plan
-        return _brain_scope() and claude_plan.enabled() and claude_plan._ready_cached()
+        return _brain_scope() and claude_plan.enabled() and claude_plan._ready_cached() and \
+            not claude_plan.limited(background=not kind.startswith(_ASKED_NOW))
     except Exception:
         return False
+
+
+# Work the user is waiting on right now (pointing for a click, translating what they look at): it may use the
+# plan's last RESERVE% like a job they asked for. Everything else Mint thinks in the background leaves it to them.
+_ASKED_NOW = ("pointing", "translate", "rewrite", "dictation")
+# ... and of those, the ones with short answers: a Gemini model that hangs past first_try_limit gives way to the next
+# (document translation, notes and other long outputs are never hurried).
+HURRY = ("pointing", "translate screen", "rewrite", "dictation")
+
+# Jobs where Haiku measurably falls short and the user waits for the whole result anyway (bench 6 Dec, blind
+# judges 1-5: document translation Haiku 3.8-4.0, Sonnet 4.3-4.8): Sonnet when the chosen model is Haiku. The live
+# screen translation ("translate screen") stays on the faster model.
+STRONGER = {"translate": "claude-sonnet-5-5"}
+
+
+def claude_model(kind: str = "") -> str:
+    """The Claude model for this kind of work: the user's choice, raised to STRONGER[kind] only from Haiku."""
+    from mint.agents import claude_plan
+    chosen = claude_plan.model()
+    better = STRONGER.get(kind or "")
+    return better if better and "haiku" in chosen else chosen
 
 
 def chatgpt_thinks(kind: str = "") -> bool:
@@ -142,6 +258,16 @@ def chatgpt_thinks(kind: str = "") -> bool:
     try:
         from mint.agents import codex_plan
         return _brain_scope() and codex_plan.enabled() and codex_plan._ready_cached()
+    except Exception:
+        return False
+
+
+def google_thinks(kind: str = "") -> bool:
+    """The same for the Google AI Pro plan (brain "google", agents/agy_plan.py). One brain at a time, so at most one
+    of claude_thinks / chatgpt_thinks / google_thinks is true; its only fallback is the Gemini API key."""
+    try:
+        from mint.agents import agy_plan
+        return _brain_scope() and agy_plan.enabled() and agy_plan._ready_cached()
     except Exception:
         return False
 
@@ -206,6 +332,70 @@ def _usable_json(data) -> bool:
     return isinstance(data, dict) or (isinstance(data, list) and bool(data))
 
 
+def _sniff(data: bytes) -> str:
+    """A picture's or PDF's type from its first bytes (raw bytes come without one)."""
+    head = bytes(data[:12])
+    if head.startswith(b"%PDF"):
+        return "application/pdf"
+    if head.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if head.startswith(b"GIF8"):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    if head.startswith(b"\x89PNG"):
+        return "image/png"
+    raise ValueError("unknown kind of bytes")
+
+
+# Prompts written for Gemini's own box/point format (0-1000, [ymin, xmin, ...]) stay on Gemini.
+_GEMINI_FORMAT = re.compile(r"box_2d|\b0\s*(?:-|to)\s*1000\b|\[\s*ymin|\[\s*y\s*,\s*x\s*\]", re.I)
+
+
+def _claude_look(contents, json_mode: bool = False, reuse: bool = False, timeout: float = 60.0,
+                 which: str | None = None) -> str:
+    """contents as generate() takes them (text, genai Parts with inline pictures or PDFs, raw bytes) -> Claude's
+    answer (claude_plan.look), text and pictures in their order. ValueError for anything it can't send (audio,
+    video, Gemini's own box format): Gemini then answers instead."""
+    from mint.agents import claude_plan
+    parts: list = []
+    for part in contents if isinstance(contents, (list, tuple)) else [contents]:
+        inline = getattr(part, "inline_data", None)
+        if isinstance(part, str):
+            parts.append(part)
+        elif isinstance(part, (bytes, bytearray)):
+            parts.append((bytes(part), _sniff(part)))
+        elif inline is not None and getattr(inline, "data", None):
+            mime = str(getattr(inline, "mime_type", "") or "image/png")
+            if mime not in ("image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"):
+                raise ValueError(f"Claude can't read {mime}")         # audio, video...: Gemini
+            parts.append((bytes(inline.data), mime))
+        elif getattr(part, "text", None):
+            parts.append(str(part.text))
+        else:
+            raise ValueError(f"can't send {type(part).__name__} to Claude")
+    if _GEMINI_FORMAT.search(" ".join(p for p in parts if isinstance(p, str))):
+        raise ValueError("asks for Gemini's own box format")
+    if json_mode:
+        parts.append(JSON_NOTE.strip())
+    text = claude_plan.look(parts=parts, reuse=reuse, timeout=timeout, which=which)
+    if json_mode:
+        data = _json_rescue(text)
+        if not _usable_json(data):
+            raise ValueError("Claude's answer wasn't usable JSON")
+        return _json.dumps(data, ensure_ascii=False)
+    if not text.strip():
+        raise ValueError("Claude gave no answer")
+    return text
+
+
+def see(contents, models: list[str] | None = None, json_mode: bool = False, kind: str = "",
+        budget: float | None = None) -> tuple[str, str]:
+    """generate(), with the user's Claude plan first when it is their thinking brain (pictures too: pointing, tables
+    in images, translating the screen or a document) - Gemini (`models`) when Claude can't. -> (text, model)."""
+    return generate(contents, models, json_mode=json_mode, budget=budget, kind=kind)
+
+
 def think(prompt: str, models: list[str] | None = None, *, json: bool = False, system: str = "",
           kind: str = "", budget: float | None = None, with_model: bool = False, errors: bool = False):
     """Background thinking: the chosen brain's plan - Claude (claude_thinks) or ChatGPT (chatgpt_thinks); only one
@@ -216,13 +406,15 @@ def think(prompt: str, models: list[str] | None = None, *, json: bool = False, s
     def done(answer, model: str):
         return (answer, model) if with_model else answer
 
-    for name, thinks in (("claude", claude_thinks), ("chatgpt", chatgpt_thinks)):
+    for name, thinks in (("claude", claude_thinks), ("chatgpt", chatgpt_thinks), ("google", google_thinks)):
         if not thinks(kind):
             continue
-        label = "Claude" if name == "claude" else "ChatGPT"
+        label = {"claude": "Claude", "chatgpt": "ChatGPT", "google": "Google AI Pro"}[name]
         try:
             if name == "claude":
                 from mint.agents import claude_plan as brain
+            elif name == "google":
+                from mint.agents import agy_plan as brain
             else:
                 from mint.agents import codex_plan as brain
             which = brain.model()
@@ -240,12 +432,14 @@ def think(prompt: str, models: list[str] | None = None, *, json: bool = False, s
     contents = f"{system}\n\n{prompt}" if system else prompt
     if json:
         try:
-            text, model = generate(contents, models, json_mode=True, budget=budget)
+            with _gemini_only():
+                text, model = generate(contents, models, json_mode=True, budget=budget)
         except Exception as error:
             if errors:
                 raise
             log.info("think %s: %s", kind or "", str(error)[:160])
             return done(None, "")
         return done(_json_rescue(text), model)
-    text, model = generate(contents, models, budget=budget)
+    with _gemini_only():
+        text, model = generate(contents, models, budget=budget)
     return done(text, model)

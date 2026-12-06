@@ -22,10 +22,10 @@
   <h2>Where settings live</h2>
   <p class="lead">You rarely need any of this: every setting below is a switch in Settings (<kbd>⌘,</kbd>), and you can just ask Mint (<q class="inline">make it pink</q>). This page is for people who like to see everything at once.</p>
   <div class="table"><table><tr><th>File</th><th>What's in it</th></tr>
-    <tr><td><code>settings.json</code></td><td>Everything on this page. Mint writes it when you change a setting, and reads it again within a couple of seconds when you edit it by hand: changes apply at once, shortcuts included. Open it from Settings ▸ Updates &amp; Help ▸ The settings file ▸ Edit…. Only the settings you changed are stored; the rest use the defaults below.</td></tr>
-    <tr><td><code>.env</code></td><td>Your API keys and the <a href="#config-env">environment variables</a>, one <code>NAME=value</code> per line, readable only by you. Settings ▸ Accounts &amp; keys writes it for you.</td></tr>
-    <tr><td><code>custom.json</code></td><td>Your accounts, Slack workspaces, aliases and routines (copy <code>custom.example.json</code> to start).</td></tr>
-    <tr><td><code>providers.json</code></td><td>The agents' model choices from Settings ▸ Models &amp; agents: custom OpenAI-compatible endpoints, the Ollama address, backup models.</td></tr></table></div>
+    <tr><td><code>settings.json</code></td><td>Everything on this page. Mint writes it when you change a setting, and reads it again within a couple of seconds when you edit it by hand: changes apply at once, shortcuts included. Open it from Settings ▸ Updates &amp; Help ▸ Advanced ▸ <em>Edit settings as text</em>. Only the settings you changed are stored; the rest use the defaults below.</td></tr>
+    <tr><td><code>.env</code></td><td>Your API keys and the <a href="#config-env">environment variables</a>, one <code>NAME=value</code> per line, readable only by you. Settings ▸ AI models &amp; agents ▸ API keys writes it for you.</td></tr>
+    <tr><td><code>custom.json</code></td><td>Your accounts, Slack workspaces, aliases and routines (copy <code>custom.example.json</code> to start). Open it from Settings ▸ Updates &amp; Help ▸ Advanced ▸ <em>Edit your own names and routines</em>.</td></tr>
+    <tr><td><code>providers.json</code></td><td>The agents' model choices from Settings ▸ AI models &amp; agents: custom OpenAI-compatible endpoints, the Ollama address, backup models.</td></tr></table></div>
   <p>The downloaded app keeps these in <code>~/Library/Application Support/Hey Mint</code>; an app built from source with <code>./install.sh</code> keeps them in <code>~/Library/Application Support/Mint</code>. Updating or reinstalling keeps them.</p>
   <p class="note">Keys such as <code>shortcuts.toggle</code> live inside an object in the file: <code>"shortcuts": {"toggle": "cmd+j"}</code>. Values marked <i>empty</i> are <code>""</code> or <code>[]</code>, which means “use the built-in choice” as described.</p>
 </section>
@@ -46,7 +46,7 @@
   <h2>Listening and the wake word</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     <tr id="set-mic"><td><code>mic</code></td><td>on</td><td>Off = the microphone is off; type to Mint instead (<kbd>⌘J</kbd>).</td></tr>
-    <tr id="set-wake-phrase"><td><code>wake_phrase</code></td><td><i>empty</i></td><td>Your own wake phrase, trained on this Mac in Settings ▸ Voice &amp; wake word. Empty = “Hey” plus the assistant's name.</td></tr>
+    <tr id="set-wake-phrase"><td><code>wake_phrase</code></td><td><i>empty</i></td><td>Your own wake phrase, trained on this Mac in Settings ▸ Microphone &amp; voice. Empty = “Hey” plus the assistant's name.</td></tr>
     <tr id="set-wake-models"><td><code>wake_models</code></td><td><i>empty</i></td><td>More phrases that also wake Mint, such as <code>["Hey Mint"]</code> next to your own phrase.</td></tr>
     <tr id="set-wake-sensitivity"><td><code>wake_sensitivity</code></td><td><code>normal</code></td><td>How readily the wake word fires: <code>normal</code>, <code>high</code> (catches more, a few more false starts) or <code>low</code>.</td></tr>
     <tr id="set-follow-up-seconds"><td><code>follow_up_seconds</code></td><td><code>6</code></td><td>After a reply, how many seconds Mint keeps listening for a follow-up before it needs the wake word again. <code>0</code> = the wake word every time.</td></tr>
@@ -154,7 +154,7 @@
     <tr id="set-meeting-end-grace"><td><code>meeting_end_grace</code></td><td><code>45</code></td><td>Seconds after a call ends before the recording stops and the notes are written.</td></tr>
     <tr id="set-dictation-live-text"><td><code>dictation_live_text</code></td><td>on</td><td>Show the words in the notch while you dictate.</td></tr>
     <tr id="set-agent-alerts"><td><code>agent_alerts</code></td><td><code>important</code></td><td>Notch pop-ups for coding agents: <code>important</code> (finished or asking you something) or <code>all</code>.</td></tr>
-    <tr id="set-claude-for"><td><code>claude_for</code></td><td><code>everything</code></td><td>What your chosen plan (Claude or ChatGPT) thinks for: <code>everything</code> (Gemini only as a fallback) or <code>long</code> (long jobs only).</td></tr>
+    <tr id="set-claude-for"><td><code>claude_for</code></td><td><code>everything</code></td><td>What your chosen plan (Claude, ChatGPT or Google AI Pro) thinks for: <code>everything</code> (Gemini only as a fallback) or <code>long</code> (long jobs only).</td></tr>
     <tr id="set-file-actions-on"><td><code>file_actions_on</code></td><td>on</td><td><a href="../using.html#file-actions">File actions</a>: the quick wheel, the full card and the Finder item.</td></tr>
     <tr id="set-file-actions-kinds"><td><code>file_actions_kinds</code></td><td><code>pdf</code>, <code>image</code>, <code>video</code> and 7 more</td><td>Which kinds of file File actions work on (empty: none; not set: all).</td></tr>
     <tr id="set-file-actions-ai"><td><code>file_actions_ai</code></td><td>on</td><td>Show the AI file actions (Summarise, Translate, Tables to Excel).</td></tr>
@@ -180,9 +180,10 @@
     <tr id="set-agent-compact"><td><code>agent_compact</code></td><td>off</td><td>The Agents tab is minimized to one line.</td></tr>
     <tr id="set-agent-telegram"><td><code>agent_telegram</code></td><td><code>away</code></td><td>Coding agents message you on Telegram: <code>away</code> (when you're away from the Mac), <code>always</code> or <code>off</code>.</td></tr>
     <tr id="set-agent-checks"><td><code>agent_checks</code></td><td>on</td><td>Read the agents' test runs, risky steps and changed files, and give a verdict in alerts and answers.</td></tr>
-    <tr id="set-brain"><td><code>brain</code></td><td><code>gemini</code></td><td><a href="../../docs#think-with-claude">What Mint thinks with</a>: <code>gemini</code> (the default), <code>claude</code> (your Claude plan through Claude Code) or <code>chatgpt</code> (your ChatGPT plan through Codex). One at a time, with no fallback between Claude and ChatGPT; Gemini is the voice and the backup. Not set: <code>claude</code> if <code>claude_brain</code> was on, else <code>gemini</code>.</td></tr>
+    <tr id="set-brain"><td><code>brain</code></td><td><code>gemini</code></td><td><a href="../../docs#think-with-claude">What Mint thinks with</a>: <code>gemini</code> (the default), <code>claude</code> (your Claude plan through Claude Code), <code>chatgpt</code> (your ChatGPT plan through Codex) or <code>google</code> (your Google AI Pro plan, Beta). One at a time, with no fallback between plans; Gemini is the voice and the backup. Not set: <code>claude</code> if <code>claude_brain</code> was on, else <code>gemini</code>.</td></tr>
     <tr id="set-claude-brain"><td><code>claude_brain</code></td><td>off</td><td>Older switch for Think with Claude. Only read when <code>brain</code> was never chosen; Settings keeps it in step with <code>brain</code>.</td></tr>
     <tr id="set-chatgpt-model"><td><code>chatgpt_model</code></td><td><code>gpt-6-luna</code></td><td>The ChatGPT model for those jobs: <code>gpt-6-luna</code> (fast, cheap), <code>gpt-6.1-sol</code> or <code>gpt-6-astra</code> (deeper, slower).</td></tr>
+    <tr id="set-google-model"><td><code>google_model</code></td><td><code>gemini-4-hydrogen-low</code></td><td>The Google AI Pro model for those jobs: <code>gemini-4-hydrogen-low</code> (the recommended one), <code>gemini-4-hydrogen-medium</code> or <code>gemini-4-hydrogen-high</code> (deeper, slower).</td></tr>
     <tr id="set-claude-brain-model"><td><code>claude_brain_model</code></td><td><code>claude-haiku-5-5</code></td><td>The Claude model for those jobs: <code>claude-haiku-5-5</code> (fast), <code>claude-sonnet-5-5</code> or <code>claude-opus-5-5</code> (deeper, slower).</td></tr>
     <tr id="set-agent-fix-loop"><td><code>agent_fix_loop</code></td><td>off</td><td>With Mint's Claude Code hooks: send Claude back to work when it stops or pushes with failing or untested tests.</td></tr>
   </table></div>
@@ -201,6 +202,12 @@
     <tr id="set-storage-folder"><td><code>storage_folder</code></td><td><i>empty</i></td><td>Where Mint saves what it makes, one folder per kind (Documents, Meetings, Videos, Agents, Spreadsheets, Images). Empty = <code>~/Documents/Mint</code>.</td></tr>
     <tr id="set-meeting-offer"><td><code>meeting_offer</code></td><td>on</td><td>When a call starts, offer to take <a href="using#meetings">meeting notes</a>.</td></tr>
     <tr id="set-meeting-keep-audio"><td><code>meeting_keep_audio</code></td><td>on</td><td>Keep meeting recordings (compressed) next to their notes.</td></tr>
+    <tr id="set-meeting-rules"><td><code>meeting_rules</code></td><td><code>{}</code></td><td>Per app or site: <code>"auto"</code>, <code>"ask"</code> or <code>"never"</code> (e.g. <code>{"slack": "auto"}</code>); apps left out follow the two switches above.</td></tr>
+    <tr id="set-meeting-window-days"><td><code>meeting_window_days</code></td><td><code>30</code></td><td>Meetings stay listed and keep their audio this many days (15 or 30); notes, transcripts and action items stay after.</td></tr>
+    <tr id="set-meeting-review-panel"><td><code>meeting_review_panel</code></td><td>on</td><td>After a call, show the action-items panel.</td></tr>
+    <tr id="set-meeting-live"><td><code>meeting_live</code></td><td>on</td><td>During a call, suggest actions (“create a ticket?”) you can approve with “OK, do it”.</td></tr>
+    <tr id="set-meeting-brief"><td><code>meeting_brief</code></td><td>off</td><td>A short brief one minute before each calendar meeting.</td></tr>
+    <tr id="set-meeting-voice-profiles"><td><code>meeting_voice_profiles</code></td><td>off</td><td>Learn attendees' voices on this Mac to name speakers in later meetings.</td></tr>
     <tr id="set-timeline"><td><code>timeline</code></td><td>off</td><td>The activity timeline: the app, window title and page address over time, as text only. Off until you turn it on.</td></tr>
   </table></div>
 </section>
@@ -256,7 +263,7 @@
   <h3>Keys</h3>
   <div class="table"><table><tr><th>Variable</th><th>Default</th><th>What it's for</th></tr>
     <tr id="env-gemini-api-key"><td><code>GEMINI_API_KEY</code></td><td><i>not set</i></td><td>Required: Mint's voice and most of its work. Free at <a href="https://aistudio.google.com/apikey">Google AI Studio</a>.</td></tr>
-    <tr id="env-gemini-api-key-2"><td><code>GEMINI_API_KEY_2</code></td><td><i>not set</i></td><td>Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ Models &amp; agents ▸ Add another key: Google's limits are per key, so each adds its own, and each key covers for the others.</td></tr>
+    <tr id="env-gemini-api-key-2"><td><code>GEMINI_API_KEY_2</code></td><td><i>not set</i></td><td>Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ AI models &amp; agents ▸ API keys ▸ <em>Add or remove keys…</em>: Google's limits are per key, so each adds its own, and each key covers for the others.</td></tr>
     <tr id="env-openai-api-key"><td><code>OPENAI_API_KEY</code></td><td><i>not set</i></td><td>Agents on OpenAI models.</td></tr>
     <tr id="env-anthropic-api-key"><td><code>ANTHROPIC_API_KEY</code></td><td><i>not set</i></td><td>Agents on Claude models.</td></tr>
     <tr id="env-openrouter-api-key"><td><code>OPENROUTER_API_KEY</code></td><td><i>not set</i></td><td>Agents on any model OpenRouter offers.</td></tr>
@@ -274,7 +281,7 @@
     <tr id="env-openrouter-base-url"><td><code>OPENROUTER_BASE_URL</code></td><td><i>not set</i></td><td>Another address for OpenRouter.</td></tr>
     <tr id="env-groq-base-url"><td><code>GROQ_BASE_URL</code></td><td><i>not set</i></td><td>Another address for Groq.</td></tr>
     <tr id="env-xai-base-url"><td><code>XAI_BASE_URL</code></td><td><i>not set</i></td><td>Another address for xAI.</td></tr>
-    <tr id="env-ollama-base-url"><td><code>OLLAMA_BASE_URL</code></td><td><i>not set</i></td><td>Where Ollama runs, for local models. Settings ▸ Models &amp; agents wins over it; otherwise <code>http://localhost:11434/v1</code>.</td></tr>
+    <tr id="env-ollama-base-url"><td><code>OLLAMA_BASE_URL</code></td><td><i>not set</i></td><td>Where Ollama runs, for local models. Settings ▸ AI models &amp; agents wins over it; otherwise <code>http://localhost:11434/v1</code>.</td></tr>
   </table></div>
   <h3>Behaviour</h3>
   <div class="table"><table><tr><th>Variable</th><th>Default</th><th>What it does</th></tr>

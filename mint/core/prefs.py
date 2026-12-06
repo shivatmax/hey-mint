@@ -166,6 +166,13 @@ DEFAULTS: dict = {
     "meeting_auto_record": False,   # a detected meeting starts recording by itself (the small recorder shows it)
     "meeting_end_grace": 45,        # seconds after the call app lets go of the mic and the sound before recording stops
     "meeting_keep_audio": True,
+    # Meetings v2 (meeting_rules / meeting_review / meeting_live / meeting_context / meeting_window).
+    "meeting_rules": {},             # {app or site key: "auto"|"ask"|"never"}; unset keys follow the two switches above
+    "meeting_window_days": 30,       # 15 or 30: meetings listed and their audio kept this long (notes stay)
+    "meeting_review_panel": True,    # after a call: the action-items review panel
+    "meeting_live": True,            # during a call: "create a ticket?" suggestions ("OK, do it")
+    "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
+    "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).
     "instant_commands": True,
     # Voice lock: only the enrolled voice reaches Gemini (needs "Train my voice").
@@ -241,6 +248,8 @@ DEFAULTS: dict = {
     # from the old claude_brain switch (see get()), so people who had Think with Claude on stay on Claude.
     "brain": "gemini",
     "chatgpt_model": "gpt-6-luna",             # gpt-6-luna | gpt-6.1-sol | gpt-6-astra (agents/codex_plan.py MODELS)
+    # brain "google" = the user's Google AI Pro plan through the Antigravity CLI (agents/agy_plan.py); not the Gemini key.
+    "google_model": "gemini-4-hydrogen-low",   # gemini-4-hydrogen-low | -medium | -high (agents/agy_plan.py MODELS)
     # Think with Claude (agents/claude_plan.py): Mint's long jobs (ask_apps, background_task) run on the user's own
     # Claude plan through the Claude Code CLI, signed in separately for Mint; Gemini stays the voice and the backup.
     "claude_brain": False,
@@ -347,7 +356,7 @@ def is_set(key: str) -> bool:
         return key in _values
 
 
-BRAINS = ("gemini", "claude", "chatgpt")
+BRAINS = ("gemini", "claude", "chatgpt", "google")
 
 
 def _brain(values: dict) -> str:

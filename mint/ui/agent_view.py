@@ -217,7 +217,7 @@ class AgentView:
 
         def sink():
             if self.moons.get(run) is not moon:
-                return                      # started again meanwhile (a Codex follow-up)
+                return                      # started again meanwhile (a Cody follow-up)
             moon.leaving = True
             Quartz.CATransaction.begin()
             Quartz.CATransaction.setAnimationDuration_(0.5)

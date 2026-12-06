@@ -54,7 +54,7 @@ PINK = (1.0, 0.55, 0.66)
 WHITE = (1.0, 1.0, 1.0)
 
 SPECIES = ["owl", "bun", "sprout", "kit", "cat", "chick", "drake", "bear"]
-BY_NAME = {"astra": "owl", "luna": "bun", "codex": "sprout", "sage": "kit"}
+BY_NAME = {"astra": "owl", "luna": "bun", "cody": "sprout", "codex": "sprout", "sage": "kit"}
 
 # What the bubble over a working critter shows, by the agent tool it is using.
 TOOL_SYMBOLS = {
@@ -1214,7 +1214,7 @@ class Stage:
         critter = self.critters.get(run)
         if kind == "start":
             if critter is not None and critter.state in ("going",):
-                # A Codex follow-up re-started the same run while it was going home: back out it comes.
+                # A Cody follow-up re-started the same run while it was going home: back out it comes.
                 critter.token += 1
                 critter.state = "gone"
                 critter.box.removeFromSuperlayer()

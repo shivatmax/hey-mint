@@ -278,34 +278,39 @@ def test_quiet_pops_up_when_one_asks_or_finishes(monkeypatch):
     assert _agents(monkeypatch, [old]).wing() is None          # long finished: nothing to pop up for
 
 
-# --- Codex on and off (Settings ▸ Models & agents) ----------------------------------------------------------------
+# --- Cody on and off (Settings ▸ Models & agents) -----------------------------------------------------------------
 
-def _registry(tmp_path, monkeypatch, problem=""):
-    from mint.agents import codex, registry
+def _registry(tmp_path, monkeypatch, problem="", claude_problem=""):
+    from mint.agents import claude_code, codex, registry
     monkeypatch.setattr(registry, "PATH", tmp_path / "agents.json")
     monkeypatch.setattr(codex, "problem", lambda: problem)
+    monkeypatch.setattr(claude_code, "problem", lambda: claude_problem)        # (never the real `claude auth status`)
     return registry
 
 
-def test_codex_can_be_turned_off_and_on(tmp_path, monkeypatch):
+def test_cody_can_be_turned_off_and_on(tmp_path, monkeypatch):
     registry = _registry(tmp_path, monkeypatch)
-    assert "Codex" in [a["name"] for a in registry.active()]
-    registry.set_on("Codex", False)
-    assert "Codex" not in [a["name"] for a in registry.active()]
-    assert "turned off" in registry.unusable(registry.get("Codex"))
-    assert registry.get("Codex")["runner"] == "codex"            # still itself, only off
-    registry.set_on("Codex", True)
-    assert "Codex" in [a["name"] for a in registry.active()] and not registry.get("Codex").get("off")
+    assert "Cody" in [a["name"] for a in registry.active()]
+    registry.set_on("Cody", False)
+    assert "Cody" not in [a["name"] for a in registry.active()]
+    assert "turned off" in registry.unusable(registry.get("Cody"))
+    assert registry.get("Cody")["runner"] == "cody"              # still itself, only off
+    registry.set_on("Codex", True)                               # (its old name works too)
+    assert "Cody" in [a["name"] for a in registry.active()] and not registry.get("Cody").get("off")
 
 
-def test_without_codex_on_this_mac_it_is_never_offered(tmp_path, monkeypatch):
-    registry = _registry(tmp_path, monkeypatch, problem="Codex is not installed (it comes with the ChatGPT app).")
+def test_without_its_engine_on_this_mac_cody_is_never_offered(tmp_path, monkeypatch):
+    registry = _registry(tmp_path, monkeypatch, problem="Codex is not installed (it comes with the ChatGPT app).",
+                         claude_problem="Claude Code isn't installed on this Mac (claude.com/download).")
     assert [a["name"] for a in registry.active()] == ["Astra", "Luna", "Sage"]
     from mint.agents import orchestrator
     text = orchestrator.prompt_text()
-    assert "give it to Luna" in text and "Codex -" not in text
+    assert "give it to Luna" in text and "Cody -" not in text
     from mint.agents import runtime
     said = runtime.hub.delegate("Codex", "build a landing page for the bakery with a menu and an order form")
+    assert said.startswith("NOT STARTED: Claude Code isn't installed") and "Luna" in said      # the default engine
+    registry.set_engine("Cody", "codex")
+    said = runtime.hub.delegate("Cody", "build a landing page for the bakery with a menu and an order form")
     assert said.startswith("NOT STARTED: Codex is not installed") and "Luna" in said
 
 
@@ -372,6 +377,9 @@ def _codex_args(tmp_path, monkeypatch, model):
     import asyncio
     import types
     codex, _ = _codex_home(tmp_path, monkeypatch)
+    from mint.agents import claude_plan, registry
+    monkeypatch.setattr(claude_plan, "SUPPORT", tmp_path / "mint-support")
+    monkeypatch.setattr(registry, "OUTSIDE_HOME_OK", (*registry.OUTSIDE_HOME_OK, str(tmp_path.resolve())))  # (a test's temp dir)
     monkeypatch.setattr(codex, "binary", lambda: "/usr/bin/true")
     monkeypatch.setattr(codex, "problem", lambda: "")
     seen = []
@@ -401,11 +409,13 @@ def test_auto_lets_codex_use_its_own_model(tmp_path, monkeypatch):
 
 def test_choosing_codexs_model_is_kept(tmp_path, monkeypatch):
     registry = _registry(tmp_path, monkeypatch)
-    assert registry.get("Codex")["models"] == ["auto"]                  # new installs follow Codex
-    registry.set_model("Codex", "gpt-6-luna")
-    assert registry.get("Codex")["models"] == ["gpt-6-luna"]
-    registry.save({**registry.get("Codex"), "role": "Coding in OpenAI Codex (GPT-6 Luna): builds websites"})
-    assert registry.get("Codex")["role"] == "Coding in OpenAI Codex: builds websites"   # the model shows on its own
+    registry.set_engine("Cody", "codex")
+    assert registry.get("Cody")["models"] == ["auto"]                   # new installs follow Codex's own model
+    registry.set_model("Cody", "gpt-6-luna")
+    assert registry.get("Cody")["models"] == ["gpt-6-luna"]
+    assert registry.model_of(registry.get("Cody"), "claude") == "auto"  # (Claude Code's choice is its own)
+    registry.save({**registry.get("Cody"), "role": "Coding in OpenAI Codex (GPT-6 Luna): builds websites"})
+    assert "GPT-6" not in registry.get("Cody")["role"]                  # the built-in role; the model shows on its own
 
 
 # --- agents run on Gemini Flash by default (everyone has a Gemini key; few have an OpenAI one) -----------------------

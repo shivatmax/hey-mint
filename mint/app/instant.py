@@ -119,6 +119,11 @@ def match(said: str) -> tuple[str, dict, str] | None:
         return "google_meet", {"action": "end"}, "Leaving the call"
     if meet_call.wants_call(t):
         return "google_meet", {"action": "start"}, "Starting a Google Meet"   # (the session runs it: _meet_request)
+    # Mint's meeting notes window (meeting_window.py); "open Apple Notes" / "open the Notes app" stay an app launch.
+    if full(r"(?:open|show|bring up)(?: me)?(?: (?:my|the))? (?:meeting )?notes(?: window)?"):
+        return "meeting_notes", {"action": "open"}, "Opening Notes"
+    if full(r"(?:show|open)(?: me)?(?: (?:today'?s|the day'?s|my))? minutes"):
+        return "meeting_notes", {"action": "minutes", "date": "today"}, "Today's minutes"
     return None
 
 

@@ -1,13 +1,14 @@
 """Settings ▸ Dictation: speech to text on this Mac (local_speech.py - Handy's engine and models) or Gemini.
 
-- How it hears you: who writes dictation down (on this Mac / Gemini / automatic), the language, filler words, the
-  AI clean-up, how long the model stays loaded, and meetings (on this Mac or Gemini).
-- Models on this Mac: the curated models with Handy's benchmark numbers - Download (and use), Use, Remove, Cancel,
-  progress while downloading. A model another app (Handy) already downloaded shows "From Handy" and is used as is.
-- Helpers: voice detection and speaker labels (meetings).
+- How you dictate (first): the dictate key, who writes it down (on this Mac / Gemini / automatic), the language,
+  filler words, the live words, the AI clean-up.
 - Words to spell exactly: names and jargon (used by both engines).
-- History: the latest dictations - copy, transcribe again with the model in use, delete; how many to keep, keep
-  the recordings or not, open the folder, clear it all.
+- More (rows that open in a sheet, or show inline with All settings):
+  - Models on this Mac: the curated models with Handy's benchmark numbers - Download (and use), Use, Remove, Cancel,
+    progress while downloading. A model another app (Handy) already downloaded shows "From Handy" and is used as is.
+  - Meetings and helpers: who writes meeting transcripts; voice detection and speaker labels.
+  - History: the latest dictations - copy, transcribe again, delete; how many to keep, keep the recordings or not,
+    open the folder, clear it all.
 """
 
 from __future__ import annotations
@@ -107,8 +108,47 @@ def _fn_row(win, page) -> None:
                      [("Fixing…" if working else "Fix it", 100, (lambda: None) if working else (lambda: _fix_fn(win)), True)], hint)
 
 
+def _redraw(win, later: bool = False) -> None:
+    """Draw the Dictation page again - or, from a More… sheet, the sheet (and the page behind it, once it closes)."""
+    parent = getattr(win, "parent", None)
+    if parent is None:
+        if win.page_key == "speech":
+            win.refresh(keep_scroll=True)
+        return
+    if win.panel is not None:
+        win.refresh(keep_scroll=True)
+        if later:                                  # the sheet's facts come a moment after the change
+            AppHelper.callLater(1.5, lambda: win.panel is not None and win.refresh(keep_scroll=True))
+
+
+def _facts_for(p, facts: dict) -> dict:
+    """A More… sheet shows the page's newest facts (a download that has just moved on), not the ones it opened with."""
+    if getattr(p.owner, "parent", None) is None:
+        return facts
+    got = p.owner._facts("speech")
+    return got[1] if got and got[0] else facts
+
+
+def _key_name() -> str:
+    key = (prefs.get("shortcuts") or {}).get("dictate") or "fn"
+    return str(key).replace("_", " ").replace("+", " + ")
+
+
+def _open_folder() -> None:
+    from mint.voice import dictation
+    subprocess.Popen(["open", str(dictation.RECORDINGS if dictation.RECORDINGS.exists() else dictation.HISTORY.parent)])
+
+
+def _model_in_use(facts: dict) -> str:
+    models = [m for m in facts.get("models", []) if not m.get("role")]
+    using = [m["name"] for m in models if m.get("selected") and m.get("installed")]
+    have = sum(1 for m in models if m.get("installed"))
+    return (f"In use: {using[0]}. " if using else "None downloaded yet. ") + f"{have} of {len(models)} on this Mac."
+
+
 def page(win, page, facts: dict) -> None:
     from mint.voice import local_speech
+    from mint.voice import speech_text
     name = prefs.name()
 
     def changed():
@@ -119,45 +159,32 @@ def page(win, page, facts: dict) -> None:
         _fn_row(win, page)
         page.end()
 
-    page.section("How it hears you")
+    # --- what most people change first: the key, who writes it down, the language, the words ---
+    page.section("How you dictate")
+    key = _key_name()
+    win._row_buttons(page, "Dictate key", [("Change…", 90, lambda: win.select("shortcuts"))],
+                     f"Hold {key} and talk; let go and it's typed where your cursor is.")
     now = facts.get("engine_now")
     if now == "local" and not facts.get("local_ready"):
-        page.text("Set to this Mac, but no model is downloaded yet: download one below (dictation can't be written "
-                  "down until then - your voice is never sent to Gemini instead).", size=12, alpha=0.85)
+        page.text("Set to this Mac, but no model is downloaded yet: open Models on this Mac below and download one "
+                  "(your voice is never sent to Gemini instead).", size=12, alpha=0.85)
     else:
         page.text(("Dictation is written down on this Mac: nothing you say leaves it." if now == "local" else
                    "Dictation is written down by Gemini (Google)." + (" Download a model below to keep it on this "
                                                                       "Mac." if facts.get("engine_ok") else "")),
                   size=12, alpha=0.7)
-    win._row_popup(page, "dictation_engine", "Dictation is written by", ENGINES, w=220, on_change=changed)
+    win._row_popup(page, "dictation_engine", "Written down by", ENGINES, w=220, on_change=changed)
     win._row_popup(page, "speech_language", "Language you speak", local_speech.LANGUAGES,
                    "Detect it: the model works it out. Pick one when it guesses wrong (English-only models ignore "
                    "this).", w=200)
-    win._row_switch(page, "speech_fillers", "Remove filler words", "“um”, “uh”, “hmm” - and a word said three times "
-                    "in a row becomes one.")
+    win._row_switch(page, "speech_fillers", "Skip “um” and “uh”",
+                    "Filler words are dropped, and a word said three times in a row becomes one.")
     win._row_switch(page, "dictation_live_text", "Show the words as you speak",
                     "A small panel under the notch shows what's heard while you talk. With Gemini as the writer, a "
                     "short clip goes to Gemini about once a second for it. ✕ or Esc throws it away.")
     win._row_switch(page, "dictation_ai_tidy", "Also clean it up with AI",
                     "On this Mac's text: Gemini fixes punctuation and your corrections (“Friday - no, Thursday”). "
                     "Sends the text, not your voice.")
-    win._row_popup(page, "meeting_transcriber", "Meeting transcripts", MEETINGS,
-                   f"Recorded meetings are written down here, or by Gemini. {name}'s notes are written on your Claude plan "
-                   "with Think with Claude on (Settings ▸ Models & agents), else by Gemini.", w=220)
-    page.end()
-
-    page.section("Models on this Mac")
-    if not facts.get("engine_ok"):
-        page.text("The speech engine (transcribe-cpp) isn't installed in this copy of Mint - the app from the "
-                  "download has it; a source install: pip install transcribe-cpp.", size=12, alpha=0.7)
-    for row in [m for m in facts.get("models", []) if not m.get("role")]:
-        _model_row(win, page, row, facts, changed)
-    page.end("From Handy's catalog (github.com/cjpais/Handy). Errors: words wrong per 100 (FLEURS test). Speed: "
-             "times faster than you talk, on a laptop GPU. Downloads come from Hugging Face.")
-
-    page.section("Helpers")
-    for row in [m for m in facts.get("models", []) if m.get("role")]:
-        _model_row(win, page, row, facts, changed)
     page.end()
 
     page.section("Words to spell exactly")
@@ -165,7 +192,6 @@ def page(win, page, facts: dict) -> None:
                   "Comma-separated. Near-misses are corrected (“Bright Lane” → “Brightlane”), in both engines.",
                   w=280)
     handy = facts.get("handy_words") or []
-    from mint.voice import speech_text
     mine = {w.lower() for w in speech_text.words_from(prefs.get("dictation_words"))}
     missing = [w for w in handy if w.lower() not in mine]
     if missing:
@@ -173,22 +199,68 @@ def page(win, page, facts: dict) -> None:
                          ", ".join(missing[:12]) + ("…" if len(missing) > 12 else ""))
     page.end()
 
-    page.section("History")
-    win._row_popup(page, "dictation_history_keep", "Keep", KEEP, w=160, on_change=changed)
-    win._row_switch(page, "dictation_keep_audio", "Keep the recordings",
-                    "So a dictation can be transcribed again with another model. On this Mac only; recordings are deleted "
-                    "after 30 days (the text stays).")
+    # --- the rest: opens in a sheet (or shows here with All settings) ---
+    page.section("More")
+    win._more(page, "Models on this Mac", lambda p: _models_rows(p, facts), _model_in_use(facts) +
+              " Download, switch or remove the speech models.", "Show…")
+    win._more(page, "Meetings and helpers", lambda p: _meetings_rows(p, facts, name),
+              "Who writes meeting transcripts, plus voice detection and speaker labels.", "Show…")
+    rows = facts.get("history") or []
+    win._more(page, "History", lambda p: _history_rows(p, facts),
+              f"{len(rows)} recent dictations. Copy, transcribe again, delete, or choose how many to keep."
+              if rows else "No dictations yet. How many to keep, and the recordings.", "Show…")
+    page.end()
+
+
+def _models_rows(p, facts: dict) -> None:
+    """Rows for the open card: the speech models (Download / Use / Remove / Cancel, progress)."""
+    win = p.owner
+    facts = _facts_for(p, facts)
+
+    def changed():
+        _redraw(win, later=True)
+    if not facts.get("engine_ok"):
+        p.text("The speech engine (transcribe-cpp) isn't installed in this copy of Mint - the app from the "
+               "download has it; a source install: pip install transcribe-cpp.", size=12, alpha=0.7)
+    for row in [m for m in facts.get("models", []) if not m.get("role")]:
+        _model_row(win, p, row, facts, changed)
+    p.text("From Handy's catalog (github.com/cjpais/Handy). Errors: words wrong per 100 (FLEURS test). Speed: times "
+           "faster than you talk, on a laptop GPU. Downloads come from Hugging Face.", size=11, alpha=0.6)
+
+
+def _meetings_rows(p, facts: dict, name: str) -> None:
+    win = p.owner
+    facts = _facts_for(p, facts)
+
+    def changed():
+        _redraw(win, later=True)
+    win._row_popup(p, "meeting_transcriber", "Meeting transcripts", MEETINGS,
+                   f"Recorded meetings are written down here, or by Gemini. {name}'s notes are written on your "
+                   "Claude plan with Think with Claude on (Settings ▸ AI models & agents), else by Gemini.", w=220)
+    helpers = [m for m in facts.get("models", []) if m.get("role")]
+    if helpers:
+        p.text("Helpers for meetings: voice detection and speaker labels.", size=12, alpha=0.7)
+    for row in helpers:
+        _model_row(win, p, row, facts, changed)
+
+
+def _history_rows(p, facts: dict) -> None:
+    win = p.owner
+    facts = _facts_for(p, facts)
+
+    def changed():
+        _redraw(win, later=True)
+    win._row_popup(p, "dictation_history_keep", "Keep", KEEP, w=160, on_change=changed)
+    win._row_switch(p, "dictation_keep_audio", "Keep the recordings",
+                    "So a dictation can be transcribed again with another model. On this Mac only; recordings are "
+                    "deleted after 30 days (the text stays).")
     rows = facts.get("history") or []
     if not rows:
-        page.text("No dictations yet. Hold fn and talk - let go and it's typed where your cursor is.", size=12,
-                  alpha=0.6)
+        p.text("No dictations yet. Hold fn and talk - let go and it's typed where your cursor is.", size=12,
+               alpha=0.6)
     for row in rows:
-        _history_row(win, page, row, facts, changed)
-    from mint.voice import dictation
-    win._row_buttons(page, "All of it", [("Open folder", 100, lambda: subprocess.Popen(
-        ["open", str(dictation.RECORDINGS if dictation.RECORDINGS.exists() else dictation.HISTORY.parent)])),
-        ("Clear history", 110, lambda: _clear(win))])
-    page.end()
+        _history_row(win, p, row, facts, changed)
+    win._row_buttons(p, "All of it", [("Open folder", 100, _open_folder), ("Clear history", 110, lambda: _clear(win))])
 
 
 def _model_row(win, page, row: dict, facts: dict, changed) -> None:
@@ -240,8 +312,7 @@ def _model_row(win, page, row: dict, facts: dict, changed) -> None:
                         note = AppKit.NSAlert.alloc().init()
                         note.setMessageText_(said)
                         note.runModal()
-                    if win.page_key == "speech":
-                        win.refresh(keep_scroll=True)
+                    _redraw(win)
                 AppHelper.callAfter(after)
             threading.Thread(target=run, daemon=True, name="speech-remove").start()
 
@@ -268,7 +339,7 @@ def _tick(win, model_id: str, use: bool) -> None:
     if not finished and time.monotonic() - _told[0] < 1.0:
         return
     _told[0] = time.monotonic()
-    AppHelper.callAfter(lambda: win.page_key == "speech" and win.refresh(keep_scroll=True))
+    AppHelper.callAfter(lambda: _redraw(win, later=True))
 
 
 def _history_row(win, page, row: dict, facts: dict, changed) -> None:
@@ -302,7 +373,7 @@ def _again(win, at: float) -> None:
             dictation.again(at)
         except Exception as error:
             print(f"  [dictation: transcribing again failed: {str(error)[:120]}]", flush=True)
-        AppHelper.callAfter(lambda: win.page_key == "speech" and win.refresh(keep_scroll=True))
+        AppHelper.callAfter(lambda: _redraw(win, later=True))
     threading.Thread(target=run, daemon=True, name="dictation-again").start()
 
 
@@ -315,4 +386,4 @@ def _clear(win) -> None:
     alert.addButtonWithTitle_("Cancel")
     if alert.runModal() == AppKit.NSAlertFirstButtonReturn:
         dictation.forget(None)
-        win.refresh(keep_scroll=True)
+        _redraw(win, later=True)

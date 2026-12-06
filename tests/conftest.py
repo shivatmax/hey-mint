@@ -23,7 +23,7 @@ _SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "
 APP_WRITTEN = ("heartbeat", "ear", "timeline", "agents.sock", "dictations", "clipboard", "history.jsonl",
                "claude-account.json", "claude-live-limits.json", "agent-history.json", ".app-build", "memory",
                "tools.log", "mint.log", "app.log", "stderr", "stdout", "greeted.txt", "usage.json",
-               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "operator_last")   # the running Mint Lite
+               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "agy", "agy-work", "operator_last")   # the running Mint Lite
 _before: dict = {}
 _fakes_before = [0]
 
@@ -129,6 +129,41 @@ def _no_live_chatgpt(tmp_path, monkeypatch):
     yield
     codex_plan._forget_status()
     codex_plan.clear_pauses()
+
+
+@pytest.fixture(autouse=True)
+def _no_live_google(tmp_path, monkeypatch):
+    """The Google AI Pro plan brain (agents/agy_plan.py): a test never starts the real Antigravity CLI and never
+    writes Mint's agy home under the real Mint folder. Tests that want a CLI bring a fake."""
+    try:
+        from mint.agents import agy_plan
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(agy_plan, "SUPPORT", tmp_path / "mint-support")
+    monkeypatch.setattr(agy_plan, "binary", lambda: "")
+    agy_plan._forget_status()
+    agy_plan.clear_pauses()
+    yield
+    agy_plan._forget_status()
+    agy_plan.clear_pauses()
+
+
+@pytest.fixture(autouse=True)
+def _private_claude_limit(tmp_path, monkeypatch):
+    """The Claude plan's limit bench (claude_plan.limited): a test's fake limit never benches the real Mint (the file
+    in the real Mint folder) and never leaks into the next test."""
+    try:
+        from mint.agents import claude_plan
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(claude_plan, "LIMIT_FILE", tmp_path / "claude-limit.json")
+    monkeypatch.setattr(claude_plan, "_plan_limit",
+                        {"out": {}, "strikes": 0, "windows": {}, "loaded": True})
+    monkeypatch.setattr(claude_plan, "_told", {"bench": 0.0, "reserve": {}})
+    monkeypatch.setattr(claude_plan, "_tell_user", lambda *a, **k: None)     # no island card from a test
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -354,3 +389,21 @@ def _private_lite_dir(monkeypatch):
     monkeypatch.setenv("MINT_LITE_DIR", folder)
     yield
     shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings_cache():
+    """Settings keeps each page's last facts (and shapes) for the whole run - a test starts with none of another's."""
+    try:
+        from mint.ui import settings as settings_window
+    except ImportError:
+        try:
+            from mint import settings_window
+        except ImportError:
+            yield
+            return
+    for name in ("_FACTS_CACHE", "_SHAPES"):
+        getattr(settings_window, name, {}).clear()
+    yield
+    for name in ("_FACTS_CACHE", "_SHAPES"):
+        getattr(settings_window, name, {}).clear()

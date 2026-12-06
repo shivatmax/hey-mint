@@ -25,7 +25,7 @@ def declarations() -> list[types.FunctionDeclaration]:
         _fn("delegate_task",
             "Hand a substantial task to a sub-agent, which works in the background while you keep talking. "
             "ONLY when the user names an agent ('ask Astra', 'give it to Sage') or for building or revising "
-            "code / RL environments (Codex, Luna). Other long work - research, write-ups, documents, files, "
+            "code / RL environments (Cody, Luna). Other long work - research, write-ups, documents, files, "
             "anything on the Mac - goes to background_task (your own job), not here. Never for a quick answer "
             "or chit-chat. Write complete "
             "instructions: goal, constraints, deliverables (files, format). Choose thinking by difficulty: "
@@ -38,7 +38,7 @@ def declarations() -> list[types.FunctionDeclaration]:
              "context": {**STRING, "description": "Anything it should know: what the user said, earlier "
                                                    "results, research notes to build from."},
              "folder": {**STRING, "description": "Optional: an existing project folder to work in (e.g. to "
-                                                 "change something Codex built before). Omit for a new one."},
+                                                 "change something Cody built before). Omit for a new one."},
              "save_to": {**STRING, "description": "Where the user wants the result, exactly as they said it: a "
                                                   "full file path ('~/Notes/plan.md') or folder ('~/Desktop/'). "
                                                   "The result is saved there (the agent keeps its own folder for "
@@ -67,7 +67,7 @@ def declarations() -> list[types.FunctionDeclaration]:
             {"agent": {**STRING, "description": "Optional: one agent's name."}}),
         _fn("message_agent",
             "Send new or changed instructions to a running sub-agent - when the user changes what they want "
-            "mid-task ('tell Luna to use pytest', 'make it shorter'). It adapts at its next step. For Codex "
+            "mid-task ('tell Luna to use pytest', 'make it shorter'). It adapts at its next step. For Cody "
             "this also works after it finished: it continues the same project with the change.",
             {"agent": STRING, "message": STRING,
              "thinking": {**STRING, "enum": ["none", "low", "medium"],
@@ -210,13 +210,18 @@ stop_agent on the lead stops its helpers; create_agent makes a new agent on requ
 
 def prompt_text() -> str:
     agents = registry.active()
-    roster = "; ".join(f"{a['name']} - {a['role']} ({a['models'][0]})" for a in agents)
-    builder = "Codex" if any(a.get("runner") == "codex" for a in agents) else "Luna"
+    agents = [registry.resolve_coder(a) if registry.is_coder(a) else a for a in agents]     # Cody: engine decided
+    coder = next((a for a in agents if registry.is_coder(a)), None)
+    roster = "; ".join(f"{a['name']} - {a['role']} ({registry.ENGINE_NAMES[a['engine']] if a is coder else a['models'][0]})"
+                       for a in agents)
+    builder = "Cody" if coder else "Luna"
     return (
         "Sub-agents work in the background on their own models (Settings ▸ Models & agents): " + roster + ". "
         "Call one (use_tool delegate_task) ONLY when the user names it ('ask Luna' - exactly that agent) or to "
         "build or revise code or RL environments: to BUILD something the user will open or run, give it to "
-        + builder + (" (it writes, runs and checks the code itself)" if builder == "Codex" else "") + ". "
+        + builder + (f" (it writes, runs and checks the code itself, with {registry.ENGINE_NAMES[coder['engine']]}, the engine "
+                     "picked in Settings; 'ask Codex' or 'ask Claude Code' to build something means Cody too)"
+                     if coder else "") + ". "
         "Research, write-ups and documents go to background_task unless an agent is asked for. Messages starting "
         "'(A message from your sub-agent' are NOT the user: relay its question in your own words and pass the "
         "reply with answer_agent; a change to a running task: message_agent; results: a sentence per agent and "

@@ -24,6 +24,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -62,10 +63,10 @@ def declarations() -> list[types.FunctionDeclaration]:
              "until_text": {**STRING, "description": "Optional: wait until this text appears instead."},
              "timeout_minutes": {"type": types.Type.NUMBER, "description": "Give up after this long. Default 10."}}),
         _fn("preview_site",
-            "Show a web page or site that was built on this Mac (e.g. by Codex): serves its folder at "
+            "Show a web page or site that was built on this Mac (e.g. by Cody): serves its folder at "
             "http://localhost, opens it in the browser, and checks it loads (title, missing files). Then "
             "use look to check it renders properly.",
-            {"path": {**STRING, "description": "The HTML file or its folder, e.g. ~/Documents/Mint/agents/codex/x/index.html."}},
+            {"path": {**STRING, "description": "The HTML file or its folder, e.g. ~/Documents/Mint/agents/cody/x/index.html."}},
             ["path"]),
     ]
 
@@ -233,32 +234,169 @@ def wait_until_done(args: dict) -> str:
 
 # --- serving a built site -----------------------------------------------------------------
 
-_servers: dict[str, tuple[http.server.ThreadingHTTPServer, int]] = {}
+_servers: dict[str, tuple[http.server.ThreadingHTTPServer, int, int]] = {}     # folder -> (server, port, its root fd)
+_IDLE_STOP = 30 * 60              # a preview nobody has asked for in this long is stopped (and its folder let go)
+_IDLE_CHECK = 60.0
 
 
 class _Quiet(http.server.SimpleHTTPRequestHandler):
+    """Serves one built site folder - written by a coding job, so nothing in it is trusted: no symlink, hard link,
+    FIFO or oversize file is ever served, a symlinked folder or index.html is not followed, and there are no folder
+    listings at all. Every request is opened relative to the folder's own file descriptor, opened once when the server
+    started (agents/safe_open.py) - the folder's path is never resolved again, so replacing the folder by a symlink
+    later changes nothing. Anything that is not a plain file fails with 404. Only requests addressed to this server
+    on localhost are answered (a web page elsewhere cannot reach it through DNS rebinding)."""
+
+    timeout = 10                       # a client that stalls (a half-sent request) is dropped, not waited for for ever
+
+    def __init__(self, *args, root_fd: int | None = None, **kwargs) -> None:
+        self.root_fd = root_fd
+        super().__init__(*args, **kwargs)
+
     def log_message(self, *args) -> None:
         pass
 
+    def send_head(self):
+        from mint.agents import safe_open
+        port = self.server.server_address[1]
+        if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            self.send_error(403)                                             # DNS rebinding, or not meant for us
+            return None
+        self.server.last_request = time.monotonic()
+        url = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)        # decoded once: %252e stays literal
+        try:
+            names = safe_open._parts(url)
+        except OSError:
+            self.send_error(404)
+            return None
+        if any(n.startswith(".") for n in names):                            # .env, .git, .well-known...: never
+            self.send_error(404)
+            return None
+        root = self.root_fd
+        if root is None:
+            self.send_error(404)
+            return None
+        try:
+            os.close(safe_open.open_dir_under(root, names))
+            is_folder = True
+        except OSError:
+            is_folder = False
+        fd, name = None, names[-1] if names else "index.html"
+        try:
+            if is_folder:
+                if names and not url.endswith("/"):
+                    self.send_response(301)                                  # /sub -> /sub/ (its links are relative)
+                    # built from the checked names, never from the request text (no "//host" open redirect)
+                    self.send_header("Location", "/" + "/".join(urllib.parse.quote(n) for n in names) + "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
+                for index in ("index.html", "index.htm"):
+                    try:
+                        fd, name = safe_open.open_under(root, [*names, index]), index
+                        break
+                    except OSError:
+                        continue
+            else:
+                fd = safe_open.open_under(root, names)
+        except OSError:
+            fd = None
+        if fd is None:
+            self.send_error(404)                                             # fail closed, whatever the reason
+            return None
+        info = os.fstat(fd)
+        handle = os.fdopen(fd, "rb")
+        self.send_response(200)
+        self.send_header("Content-type", self.guess_type(name))
+        self.send_header("Content-Length", str(info.st_size))
+        self.send_header("Last-Modified", self.date_time_string(info.st_mtime))
+        self.end_headers()
+        return handle
+
+    def list_directory(self, path):
+        self.send_error(404)                                                  # never a listing
+        return None
+
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")   # show the latest build, not a cached one
+        self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
 
+def _stop_preview(key: str) -> None:
+    """Stop one preview server and let go of its folder."""
+    entry = _servers.pop(key, None)
+    if entry is None:
+        return
+    server, _, fd = entry
+    server.stop_event.set()                                  # (its idle watcher leaves at once)
+    try:
+        server.shutdown()
+        server.server_close()
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _watch_idle(key: str, server) -> None:
+    while not server.stop_event.wait(_IDLE_CHECK):
+        if key not in _servers or _servers[key][0] is not server:
+            return
+        if time.monotonic() - server.last_request > _IDLE_STOP:
+            _stop_preview(key)
+            return
+
+
 def _serve(folder: Path) -> int:
+    """A preview server for `folder` (the real path; opened once here) -> its port. One already serving the very
+    same folder (not a different one now at that path) is reused."""
+    from mint.agents import safe_open
     key = str(folder)
     if key in _servers:
-        return _servers[key][1]
-    handler = functools.partial(_Quiet, directory=key)
+        server, port, fd = _servers[key]
+        try:
+            same = os.fstat(fd).st_ino == os.stat(folder).st_ino and os.fstat(fd).st_dev == os.stat(folder).st_dev
+        except OSError:
+            same = False
+        if same:
+            server.last_request = time.monotonic()          # asking for it again is use: it stays up
+            return port
+        _stop_preview(key)                                   # rebuilt or replaced since: serve what is there now
+    fd = safe_open.open_root(folder)
+    handler = functools.partial(_Quiet, directory=key, root_fd=fd)
     for port in list(range(8000, 8010)) + list(range(8765, 8800)):
         try:
             server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
         except OSError:
             continue
+        server.last_request = time.monotonic()
+        server.stop_event = threading.Event()
+        _servers[key] = (server, port, fd)
         threading.Thread(target=server.serve_forever, daemon=True, name=f"preview-{port}").start()
-        _servers[key] = (server, port)
+        threading.Thread(target=_watch_idle, args=(key, server), daemon=True, name=f"preview-idle-{port}").start()
         return port
+    os.close(fd)
     raise OSError("no free port between 8000 and 8800")
+
+
+def _page_has(folder: Path, ref: str) -> bool:
+    """Does the served folder hold what a page refers to? Asked through the same safe open as serving (never '..',
+    never a link): so the answer says nothing about files outside the folder."""
+    from mint.agents import safe_open
+    entry = _servers.get(str(folder))
+    root = entry[2] if entry else folder
+    rel = urllib.parse.unquote(ref).lstrip("/")
+    if any(n.startswith(".") for n in rel.split("/") if n):      # hidden files are never served, so never "there"
+        return False
+    if safe_open.is_safe_file(root, rel):
+        return True
+    try:
+        os.close(safe_open.open_dir_under(root, rel))
+        return True
+    except OSError:
+        return False
 
 
 def _check(url: str, folder: Path) -> str:
@@ -274,11 +412,33 @@ def _check(url: str, folder: Path) -> str:
     title = html.unescape(title.group(1).strip()) if title else "(no title)"
     refs = set(re.findall(r"""(?:src|href)\s*=\s*["']([^"'#?]+)""", body, re.I))
     local = sorted(r for r in refs if not re.match(r"^(https?:|//|data:|mailto:|tel:|javascript:)", r, re.I))
-    missing = [r for r in local if not (folder / r.lstrip("/")).exists()]
+    missing = [r for r in local if not _page_has(folder, r)]
     scripts = len(re.findall(r"<script", body, re.I))
     note = (f" MISSING local files it refers to: {', '.join(missing[:6])}." if missing else
             (f" All {len(local)} local files it refers to exist." if local else ""))
     return f"HTTP {status}, title '{title[:80]}', {len(body) // 1024 or 1} KB, {scripts} script tag(s).{note}"
+
+
+def _preview_refused(folder: Path) -> str:
+    """Why a folder may not be served ('' when it may). The model picks this path, so a prompt injection must not be
+    able to serve the home folder, ~/.ssh or Mint's own folders: the same rule as for Cody's project folders
+    (registry.folder_problem - which also refuses the home folder and its parents), plus the other agents' project
+    folders below Mint's Agents folder, which are what this tool is mostly for."""
+    from mint.agents import registry
+    from mint.core import config
+    if not registry.folder_problem(str(folder)):
+        return ""
+    try:
+        agents = registry._cf(config.storage("Agents").resolve())
+        here = registry._cf(folder.resolve())
+        support = [registry._cf(p) for p in registry.private_roots()]
+        if here != agents and registry._inside(here, agents) and not any(registry._inside(here, p) for p in support
+                                                                         if not registry._inside(agents, p)):
+            return ""
+    except (OSError, RuntimeError):
+        pass
+    return (f"{folder} isn't a place for a built site: it is a system, private or Mint folder (or one that contains "
+            "one). Preview a project folder, like ~/Projects/site.")
 
 
 def preview_site(args: dict) -> str:
@@ -288,6 +448,10 @@ def preview_site(args: dict) -> str:
     path = Path(raw).expanduser()
     if not path.exists():
         return f"FAILED: {path} does not exist."
+    path = path.resolve()                      # checked and served as the real path (a link swapped in later is not followed)
+    refused = _preview_refused(path if path.is_dir() else path.parent)
+    if refused:
+        return f"FAILED: {refused}"
     if path.is_dir():
         folder = path
         pages = [p for p in (folder / "index.html",) if p.exists()] or sorted(folder.glob("*.html")) \

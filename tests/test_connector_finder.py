@@ -196,7 +196,7 @@ def test_ask_web_runs_claude_with_only_its_web_tools(monkeypatch):
         seen["args"], seen["env"] = args, kw["env"]
         return subprocess.CompletedProcess(args, 0, '{"type":"result","is_error":false,"result":"{\\"a\\":1}"}', "")
     monkeypatch.setattr(claude_plan, "binary", lambda: "/bin/claude")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(claude_plan, "run_group", run)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-pass")
     assert claude_plan.ask_web("find it") == '{"a":1}'
     args = seen["args"]

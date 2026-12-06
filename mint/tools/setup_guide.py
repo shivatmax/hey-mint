@@ -36,13 +36,13 @@ TTL = 5.0                     # seconds a status is reused
 # Settings pages (settings_window.PAGES) by key, used when that module can't be read.
 PAGE_TITLES = {"general": "General", "voice": "Microphone & voice", "speaking": "Speaking",
                "looks": "Appearance & Sound", "shortcuts": "Shortcuts", "accounts": "Accounts",
-               "connectors": "Connectors", "models": "Models & agents", "brain": "Skills & Memory", "storage": "Permissions & Privacy",
+               "connectors": "Connectors", "models": "AI models & agents", "brain": "Skills & Memory", "storage": "Permissions & Privacy",
                "usage": "Usage", "help": "Updates & Help"}
 # Parts of a page a feature would like to scroll to, but Settings has no anchor for (yet): the page opens at
 # the top. {feature: (page, anchor wanted)}.
 ANCHORS_WANTED = {"google": ("accounts", "google"), "google_meet": ("accounts", "meet"),
                   "claude_code": ("models", "claude_code"), "apps": ("connectors", "add"),
-                  "voice_training": ("voice", "voice"), "typesafe_key": ("accounts", "keys")}
+                  "voice_training": ("voice", "voice"), "typesafe_key": ("models", "keys")}
 
 READY, PARTIAL, MISSING, UNAVAILABLE, UNKNOWN = "ready", "partial", "missing", "unavailable", "unknown"
 
@@ -229,25 +229,25 @@ def _perm_feature(kind: str, title: str, names: tuple, enables: str, need: str) 
 FEATURES: list[Feature] = [
     Feature("gemini_key", "Gemini key", ("gemini", "gemini key", "gemini api key", "google ai key", "ai studio",
                                          "api key", "second gemini key"),
-            "models", "", "Under Gemini, click Add key next to Key 1 and paste a free key from "
-                          "aistudio.google.com/apikey.",
+            "models", "keys", "Under API keys, click Add key next to Gemini key (or Add or remove keys…) and "
+                              "paste a free key from aistudio.google.com/apikey.",
             "{name}'s voice and thinking - nothing works without it.", "add a Gemini key",
             _env(*_gemini_envs())),
     Feature("typesafe_key", "TypeSafe key", ("typesafe", "type safe", "jev", "typesafe key", "typesafe api key"),
-            "accounts", "", "Under API keys, click Add key next to TypeSafe and paste a key from "
-                            "console.typesafe.ai/keys.",
+            "models", "keys", "Under API keys, click Add or remove keys…, then Add key next to TypeSafe and "
+                              "paste a key from console.typesafe.ai/keys.",
             "Surer clicking and typing in any app, and quicker skill picks (optional).", "add a TypeSafe key",
             _env("TYPESAFE_API_KEY")),
     Feature("openai_key", "OpenAI key", ("openai", "open ai", "openai key", "openai api key", "chatgpt key",
                                          "gpt key", "chat gpt key"),
-            "models", "model_keys", "Under AI models for your agents, click Add key next to OpenAI and paste a key "
-                                    "from platform.openai.com/api-keys.",
+            "models", "model_keys", "Under API keys, click Add or remove keys…, then Add key next to OpenAI and "
+                                    "paste a key from platform.openai.com/api-keys.",
             "Your agents can think with OpenAI's models (optional).", "add an OpenAI key", _env("OPENAI_API_KEY")),
     Feature("model_keys", "Other AI model keys", ("anthropic", "anthropic key", "claude key", "claude api key",
                                                   "groq", "openrouter", "open router", "xai", "grok",
                                                   "model key", "model provider", "other models", "ai models"),
-            "models", "model_keys", "Under AI models for your agents, press More providers, then Add key next to "
-                                    "the one you want and paste its key.",
+            "models", "model_keys", "Under API keys, click Add or remove keys…, then Add key next to the one you "
+                                    "want and paste its key.",
             "Your agents can think with Claude, Groq, OpenRouter or xAI models (optional).",
             "add a model provider's key", _other_keys),
     Feature("google", "Google account (Gmail, Calendar)",
@@ -279,7 +279,7 @@ FEATURES: list[Feature] = [
             _email_control),
     Feature("claude_code", "Claude Code", ("claude code", "claude hooks", "claude code hooks", "coding agent",
                                            "approve from the notch", "claude in the notch", "claude"),
-            "models", "", "Under Coding agents, click Connect next to Claude Code.",
+            "models", "claude_code", "Under Notch pop-ups from coding apps, click Connect next to Claude Code.",
             "Claude Code's questions and permission requests come to the notch: Allow or Deny from there.",
             "connect Claude Code", _claude_code),
     Feature("apple_shortcuts", "Apple Shortcuts", ("shortcut", "shortcuts", "apple shortcuts", "shortcuts app",

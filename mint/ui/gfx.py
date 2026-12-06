@@ -92,6 +92,59 @@ def symbol(name: str, size: float = 14, weight: str = "semibold", white: bool = 
     return image.imageWithSymbolConfiguration_(config)
 
 
+_PICTURES: dict = {}              # (path, mtime_ns, max_px) -> NSImage, oldest first
+PICTURE_BYTES = 8 * 1024 * 1024   # the thumbnails kept (a 96 px one is ~37 KB: a whole clipboard list, never a second decode)
+
+
+def picture(path: str, max_px: int = 96):
+    """A picture file as an NSImage that holds at most `max_px` pixels on its long side, but reports the size in points
+    of the whole file. NSImage.initWithContentsOfFile_ keeps the full decoded bitmap (3-6 MB for a retina screenshot): a
+    clipboard list of 70 screenshots made Mint Lite 580 MB. ImageIO decodes straight to the small size instead.
+    -> None when the file cannot be read as a picture."""
+    import os
+    try:
+        key = (str(path), os.stat(path).st_mtime_ns, int(max_px))
+    except OSError:
+        return None
+    cached = _PICTURES.pop(key, None)
+    if cached is not None:
+        _PICTURES[key] = cached                              # (most recently used last)
+        return cached
+    image = _decode_picture(str(path), int(max_px))
+    if image is not None:
+        _PICTURES[key] = image
+        while len(_PICTURES) > 1 and sum(k[2] ** 2 * 4 for k in _PICTURES) > PICTURE_BYTES:
+            _PICTURES.pop(next(iter(_PICTURES)))
+    return image
+
+
+def _decode_picture(path: str, max_px: int):
+    try:
+        import Quartz
+        import Foundation
+        url = Foundation.NSURL.fileURLWithPath_(path)
+        source = Quartz.CGImageSourceCreateWithURL(url, {Quartz.kCGImageSourceShouldCache: False})
+        if source is None or Quartz.CGImageSourceGetCount(source) < 1:
+            return None
+        info = Quartz.CGImageSourceCopyPropertiesAtIndex(source, 0, None) or {}
+        width = float(info.get(Quartz.kCGImagePropertyPixelWidth) or 0)
+        height = float(info.get(Quartz.kCGImagePropertyPixelHeight) or 0)
+        dpi = float(info.get(Quartz.kCGImagePropertyDPIWidth) or 72.0) or 72.0       # (NSImage.size() is in points at that dpi)
+        thumb = Quartz.CGImageSourceCreateThumbnailAtIndex(source, 0, {
+            Quartz.kCGImageSourceCreateThumbnailFromImageAlways: True,
+            Quartz.kCGImageSourceCreateThumbnailWithTransform: True,
+            Quartz.kCGImageSourceThumbnailMaxPixelSize: int(max_px),
+            Quartz.kCGImageSourceShouldCacheImmediately: True})
+        if thumb is None or width < 1 or height < 1:
+            return None
+        points = (width * 72.0 / dpi, height * 72.0 / dpi)
+        if int(info.get(Quartz.kCGImagePropertyOrientation) or 1) in (5, 6, 7, 8):      # (turned a quarter: the thumbnail is too)
+            points = (points[1], points[0])
+        return AppKit.NSImage.alloc().initWithCGImage_size_(thumb, AppKit.NSMakeSize(*points))
+    except Exception:
+        return None
+
+
 def cg_image(image, scale: float = 2.0):
     """NSImage -> CGImage (particle cells want a CGImage).
 

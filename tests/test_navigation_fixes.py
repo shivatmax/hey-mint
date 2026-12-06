@@ -304,6 +304,7 @@ def test_screen_recording_that_shows_nothing_counts_as_off(monkeypatch):
         from mint import permissions, vision
     monkeypatch.setattr(Quartz, "CGPreflightScreenCaptureAccess", lambda: True)
     monkeypatch.setattr(permissions, "_blind_seen", {"at": -1e9, "blind": False})
+    monkeypatch.setattr(permissions, "_blind_job", {"thread": None, "done": None, "started": -1e9})
     monkeypatch.setattr(vision, "sees_other_apps", lambda: False)
     assert permissions.status("screen") == "denied"          # so the Set up chip, Settings and the ask flow show it
     monkeypatch.setattr(permissions, "_blind_seen", {"at": -1e9, "blind": False})

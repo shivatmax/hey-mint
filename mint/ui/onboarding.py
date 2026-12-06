@@ -1,6 +1,6 @@
 """Onboarding: the first thing a new user sees, and the "Welcome tour…" in the menu bar.
 
-Nine pages in one window, each fading and springing in:
+Eleven pages in one window, each fading and springing in:
 
   welcome      Mint's face (it follows your pointer), what Mint is, Get started.
   about        your name, what to call Mint (a new name gets its own wake word), where Mint lives (in the notch
@@ -9,6 +9,9 @@ Nine pages in one window, each fading and springing in:
                check with Google that it works. Saved to .env (mode 600); the session waits for it.
   jev          optional: a TypeSafe key for Jev (faster, surer clicking on sites and in apps). The console's keys
                page opens in one click; paste, a check with TypeSafe, saved to .env. Skip leaves Gemini deciding.
+  subscribe    optional: "Connect a subscription" - three cards (Google AI Pro, Claude, ChatGPT). A click signs in
+               through that plan's own sign_in() and makes it Mint's thinking brain (prefs "brain"); one at a time.
+               Skip keeps Gemini. Google's login needs the code its page shows: a paste box appears under the cards.
   voice        six voices to tap and hear (voices.preview); the pick is Settings ▸ Voice.
   permissions  Microphone, Accessibility, Screen Recording, Input Monitoring, Calendars and
                Reminders: why each is needed, Allow (macOS's own prompt, or its Settings pane), and
@@ -46,7 +49,10 @@ from mint.core.permissions import PERMISSIONS
 log = logging.getLogger("mint.ui.onboarding")
 
 W, H = 980, 660
-PAGES = ("welcome", "about", "connect", "jev", "voice", "permissions", "hear", "shortcuts", "tour", "done")
+PAGES = ("welcome", "about", "connect", "jev", "subscribe", "voice", "permissions", "hear", "shortcuts", "tour",
+         "done")
+# The pages before "subscribe" existed: a saved onboarding_page index from then names the same page as now.
+LEGACY_PAGES = ("welcome", "about", "connect", "jev", "voice", "permissions", "hear", "shortcuts", "tour", "done")
 STUDIO = "https://aistudio.google.com/apikey"
 TYPESAFE_KEYS = "https://console.typesafe.ai/keys"          # TypeSafe's quickstart: "Get your API key" there
 JEV_ENV = "TYPESAFE_API_KEY"
@@ -370,6 +376,111 @@ def _pop(view) -> None:
 
 # --- views ------------------------------------------------------------------------------------------
 
+# --- "Connect a subscription": what each card knows and does (no AppKit: testable) -----------------------------
+
+SUBSCRIPTIONS = (
+    # brain value, title, one line of what it is for, SF symbol, colour, where to get it, the app's name
+    ("google", "Google AI Pro", "Beta. Gemini 4 Hydrogen through the Antigravity app. Quick, and it can see and hear.",
+     "sparkles", BLUE, "https://antigravity.google/download", "Antigravity app"),
+    ("claude", "Claude", "Your Claude plan: careful reasoning, and the bigger jobs.",
+     "asterisk", ORANGE, "https://claude.com/download", "Claude app"),
+    ("chatgpt", "ChatGPT", "Your ChatGPT plan - uses the ChatGPT app.",
+     "bubble.left.and.bubble.right.fill", GREEN, "https://openai.com/chatgpt/download/", "ChatGPT app"),
+)
+
+
+def sub_plan(name: str):
+    """The module that runs this plan (the same one Settings uses)."""
+    from mint.agents import agy_plan
+    from mint.agents import claude_plan
+    from mint.agents import codex_plan
+    return {"google": agy_plan, "claude": claude_plan, "chatgpt": codex_plan}[name]
+
+
+def sub_facts(name: str) -> dict:
+    """{"installed", "signed_in"} for one card. Blocking (runs the CLI): never on the main thread."""
+    try:
+        plan = sub_plan(name)
+        if name == "google":
+            state = plan.status()
+            return {"installed": bool(state.get("installed")), "signed_in": bool(state.get("signed_in"))}
+        if not plan.binary():
+            return {"installed": False, "signed_in": False}
+        state = plan.status()
+        ok = bool(state.get("loggedIn"))
+        if name == "chatgpt":
+            ok = ok and state.get("authMethod") in (None, "", "chatgpt")
+        return {"installed": True, "signed_in": ok}
+    except Exception:
+        log.exception("subscription status %s", name)
+        return {"installed": False, "signed_in": False}
+
+
+def sub_words(facts: dict | None, chosen: bool, busy: bool = False, app: str = "app") -> tuple[str, str]:
+    """-> (state, the words under the card): "checking" | "missing" | "out" | "busy" | "in" | "chosen"."""
+    if busy:
+        return "busy", "Waiting for you to sign in…"
+    if facts is None:
+        return "checking", "Checking…"
+    if not facts.get("installed"):
+        return "missing", f"Get the {app}"
+    if not facts.get("signed_in"):
+        return "out", "Sign in"
+    return ("chosen", "Signed in - Mint's brain") if chosen else ("in", "Signed in - Use it")
+
+
+def sub_choose(name: str) -> None:
+    """Make this plan the thinking brain (one at a time: a second pick switches it)."""
+    prefs.set("brain", name)
+
+
+def sub_sign_in(name: str, on_url=None) -> bool:
+    """Sign in to this plan through its own login and, when it worked, make it the brain. Blocking (minutes: the
+    user is in the browser) - off the main thread. Google's login needs a code: `on_url(url)` is told the link
+    (already opened) so the page can ask for the code (the page then calls agy_plan.submit_code). True = signed in."""
+    plan = sub_plan(name)
+    if name == "google":
+        url = plan.sign_in()
+        if not url:
+            return False
+        if on_url is not None:
+            on_url(url)
+        ok = plan.wait_login()
+    else:
+        proc = plan.sign_in()
+        if proc is None:
+            return False
+        ok = plan.wait_login(proc) if name == "chatgpt" else (proc.wait() == 0 and bool(plan.status(fresh=True).get("loggedIn")))
+    if ok:
+        sub_choose(name)
+    return bool(ok)
+
+
+def sub_cancel(name: str) -> None:
+    plan = sub_plan(name)
+    if name in ("google", "chatgpt"):
+        plan.cancel_login()
+        return
+    with plan._login_lock:
+        pending, plan._login[0] = plan._login[0], None
+    if pending is not None and pending.poll() is None:
+        pending.terminate()
+
+
+def resume_page(saved) -> int:
+    """The page a saved onboarding position means now. A name ("onboarding_step") wins; the older index counted the
+    pages as they were before "subscribe" was added."""
+    if isinstance(saved, str) and saved in PAGES:
+        return PAGES.index(saved)
+    try:
+        index = int(saved or 0)
+    except (TypeError, ValueError):
+        return 0
+    index = max(0, min(index, len(LEGACY_PAGES) - 1))
+    return PAGES.index(LEGACY_PAGES[index])
+
+
+
 class _OnbWindow(AppKit.NSWindow):
     def canBecomeKeyWindow(self):
         return True
@@ -621,6 +732,8 @@ class Onboarding:
         if name == "connect" and not self._has_key():
             label = "Skip for now"
         if name == "jev" and not os.environ.get(JEV_ENV):
+            label = "Skip"
+        if name == "subscribe" and prefs.get("brain") == "gemini":
             label = "Skip"
         self.next_button.label.setStringValue_(label)
         self._center(self.next_button)
@@ -1234,6 +1347,178 @@ class Onboarding:
             field = self.fields.get("gemini_key")
             self._bad_key = "".join(str(field.stringValue()).split()) if field is not None else None
             self._key_said("bad", words)
+
+    # --- connect a subscription ----------------------------------------------------------------------
+
+    def _page_subscribe(self, page) -> list:
+        items = self._heading(page, "Optional", "Connect a subscription.",
+                              "Optional - lets Mint reason and do bigger things with a plan you already pay for. "
+                              "Pick one; Gemini keeps the voice and answers whenever a plan can't.")
+        self.sub_cards, self.sub_facts, self.sub_busy, self.sub_url = {}, {}, "", ""
+        cw, gap, x = 262, 20, 80
+        for name, title, line, symbol, rgb, _get, _app in SUBSCRIPTIONS:
+            card = self._card(page, x, 206, cw, 214, radius=22, action=lambda n=name: self._sub_pick(n))
+            self._tile(card, symbol, rgb, 22, 22, size=44)
+            self._label(card, title, 22, 80, cw - 44, size=18, weight=AppKit.NSFontWeightBold, rounded=True)
+            self._label(card, line, 22, 110, cw - 44, size=13, rgb=DIM, lines=3, h=58)
+            mark = AppKit.NSImageView.alloc().initWithFrame_(AppKit.NSMakeRect(22, 180, 16, 16))
+            card.addSubview_(mark)
+            words = self._label(card, "Checking…", 44, 178, cw - 66, size=13, weight=AppKit.NSFontWeightSemibold,
+                                rgb=DIM)
+            self.sub_cards[name] = {"card": card, "words": words, "mark": mark}
+            items.append((card, 0.1 + 0.06 * len(self.sub_cards), 0.94))
+            x += cw + gap
+        # Google's login ends with a code the user pastes: this row shows only while one is waiting.
+        self.sub_code_label = self._label(page, "Paste the code Google shows you after you sign in", 80, 446, 560,
+                                          size=14, weight=AppKit.NSFontWeightSemibold)
+        self.sub_code_box = self._field(page, "google_code", 80, 474, 420, "Code, or the address of the page you land on", "")
+        self.sub_code_go = self._pill(page, "Done", 512, 474, 110, 46, self._sub_submit_code, primary=True,
+                                      symbol="checkmark", size=14, trailing=True)
+        self.sub_code_cancel = self._text_button(page, "Cancel", 636, 483, 80, self._sub_cancel)
+        self.sub_status = self._label(page, "", 80, 534, 800, size=13, weight=AppKit.NSFontWeightMedium, lines=2)
+        self._sub_code_row(False)
+        self._paint_subs()
+        self._sub_load()
+        return items
+
+    def _sub_code_row(self, show: bool) -> None:
+        for view in (self.sub_code_label, self.sub_code_box, self.sub_code_go, self.sub_code_cancel):
+            view.setHidden_(not show)
+
+    def _paint_subs(self) -> None:
+        if self.view is None or PAGES[self.page] != "subscribe":
+            return
+        brain = prefs.get("brain")
+        for name, entry in self.sub_cards.items():
+            chosen = brain == name and bool((self.sub_facts.get(name) or {}).get("signed_in"))
+            app = next(i[6] for i in SUBSCRIPTIONS if i[0] == name)
+            state, words = sub_words(self.sub_facts.get(name), chosen, busy=self.sub_busy == name, app=app)
+            entry["words"].setStringValue_(words)
+            rgb = {"chosen": OK, "in": OK, "missing": DIM, "busy": DEEP}.get(state, DEEP if state == "out" else DIM)
+            entry["words"].setTextColor_(_ns(rgb))
+            symbol = {"chosen": "checkmark.circle.fill", "in": "checkmark.circle", "missing": "arrow.down.circle",
+                      "busy": "ellipsis.circle"}.get(state, "person.crop.circle.badge.plus")
+            entry["mark"].setImage_(gfx.symbol(symbol, 14))
+            entry["mark"].setContentTintColor_(_ns(rgb))
+            card = entry["card"]
+            card.chosen = chosen
+            _tint(card, SKY, 0.22 if chosen else 0.0)
+            card.layer().setBorderWidth_(2.0 if chosen else 0.0)
+            card.layer().setBorderColor_(_cg(SKY, 0.9))
+        self._paint_chrome(animated=False)
+
+    def _sub_load(self) -> None:
+        """Ask each plan's CLI who is signed in (off the main thread), then paint."""
+        token = self.sub_token = getattr(self, "sub_token", 0) + 1
+
+        def run():
+            for name, *_ in SUBSCRIPTIONS:
+                facts = sub_facts(name)
+                AppHelper.callAfter(self._sub_known, token, name, facts)
+        threading.Thread(target=run, name="onboarding-subs", daemon=True).start()
+
+    def _sub_known(self, token: int, name: str, facts: dict) -> None:
+        if token == getattr(self, "sub_token", None) and self.view is not None and PAGES[self.page] == "subscribe":
+            self.sub_facts[name] = facts
+            self._paint_subs()
+
+    def _sub_say(self, kind: str, words: str) -> None:
+        rgb = {"ok": OK, "bad": (0.85, 0.22, 0.2), "info": DIM, "busy": DEEP}.get(kind, DIM)
+        mark = {"ok": "✓  ", "bad": "✕  ", "busy": "…  "}.get(kind, "")
+        self.sub_status.setStringValue_(mark + words)
+        self.sub_status.setTextColor_(_ns(rgb))
+        _enter(self.sub_status, 0.0, rise=6)
+
+    def _sub_pick(self, name: str) -> None:
+        """A click on a card: Get it (not installed), use it (signed in), or sign in."""
+        if self.sub_busy:
+            return
+        facts = self.sub_facts.get(name)
+        if facts is None:
+            return
+        info = next(i for i in SUBSCRIPTIONS if i[0] == name)
+        if not facts.get("installed"):
+            AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.URLWithString_(info[5]))
+            self._sub_say("info", f"The {info[6]} download page is open. Install it, then click the card again.")
+            return
+        if facts.get("signed_in"):
+            sub_choose(name)
+            self._paint_subs()
+            self._sub_say("ok", f"{info[1]} now does Mint's thinking. Change it any time in Settings.")
+            return
+        self.sub_busy = name
+        self._paint_subs()
+        self._sub_say("busy", "Sign in in the browser that just opened." if name != "google" else
+                      "Sign in with Google in the browser, then copy the code it shows.")
+
+        def run():
+            def url(_link):
+                AppHelper.callAfter(self._sub_ask_code)
+            ok = sub_sign_in(name, url)
+            note = ""
+            if not ok:
+                try:
+                    note = sub_plan(name).login_note()
+                except Exception:
+                    note = ""
+            facts_now = sub_facts(name) if ok else self.sub_facts.get(name) or {}
+            AppHelper.callAfter(self._sub_signed_in, name, ok, note, facts_now)
+        threading.Thread(target=run, name="onboarding-subscribe", daemon=True).start()
+
+    def _sub_ask_code(self) -> None:
+        if self.view is None or PAGES[self.page] != "subscribe":
+            return
+        self._sub_code_row(True)
+        field = self.fields.get("google_code")
+        if field is not None:
+            try:                                             # a code (or its page's address) already copied: prefilled,
+                from mint.agents import agy_plan                  # never sent until the user presses Done
+                text = AppKit.NSPasteboard.generalPasteboard().stringForType_(AppKit.NSPasteboardTypeString) or ""
+                if agy_plan.looks_like_code(str(text)):
+                    field.setStringValue_(str(text).strip())
+            except Exception:
+                pass
+            self.window.makeFirstResponder_(field)
+
+    def _sub_submit_code(self) -> None:
+        from mint.agents import agy_plan
+        field = self.fields.get("google_code")
+        text = str(field.stringValue() if field is not None else "").strip()
+        if not text:
+            text = str(AppKit.NSPasteboard.generalPasteboard().stringForType_(AppKit.NSPasteboardTypeString) or "")
+        if agy_plan.submit_code(text):
+            self._sub_say("busy", "Checking with Google…")
+        else:
+            self._sub_say("bad", "That doesn't look like Google's code. Copy it again from the page.")
+
+    def _sub_cancel(self) -> None:
+        name, self.sub_busy = self.sub_busy, ""
+        if name:
+            try:
+                sub_cancel(name)
+            except Exception:
+                log.exception("cancel sign-in")
+        self._sub_code_row(False)
+        self._sub_say("info", "")
+        self._paint_subs()
+
+    def _sub_signed_in(self, name: str, ok: bool, note: str, facts: dict) -> None:
+        if self.sub_busy != name:                           # cancelled meanwhile
+            return
+        self.sub_busy = ""
+        if self.view is None or PAGES[self.page] != "subscribe":
+            return
+        self._sub_code_row(False)
+        info = next(i for i in SUBSCRIPTIONS if i[0] == name)
+        if ok:
+            self.sub_facts[name] = {"installed": True, "signed_in": True}
+            self._paint_subs()
+            self._sub_say("ok", f"Signed in. {info[1]} now does Mint's thinking.")
+            for orb, _host in self.orbs:
+                orb.celebrate()
+        else:
+            self._paint_subs()
+            self._sub_say("bad", note or f"{info[1]} didn't sign in. Click the card to try again.")
 
     def _page_voice(self, page) -> list:
         items = self._heading(page, "Voice", "Pick my voice.",
@@ -1924,6 +2209,8 @@ class Onboarding:
                     _save_jev_key(typed)
                 except Exception:
                     log.exception("saving the TypeSafe key")
+        elif name == "subscribe" and getattr(self, "sub_busy", ""):
+            self._sub_cancel()
         elif name == "voice" and self.voice and self.voice != str(prefs.get("voice_name") or config.VOICE):
             prefs.set("voice_name", self.voice)
         elif name == "hear" and getattr(self, "mic_test", None) is not None:
@@ -1993,7 +2280,7 @@ class Onboarding:
         if self.view is not None:
             self._leave()
             if not self.tour_only:
-                prefs.set("onboarding_page", int(self.page))
+                prefs.set("onboarding_step", PAGES[self.page])
             self.view = None
 
     # --- events -------------------------------------------------------------------------------------------
@@ -2028,6 +2315,8 @@ class Onboarding:
         if PAGES[self.page] == "connect" and field is self.fields.get("gemini_key"):
             if str(field.stringValue()).strip():
                 self._check_key(str(field.stringValue()))
+        elif PAGES[self.page] == "subscribe" and field is self.fields.get("google_code"):
+            self._sub_submit_code()
 
     def focus(self, field, on: bool) -> None:
         box = self.boxes.get(objc.pyobjc_id(field))
@@ -2110,8 +2399,5 @@ def resume_if_unfinished() -> bool:
 
 def resume() -> None:
     """From any thread: setup again, at the page it was closed on."""
-    try:
-        page = int(prefs.get("onboarding_page") or 0)
-    except (TypeError, ValueError):
-        page = 0
-    show(max(0, min(page, len(PAGES) - 1)))
+    saved = prefs.get("onboarding_step") or prefs.get("onboarding_page")
+    show(resume_page(saved))

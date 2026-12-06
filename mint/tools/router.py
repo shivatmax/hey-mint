@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -128,9 +129,26 @@ _CHAT = set("how what who why when where which are was were hey hi hello mint th
             "great nice cool sorry please tell".split())     # words of chat, not of a job
 
 
+LIVE_FAMILY = "meeting notes, minutes, action items and past meetings"
+_LIVE_YES = re.compile(r"(?:(?:ok|okay|yes|yeah|yep|sure|alright|fine)[, ]*)?(?:please )?(?:do it|do that|go ahead|"
+                       r"go for it|yes please|create it|make it|send it|add it)(?: now| please)?|"
+                       r"(?:not that one|skip (?:it|that)|no,? (?:skip|don'?t)(?: it| that)?)")
+
+
+def _live_suggestion() -> bool:
+    """A suggestion from the call (meeting_live) is waiting for a yes."""
+    try:
+        from mint.tools import meeting_live
+        return meeting_live.last_suggestion() is not None
+    except Exception:
+        return False
+
+
 def by_words(request: str, limit: int = MAX_GROUPS) -> list[str]:
     """Groups whose words, label, tools and how-to share words with the request (idf-weighted)."""
     from mint.tools import diet as tool_diet
+    if _LIVE_YES.fullmatch(" ".join(str(request or "").lower().split()).strip(" .!")) and _live_suggestion():
+        return [LIVE_FAMILY]                       # "OK, do it" right after an in-call suggestion (meeting_live.py)
     wanted = set(tool_diet._words(request)) - _CHAT
     if not wanted:
         return []

@@ -1022,7 +1022,8 @@ class Mint:
         meetings.call_started(app)
         if meetings.is_recording() or meetings.phase():
             return
-        if prefs.get("meeting_auto_record"):
+        mode = meetings.record_mode(app)        # the user's rule for this app / site (meeting_rules.py)
+        if mode == "auto":
             def go():
                 try:
                     print(f"  [meeting auto-record] {meetings.start()}", flush=True)
@@ -1030,7 +1031,7 @@ class Mint:
                     log.warning("auto-record failed", exc_info=True)
             threading.Thread(target=go, daemon=True, name="meeting-auto-record").start()
             return
-        if not prefs.get("meeting_offer"):
+        if mode == "never":
             return
         if time.monotonic() - getattr(self, "_meeting_offered", -1e9) < 1800:
             return
@@ -4158,7 +4159,7 @@ class Mint:
                 or any(run.active for run in hub.runs.values()) or hub._finished or hub._outbox)
         if busy:
             return False
-        # A background screen watch (wait_until_done) reports back later; a Codex
+        # A background screen watch (wait_until_done) reports back later; a Cody
         # run finished recently can be resumed ("make it darker") only while its
         # Run is in memory.
         try:
@@ -4181,7 +4182,7 @@ class Mint:
         except Exception:
             pass
         now = time.time()
-        if any(run.agent.get("runner") == "codex" and run.finished and now - run.finished < 1800
+        if any(run.agent.get("runner") in ("cody", "codex") and run.finished and now - run.finished < 1800
                for run in hub.runs.values()):
             return False
         hud = getattr(self.ui, "hud", None)

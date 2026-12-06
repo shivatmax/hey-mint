@@ -174,11 +174,20 @@ def _generate(contents, models=None, json_mode=True, think: bool = True):
     """First model in the chain that answers. -> (text, model). think=False: no thinking where the model allows it -
     a box or a point from a picture needs none, and with it a call took over 12 s (the timeout) on 10 Oct."""
     from google.genai import types
+    if not models:                       # the user's Claude plan first when it is their brain (5 Dec: as right, faster)
+        try:
+            from mint.core import llm
+            if llm.claude_thinks("pointing"):
+                from mint.agents import claude_plan
+                return llm._claude_look(contents, json_mode, reuse=True), claude_plan.model()
+        except Exception as error:
+            _debug(f"Claude didn't point ({str(error)[:80]}); Gemini instead")
     client = _client()
     last = None
-    for model in models or VISION_MODELS:
-        if time.monotonic() < _dead.get(model, -1e9):
-            continue
+    chain = list(models or VISION_MODELS)
+    alive = [m for m in chain if time.monotonic() >= _dead.get(m, -1e9)]
+    # Every one benched: ask the one back soonest (one try, not the whole chain - an outage must fail fast).
+    for model in alive or [min(chain, key=lambda m: _dead.get(m, -1e9))]:
         try:
             extra = {"response_mime_type": "application/json"} if json_mode else {}
             if not think and model not in _NO_THINK_OFF:
@@ -201,11 +210,18 @@ def _generate(contents, models=None, json_mode=True, think: bool = True):
                 _dead[model] = time.monotonic() + 3600
             elif any(code in text for code in ("429", "503", "404", "RESOURCE_EXHAUSTED", "UNAVAILABLE")):
                 _dead[model] = time.monotonic() + 300
+            elif _timed_out(error):         # hung for the whole 12 s: the next look skips it for a minute
+                _dead[model] = time.monotonic() + 60
             _debug(f"{model} failed: {str(error)[:80]}")
     raise RuntimeError(f"no vision model answered: {str(last)[:120]}")
 
 
 _NO_THINK_OFF: set[str] = set()
+
+
+def _timed_out(error: Exception) -> bool:
+    from mint.core import llm
+    return llm._timed_out(error)
 
 
 def _json(text: str):

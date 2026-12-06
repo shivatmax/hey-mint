@@ -406,6 +406,35 @@ def main() -> int:
     if not args.text:
         threading.Thread(target=recheck_connections, name="recheck-connections", daemon=True).start()
 
+    def meetings_upkeep() -> None:
+        """Meetings v2, once at start and then daily: meeting audio older than the 15/30-day window goes (the notes
+        stay), the last days' minutes, the search index; the brief before calendar meetings when turned on."""
+        time.sleep(60)
+        log = logging.getLogger("mint.tools.meetings")
+        from mint.tools import meeting_context
+        from mint.core import prefs
+        try:
+            if prefs.get("meeting_brief"):
+                meeting_context.start_watch()
+        except Exception:
+            log.exception("meeting brief")
+        while True:
+            try:
+                from mint.tools import meeting_window
+                from mint.tools import minutes
+                steps = ((meeting_window, "sweep"), (minutes, "update_recent"), (meeting_context, "reindex_all"))
+            except Exception:
+                log.exception("meetings upkeep")
+                steps = ()
+            for module, step in steps:
+                try:
+                    getattr(module, step)()
+                except Exception:
+                    log.exception("%s.%s", module.__name__, step)
+            time.sleep(24 * 3600)
+    if not args.text:
+        threading.Thread(target=meetings_upkeep, name="meetings-upkeep", daemon=True).start()
+
     from mint.tools import fastinput
     if not args.text and not fastinput.has_accessibility():
         print("Note: no Accessibility permission yet, so clicking, typing, scrolling and key presses in\n"
@@ -633,8 +662,13 @@ def main() -> int:
                                         "those files in Finder.")
             return
         mint.refresh_voice_lock()           # also reloads the wake word: back to the general model
+        try:
+            from mint.tools import meeting_voices        # the voices Mint learned from meetings go too
+            meeting_voices.forget_all()
+        except Exception:
+            logging.getLogger("mint.tools.meetings").exception("forgetting meeting voices")
         print(f"  [voice forgotten: {len(gone)} file(s) deleted - voiceprints, enrolment recordings, "
-              "personal wake model]", flush=True)
+              "personal wake model, meeting voices]", flush=True)
 
     settings_window = [None]
 

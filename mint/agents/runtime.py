@@ -98,7 +98,7 @@ class Run:
         self.files: list[str] = []
         self.model = ""
         self.task_handle: asyncio.Task | None = None
-        self.thread_id: str | None = None      # Codex runs: the session to resume for follow-ups
+        self.thread_id: str | None = None      # Cody's runs: the Codex / Claude Code session to resume for follow-ups
         self.parent: Run | None = None         # the agent that asked this one for help (None: Mint)
         self.depth = 0
         self.mission: team.Mission | None = None
@@ -128,7 +128,7 @@ class Run:
             line += f" - result: {self.result[:300]}"
         if self.files:
             line += f" - files: {', '.join(self.files[-5:])}"
-        if self.agent.get("runner") == "codex":
+        if registry.is_coder(self.agent):
             line += f" - folder: {self.agent['workspace']}"
         return line
 
@@ -230,7 +230,13 @@ class Hub:
         from mint.tools import automations
         if automations.refused():              # the user said "pause everything"
             return automations.refused()
+        folder = str(folder or "").strip()                 # stripped once here; this value is used everywhere below
         agent = registry.get(agent_name)
+        if agent is not None and registry.is_coder(agent):
+            agent = registry.resolve_coder(agent)         # Cody: its engine (Claude Code or Codex) and model, now
+            unsafe = registry.folder_problem(folder) if folder else ""
+            if unsafe:
+                return f"NOT STARTED: {unsafe}"
         if agent is None:
             names = ", ".join(a["name"] for a in registry.active())
             return f"There is no agent called '{agent_name}'. Agents: {names}. Or create one with create_agent."
@@ -258,7 +264,7 @@ class Hub:
         wanted = deliver.find(task, save_to)
         run.destination, refused = deliver.Destination.parse(wanted)
         busy = [r for r in self.runs.values() if r.active and r.name == agent["name"]]
-        codex_run = agent.get("runner") == "codex"
+        codex_run = registry.is_coder(agent)
         if folder:
             run.agent = dict(agent, workspace=str(Path(folder).expanduser()))
         elif codex_run:
@@ -278,7 +284,9 @@ class Hub:
         async def start():
             run.task_handle = asyncio.create_task(self._run(run))
         self._call(start())
-        how = (f"{models[0]} in Codex, thinking {effort}, in {run.agent['workspace']}" if codex_run else
+        engine = registry.ENGINE_NAMES.get(agent.get("engine"), "Codex")
+        shown = "its default model" if models[0] == "auto" else models[0]
+        how = (f"{engine} ({shown}), thinking {effort}, in {run.agent['workspace']}" if codex_run else
                f"{models[0]} via {provider}, thinking {effort}" + (f" ({note})" if note else ""))
         also = f" It runs alongside {len(busy)} other {agent['name']} task(s)." if busy else ""
         crew = ("" if codex_run or helpers == [] else
@@ -347,8 +355,8 @@ class Hub:
 
     def steer(self, ref: str, message: str, thinking: str | None = None) -> str:
         run = self.find(ref)
-        if run is not None and not run.active and run.thread_id and run.agent.get("runner") == "codex":
-            # A change to a finished build: continue the same Codex session.
+        if run is not None and not run.active and run.thread_id and registry.is_coder(run.agent):
+            # A change to a finished build: continue the same Claude Code / Codex session.
             if thinking in providers.EFFORTS:
                 run.effort = thinking
             run.inbox.append(message)
@@ -444,22 +452,27 @@ class Hub:
                 + team.team_prompt(run, registry.active()))
 
     async def _run_codex(self, run: Run, follow_up: bool = False) -> None:
+        """Cody's job, on the engine the run started with (a follow-up resumes the same engine's session)."""
+        from mint.agents import claude_code
         from mint.agents import codex
+        if run.agent.get("engine") not in registry.ENGINES:
+            run.agent = registry.resolve_coder(run.agent)       # (a helper's or older run: decide it now)
+        engine = claude_code if registry.engine_of(run.agent) == "claude" else codex
         run.status = "working"
         # A follow-up starts again (its orb had flown home), showing the change.
         self.emit("start", run, run.inbox[-1] if follow_up and run.inbox else run.task)
         try:
-            status, result = await codex.run(self, run, Path(run.agent["workspace"]).expanduser())
+            status, result = await engine.run(self, run, Path(run.agent["workspace"]).expanduser())
         except asyncio.CancelledError:
             await self._end(run, "stopped", "Cancelled.")
             raise
         except Exception as error:
-            log.exception("codex run %s crashed", run.id)
+            log.exception("coding run %s crashed", run.id)
             status, result = "failed", f"{type(error).__name__}: {str(error)[:300]}"
         await self._end(run, status, result)
 
     async def _run(self, run: Run, follow_up: bool = False) -> None:
-        if run.agent.get("runner") == "codex":
+        if registry.is_coder(run.agent):
             return await self._run_codex(run, follow_up)
         agent = run.agent
         workspace = Path(run.agent["workspace"]).expanduser()
@@ -678,7 +691,7 @@ class Hub:
                 return "Nothing to share."
             mission.note(run.name, note)
             for other in mission.active():
-                if other is not run and other.agent.get("runner") != "codex":
+                if other is not run and not registry.is_coder(other.agent):
                     other.inbox.append(f"[Team note from {run.name}] {note}")
             self.emit("progress", run, f"shared a note")
             return "Shared on the team board."
@@ -706,6 +719,8 @@ class Hub:
         """Start a teammate on part of `parent`'s task (on the loop)."""
         mission = parent.mission
         agent = registry.get(agent_name)
+        if agent is not None and registry.is_coder(agent):
+            agent = registry.resolve_coder(agent)         # Cody: its engine and model, decided now
         if agent is None:
             return f"There is no agent called '{agent_name}' (see list_team)."
         if registry.unusable(agent):
@@ -749,7 +764,7 @@ class Hub:
         except ValueError:
             where = folder
         files = f" Its files (read_file): {', '.join(str(where / f) for f in child.files[-8:])}." \
-            if child.files and child.agent.get("runner") != "codex" else ""
+            if child.files and not registry.is_coder(child.agent) else ""
         return f"{child.name} {status}: {result[:6000]}{files}"
 
     async def _end(self, run: Run, status: str, result: str) -> None:
@@ -778,7 +793,7 @@ class Hub:
         working = [f for f in run.files if Path(f).expanduser() not in run.delivered]
         where = delivered + (f" {'Working files' if delivered else 'Files'} are in {run.agent['workspace']}: "
                              f"{', '.join(working[-6:])}."
-                             if working and run.agent.get("runner") != "codex" else "")
+                             if working and not registry.is_coder(run.agent) else "")
         job = run.agent.get("runner") in ("mint", "detached")
         try:
             from mint.knowledge.conversation import memory

@@ -3,7 +3,7 @@
 A mission is everything that grows out of one task Mint hands out. The agent
 Mint gave it to leads; it may hand well-scoped pieces to teammates (ask_agent,
 or ask_agents for several in parallel) - Sage writing a report asks Astra for
-the research, Luna asks Codex to build the page. Helpers may recruit helpers of
+the research, Luna asks Cody to build the page. Helpers may recruit helpers of
 their own, within limits. Only the lead reports back to Mint.
 
 Built on the supervisor pattern with a shared blackboard, the common advice for
@@ -30,6 +30,7 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 import json
+import os
 import logging
 import re
 import threading
@@ -53,7 +54,7 @@ SCHEMAS = {
     "ask_agent": {
         "description": (
             "Hand a well-scoped piece of your task to a teammate and wait for its result (e.g. Sage asks "
-            "Astra for the research, Luna asks Codex to build a page). Only when their specialty clearly "
+            "Astra for the research, Luna asks Cody to build a page). Only when their specialty clearly "
             "helps; do small things yourself. Write a complete brief: objective, what to return and in "
             "what format, sources/constraints, and what NOT to do (so work is not duplicated)."),
         "parameters": {"type": "object", "properties": {
@@ -105,7 +106,9 @@ class Mission:
         self.board.append((agent, text.strip(), time.time()))
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            with open(self.root / "board.md", "a") as f:
+            # the board is in the mission folder, which a coding job controls: never append through a symlink
+            fd = os.open(self.root / "board.md", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "a") as f:
                 f.write(f"- **{agent}** ({dt.datetime.now():%H:%M}): {text.strip()}\n")
         except OSError:
             pass
@@ -159,7 +162,7 @@ def team_prompt(run, agents: list[dict]) -> str:
     if can_delegate:
         text += (f"\nTeammates you can call:\n{roster}\n"
                  "Use a teammate only when their specialty clearly helps (research -> the researcher, building "
-                 "code or a site -> the builder/Codex, a long document -> the writer); do the rest yourself. "
+                 "code or a site -> the builder/Cody, a long document -> the writer); do the rest yourself. "
                  "Scale it to the task: usually none or one helper; 2-4 in parallel (ask_agents) for "
                  "independent parts. Give each a complete brief (objective, what to return, boundaries). "
                  "Never re-delegate what a helper returned - use it and finish.")

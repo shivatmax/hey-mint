@@ -279,7 +279,7 @@ def relink(text: str, depth: int, here: str | None, where: dict, hashes: bool = 
             return f'href="{"" if page == here else page}#{target}"'
         return f'href="docs/{page}#{target}"'
 
-    text = re.sub(r'\b(href|src|poster)="([^"]*)"', nest, text)
+    text = re.sub(r'\b(href|src|srcset|poster)="([^"]*)"', nest, text)
     text = re.sub(r'href="(%sdocs)#([\w-]+)"' % re.escape(up), anchor, text)
     if depth or hashes:
         text = re.sub(r'href="(#)([\w-]+)"', lambda m: m.group(0) if where.get(m.group(2)) == here else anchor(m), text)

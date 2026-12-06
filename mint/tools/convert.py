@@ -526,7 +526,7 @@ def _extract_tables(content: list, what: str) -> list[dict]:
               "YYYY-MM-DD when the date is certain, otherwise as written. Empty cells as null. A list of records "
               "that is not drawn as a table (contacts, transactions, search results) becomes a table too. "
               'Menus, buttons and page furniture are not data. No data at all: {"sheets": []}.')
-    text, _model = llm.generate([*content, prompt], MODELS, json_mode=True)
+    text, _model = llm.see([*content, prompt], MODELS, json_mode=True, kind="tables")
     data = llm.parse_json(text)
     sheets = data.get("sheets") if isinstance(data, dict) else data if isinstance(data, list) else []
     out = []
@@ -1301,7 +1301,9 @@ def _translate_piece(piece: str, language: str, other_script: bool = False) -> s
     tags = len(re.findall(r"<[a-zA-Z/]", piece))
     text = ""
     for attempt in range(2):
-        answer, _model = llm.generate(prompt, MODELS[attempt:] if attempt else MODELS)
+        # Claude first (the user's brain), Gemini's chain after; the second try goes straight to Gemini
+        answer, _model = (llm.see(prompt, MODELS, kind="translate") if not attempt
+                          else llm.gemini(prompt, MODELS[attempt:]))
         answer = re.sub(r"^\s*```(?:html)?\s*|\s*```\s*$", "", answer.strip())
         if len(re.findall(r"<[a-zA-Z/]", answer)) >= 0.8 * tags and len(answer) > 0.2 * len(piece):
             text = answer
@@ -1316,11 +1318,11 @@ def _translate_piece(piece: str, language: str, other_script: bool = False) -> s
     if left:
         log.info("%d of %d texts came back untranslated; translating them on their own", len(left), len(source))
         try:
-            answer, _model = llm.generate(
+            answer, _model = llm.see(
                 f"Translate each of these texts from a document into natural {language}, in its own script. Keep "
                 "numbers, names, URLs and any HTML entities as they are. Return JSON {\"translations\": [...]} with "
                 "exactly one translation per text, in the same order.\n\n" + json.dumps(left, ensure_ascii=False),
-                MODELS, json_mode=True)
+                MODELS, json_mode=True, kind="translate")
             done = llm.parse_json(answer).get("translations") or []
             if len(done) == len(left):
                 for original, translated in zip(left, done):

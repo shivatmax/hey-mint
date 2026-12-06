@@ -59,4 +59,4 @@ def test_setup_itself_still_saves_where_it_was(monkeypatch):
     ob, left, saved = _tour(monkeypatch)
     ob.tour_only = False
     ob.closed()
-    assert saved == [("onboarding_page", onboarding.PAGES.index("tour"))]
+    assert saved == [("onboarding_step", "tour")]

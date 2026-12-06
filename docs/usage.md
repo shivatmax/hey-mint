@@ -36,7 +36,7 @@ Two models, each doing what it is best at:
 | **Gemini Live** (`gemini-3.8-live`, falls back to `3.1-flash-live` on quota) | Listens, talks, reasons, plans, and calls tools |
 | **Jev** (TypeSafe `jev-latest`) | Fast, calibrated choices from real lists: which control to click, which skill fits, which memories are relevant, which app you meant, whether a remark was meant for Mint. About a second per decision |
 | Gemini Flash (lite first) | Background work: conversation summaries, fact extraction, writing skills, vision grounding |
-| GPT-6 Luna / Codex | Sub-agents for long background jobs (research, code, documents, building sites) |
+| GPT-6 Luna / Cody (Claude Code or Codex) | Sub-agents for long background jobs (research, code, documents, building sites) |
 
 Mint acts through **79 tools**. Wherever it can, it uses a direct route (an API,
 the accessibility tree, a menu command, AppleScript) rather than guessing pixels.
@@ -776,7 +776,7 @@ a fresh session from it), "clear the chat", "start a new session".
 
 Named background agents with their own colour, models and tools (`agents.json`):
 **Astra** (research, sourced briefs), **Luna** (code, RL environments), **Sage**
-(long documents), **Codex** (builds sites and apps with OpenAI Codex). They start on OpenAI's
+(long documents), **Cody** (builds sites and apps with Claude Code or OpenAI Codex, your pick). They start on OpenAI's
 GPT-6 Luna; you can give any agent other models, and make your own agents.
 
 ### Models, providers and backups (Settings ▸ Models & agents)

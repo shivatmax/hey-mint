@@ -826,6 +826,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         earlier = _earlier_part(title, now)
         if earlier is not None:
             meta["continues"] = earlier.name
+        _v2_at_start(meta)
         _write_meta(folder, meta)
         try:
             proc = subprocess.Popen([str(binary), "record", "--out", str(folder), "--seconds", str(MAX_RECORDING)]
@@ -867,6 +868,8 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
             _drop(rec)
             shutil.rmtree(folder, ignore_errors=True)
         return f"Could not record: {error}"
+    if not rec.get("stopping"):
+        _v2_live_start(rec, folder)              # (also while macOS still asks for the recording permission)
     if tracks is None:
         return (f"Starting to record '{title}'. macOS may be asking for permission to record the microphone "
                 "or system audio - approve it.")
@@ -896,6 +899,7 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
     """Close the recorder's paperwork for `rec` and start the transcript and notes in the background."""
     global _rec
     _stop_video(rec)
+    _v2_live_stop(rec)
     folder = rec["folder"]
     with _lock:
         if _rec is rec:
@@ -1219,6 +1223,8 @@ def _process_one(folder: Path) -> dict:
                 _announce_ready(done, (Path(done["folder"]) / "notes.md").read_text()[:2500])
             except OSError:
                 pass
+            if not (WORKER or LITE):
+                _v2_review(Path(done["folder"]))
         return done
     except Exception as error:
         log.exception("resuming %s", folder.name)
@@ -1780,10 +1786,26 @@ def write_notes(folder: Path, transcript: str, meta: dict) -> tuple[str, str]:
     from mint.core import llm
     given = meta.get("title") or ""
     hint = f"; it was recorded as '{given}' - keep that unless it is generic" if given else ""
-    prompt = _NOTES.format(title_hint=hint, when=_when(meta) or "unknown",
-                           length=_duration(float(meta.get("seconds") or 0))) + transcript[:400_000]
+    templates = _v2("meeting_templates")
+    template = None
+    if templates is not None:
+        try:
+            template = meta.get("template") or templates.pick(meta, transcript[:3000])
+            prompt = templates.build_prompt(template, hint, _when(meta) or "unknown",
+                                            _duration(float(meta.get("seconds") or 0))) + transcript[:400_000]
+        except Exception:
+            log.info("note template", exc_info=True)
+            template = None
+    if template is None:
+        prompt = _NOTES.format(title_hint=hint, when=_when(meta) or "unknown",
+                               length=_duration(float(meta.get("seconds") or 0))) + transcript[:400_000]
     text, model = llm.think(prompt, NOTES_MODELS, kind="meeting notes", with_model=True, errors=True)
     text = (text or "").strip()
+    if template is not None:
+        meta["template"] = template                      # process() writes meta
+        if templates.is_nothing(text):
+            return (f"# {meta.get('title') or 'Meeting'}\n\n**Date:** {_when(meta)}\n\n"
+                    "Nothing to summarize: no real discussion was recorded.\n"), model
     if not text:
         raise RuntimeError("no model wrote the notes")
     if text.startswith("```"):
@@ -1843,6 +1865,11 @@ def process(folder: Path, compress: bool = True) -> dict:
             meta["seconds"] = round(max(sizes) / 32000, 1) if sizes else max([r["s"] for r in rows] or [0])
         transcript = transcript_markdown(rows, meta)
         (folder / "transcript.md").write_text(transcript)
+        if report.get("engine"):
+            meta["engine"] = report["engine"]
+        named = _v2_name_speakers(folder, meta, report)
+        if named:
+            transcript = (folder / "transcript.md").read_text()
         meta["lines"] = len(rows)
         with _lock:
             _processing[key] = "writing notes"
@@ -1857,7 +1884,10 @@ def process(folder: Path, compress: bool = True) -> dict:
         (folder / "notes.md").write_text(notes)
         for name in ("notes so far.md", "transcript so far.md"):
             (folder / name).unlink(missing_ok=True)
-        (folder / "transcript.md").write_text(transcript_markdown(rows, meta))   # with the final title
+        final = transcript_markdown(rows, meta)                                   # with the final title
+        if named and "\n" in transcript:
+            final = final.split("\n", 1)[0] + "\n" + transcript.split("\n", 1)[1]   # ... and the speakers' names
+        (folder / "transcript.md").write_text(final)
         # Anything left out: "partial", and the audio stays as it is (WAV) for action=retry.
         complete = not failed and not cut
         meta["status"] = "done" if complete else "partial"
@@ -1868,6 +1898,7 @@ def process(folder: Path, compress: bool = True) -> dict:
                 meta.pop(field, None)
         meta.pop("error", None)
         _write_meta(folder, meta)
+        _v2_learn_voices(folder, meta)                  # before _compress: it reads the call's WAV
         if compress and complete:
             _compress(folder)
         # A generic folder name ("Meeting") gets the title the notes found.
@@ -1876,6 +1907,7 @@ def process(folder: Path, compress: bool = True) -> dict:
             folder.rename(wanted)
             folder = wanted
         meta["folder"] = str(folder)
+        _v2_after_notes(folder, meta)
         return meta
     except Exception as error:
         log.exception("meeting notes failed")
@@ -1993,6 +2025,7 @@ def _process_and_tell_locked(folder: Path) -> None:
             except OSError:
                 pass
             _announce_ready(meta, notes)      # before the "writing" state ends: the capsule opens THIS meeting
+            _v2_review(Path(meta["folder"]))
     finally:
         with _lock:
             _processing.pop(str(folder), None)     # queued by _finish_recording/_queue: never left behind
@@ -2322,6 +2355,70 @@ def worker_log() -> Path:
     return folder / "meeting-worker.log"
 
 
+# --- Meetings v2 (meeting_hooks.py): loaded on first use, so Mint Lite's import of this module stays small ---------
+
+def _hooks():
+    import importlib
+    return importlib.import_module(f"{__package__}.meeting_hooks")
+
+
+def record_mode(app: str, audit: bool = True) -> str:
+    """"auto" (record), "ask" (offer) or "never" for a call `app` holds the mic in (meeting_hooks.record_mode)."""
+    return _hooks().record_mode(app, audit)
+
+
+def _v2(*args, **kwargs):
+    return _hooks()._v2(*args, **kwargs)
+
+
+def v2_external_ask(*args, **kwargs):
+    return _hooks().v2_external_ask(*args, **kwargs)
+
+
+def _v2_at_start(*args, **kwargs):
+    return _hooks()._v2_at_start(*args, **kwargs)
+
+
+def _v2_spawn(*args, **kwargs):
+    return _hooks()._v2_spawn(*args, **kwargs)
+
+
+def _v2_live_start(*args, **kwargs):
+    return _hooks()._v2_live_start(*args, **kwargs)
+
+
+def _v2_live_stop(*args, **kwargs):
+    return _hooks()._v2_live_stop(*args, **kwargs)
+
+
+def _v2_name_speakers(*args, **kwargs):
+    return _hooks()._v2_name_speakers(*args, **kwargs)
+
+
+def _v2_learn_voices(*args, **kwargs):
+    return _hooks()._v2_learn_voices(*args, **kwargs)
+
+
+def _v2_after_notes(*args, **kwargs):
+    return _hooks()._v2_after_notes(*args, **kwargs)
+
+
+def _v2_has_items(*args, **kwargs):
+    return _hooks()._v2_has_items(*args, **kwargs)
+
+
+def _v2_review(*args, **kwargs):
+    return _hooks()._v2_review(*args, **kwargs)
+
+
+def _v2_spawn_review(*args, **kwargs):
+    return _hooks()._v2_spawn_review(*args, **kwargs)
+
+
+def _v2_worker(*args, **kwargs):
+    return _hooks()._v2_worker(*args, **kwargs)
+
+
 def spawn_worker(folder: Path | str):
     """Start the notes worker for a recorded folder, detached. -> the Popen, or None when one already runs for it."""
     folder = Path(folder)
@@ -2340,8 +2437,10 @@ def spawn_worker(folder: Path | str):
 def _worker_main(argv: list[str]) -> int:
     """`process <folder>`: transcript, speakers and notes for one recorded meeting, then the notification. 0 written (done
     or partial), 1 failed, 2 bad arguments, 3 another process is already writing it."""
+    if len(argv) == 2 and argv[0] in ("live", "review") and Path(argv[1]).is_dir():
+        return _v2_worker(argv[0], Path(argv[1]))
     if len(argv) != 2 or argv[0] != "process":
-        print("usage: python -m mint.tools.meetings process <meeting folder>", file=sys.stderr)
+        print("usage: python -m mint.tools.meetings process|live|review <meeting folder>", file=sys.stderr)
         return 2
     folder = Path(argv[1])
     if not folder.is_dir():
@@ -2362,6 +2461,7 @@ def _worker_main(argv: list[str]) -> int:
             _processing.pop(str(folder), None)
     print(f"  {time.strftime('%H:%M:%S')} [meeting notes: {result.get('status')}]", flush=True)
     if result.get("status") in ("done", "partial"):
+        _v2_spawn_review(Path(result.get("folder") or folder))
         return 0
     return EXIT_PERMANENT if result.get("no_audio") else EXIT_TRANSIENT
 

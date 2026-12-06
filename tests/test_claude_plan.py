@@ -317,7 +317,7 @@ def test_sign_out_closes_sessions_even_when_logout_fails(fake, monkeypatch):
 
     def boom(*a, **k):
         raise sp.TimeoutExpired("claude auth logout", 20)
-    monkeypatch.setattr(claude_plan.subprocess, "run", boom)
+    monkeypatch.setattr(claude_plan, "run_group", boom)
     assert claude_plan.sign_out() is False
     assert claude_plan.running() == 0
     with claude_plan._status_lock:
@@ -327,7 +327,7 @@ def test_sign_out_closes_sessions_even_when_logout_fails(fake, monkeypatch):
 def test_a_status_check_in_flight_cannot_undo_a_sign_out(fake, monkeypatch):
     """Audit 4 Dec: an `auth status` answer that arrived after sign-out cached 'signed in' for 10 minutes."""
     import threading as th
-    real_run, gate, entered = claude_plan.subprocess.run, th.Event(), th.Event()
+    real_run, gate, entered = claude_plan.run_group, th.Event(), th.Event()
 
     def slow(args, **kw):
         out = real_run(args, **kw)
@@ -335,7 +335,7 @@ def test_a_status_check_in_flight_cannot_undo_a_sign_out(fake, monkeypatch):
             entered.set()
             gate.wait(5)
         return out
-    monkeypatch.setattr(claude_plan.subprocess, "run", slow)
+    monkeypatch.setattr(claude_plan, "run_group", slow)
     claude_plan._forget_status()
     worker = th.Thread(target=claude_plan.status, kwargs={"fresh": True})
     worker.start()
@@ -373,21 +373,21 @@ def test_sign_out_cancels_a_login_still_waiting_in_the_browser(fake, monkeypatch
             return 0
     monkeypatch.setattr(claude_plan.subprocess, "Popen", lambda *a, **k: Proc())
     claude_plan.sign_in()
-    monkeypatch.setattr(claude_plan.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(claude_plan, "run_group", lambda *a, **k: type("R", (), {"returncode": 0})())
     claude_plan.sign_out()
     assert killed and claude_plan._login[0] is None
 
 
 def test_a_failed_status_check_is_unknown_not_signed_out(fake, monkeypatch):
     """Audit 4 Dec: one garbled `auth status` was cached as signed out for 30 s."""
-    real_run, calls = claude_plan.subprocess.run, []
+    real_run, calls = claude_plan.run_group, []
 
     def flaky(args, **kw):
         calls.append(args)
         if len(calls) == 1:
             return type("R", (), {"stdout": "", "returncode": 1})()
         return real_run(args, **kw)
-    monkeypatch.setattr(claude_plan.subprocess, "run", flaky)
+    monkeypatch.setattr(claude_plan, "run_group", flaky)
     claude_plan._forget_status()
     first = claude_plan.status()
     assert first.get("problem") == "unknown"                     # unknown - not "signed out"
@@ -453,7 +453,7 @@ def test_an_unknown_sign_in_state_is_said_as_unknown_and_not_asked_every_step(fa
     def broken(args, **kw):
         calls.append(args)
         return type("R", (), {"stdout": "garbage", "returncode": 1})()
-    monkeypatch.setattr(claude_plan.subprocess, "run", broken)
+    monkeypatch.setattr(claude_plan, "run_group", broken)
     claude_plan._forget_status()
     assert "couldn't check" in claude_plan.problem()
     claude_plan.problem()
@@ -549,12 +549,12 @@ def test_the_event_loop_never_waits_for_a_sign_in_check(fake, monkeypatch):
         claude_plan._status["at"] -= claude_plan.STATUS_TTL + 1
     import threading as th
     on_loop_thread = []
-    real_run = claude_plan.subprocess.run
+    real_run = claude_plan.run_group
 
     def run(*a, **k):
         on_loop_thread.append(th.current_thread() is th.main_thread())
         return real_run(*a, **k)
-    monkeypatch.setattr(claude_plan.subprocess, "run", run)
+    monkeypatch.setattr(claude_plan, "run_group", run)
 
     async def on_loop():
         return claude_plan.problem()
@@ -705,14 +705,14 @@ def test_the_login_pause_lasts_until_the_sign_in_succeeds(fake, monkeypatch):
 
 def test_status_reads_its_json_even_with_text_after_it(fake, monkeypatch):
     out = '{"loggedIn": true, "orgName": "Acme", "subscriptionType": "team", "authMethod": "claude.ai"}\nUpdate available\n'
-    monkeypatch.setattr(claude_plan.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": out, "returncode": 0})())
+    monkeypatch.setattr(claude_plan, "run_group", lambda *a, **k: type("R", (), {"stdout": out, "returncode": 0})())
     claude_plan._forget_status()
     assert claude_plan.status().get("loggedIn") is True
 
 
 def test_an_api_billed_login_is_not_used_for_jobs(fake, monkeypatch):
     out = '{"loggedIn": true, "authMethod": "console_api_key"}'
-    monkeypatch.setattr(claude_plan.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": out, "returncode": 0})())
+    monkeypatch.setattr(claude_plan, "run_group", lambda *a, **k: type("R", (), {"stdout": out, "returncode": 0})())
     claude_plan._forget_status()
     assert "bills API usage" in claude_plan.problem()
 
@@ -739,7 +739,7 @@ def test_sign_in_again_restarts_a_login_left_waiting(fake, monkeypatch):
 
 
 def test_sign_out_lifts_the_login_pause(fake, monkeypatch):
-    monkeypatch.setattr(claude_plan.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(claude_plan, "run_group", lambda *a, **k: type("R", (), {"returncode": 0})())
     claude_plan._auth_failed[0] = time.monotonic()
     assert claude_plan.sign_out() is True
     assert not claude_plan.auth_paused()

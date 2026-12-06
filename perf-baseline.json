@@ -1,0 +1,237 @@
+{
+  "_about": "Hey Mint perf baseline. First full sweep by the perf-guardian, 2026-12-06. Update an entry only when a change is intentional and explained. Budgets are in perf-guardian.md (.claude/agents).",
+  "date": "2026-12-06",
+  "host": "macOS 27.0 (26A428), Apple Silicon. A bare `import AppKit, Quartz` costs 99.3 MB phys_footprint here (the PyObjC floor; ~96 on earlier builds), so the Lite budget is judged as floor + 25 (test_mint_lite) and 'Lite <= 100 MB' is only reachable when the floor is below ~90. Re-run on 27.2 (Darwin 27.2.0): a bare `import AppKit, Quartz` reads 26.6 MB phys_footprint there (not 99.3): the floor moved with the OS again, so judge Lite as floor+15 on the same boot.",
+  "installed_version": "0.9.3",
+  "metrics": {
+    "live_ear_footprint_mb": {
+      "value": 9.8,
+      "budget": 25,
+      "version": "0.9.3",
+      "how": "footprint -p <Ear pid>, installed app, 30 min uptime"
+    },
+    "live_ear_cpu_pct_120s": {
+      "value": 0.0,
+      "budget": 0.3,
+      "version": "0.9.3",
+      "how": "proc_pid_rusage delta over 120 s (tools: /tmp/perf/sample.py)"
+    },
+    "live_ear_wakeups_per_s": {
+      "value": 0.2,
+      "budget": 5,
+      "version": "0.9.3",
+      "how": "ri_interrupt_wakeups delta over 120 s"
+    },
+    "live_lite_footprint_mb": {
+      "value": 581.9,
+      "peak": 974.6,
+      "budget": "floor+15 and <=120",
+      "version": "0.9.3",
+      "status": "FAIL",
+      "how": "footprint -p <Lite pid>; vmmap: 413 MB 'Image IO' = decoded clipboard thumbnails (71 retina PNGs, 31 MB on disk). Fixed in source 2026-12-06 (gfx.picture)."
+    },
+    "live_lite_cpu_pct_120s": {
+      "value": 0.01,
+      "budget": 0.3,
+      "version": "0.9.3",
+      "how": "proc_pid_rusage delta, 120 s"
+    },
+    "live_lite_wakeups_per_s": {
+      "value": 0.47,
+      "budget": 5,
+      "version": "0.9.3",
+      "how": "ri_interrupt_wakeups delta, 120 s"
+    },
+    "live_full_mint_footprint_mb": {
+      "value": 331.5,
+      "peak": 336,
+      "budget": 350,
+      "version": "0.9.3",
+      "how": "footprint -p <mint --hands-free pid>, wake word listening, 30 min uptime"
+    },
+    "live_full_mint_cpu_pct_120s": {
+      "value": 27.6,
+      "budget": 0.3,
+      "version": "0.9.3",
+      "status": "not idle",
+      "how": "120 s window while mode switches (orb/notch) were being exercised by other sessions; a quiet 20 s window right after read 1.4%"
+    },
+    "live_full_mint_wakeups_per_s": {
+      "value": 22.0,
+      "budget": 5,
+      "version": "0.9.3",
+      "status": "FAIL",
+      "how": "ri_interrupt_wakeups delta; sample(1) of the idle process shows the CoreAudio VoiceProcessor + DspLib threads (wake word / echo cancellation) and 3 CFRunLoop timers in 5 s. Not attributed further (no py-spy)"
+    },
+    "live_local_speech_worker_footprint_mb": {
+      "value": 178,
+      "budget": null,
+      "version": "0.9.3",
+      "how": "footprint; worker exits after dictation idle (seen gone within ~5 min)"
+    },
+    "live_agent_mcp_footprint_mb_each": {
+      "value": 16,
+      "budget": null,
+      "version": "0.9.3",
+      "how": "5 long-lived mint.tools.agent_mcp children of Claude Code sessions, 0% CPU"
+    },
+    "app_bundle_mb": {
+      "value": 302,
+      "version": "0.9.3",
+      "how": "du -sh /Applications/Hey Mint.app (runtime 250, app code 44)"
+    },
+    "runtime_support_dir_mb": {
+      "value": 116,
+      "version": "0.9.3",
+      "how": "du -sh ~/Library/Application Support/Hey Mint (models 36, web-profile 60, wake 9)"
+    },
+    "biggest_packages_mb": {
+      "value": {
+        "onnxruntime": 76,
+        "anthropic": 36,
+        "numpy": 14,
+        "PIL": 12,
+        "cryptography": 11,
+        "google": 11,
+        "transcribe_cpp_native": 9
+      },
+      "version": "0.9.3",
+      "how": "du of runtime site-packages"
+    },
+    "dmg_mb": {
+      "value": null,
+      "how": "UNKNOWN: no DMG on this Mac; read it from the release log or GitHub release"
+    },
+    "user_data_dir_mb": {
+      "value": 1700,
+      "version": "0.9.3",
+      "how": "du ~/Library/Application Support/Mint: speech-models 1500 (3 GGUF, on demand), meet-chrome 167, clipboard 31, codex 10, dictations 3.8"
+    },
+    "logs_mb": {
+      "value": 4.6,
+      "version": "0.9.3",
+      "how": "~/Library/Logs/Mint: mint.log 2.8 (rotates at 5 MB x2), tools.log 0.7 (halves at 4 MB), lite.log rotated"
+    },
+    "lite_import_total_ms": {
+      "value": 380,
+      "version": "source 2026-12-06",
+      "how": "python -X importtime, Lite init + file_panel; AppKit 172 ms cum (floor), mint.core.hotkeys 83 ms (ApplicationServices). No mint module has >30 ms self time"
+    },
+    "lite_init_s": {
+      "value": 0.12,
+      "budget": 1.5,
+      "version": "source 2026-12-06",
+      "how": "Lite(hotkeys_on=False).init() wall clock in a scratch process"
+    },
+    "scratch_lite_footprint_idle_mb": {
+      "value": 38.4,
+      "after_120s": 111.1,
+      "budget": "floor(99.3)+15 = 114.3, <=120",
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "0.9.4 candidate (export perf6) with .pyc present, Lite(hotkeys_on=False).init()+start_background(), 3 s, scratch HOME: 38.4 MB = floor 26.6 + 11.8 (0.9.3 source: 38 on the same boot, no change). Without .pyc (PYTHONDONTWRITEBYTECODE=1) the same run reads 49 MB: compiling tools/clipboard.py costs ~10 MB that malloc keeps - the installed app writes pyc to ~/Library/Caches/Hey Mint/pycache, so measure with pyc",
+      "floor_mb": 26.6
+    },
+    "scratch_lite_cpu_pct_120s": {
+      "value": 0.08,
+      "budget": 0.3,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "proc_pid_rusage delta 120 s, python -m-like driver (hotkeys off)"
+    },
+    "scratch_lite_wakeups_per_s": {
+      "value": 1.32,
+      "budget": 5,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "ri_interrupt_wakeups delta 120 s, same run"
+    },
+    "scratch_lite_children": {
+      "value": 0,
+      "budget": 0,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "pgrep -P after 128 s idle"
+    },
+    "clipboard_window_open_100_rows_70_retina_png_mb": {
+      "before": 204,
+      "after": 10,
+      "version": "source 2026-12-06",
+      "how": "ClipboardWindow()._build(); tick(force=True) in-process; 70 PNGs 3456x2234 (200 MB on disk)"
+    },
+    "clipboard_rebuild_growth_mb_per_50": {
+      "before": 15.6,
+      "after": 0.08,
+      "budget": 2,
+      "version": "source 2026-12-06 round 2",
+      "how": "test_clipboard_pictures: 50 rebuilds of 100 text rows, headless child process. Cause: each NEW row costs ~3 KB of AppKit default-zone memory never returned (vmmap: Malloc Small +16 MB, CoreAnimation +2.5 MB; tracemalloc python side only ~100 KB; leaks(1) 20 KB, so reachable, not leaked). Fix: rebuild() reuses row views whose look is unchanged (ClipboardWindow._look)"
+    },
+    "settings_permission_probe_s_per_call": {
+      "value": 30,
+      "second_call": 60,
+      "budget": 0.3,
+      "status": "FAIL",
+      "version": "source 2026-12-06",
+      "how": "vision._probe_other_window() in a scratch process: 30.3 s, then 60.0 s with the 5 s cache expired (CGWindowListCreateImage per other window, no Screen Recording grant)"
+    },
+    "full_mint_idle_wakeups_proposal": {
+      "value": 22,
+      "how": "Not changed. Tap is installTapOnBus bufferSize 4800 (100 ms at 48 kHz) = 10 tap callbacks/s, each doing call_soon_threadsafe into asyncio = ~10 more loop wakeups/s; that is most of the 22. Quiet bypass of voice processing already exists (engine.QUIET_FOR 3 s) and VP is only built when speakers are used. Proposal: bufferSize 9600 (200 ms, within AVAudioNode's 100-400 ms range): ~11/s, no change to rate or model (wake.py re-chunks to 1280 samples); costs up to +100 ms wake latency. Not implemented: needs a live accuracy check, and a scratch VP engine would silence the user's live mic"
+    },
+    "settings_window_open_ms": {
+      "value": 115,
+      "budget": 300,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "SettingsWindow.show('general') cold in a scratch process (HOME temp, system_guard), /tmp/perf6tools/settings_measure.py"
+    },
+    "settings_page_switch_ms_main_thread": {
+      "value": {
+        "models": 150,
+        "speaking": 170,
+        "files": 95,
+        "connectors": 90,
+        "all_others": "<=75"
+      },
+      "before_fix": {
+        "models": 190,
+        "speaking": 130
+      },
+      "budget": 300,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "win.select(page) first visit, each page in turn; includes the 50 ms LOAD_WAIT (shared per page build since the fix) and skeleton bones (~2.5 ms each, shimmer layers). Over the 50 ms main-thread guideline on first visits; revisits use cached facts"
+    },
+    "settings_footprint_after_all_pages_mb": {
+      "value": 139,
+      "budget": 350,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "phys_footprint of the scratch process after visiting all 15 pages (includes the 55 MB AppKit/mint import base), autorelease pool per page as the run loop does"
+    },
+    "settings_open_close_leak_mb_per_20": {
+      "value": 0.0,
+      "budget": 5,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "20 show/close cycles after warm-up: +9 MB in the first 5 cycles (AppKit caches), then flat over 70 cycles (-1.3 MB net). Needs an autorelease pool per cycle like the app's run loop: a bare script loop without one reads +75 MB (harness artefact)"
+    },
+    "settings_leftover_threads": {
+      "value": 0,
+      "budget": 0,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "threading.enumerate() after all pages + 5 s, and after 5x permissions.snapshot(): only MainThread; screen-blind-probe ends by itself (one at a time, single-flight)"
+    },
+    "lite_import_modules_new_in_0_9_4": {
+      "value": [
+        "mint.app.lite_meetings",
+        "mint.tools.meetings (9.9 ms self)"
+      ],
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "python -X importtime, Lite init + file_panel: no module over 30 ms self; no numpy/PIL/httpx/google/pydantic/anthropic; no settings*, agents.*, meeting_* other than those two"
+    },
+    "export_size_mb": {
+      "value": 88,
+      "previous_release_export": null,
+      "version": "source 0.9.4 candidate 2026-12-06",
+      "how": "du -sh /tmp/mint-x/perf6 (r32: 89); mint/ source 8.7 MB vs 8.0 MB in the 0.9.3 tag; requirements.txt and pyproject deps unchanged vs 0.9.3, so the app bundle stays ~302 MB (+0.7 MB)"
+    },
+    "pycache_dir_mb": {
+      "value": 107,
+      "version": "0.9.3 installed",
+      "how": "du ~/Library/Caches/Hey Mint (pycache 107, web-profile 2.5): bounded by the code (one pyc per source file, unchecked-hash), not growing"
+    }
+  }
+}

@@ -258,12 +258,12 @@ def test_claude_test_shows_the_problem_without_asking_gemini(setup, monkeypatch)
 
 
 def test_settings_page_has_the_new_rows_and_model_text():
-    source = (inspect.getsource(settings_models._thinking_section) + inspect.getsource(settings_models._ready_row)
-              + inspect.getsource(settings_models._claude_rows))
-    for words in ("Use it for", "Everything Mint thinks about (recommended)", "Long jobs only",
-                  "Sonnet 5.5 - smarter, slower", "uses your plan's limits fastest", "Ready now?",
-                  "Gemini answers meanwhile."):
-        assert words in source
+    """Since the Settings redesign (6 Dec): the brain row, and each plan's sheet with its model and Test."""
+    source = (inspect.getsource(settings_models._brain_section) + inspect.getsource(settings_models.open_plan_sheet)
+              + inspect.getsource(settings_models._model_options))
+    for words in ("Use it for", "Everything it can (recommended)", "Long jobs only", "Sonnet 5.5 - smarter, slower",
+                  "uses your limits fastest", "Ready now?", "Gemini stays the voice"):
+        assert words in source, words
     assert "claude_plan.problem" in inspect.getsource(settings_models._claude_facts)
 
 
@@ -282,7 +282,7 @@ def test_claude_thinking_runs_with_no_tools_at_all(monkeypatch):
         seen["args"] = args
         return subprocess.CompletedProcess(args, 0, '{"type":"result","is_error":false,"result":"fine"}', "")
     monkeypatch.setattr(claude_plan, "binary", lambda: "/bin/claude")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(claude_plan, "run_group", run)
     assert claude_plan.think("summarise this mail", "system") == "fine"
     args = seen["args"]
     assert args[args.index("--tools") + 1] == ""
@@ -354,7 +354,7 @@ def test_a_prompt_that_looks_like_a_flag_is_never_read_as_one(monkeypatch):
         seen["args"] = args
         return subprocess.CompletedProcess(args, 0, '{"type":"result","is_error":false,"result":"ok"}', "")
     monkeypatch.setattr(claude_plan, "binary", lambda: "/bin/claude")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(claude_plan, "run_group", run)
     claude_plan.think("--dangerously-skip-permissions", "s")
     args = seen["args"]
     assert args[-2:] == ["--", "--dangerously-skip-permissions"]

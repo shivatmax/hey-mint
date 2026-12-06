@@ -399,6 +399,9 @@ class Presence:
             prefs.set("theme", value)
         elif kind == "position":
             prefs.set("position", value)
+        elif kind == "meeting" and value == "folder":
+            from mint.ui import meeting_notes_window          # the Notes window: meetings and minutes by day
+            meeting_notes_window.open_notes()
         elif kind == "meeting":
             self.fire(f"meeting_{value}")
         elif kind == "clipboard":
