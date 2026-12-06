@@ -123,7 +123,10 @@ def test_the_page_builds_offscreen_with_every_state(monkeypatch, brain, dark):
     o._go(onboarding.PAGES.index("subscribe"))
     import time
     deadline = time.time() + 5
-    while len(o.sub_facts) < 3 and time.time() < deadline:
+    def checking():
+        return any(str(e["words"].stringValue()).startswith("Checking") for e in o.sub_cards.values())
+    # the facts arrive first, the cards redraw right after: wait for both (a busy machine ran the asserts between)
+    while (len(o.sub_facts) < 3 or checking()) and time.time() < deadline:
         time.sleep(0.02)
     assert set(o.sub_cards) == {"google", "claude", "chatgpt"}
     words = {n: str(e["words"].stringValue()) for n, e in o.sub_cards.items()}
