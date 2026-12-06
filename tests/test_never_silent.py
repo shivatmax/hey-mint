@@ -23,6 +23,9 @@ class _Live:
     async def send_realtime_input(self, text=None, **_):
         self.sent.append(text)
 
+    async def close(self):
+        self.sent.append("closed")
+
 
 class _Audio:
     playing = False
@@ -55,6 +58,7 @@ def _mint(**kw):
     m._print = m.printed.append
     m._tools_unspoken = 1
     m._flush_playback = lambda: None
+    m.loop = None
     m.__dict__.update(kw)
     return m
 
@@ -66,6 +70,7 @@ def _quiet(monkeypatch):
         from mint import control, live
     monkeypatch.setattr(control, "stopped", lambda: False)
     monkeypatch.setattr(live, "request", lambda: "find the build folder in the chrome extension")
+    monkeypatch.setattr(live, "current_request", lambda: "find the build folder in the chrome extension")
 
 
 def test_quiet_after_tools_asks_the_model_to_answer(monkeypatch):
@@ -100,13 +105,158 @@ def test_no_rescue_when_it_already_spoke_or_the_user_stopped(monkeypatch):
     assert spoke.session.sent == [] and stopped.session.sent == []
 
 
-def test_after_two_rescues_the_user_is_told_instead_of_silence(monkeypatch):
+def test_after_one_nudge_the_next_model_takes_the_request(monkeypatch):
+    """7 Dec: gemini-4-live said nothing after web_search, was nudged twice (2 x 8 s) and then the screen said "ask me
+    again". Now one nudge, then the model is benched and the request goes to the next one at once."""
     _quiet(monkeypatch)
+    from mint.voice import live_models
+    struck, moved = [], []
+    monkeypatch.setattr(live_models, "record", lambda kind, model, env, why: struck.append((kind, model)))
+    monkeypatch.setattr(live_models, "next_attempt", lambda kind, model, env, now=None: ("models/other-live", env))
+    m = _mint(_rescues=session.Mint.MAX_RESCUES,
+              _fresh_retry="find the build folder in the chrome extension")      # (the fresh session was tried)
+
+    async def run():
+        m.loop = asyncio.get_running_loop()
+
+        async def switch(why, at_once=False):
+            moved.append((why, at_once))
+        m._switch_model = switch
+        await m._silence_watch(1, time.monotonic(), 0.2)
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert m.session.sent == []                              # no second nudge, no second wait
+    assert struck == [("silent", session.config.MODEL)] and moved == [("silent after its tool results", True)]
+    assert m._unanswered == "find the build folder in the chrome extension"
+    assert m.ui.said == []                                   # never "ask me again" while another model is there
+
+
+def test_one_nudge_only_then_a_spoken_sorry_when_no_model_is_left(monkeypatch):
+    _quiet(monkeypatch)
+    from mint.voice import live_models
+    monkeypatch.setattr(live_models, "record", lambda *a, **k: None)
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a, **k: None)
+    spoken = []
     m = _mint(_rescues=session.Mint.MAX_RESCUES)
+    m._speak_sorry = spoken.append
     asyncio.run(m._silence_watch(1, time.monotonic(), 0.2))
+    assert session.Mint.MAX_RESCUES == 1
     assert m.session.sent == []
-    assert m.ui.said and "ask me again" in m.ui.said[0]
+    assert m.ui.said and "ask me again" not in m.ui.said[0] and spoken == m.ui.said     # said out loud too
     assert m._window.until != float("inf")                  # now the follow-up window may end
+
+
+def test_first_silence_retries_in_a_fresh_session_on_the_next_key_then_the_next_model(monkeypatch):
+    """7 Dec benchmark: the silences were per session, not per model or key. First one: the same model, fresh
+    session, next key, request sent again - never a 2 minute wait."""
+    _quiet(monkeypatch)
+    from mint.core import gemini_keys
+    from mint.voice import live_models
+    for env in gemini_keys.ENVS:
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "k1")
+    monkeypatch.setenv("GEMINI_API_KEY_2", "k2")
+    monkeypatch.setattr(gemini_keys, "_bench", {})
+    monkeypatch.setattr(session, "_live_env", "GEMINI_API_KEY")
+    struck = []
+    monkeypatch.setattr(live_models, "record", lambda kind, model, env, why: struck.append(kind))
+    monkeypatch.setattr(live_models, "next_attempt", lambda kind, model, env, now=None: ("models/other-live", env))
+    m = _mint()
+    moved = []
+
+    async def run():
+        m.loop = asyncio.get_running_loop()
+
+        async def switch(why, at_once=False):
+            moved.append(why)
+        m._switch_model = switch
+        await m._silence_watch(1, time.monotonic(), 0.2)                 # first silence
+        await asyncio.sleep(0.05)
+        assert m.session.sent == ["closed"] and m._restarting and m._resume_handle is None
+        assert m._unanswered == "find the build folder in the chrome extension" and moved == [] and struck == []
+        assert gemini_keys.live_key(session.config.MODEL)[0] == "GEMINI_API_KEY_2"        # the next key
+        m._speed_switching = False
+        await m._silence_watch(1, time.monotonic(), 0.2)                 # silent again: now the next model
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert struck == ["silent"] and moved == ["silent after its tool results"]
+
+
+def test_an_old_request_is_never_sent_again_and_a_changing_tool_is_not_run_twice(monkeypatch):
+    _quiet(monkeypatch)
+    from mint.app import live
+    m = _mint()
+    m.loop = asyncio.new_event_loop()
+    try:
+        monkeypatch.setattr(live, "current_request", lambda: "")        # nothing current: only a stale learner line
+        asyncio.run(m._silence_watch(1, time.monotonic(), 0.2))
+        assert m.session.sent and "said nothing" in m.session.sent[0] and not getattr(m, "_unanswered", "")   # the nudge, no resend
+        monkeypatch.setattr(live, "current_request", lambda: "send the contract to Alex")
+        m2 = _mint(_turn_hops=[("compose_email", 0.4)])
+        m2._resend("send the contract to Alex")
+        assert not getattr(m2, "_unanswered", "") and "must not be repeated: compose_email" in m2._carry_note
+        m3 = _mint(_turn_hops=[("find_tools", 1.0), ("weather", 0.4)])
+        m3._resend("what is the weather")
+        assert m3._unanswered == "what is the weather" and not getattr(m3, "_carry_note", "")
+    finally:
+        m.loop.close()
+
+
+def test_a_failed_close_does_not_leave_the_session_marked_as_restarting():
+    m = _mint()
+
+    async def boom():
+        raise RuntimeError("closed already")
+    m.session.close = boom
+    asyncio.run(m._reconnect_fresh())
+    assert not m._restarting and not m._speed_switching
+
+
+def test_a_silent_model_is_not_benched_when_there_is_nowhere_to_go_or_switching_is_off(monkeypatch):
+    from mint.core import prefs
+    from mint.voice import live_models
+    struck = []
+    monkeypatch.setattr(live_models, "record", lambda *a, **k: struck.append(a))
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a, **k: None)
+    m = _mint()
+    m.loop = object()
+    assert m._hand_to_next_model("x") is False and struck == []         # the only model keeps its place
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a, **k: ("models/other-live", ""))
+    monkeypatch.setattr(prefs, "get", lambda key, *a: False if key == "switch_when_slow" else None)
+    assert m._hand_to_next_model("x") is False and struck == []         # the user turned switching off
+
+
+def test_the_sorry_is_spoken_with_the_macs_voice(monkeypatch):
+    from mint.voice import devices
+    calls = []
+    monkeypatch.setattr(session.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
+    monkeypatch.setattr(session.sys, "platform", "darwin")
+    monkeypatch.setattr(devices, "mic_users", lambda exclude_pids=None: [])
+    m = _mint()
+    m.asleep = m.paused = False
+    m.meet = None
+    m._speak_sorry("Sorry.")
+    assert calls == [["/usr/bin/say", "Sorry."]]
+
+
+def test_the_sorry_never_talks_over_a_call_or_a_resting_mint(monkeypatch):
+    """Audit: the Mac-voice sorry ignored a call in another app, a Meet call and a sleeping Mint."""
+    from mint.voice import devices
+    calls = []
+    monkeypatch.setattr(session.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
+    monkeypatch.setattr(session.sys, "platform", "darwin")
+    users = [[{"pid": 1, "name": "zoom.us"}]]
+    monkeypatch.setattr(devices, "mic_users", lambda exclude_pids=None: users[0])
+    m = _mint()
+    m.asleep = m.paused = False
+    m.meet = None
+    m._speak_sorry("Sorry.")                                    # another app has the mic
+    users[0] = []
+    m.asleep = True
+    m._speak_sorry("Sorry.")                                    # resting
+    m.asleep, m.meet = False, object()
+    m._speak_sorry("Sorry.")                                    # in a Meet call
+    assert calls == []
 
 
 def test_tool_call_text_is_cut_and_the_real_call_requested(monkeypatch):
@@ -117,7 +267,7 @@ def test_tool_call_text_is_cut_and_the_real_call_requested(monkeypatch):
     assert m._leak_check(" and more words after it")         # the rest of that turn is cut too
     asyncio.run(m._silence_watch(1, time.monotonic(), 0.2, leaked=True))
     assert len(m.session.sent) == 1 and "Make the real tool call" in m.session.sent[0]
-    for text in ('{"name": "open_app"', "use_tool(name='x')", "default_api.find_files(", "tool_code"):
+    for text in (",name:web_goal}", ",name:read_url}", ",name:read_url", "Name:read_url}", '{"name": "open_app"', "use_tool(name='x')", "default_api.find_files(", "tool_code"):
         assert session.Mint._LEAK.search(text), text
     for text in ("Your name is Boss.", "I named the file build.zip", "Here are the arguments for it"):
         assert not session.Mint._LEAK.search(text), text

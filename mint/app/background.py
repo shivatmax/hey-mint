@@ -37,7 +37,7 @@ DETACH_AFTER = 12.0        # seconds a foreground tool may run before it goes on
 # Tools whose answer the user waits for and wants said straight away: a deep read of an app takes 20-40 s, and
 # handing it to the background at 12 s showed an extra "agent" and a "still checking" line (4 Dec). Talking over
 # it still sends it to the background at once.
-DETACH_AFTER_FOR = {"ask_apps": 60.0}
+DETACH_AFTER_FOR = {"ask_apps": 60.0, "web_answer": 35.0}      # (web_answer may ask Claude: up to ~30 s)
 
 
 def detach_after(name: str) -> float:

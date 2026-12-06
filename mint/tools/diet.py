@@ -40,7 +40,7 @@ log = logging.getLogger("mint.tools.diet")
 CORE = frozenset({
     "open_app", "open_url", "switch_to", "type_text", "press_key", "scroll", "media_key", "set_volume",
     "ui_act", "click_text", "click_at", "look", "read_window", "operate",
-    "get_status", "recall", "background_task", "plan_task", "step_done", "stop_listening",
+    "get_status", "weather", "web_answer", "recall", "background_task", "plan_task", "step_done", "stop_listening",
 })
 BRIDGE = ("find_tools", "use_tool")
 
@@ -324,6 +324,9 @@ LIVE: dict[str, str] = {
     "look": "See the screen: images, charts, layouts, why an action didn't work. Not routinely.",
     "read_window": "Read ALL the text in the front window exactly, off-screen parts too.",
     "get_status": "The local time and date, battery and volume.",
+    "weather": "Weather now or a day ahead: temperature, high/low, sky, rain chance.",
+    "web_answer": "Look anything up in ONE call (news, scores, prices, hours, who/what/when): an answer ready to "
+                  "say, with sources. Say One moment first.",
     "recall": "Look up saved memories about the user (instant) before answering anything personal.",
     "background_task": "Run a long job in the BACKGROUND (research, drafts, files, mail) while you keep talking. "
                        "Not for something the user asked to see on screen now (open an app, search, click, type): "
@@ -349,6 +352,8 @@ LIVE_ARGS: dict[str, dict[str, str]] = {
     "look": {"display": "0 = all, 1 = main."},
     "read_window": {"max_chars": "Default 12000."},
     "recall": {"question": "What you need to know.", "deep": "Also search archived memories."},
+    "weather": {"place": "City or town; empty = here.", "when": "now, tomorrow, or a weekday."},
+    "web_answer": {"question": "The question in full."},
     "background_task": {"task": "The whole job, in full sentences.", "title": "3-6 words for it.",
                         "context": "What it needs from the conversation."},
     "plan_task": {"steps": "Short steps in order."},

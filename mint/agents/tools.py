@@ -15,6 +15,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -202,6 +204,34 @@ def run(name: str, args: dict, workspace: Path, team_root: Path | None = None, d
     return f"Unknown tool {name}."
 
 
+DDG_GAP = 1.0              # seconds between two DuckDuckGo requests from this process
+DDG_BACKOFF = 600.0        # after a 403 / 202 / 429 (a block): no DuckDuckGo requests for this long
+_ddg_lock = threading.Lock()
+_ddg_state = {"last": 0.0, "blocked_until": 0.0}
+
+
+def ddg_blocked() -> float:
+    """Seconds left of the back-off after DuckDuckGo blocked this Mac (0 = may search)."""
+    return max(0.0, _ddg_state["blocked_until"] - time.monotonic())
+
+
+def _ddg_block() -> None:
+    _ddg_state["blocked_until"] = time.monotonic() + DDG_BACKOFF
+
+
+def _ddg_wait() -> None:
+    """One request at a time, at least DDG_GAP apart (bursts got this Mac blocked, 7 Dec); during a back-off the
+    search fails at once so the caller goes to the next source instead of hammering."""
+    with _ddg_lock:
+        left = ddg_blocked()
+        if left > 0:
+            raise RuntimeError(f"the search engine blocked this Mac (bot check); not asking again for {left:.0f} s")
+        pause = _ddg_state["last"] + DDG_GAP - time.monotonic()
+        if pause > 0:
+            time.sleep(pause)
+        _ddg_state["last"] = time.monotonic()
+
+
 def web_search(query: str, max_results: int = 6) -> str:
     import httpx
 
@@ -228,11 +258,16 @@ def web_search(query: str, max_results: int = 6) -> str:
     # 202, no results - so web_search said "No results" for everything; the lite page worked. Bing was tried and
     # dropped: for a client like this it ignores the query and returns unrelated, even explicit, sites.)
     problems = []
+    _ddg_wait()
     for search in (_ddg_html, _ddg_lite):
         try:
             rows = search(query, max_results)
         except Exception as error:
             problems.append(f"{search.__name__.strip('_')}: {str(error)[:80]}")
+            status = getattr(getattr(error, "response", None), "status_code", None)
+            if status in (403, 429) or "HTTP 202" in str(error):       # the status, never digits in the query
+                _ddg_block()
+                break                          # blocked: the other page will be too
             continue
         if rows:
             return _format(rows[:max_results], "DuckDuckGo")

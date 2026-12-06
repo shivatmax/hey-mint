@@ -33,14 +33,14 @@ _load_dotenv()
 
 # --- Model -------------------------------------------------------------------
 
-# gemini-3.8-live: on the long-task test (ChatGPT research -> Codex -> localhost,
-# 24 Sep) it finished in 3m40s, while 3.1-flash-live twice lost the thread (opened
-# chat.google.com for ChatGPT; made up the research it could not read). It is
-# slower to answer (~4s to a tool call against ~1.3s). It once returned "exceeded
-# your current quota" on this key, so on a quota error the session falls back to
-# FALLBACK_MODEL. MINT_MODEL overrides.
-MODEL = os.environ.get("MINT_MODEL", "models/gemini-3.8-live")
-FALLBACK_MODEL = os.environ.get("MINT_FALLBACK_MODEL", "models/gemini-3.1-flash-live-preview")
+# gemini-3.1-flash-live-preview is the default voice model (7 Dec): it answers in 0.55-0.85 s against 1-4 s for
+# gemini-3.8-live, and a simple spoken question is most of what Mint is asked. It did worse on long multi-step jobs
+# (24 Sep: it lost the thread twice on ChatGPT research -> Codex -> localhost, where 3.8 finished) - those go to a
+# background job (background_task / the Claude brain), not the voice model's own turns, and 3.8 is next in the pool
+# (live_models.POOL) for anything the first one stalls on. A quota error moves the session on to FALLBACK_MODEL.
+# MINT_MODEL overrides; so does the pref voice_models.
+MODEL = os.environ.get("MINT_MODEL", "models/gemini-3.1-flash-live-preview")
+FALLBACK_MODEL = os.environ.get("MINT_FALLBACK_MODEL", "models/gemini-3.8-live")
 VOICE = os.environ.get("MINT_VOICE", "Zephyr")
 API_KEY_ENV = "GEMINI_API_KEY"
 

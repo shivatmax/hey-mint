@@ -628,7 +628,7 @@ def test_live_brain_maps_0_1000_to_pixels(monkeypatch):
                                                                      "to_x": 1000, "to_y": 0})[1])
     gk = __import__(op.__name__.rsplit(".", 2)[0] + (".core.gemini_keys" if ".screen." in op.__name__
                                                     else ".gemini_keys"), fromlist=["live_key"])
-    monkeypatch.setattr(gk, "live_key", lambda: ("GEMINI_API_KEY", "test-key"))
+    monkeypatch.setattr(gk, "live_key", lambda *a: ("GEMINI_API_KEY", "test-key"))
     a = b.decide(shot, "")
     assert (a["x"], a["y"], a["to_x"], a["to_y"]) == (500, 250, 1000, 0)
 

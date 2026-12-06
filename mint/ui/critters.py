@@ -60,7 +60,7 @@ BY_NAME = {"astra": "owl", "luna": "bun", "cody": "sprout", "codex": "sprout", "
 
 # What the bubble over a working critter shows, by the agent tool it is using.
 TOOL_SYMBOLS = {
-    "web_search": "magnifyingglass", "fetch_url": "globe", "read_url": "globe",
+    "web_search": "magnifyingglass", "web_answer": "magnifyingglass", "weather": "cloud.sun.fill", "fetch_url": "globe", "read_url": "globe",
     "write_file": "pencil", "read_file": "doc.text", "list_files": "folder.fill",
     "run_command": "terminal.fill", "ask_user": "questionmark", "report_progress": "chart.bar.fill",
     "browser": "safari.fill", "look": "eye.fill", "click": "hand.tap.fill", "type_text": "keyboard",

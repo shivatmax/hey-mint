@@ -75,6 +75,18 @@ def request(max_age: float = 180.0) -> str:
     return learner.last_request()
 
 
+def current_request(max_age: float = 180.0) -> str:
+    """The request being worked on, only while it is current: '' when it is older than `max_age` (unlike request(),
+    no fall back to the learner's last request, which may be hours old)."""
+    job = _job.get()
+    if job is not None:
+        return job["text"]
+    with _lock:
+        if _text and time.monotonic() - _at <= max_age:
+            return " ".join(_text.split())
+    return ""
+
+
 def claim_context(max_age: float = 180.0) -> str:
     """The current request, once: '' if its context was already delivered."""
     global _claimed_at

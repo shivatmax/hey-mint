@@ -3,7 +3,7 @@
 """The voice models Mint can talk through, and which one to use right now.
 
 Gemini has several Live models, each with its own quota (65K input tokens a minute on the user's key, 6 Oct). Every
-turn costs the whole conversation so far - about 23K tokens of instructions and tools before anyone speaks - so
+turn costs the whole conversation so far - about 3-4K tokens of instructions and tools before anyone speaks (7 Dec benchmark) - so
 a few quick turns fill a model's minute, and then it answers slowly (1-4 s, stalls of 15-17 s) or not at all.
 6 Oct evening: gemini-3.8-live at 78K/65K was stalling while gemini-3.8-live-extended-thinking (0.7-1.3 s) and
 gemini-3.1-flash-live (0.55-0.85 s) were idle and quick.
@@ -31,10 +31,13 @@ from mint.core import config
 
 log = logging.getLogger("mint.voice.live_models")
 
-# Best first: the smartest, the fastest, the smartest's thinking twin (its own quota; unreliable with tools). Until
-# discover() has asked Google which Live models this key has (then the newest come first on their own).
-POOL = ("models/gemini-3.8-live", "models/gemini-3.1-flash-live-preview",
-        "models/gemini-3.8-live-extended-thinking")
+# Best first: the fastest (0.55-0.85 s to answer; most questions are simple), then 3.8, then 4. 7 Dec benchmark (3 keys,
+# 4 models, tools): 3.1, 3.8 and 4 all answered correctly (0.4-0.7 s medians, within 0.3 s of each other); the
+# extended-thinking variant said "let me check" and ended its turn without an answer or a tool call, 0 of 13, so it is
+# not in the voice pool (only an explicit pref voice_models / MINT_MODEL puts it there). discover() ranks the models
+# this key has the same way (PREFERRED first).
+POOL = ("models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live", "models/gemini-4-live")
+PREFERRED = POOL
 THINKING_LEVEL = "LOW"        # a thinking model refuses a session without a level (and MINIMAL, 6 Oct)
 # Live models that are not for a conversation (or, 2.5 native audio, too old for Mint's tools and prompt).
 NOT_FOR_TALK = ("transcribe", "translate", "robotics", "native-audio", "tts", "embedding", "image")
@@ -45,6 +48,15 @@ GOOD_TO_FORGIVE = 12          # this many good answers in a row take one strike 
 TPM_LIMIT = 65_000            # input tokens a minute per model (the key's limit; pref live_tpm_limit overrides)
 TPM_SHARE = 0.85              # past this share of the minute's budget, rest the model for a minute
 REST = 60.0
+
+# What to do about each kind of trouble with a voice connection. One table; change a word to change the order.
+#   "key"      the same model on the next key first (then the next model): the key is the problem
+#   "key_once" the same, but only once in KEY_ONCE_WINDOW seconds per model; a second trouble means the model
+#   "model"    the model is the problem on every key: the next model (on the first key it is free on)
+FAILURE_POLICY = {"quota": "key", "auth": "key", "disconnect": "key_once", "silent": "model", "stall": "model"}
+KEY_BENCH = {"quota": 90, "auth": 6 * 3600, "disconnect": 120}      # seconds a (model, key) is set aside
+KEY_ONCE_WINDOW = 300
+_hops: dict[str, float] = {}
 
 STATE = config.PROJECT_ROOT / "voice-models.json"
 _lock = threading.Lock()
@@ -189,11 +201,75 @@ def _tpm_limit() -> int:
         return TPM_LIMIT
 
 
+def _key_free(model: str) -> bool:
+    try:
+        from mint.core import gemini_keys
+        return gemini_keys.free_for(model)
+    except Exception:
+        return True
+
+
+def attempts(now: float | None = None) -> list[tuple[str, str]]:
+    """Every (model, key env) to try, best first: each model on each key (key 1 first), the pool's order."""
+    try:
+        from mint.core import gemini_keys
+        envs = [env for env, _ in gemini_keys.keys()] or [""]
+    except Exception:
+        envs = [""]
+    return [(m, env) for m in pool() for env in envs]
+
+
+def ready(model: str, env: str, now: float | None = None) -> bool:
+    """This model on this key may be tried: the model is not benched and the key is not set aside for it."""
+    if benched(model, now) > 0:
+        return False
+    try:
+        from mint.core import gemini_keys
+        return not env or not gemini_keys._benched(env, model)
+    except Exception:
+        return True
+
+
+def record(kind: str, model: str, env: str, why: str) -> str:
+    """Trouble of `kind` (FAILURE_POLICY) on `model` with key `env`: set aside what the policy blames - the
+    (model, key) pair, or (also when no other key exists to hop to) the model on every key. Returns "key" or
+    "model": what was blamed."""
+    policy = FAILURE_POLICY.get(kind, "model")
+    try:
+        from mint.core import gemini_keys
+        other_key = bool(env) and gemini_keys.free_other(env, model)
+    except Exception:
+        other_key = False
+    now = time.time()
+    if policy == "key_once" and now - _hops.get(model, 0.0) < KEY_ONCE_WINDOW:
+        policy = "model"                       # it already hopped a key for this: now it's the model's fault
+    if policy.startswith("key") and other_key:
+        from mint.core import gemini_keys
+        gemini_keys.bench(env, KEY_BENCH.get(kind, 90), why, model=model)
+        _hops[model] = now
+        log.warning("voice model %s on %s set aside %s s (%s)", _short(model), gemini_keys.label(env),
+                    KEY_BENCH.get(kind, 90), why[:100])
+        return "key"
+    strike(model, why)
+    return "model"
+
+
+def next_attempt(kind: str, model: str, env: str, now: float | None = None) -> tuple[str, str] | None:
+    """The (model, key) to try after `kind` of trouble on (model, env): by FAILURE_POLICY the same model on another
+    key first, or another model first; None when nothing else is ready."""
+    key_first = FAILURE_POLICY.get(kind, "model").startswith("key")
+    options = [(m, e) for m, e in attempts(now) if (m, e) != (model, env) and ready(m, e, now)
+               and (key_first or m != model)]          # blaming the model: only another model will do
+    options.sort(key=lambda a: a[0] != model)           # key first: the same model's keys before the next model
+    return options[0] if options else None
+
+
 def choose(current: str = "", now: float | None = None) -> str:
-    """The model to use: the best one not benched. When every one is benched, the one back soonest."""
+    """The model to use: the best one not benched (and with a key free for it). When every one is benched, the one
+    back soonest."""
     now = time.time() if now is None else now
     models = pool()
-    ready = [m for m in models if benched(m, now) <= 0]
+    ready = [m for m in models if benched(m, now) <= 0 and _key_free(m)]
     if ready:
         return ready[0]
     return min(models, key=lambda m: benched(m, now)) if models else (current or config.MODEL)
@@ -212,17 +288,18 @@ def better(current: str, now: float | None = None) -> str:
 
 
 def rank(names) -> list[str]:
-    """Live models for a conversation, best first: the newest version, the plain model before flash (fastest),
-    a released model before a preview - and any thinking model last (its own quota, but unreliable with tools)."""
+    """Live models for a conversation, best first: PREFERRED (the fast, proven ones) in their order, then the
+    newest version, the plain model before flash, a released model before a preview. Thinking variants are left out:
+    they end their turn with "let me check" and no answer or tool call (7 Dec benchmark)."""
     import re
 
     def key(name: str):
         short = _short(name).lower()
         version = re.search(r"gemini-(\d+(?:\.\d+)?)", short)
-        # Thinking last: 6 Oct, 3.8-live-extended-thinking promised tool work and then didn't call (2 of 3 runs).
-        return ("thinking" in short, -(float(version.group(1)) if version else 0.0), "flash" in short,
+        known = next((i for i, p in enumerate(PREFERRED) if _short(p).lower() == short), len(PREFERRED))
+        return (known, -(float(version.group(1)) if version else 0.0), "flash" in short,
                 "preview" in short, short)
-    talk = [n for n in dict.fromkeys(names) if "live" in _short(n).lower()
+    talk = [n for n in dict.fromkeys(names) if "live" in _short(n).lower() and "thinking" not in _short(n).lower()
             and not any(word in _short(n).lower() for word in NOT_FOR_TALK)]
     return sorted(talk, key=key)
 
@@ -300,5 +377,6 @@ def reset_for_tests(path: Path | None = None) -> None:
     global _state, STATE
     _state = None
     _turns.clear()
+    _hops.clear()
     if path is not None:
         STATE = path

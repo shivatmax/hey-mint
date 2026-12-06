@@ -22,6 +22,7 @@ import datetime as dt
 import logging
 import json
 import os
+import subprocess
 import sys
 import time
 import traceback
@@ -47,7 +48,7 @@ def _client() -> genai.Client:
     global _live_env
     from mint.core import gemini_keys
     try:
-        _live_env, key = gemini_keys.live_key()
+        _live_env, key = gemini_keys.live_key(config.MODEL)
     except KeyError:
         _live_env, key = config.API_KEY_ENV, os.environ[config.API_KEY_ENV]
     return genai.Client(http_options={"api_version": "v1beta"}, api_key=key)
@@ -1237,6 +1238,32 @@ class Mint:
         if getattr(self, "_voice_watch_task", None) is None or self._voice_watch_task.done():
             self._voice_watch_task = self.loop.create_task(self._voice_watch())
 
+    def _turn_mark(self, kind: str, now: float | None = None) -> None:
+        """Timing for the one-line turn log (_turn_line): when, after the request, the first output (a tool call or
+        words), the first audio and the first words came."""
+        t0 = getattr(self, "_turn_t0", 0.0)
+        marks = self.__dict__.setdefault("_turn_marks", {})
+        if t0 and kind not in marks:
+            marks[kind] = max(0.0, (time.monotonic() if now is None else now) - t0)
+
+    def _turn_line(self, said: str = "") -> None:
+        """One line per request in mint.log (stdout, so it reaches the log at the default level): the model, how long
+        the first output, first audio and first words took, every tool hop with its duration, and the total.
+        '[turn] gemini-3.1-flash-live-preview first=0.8s audio=3.1s words=3.0s tools=weather 0.9s total=3.4s'."""
+        marks = self.__dict__.pop("_turn_marks", {})
+        hops = self.__dict__.pop("_turn_hops", [])
+        t0, self._turn_t0 = getattr(self, "_turn_t0", 0.0), 0.0
+        if not t0 or not (marks or hops):
+            return
+        from mint.voice import live_models
+        parts = [live_models.label(config.MODEL)]
+        for key in ("first", "audio", "words"):
+            if key in marks:
+                parts.append(f"{key}={marks[key]:.1f}s")
+        parts.append("tools=" + (", ".join(f"{n} {d:.1f}s" for n, d in hops) if hops else "none"))
+        parts.append(f"total={time.monotonic() - t0:.1f}s")
+        self._print("[turn] " + " ".join(parts))
+
     def _note_latency(self, now: float) -> None:
         """The model began answering: how long after the user's request (their voice ending, or the typed
         text). 6 Oct evening: gemini-3.8-live took 1-4 s with 15-17 s stalls (even with a bare config) while
@@ -1246,6 +1273,10 @@ class Mint:
             return
         self._asked_at = 0.0
         took = max(0.0, now - asked)
+        self._turn_t0 = asked
+        self.__dict__.pop("_turn_marks", None)          # a new request starts its turn line clean
+        self.__dict__.pop("_turn_hops", None)
+        self._turn_mark("first", now)
         recent = getattr(self, "_latencies", None)
         if recent is None or getattr(self, "_latency_model", "") != config.MODEL:
             recent = self._latencies = []
@@ -1260,15 +1291,16 @@ class Mint:
         if why:
             self._move_model(why, strike=True)
 
-    def _move_model(self, why: str, strike: bool = True, at_once: bool = False) -> None:
-        """This model is misbehaving (strike) or needs a rest: use the next good one (live_models)."""
+    def _move_model(self, why: str, strike: bool = True, at_once: bool = False, kind: str = "stall") -> None:
+        """This model is misbehaving (strike) or needs a rest: use the next good one (live_models). `kind` picks
+        the policy (live_models.FAILURE_POLICY): the next model, or the same model on the next key."""
         from mint.voice import live_models
         from mint.core import prefs
         if self.loop is None or prefs.get("switch_when_slow") is False or getattr(self, "_speed_switching", False):
             return
         if strike:
-            live_models.strike(config.MODEL, why)
-        if live_models.choose(config.MODEL) == config.MODEL:
+            live_models.record(kind, config.MODEL, _live_env, why)
+        if live_models.next_attempt(kind, config.MODEL, _live_env) is None:
             return                                  # nowhere better to go
         self._speed_switching = True
         self.loop.create_task(self._switch_model(why, at_once=at_once))
@@ -1325,7 +1357,7 @@ class Mint:
                 session = self.session
                 if session is None:
                     return
-                nxt = gemini_keys.live_key()[0]
+                nxt = gemini_keys.live_key(config.MODEL)[0]
                 self._print(f"[Gemini {gemini_keys.label(_live_env)}: {why} - the voice moves to {gemini_keys.label(nxt)}]")
                 if self._job_open():
                     self._carry_note = _carry_on_note(self)
@@ -1348,9 +1380,12 @@ class Mint:
                 await self._quiet_for(1.5, time.monotonic() + 120)
             current, session = config.MODEL, self.session
             target = live_models.choose(current)
-            if target == current or session is None:
+            from mint.core import gemini_keys
+            hop = target == current and bool(_live_env) and gemini_keys.live_key(current)[0] != _live_env
+            if (target == current and not hop) or session is None:
                 return
-            self._print(f"[{live_models.label(current)}: {why} - switching to {live_models.label(target)}]")
+            self._print(f"[{live_models.label(current)}: {why} - switching to "
+                        f"{gemini_keys.label(gemini_keys.live_key(current)[0]) if hop else live_models.label(target)}]")
             log.info("switching voice model %s -> %s (%s)", current, target, why)
             if self._job_open():
                 # Mid-job (a per-minute token limit can strike between two clicks): the new session picks the job up
@@ -2240,8 +2275,8 @@ class Mint:
             if live_models.tokens(config.MODEL, spent, key=_live_env, rest_model=False):
                 # Near this key's input-tokens-a-minute limit for this model (where it starts stalling). The limit
                 # is per key: another Gemini key carries on with the same model; else another model for a bit.
-                if _live_env and gemini_keys.other_free(_live_env, "live"):
-                    gemini_keys.bench(_live_env, 60, "near its per-minute token limit", model="live")
+                if _live_env and gemini_keys.other_free(_live_env, config.MODEL):
+                    gemini_keys.bench(_live_env, 60, "near its per-minute token limit", model=config.MODEL)
                     self._move_key("near its per-minute token limit")
                 else:
                     live_models.rest(config.MODEL)
@@ -2263,6 +2298,10 @@ class Mint:
             if not self.asleep:
                 self._converse(True)          # (no voice lock, so no end-of-words signal: the answer is the cue)
             self._note_latency(self._model_active_at)
+            if response.data:
+                self._turn_mark("audio", self._model_active_at)
+            elif response.tool_call is None:
+                self._turn_mark("words", self._model_active_at)
             # The model is answering: the user's words are in by now, so this
             # is when to ask whether they were meant for Mint at all.
             self._start_addressee_check()
@@ -2339,6 +2378,7 @@ class Mint:
                             teach.add_narration(self._heard)      # what the user says while showing Mint
                     if self._said.strip():
                         self._answered_at = time.monotonic()
+                        self._fresh_retry = ""             # it answered: a later silence gets its own retry
                         self._print(f"mint: {' '.join(self._said.split())}")
                         from mint.app import telegram
                         telegram.on_event("reply", {"text": " ".join(self._said.split())})
@@ -2359,9 +2399,11 @@ class Mint:
                     self.loop.create_task(self._promise_watch(request, time.monotonic(), self._stop_epoch))
                 self._check_empty_done(finished_said)
                 self._check_refused_job(finished_said)
+                if not unanswered:
+                    self._turn_line(finished_said)      # (an unanswered turn goes on: the rescue's words close it)
                 if unanswered and self.loop is not None:
                     self._window.handling()          # not done: no follow-up clock, the rescue watch decides
-                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), 5.0, leaked))
+                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), self.SILENCE_WAIT, leaked))
                 elif (not self._suppress_turn or self._verdict == "act") and \
                         not (self.audio.playing or not self.audio_in.empty()):
                     # Mint is done (or its answer was only a "hmm"): the follow-up window starts.
@@ -2667,8 +2709,9 @@ class Mint:
 
     # Tools that need no words of their own (the orb's faces, plan bookkeeping): no rescue for them.
     _QUIET_TOOLS = {"express", "move_orb", "clear_marks", "step_done", "react"}
-    MAX_RESCUES = 2
-    _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
+    SILENCE_WAIT = 6.0       # seconds of nothing after a tool result before a rescue (was 5 s / 8 s)
+    MAX_RESCUES = 1          # one nudge; if that gets nothing either, the next model takes the request
+    _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|[,{(]\s*name\s*:\s*[a-z]+_[a-z_]+|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
                        r"""\bdefault_api\.|\btool_code\b|\bfunction_?call\b|\{\s*["']?(args|arguments)["']?\s*:)""", re.I)
 
     def _leak_check(self, chunk: str) -> bool:
@@ -2684,6 +2727,88 @@ class Mint:
         self._said = ""
         self._print(f"[the model wrote a tool call as words ({chunk.strip()[:60]}): cut]")
         return True
+
+    # Tools whose repeat is harmless: a new session may run them again for the same request.
+    _REPEATABLE = {"weather", "web_answer", "find_tools", "get_status", "recall", "look", "read_window"}
+
+    def _resend(self, request: str) -> None:
+        """Give the next session the request. If a tool that changes something already ran for it (a message
+        sent, a file written), the new session is told what ran and not to repeat it, instead of being asked again."""
+        if not request:
+            return
+        from mint.tools import diet
+        ran = [name for name, _ in self.__dict__.get("_turn_hops", [])
+               if name not in diet.READ_ONLY and name not in self._REPEATABLE]
+        if not ran:
+            self._unanswered = request
+            return
+        self._carry_note = (f"(Mint note - not the user: the user asked \"{request}\". These already ran and must "
+                            f"not be repeated: {', '.join(dict.fromkeys(ran))}. Tell the user in one or two short "
+                            "sentences what happened, from what you know.)")
+
+    def _retry_fresh(self, request: str) -> bool:
+        """The model went silent after its tool results (7 Dec benchmark: the silences were per session - the same
+        model and task was fine on another key). Once per request: a fresh session on the next key (the same model),
+        the request sent again. False when that is not possible here (the nudge and the next model follow)."""
+        from mint.core import gemini_keys
+        if self.loop is None or self.session is None or getattr(self, "_speed_switching", False):
+            return False
+        self._fresh_retry = request
+        self._resend(request)
+        if _live_env and gemini_keys.free_other(_live_env, config.MODEL):
+            gemini_keys.bench(_live_env, 60, "silent after its tool results", model=config.MODEL)
+        self._print(f"[{config.MODEL.removeprefix('models/')} stayed silent after its tools: asking again in a "
+                    "fresh session]")
+        self._speed_switching = True
+        self.loop.create_task(self._reconnect_fresh())
+        return True
+
+    async def _reconnect_fresh(self) -> None:
+        try:
+            session = self.session
+            if session is None:
+                return
+            if self._job_open():
+                self._carry_note = _carry_on_note(self)
+            self._resume_handle = None             # a fresh session: no resumption handle
+            self._restarting = True
+            await session.close()
+        except Exception:
+            self._restarting = False               # (nothing was closed: the next real drop is a real drop)
+            log.debug("the fresh session could not be opened", exc_info=True)
+        finally:
+            self._speed_switching = False
+
+    def _hand_to_next_model(self, request: str) -> bool:
+        """The model stayed silent after its tools and after a nudge: bench it and send the request to the next
+        model now (a fresh session, the request sent again). False when there is no other model to go to."""
+        from mint.voice import live_models
+        from mint.core import prefs
+        if self.loop is None or self.session is None or getattr(self, "_speed_switching", False) or \
+                prefs.get("switch_when_slow") is False:
+            return False
+        if live_models.next_attempt("silent", config.MODEL, _live_env) is None:
+            return False                              # nowhere to go: the only model is not benched for nothing
+        live_models.record("silent", config.MODEL, _live_env, "silent after its tool results, even when nudged")
+        self._resend(request)
+        self._print(f"[{live_models.label(config.MODEL)} stayed silent after its tools: asking the next model]")
+        self._speed_switching = True
+        self.loop.create_task(self._switch_model("silent after its tool results", at_once=True))
+        return True
+
+    def _speak_sorry(self, text: str) -> None:
+        """Say a short apology out loud with the Mac's own voice - for when no voice model can answer, so the user
+        is never left with only words on the screen. Never raises."""
+        try:
+            if self.asleep or self.paused or self.meet is not None:
+                return                                # resting, paused or in a call: the words on screen are enough
+            from mint.voice.devices import mic_users
+            if mic_users(exclude_pids={os.getpid()}):
+                return                                # another app has the microphone (a call): never talk over it
+            if sys.platform == "darwin":
+                subprocess.Popen(["/usr/bin/say", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            log.debug("could not speak the apology", exc_info=True)
 
     async def _silence_watch(self, epoch: int, since: float, wait: float, leaked: bool = False) -> None:
         """The model ran tools for the user's request and then went quiet - no words, no next call: ask it to
@@ -2713,10 +2838,17 @@ class Mint:
             return
         request = " ".join((live.request() or "").split())[:300]
         rescues = getattr(self, "_rescues", 0)
-        if rescues >= self.MAX_RESCUES:
-            self._print("[the model stayed quiet after its tools twice: telling the user]")
+        current = " ".join((live.current_request() or "").split())[:300]       # (request may be hours old)
+        if not leaked and current and getattr(self, "_fresh_retry", "") != current and self._retry_fresh(current):
+            return                  # first silence for this request: the same model in a fresh session (next key)
+        if rescues >= self.MAX_RESCUES or (not leaked and current and getattr(self, "_fresh_retry", "") == current):
             self._tools_unspoken = 0
-            self.ui.assistant_said("I lost track of that one - ask me again and I'll take another run at it.")
+            if self._hand_to_next_model(current):
+                return
+            self._print("[the model stayed quiet after its tools and no other model is ready: telling the user]")
+            sorry = "Sorry, I couldn't get an answer for that. Please try again in a moment."
+            self.ui.assistant_said(sorry)
+            self._speak_sorry(sorry)
             self._window.finished(time.monotonic())
             return
         self._rescues = rescues + 1
@@ -3211,7 +3343,7 @@ class Mint:
             try:
                 await self._run_batch(tool_call)
                 if self.loop is not None and (epoch is None or epoch == self._stop_epoch):
-                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), 8.0))
+                    self.loop.create_task(self._silence_watch(self._stop_epoch, time.monotonic(), self.SILENCE_WAIT))
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -3265,6 +3397,7 @@ class Mint:
                 if control.stopped() or self._batch_cancelled:
                     return
                 name, args = function.name, dict(function.args or {})
+                hop_started = time.monotonic()
                 # use_tool(name, args) is the hidden tool itself from here on: the guard, the phone gate, the
                 # trace, undo and the screen lease all see the real name and arguments (tool_diet.py).
                 from mint.tools import diet as tool_diet
@@ -3336,6 +3469,7 @@ class Mint:
                         if send_key:
                             sends[send_key] = (time.monotonic(), result)
                 result = tool_diet.fit(name, result)        # a huge result: head + tail, the rest in a file
+                self.__dict__.setdefault("_turn_hops", []).append((name, time.monotonic() - hop_started))
                 self._print(f"[{name}] {result[:160]}")
                 _trace(name if name == function.name else f"{name} (use_tool)", args, result)
                 from mint.app import telegram
@@ -3964,11 +4098,11 @@ class Mint:
         self._state("offline", why)
         self._tell_outage(why)
         from mint.core import gemini_keys
-        if gemini_keys.failed(_live_env, message, "live"):
+        if gemini_keys.failed(_live_env, message, config.MODEL):
             # Rate-limited or refused, and a second Gemini key is set: reconnect on it at once, same model.
             print(f"  [Gemini {gemini_keys.label(_live_env)} "
                   f"{'refused' if gemini_keys.classify(message) == 'key' else 'is rate-limited'}; "
-                  f"switching to {gemini_keys.label(gemini_keys.live_key()[0])}]", flush=True)
+                  f"switching to {gemini_keys.label(gemini_keys.live_key(config.MODEL)[0])}]", flush=True)
             self._resume_handle = None         # a resumption handle may not carry across keys
             return
         if "suspended" in message or "API key" in message or "PERMISSION_DENIED" in message:
@@ -3986,6 +4120,19 @@ class Mint:
                       f"{live_models.label(nxt)}]", flush=True)
                 config.MODEL = nxt
                 self._resume_handle = None     # a resumption handle belongs to the other model
+                return
+        from mint.core import gemini_keys
+        if any(word in lowered for word in ("1006", "handshake")) and _live_env and \
+                live_models.FAILURE_POLICY.get("disconnect", "model").startswith("key") and \
+                gemini_keys.free_other(_live_env, config.MODEL):
+            # A dropped connection or a handshake that timed out: once, the same model on the next key.
+            before = _live_env
+            blamed = live_models.record("disconnect", config.MODEL, _live_env, _short_error(message))
+            after = gemini_keys.live_key(config.MODEL)[0]
+            if blamed == "key" and after != before:
+                print(f"  [{live_models.label(config.MODEL)} dropped on {gemini_keys.label(before)}; trying "
+                      f"{gemini_keys.label(after)}]", flush=True)
+                self._resume_handle = None
                 return
         # Seen twice in one day on gemini-3.8-live: every reconnect answered
         # "1011 Internal error" until Mint gave up and quit; the relaunch,
