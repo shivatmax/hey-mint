@@ -17,13 +17,17 @@ def annotations(log: str) -> list[str]:
     failed: dict[str, str] = {}
     reran: set[str] = set()
     for line in log.splitlines():
-        m = re.match(r"^(FAILED|ERROR) (\S+)(?: - (.*))?$", line)
+        # a test id is path::name, plus [parameters] that may hold spaces or " - "
+        m = re.match(r"^(FAILED|ERROR) ([^\s\[]+(?:\[.*?\])?)(?: - (.*))?$", line)
         if m:
             kind, test, why = m.groups()
             if why or test not in failed:
                 failed[test] = f"{kind} {test}" + (f" - {why}" if why else "")
             continue
-        m = re.match(r"^RERUN (\S+)", line)
+        if line.startswith(("FAILED ", "ERROR ")):        # an id this parser does not understand: still shown
+            failed.setdefault(line, line)
+            continue
+        m = re.match(r"^RERUN ([^\s\[]+(?:\[.*?\])?)", line)
         if m:
             reran.add(m.group(1))
     out = [f"::error title=pytest::{_escape(text)}" for text in list(failed.values())[:20]]

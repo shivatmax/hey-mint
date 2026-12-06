@@ -274,3 +274,16 @@ def test_ci_annotations_name_each_failure_once_and_only_real_flakes():
     out = module.annotations(log)
     assert out == ["::error title=pytest::FAILED tests/test_a.py: :test_broken - assert 0 : : 100%25",
                    "::warning title=flaky test (passed on retry)::tests/test_a.py: :test_flaky"]
+
+
+def test_ci_annotations_keep_parametrized_ids_with_spaces_whole():
+    """Audit (6 Dec): `test_p[x y]` was cut at the space: its failure vanished and it was called flaky."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_annotations", ROOT / "scripts/ci_annotations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    log = "\n".join(["RERUN t.py::test_p[x y]", "FAILED t.py::test_p[x y] - assert [1] == []",
+                     "RERUN t.py::test_q[a - b]", "PASSED t.py::test_q[a - b]"])
+    out = module.annotations(log)
+    assert out == ["::error title=pytest::FAILED t.py: :test_p[x y] - assert [1] == []",
+                   "::warning title=flaky test (passed on retry)::t.py: :test_q[a - b]"]
