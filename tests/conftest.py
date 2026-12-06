@@ -311,6 +311,7 @@ def _private_connectors(tmp_path, monkeypatch):
     monkeypatch.setattr(hub, "DIR", base)
     monkeypatch.setattr(hub, "STATE", base / "state.json")
     monkeypatch.setattr(hub, "BUILT_DIR", base / "built")
+    monkeypatch.setattr(app_map, "SUPPORT", tmp_path)
     monkeypatch.setattr(app_map, "MAP_FILE", tmp_path / "app-map.json")
     monkeypatch.setattr(app_map, "CLEANUP_FLAG", base / "cleanup-v1.json")
     # no background rebuild of the app map (app_map.check_later) unless a test starts one itself: its thread
