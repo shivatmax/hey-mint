@@ -54,7 +54,7 @@ def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
     last: Exception | None = None
     for model in llm.LITE[:MODELS]:
         left = deadline - time.monotonic()
-        if left <= 0.5:
+        if left <= 1.0:
             break
         try:
             reply = llm.client().models.generate_content(
@@ -62,7 +62,7 @@ def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
                 contents=ASK.format(today=dt.date.today().strftime("%A %-d %B %Y"), question=question),
                 config=types.GenerateContentConfig(
                     temperature=0, tools=[types.Tool(google_search=types.GoogleSearch())],
-                    http_options=types.HttpOptions(timeout=max(1000, int(left * 1000)))))
+                    http_options=types.HttpOptions(timeout=int((left - 0.3) * 1000))))
             text = _clean(reply.text)
             if text:
                 return text, _sources(reply)

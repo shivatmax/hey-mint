@@ -2728,6 +2728,24 @@ class Mint:
         self._print(f"[the model wrote a tool call as words ({chunk.strip()[:60]}): cut]")
         return True
 
+    # Tools whose repeat is harmless: a new session may run them again for the same request.
+    _REPEATABLE = {"weather", "web_answer", "find_tools", "get_status", "recall", "look", "read_window"}
+
+    def _resend(self, request: str) -> None:
+        """Give the next session the request. If a tool that changes something already ran for it (a message
+        sent, a file written), the new session is told what ran and not to repeat it, instead of being asked again."""
+        if not request:
+            return
+        from mint.tools import diet
+        ran = [name for name, _ in self.__dict__.get("_turn_hops", [])
+               if name not in diet.READ_ONLY and name not in self._REPEATABLE]
+        if not ran:
+            self._unanswered = request
+            return
+        self._carry_note = (f"(Mint note - not the user: the user asked \"{request}\". These already ran and must "
+                            f"not be repeated: {', '.join(dict.fromkeys(ran))}. Tell the user in one or two short "
+                            "sentences what happened, from what you know.)")
+
     def _retry_fresh(self, request: str) -> bool:
         """The model went silent after its tool results (7 Dec benchmark: the silences were per session - the same
         model and task was fine on another key). Once per request: a fresh session on the next key (the same model),
@@ -2736,7 +2754,7 @@ class Mint:
         if self.loop is None or self.session is None or getattr(self, "_speed_switching", False):
             return False
         self._fresh_retry = request
-        self._unanswered = request
+        self._resend(request)
         if _live_env and gemini_keys.free_other(_live_env, config.MODEL):
             gemini_keys.bench(_live_env, 60, "silent after its tool results", model=config.MODEL)
         self._print(f"[{config.MODEL.removeprefix('models/')} stayed silent after its tools: asking again in a "
@@ -2756,6 +2774,7 @@ class Mint:
             self._restarting = True
             await session.close()
         except Exception:
+            self._restarting = False               # (nothing was closed: the next real drop is a real drop)
             log.debug("the fresh session could not be opened", exc_info=True)
         finally:
             self._speed_switching = False
@@ -2771,8 +2790,7 @@ class Mint:
         if live_models.next_attempt("silent", config.MODEL, _live_env) is None:
             return False                              # nowhere to go: the only model is not benched for nothing
         live_models.record("silent", config.MODEL, _live_env, "silent after its tool results, even when nudged")
-        if request:
-            self._unanswered = request
+        self._resend(request)
         self._print(f"[{live_models.label(config.MODEL)} stayed silent after its tools: asking the next model]")
         self._speed_switching = True
         self.loop.create_task(self._switch_model("silent after its tool results", at_once=True))
@@ -2815,11 +2833,12 @@ class Mint:
             return
         request = " ".join((live.request() or "").split())[:300]
         rescues = getattr(self, "_rescues", 0)
-        if not leaked and request and getattr(self, "_fresh_retry", "") != request and self._retry_fresh(request):
+        current = " ".join((live.current_request() or "").split())[:300]       # (request may be hours old)
+        if not leaked and current and getattr(self, "_fresh_retry", "") != current and self._retry_fresh(current):
             return                  # first silence for this request: the same model in a fresh session (next key)
-        if rescues >= self.MAX_RESCUES or (not leaked and request and getattr(self, "_fresh_retry", "") == request):
+        if rescues >= self.MAX_RESCUES or (not leaked and current and getattr(self, "_fresh_retry", "") == current):
             self._tools_unspoken = 0
-            if self._hand_to_next_model(request):
+            if self._hand_to_next_model(current):
                 return
             self._print("[the model stayed quiet after its tools and no other model is ready: telling the user]")
             sorry = "Sorry, I couldn't get an answer for that. Please try again in a moment."

@@ -70,6 +70,7 @@ def _quiet(monkeypatch):
         from mint import control, live
     monkeypatch.setattr(control, "stopped", lambda: False)
     monkeypatch.setattr(live, "request", lambda: "find the build folder in the chrome extension")
+    monkeypatch.setattr(live, "current_request", lambda: "find the build folder in the chrome extension")
 
 
 def test_quiet_after_tools_asks_the_model_to_answer(monkeypatch):
@@ -179,6 +180,36 @@ def test_first_silence_retries_in_a_fresh_session_on_the_next_key_then_the_next_
         await asyncio.sleep(0.05)
     asyncio.run(run())
     assert struck == ["silent"] and moved == ["silent after its tool results"]
+
+
+def test_an_old_request_is_never_sent_again_and_a_changing_tool_is_not_run_twice(monkeypatch):
+    _quiet(monkeypatch)
+    from mint.app import live
+    m = _mint()
+    m.loop = asyncio.new_event_loop()
+    try:
+        monkeypatch.setattr(live, "current_request", lambda: "")        # nothing current: only a stale learner line
+        asyncio.run(m._silence_watch(1, time.monotonic(), 0.2))
+        assert m.session.sent and "said nothing" in m.session.sent[0] and not getattr(m, "_unanswered", "")   # the nudge, no resend
+        monkeypatch.setattr(live, "current_request", lambda: "send the contract to Alex")
+        m2 = _mint(_turn_hops=[("compose_email", 0.4)])
+        m2._resend("send the contract to Alex")
+        assert not getattr(m2, "_unanswered", "") and "must not be repeated: compose_email" in m2._carry_note
+        m3 = _mint(_turn_hops=[("find_tools", 1.0), ("weather", 0.4)])
+        m3._resend("what is the weather")
+        assert m3._unanswered == "what is the weather" and not getattr(m3, "_carry_note", "")
+    finally:
+        m.loop.close()
+
+
+def test_a_failed_close_does_not_leave_the_session_marked_as_restarting():
+    m = _mint()
+
+    async def boom():
+        raise RuntimeError("closed already")
+    m.session.close = boom
+    asyncio.run(m._reconnect_fresh())
+    assert not m._restarting and not m._speed_switching
 
 
 def test_a_silent_model_is_not_benched_when_there_is_nowhere_to_go_or_switching_is_off(monkeypatch):
