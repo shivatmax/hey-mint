@@ -1,4 +1,9 @@
 PY ?= .venv/bin/python
+# Test workers: as many as cores, but at most one per 2 GB of RAM (an 8 GB Mac gets 4), never fewer than 2.
+# Override with `make test WORKERS=6`; CI passes `-n auto` itself.
+WORKERS ?= $(shell cores=$$(sysctl -n hw.ncpu 2>/dev/null || nproc); \
+  gb=$$(( $$(sysctl -n hw.memsize 2>/dev/null || echo 17179869184) / 1073741824 )); \
+  w=$$(( gb / 2 )); [ $$w -gt $$cores ] && w=$$cores; [ $$w -lt 2 ] && w=2; echo $$w)
 
 .PHONY: help setup engine app install dev-install run demo test test-serial test-all lint guide clean
 
@@ -29,7 +34,7 @@ demo:            ## Play the animation tour (no API key needed)
 	$(PY) -m mint --demo
 
 test:            ## Offline checks: in parallel, then the timing/footprint tests (marker "serial") alone
-	$(PY) -m pytest -q -n auto --dist loadfile -m "not serial"
+	$(PY) -m pytest -q -n $(WORKERS) --dist loadfile -m "not serial"
 	$(PY) -m pytest -q -m serial
 
 test-serial:     ## Offline checks one at a time (slower; for debugging a parallel-only failure)

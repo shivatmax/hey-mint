@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Faster tests:** `make test` runs in about half the time (workers follow cores and RAM, slow waits are events or short fake timeouts, the DMG check builds its disk images side by side) and `find_tools` ranking no longer recomputes word weights per tool.
 - **Open development:** Hey Mint is now developed in the open, one pull request at a time, by everyone including
   the maintainer. New: `AGENTS.md` (also read by Claude Code via `CLAUDE.md`), `NOTICE`, a licence header in every
   source file, `CODEOWNERS`, `scripts/release.sh` (releases through a pull request), `make dev-install`, and

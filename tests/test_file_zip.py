@@ -379,9 +379,9 @@ def test_run_still_returns_output_and_errors(tmp_path):
 
 @pytest.mark.parametrize("stream", ["1", "2"])
 def test_output_on_either_stream_counts_as_life(monkeypatch, stream):
-    monkeypatch.setattr(file_worker, "STALL", 1.5)
+    monkeypatch.setattr(file_worker, "STALL", 0.6)
     code, _errors = file_worker._watched(
-        ["sh", "-c", f"for i in 1 2 3 4 5 6 7; do echo tick >&{stream}; sleep 0.4; done"], lambda _l: None, "tool")
+        ["sh", "-c", f"for i in 1 2 3 4 5 6; do echo tick >&{stream}; sleep 0.15; done"], lambda _l: None, "tool")
     assert code == 0
 
 

@@ -657,11 +657,11 @@ def rank(query: str, limit: int = 8) -> list[str]:
     exact = (query or "").strip().lower()
     total = len(docs) or 1
     scores = {}
+    idfs = {word: math.log(1 + total / (1 + sum(1 for f in docs.values() if any(word in v for v in f.values()))))
+            for word in set(wanted)}              # once per word, not once per tool and word
     for name, fields in docs.items():
         score = 100.0 if name == exact else 0.0
-        for word in set(wanted):
-            have = sum(1 for f in docs.values() if any(word in v for v in f.values()))
-            idf = math.log(1 + total / (1 + have))
+        for word, idf in idfs.items():
             for field, weight in _WEIGHTS.items():
                 if word in fields[field]:
                     score += weight * idf

@@ -99,7 +99,7 @@ class _Files(http.server.BaseHTTPRequestHandler):
 def _serve(body: bytes):
     _Files.body, _Files.ranges = body, []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Files)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=lambda: server.serve_forever(0.02), daemon=True).start()
     return server
 
 
@@ -443,7 +443,7 @@ def test_removing_a_model_while_it_downloads_never_leaves_two_downloads(monkeypa
         def log_message(self, *a):
             pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=lambda: server.serve_forever(0.02), daemon=True).start()
     fake = {"id": "slow", "name": "S", "repo": "x/y", "revision": "r", "file": "s.gguf", "size": 1 << 20,
             "sha256": "0" * 64, "blurb": "", "languages": ["en"]}
     monkeypatch.setattr(local_speech, "CATALOG", [fake])

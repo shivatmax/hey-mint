@@ -1063,6 +1063,9 @@ def plan_context(goal: str = "") -> str:
         return ""
 
 
+CONTEXT_WAIT = 3.0              # seconds a finished tool waits for its context pack (a late one is not shown)
+
+
 async def wrap(core, name: str, args: dict):
     """Run a tool with the hooks above. `core` is tools.py's own dispatch."""
     args = dict(args or {})
@@ -1090,7 +1093,7 @@ async def wrap(core, name: str, args: dict):
         pack = ""
         if pack_task is not None:
             try:
-                pack, skill = await asyncio.wait_for(asyncio.shield(pack_task), 3.0)
+                pack, skill = await asyncio.wait_for(asyncio.shield(pack_task), CONTEXT_WAIT)
             except Exception:
                 pack, skill = "", None
             if skill is not None:

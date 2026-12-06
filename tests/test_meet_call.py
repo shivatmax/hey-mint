@@ -199,7 +199,6 @@ def test_the_bridge_in_chrome(tmp_path):
         page = meet_call.Page(pipe)
         page.prepare(meet_call.inject_source(hosts=[""]))
         page.go(page_file.as_uri())
-        time.sleep(1.5)
 
         def tone():
             a = np.frombuffer(b"".join(heard[-8:]), np.int16).astype(np.float32) / 32768
@@ -208,15 +207,25 @@ def test_the_bridge_in_chrome(tmp_path):
             spectrum = np.abs(np.fft.rfft(a))
             return float(np.sqrt(np.mean(a * a))), round(float(np.fft.rfftfreq(a.size, 1 / 16000)[spectrum.argmax()]))
 
+        def until(near, limit=12.0):
+            """Poll for the tone instead of sleeping a fixed time: returns as soon as it is heard."""
+            end = time.monotonic() + limit
+            while time.monotonic() < end:
+                level, hz = tone()
+                if level > 0.05 and abs(hz - near) <= 5:
+                    break
+                time.sleep(0.1)
+            return tone()
+
+        time.sleep(0.3)                              # (the page's script is injected before it loads)
         page.js("toneA(440)")                        # the call, played the way Meet plays it
-        time.sleep(2)
-        level, hz = tone()
+        level, hz = until(440)
         assert level > 0.05 and abs(hz - 440) <= 5
         page.js("stopA()")
-        time.sleep(6)                                # the fallback opens once the page's audio is quiet
+        time.sleep(1)                                # the fallback opens once the page's audio is quiet
         page.js("toneB(660)")                        # a remote WebRTC track
-        time.sleep(4)
-        level, hz = tone()
+        heard.clear()
+        level, hz = until(660, 15)
         assert level > 0.05 and abs(hz - 660) <= 5
 
         assert page.js("micLevel()") == 0            # Meet's microphone: silent until Mint talks

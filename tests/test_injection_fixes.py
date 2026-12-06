@@ -68,8 +68,10 @@ def test_a_skill_counts_as_used_only_when_its_pack_arrives(monkeypatch):
     monkeypatch.setitem(tools._SYNC, "calculate", lambda a: "12 x 7 = 84, worked out step by step for you.")
     skill = {"name": "summarise", "category": "web"}
 
+    monkeypatch.setattr(extra_tools, "CONTEXT_WAIT", 0.2)           # (3 s in the app)
+
     def slow(request, want_skill):
-        time.sleep(3.5)
+        time.sleep(0.6)
         return "\n[Saved skill: summarise]", skill
     monkeypatch.setattr(live, "claim_context", lambda *a, **k: "work out 12 times 7")
     monkeypatch.setattr(extra_tools, "_gather_context", slow)
