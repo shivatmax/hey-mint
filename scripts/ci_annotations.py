@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+"""Turn a pytest log (run with -rfER --reruns N) into GitHub annotations: one error per failed test (with its
+message when pytest gave one) and one "flaky test" warning per test that failed first and then passed on a retry.
+
+    python3 scripts/ci_annotations.py pytest.log
+"""
+import re
+import sys
+
+
+def _escape(text: str) -> str:
+    return text[:600].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace("::", ": :")
+
+
+def annotations(log: str) -> list[str]:
+    failed: dict[str, str] = {}
+    reran: set[str] = set()
+    for line in log.splitlines():
+        m = re.match(r"^(FAILED|ERROR) (\S+)(?: - (.*))?$", line)
+        if m:
+            kind, test, why = m.groups()
+            if why or test not in failed:
+                failed[test] = f"{kind} {test}" + (f" - {why}" if why else "")
+            continue
+        m = re.match(r"^RERUN (\S+)", line)
+        if m:
+            reran.add(m.group(1))
+    out = [f"::error title=pytest::{_escape(text)}" for text in list(failed.values())[:20]]
+    out += [f"::warning title=flaky test (passed on retry)::{_escape(test)}"
+            for test in sorted(reran - set(failed))[:20]]
+    return out
+
+
+if __name__ == "__main__":
+    print("\n".join(annotations(open(sys.argv[1], errors="replace").read())))

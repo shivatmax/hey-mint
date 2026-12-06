@@ -259,3 +259,18 @@ def test_an_unreleased_heading_with_trailing_spaces_still_gets_the_version(tmp_p
     text = subprocess.run(git + ["show", "origin/release/v0.9.7:CHANGELOG.md"], capture_output=True, text=True).stdout
     assert text.count("Unreleased") == 1 and "Updates and fixes" not in text
     assert text.index("## 0.9.7 (") < text.index("- A real note.")
+
+
+def test_ci_annotations_name_each_failure_once_and_only_real_flakes():
+    """Audit (6 Dec): every RERUN line was called "passed on retry", even for tests that failed all attempts, and
+    each failure was annotated twice."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_annotations", ROOT / "scripts/ci_annotations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    log = "\n".join(["RERUN tests/test_a.py::test_flaky", "RERUN tests/test_a.py::test_broken",
+                     "RERUN tests/test_a.py::test_broken", "FAILED tests/test_a.py::test_broken",
+                     "FAILED tests/test_a.py::test_broken - assert 0 :: 100%"])
+    out = module.annotations(log)
+    assert out == ["::error title=pytest::FAILED tests/test_a.py: :test_broken - assert 0 : : 100%25",
+                   "::warning title=flaky test (passed on retry)::tests/test_a.py: :test_flaky"]
