@@ -109,3 +109,30 @@ def test_statusline_check_talks_about_the_context_meter(monkeypatch):
     assert "usage limits" not in doctor.check_statusline()[1] and "context" in doctor.check_statusline()[1]
     monkeypatch.setattr(agent_hooks, "statusline_installed", lambda: False)
     assert "Its usage limits" not in doctor.check_statusline()[2] and "Turn on" in doctor.check_statusline()[2]
+
+
+def test_the_google_check_uses_the_function_of_the_moment_it_was_asked(monkeypatch):
+    """CI (6 Dec): on a busy runner the check's thread started after the test had ended; it looked the check up
+    then, got the real one back, and called Google. The check is taken when _verify is called."""
+    try:
+        from mint.ui import onboarding
+    except ImportError:
+        from mint import onboarding
+    started = []
+
+    class LateThread:                                    # a thread that only starts once the caller has moved on
+        def __init__(self, target, **_):
+            started.append(target)
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            pass
+    monkeypatch.setattr(doctor.threading, "Thread", LateThread)
+    calls = []
+    monkeypatch.setattr(onboarding, "_verify_key", lambda key: calls.append("fake") or ("ok", ""))
+    assert doctor._verify(FAKE, timeout=0.01)[0] == "offline"
+    monkeypatch.setattr(onboarding, "_verify_key", lambda key: calls.append("real") or ("ok", ""))
+    started[0]()                                         # now it runs
+    assert calls == ["fake"]
