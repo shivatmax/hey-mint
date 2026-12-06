@@ -363,3 +363,96 @@ def test_every_gemini_call_asks_for_a_deadline_gemini_accepts(ungrounded, monkey
     monkeypatch.setattr(llm, "client", lambda: NS(models=Models()))
     assert web_answer.web_answer("How hot is Springfield?").startswith("It is 21 degrees")
     assert seen and min(seen) >= web_answer.MIN_DEADLINE * 1000
+
+
+# --- search engine down -> Claude plan (WebSearch only); DuckDuckGo gap and back-off; slow tool is waited for ----------
+
+@pytest.fixture
+def engine_down(monkeypatch):
+    from mint.agents import claude_plan
+    from mint.agents import tools as agent_tools
+    from mint.core import llm
+    from mint.tools import web_answer
+    monkeypatch.setattr(web_answer, "_ground_off_until", time.monotonic() + 999)      # grounding already skipped
+    calls = {"claude": []}
+
+    def down(q, n=6):
+        raise RuntimeError("the search engine did not answer (ddg_html: blocked by a bot check (HTTP 202))")
+    monkeypatch.setattr(agent_tools, "web_search", down)
+    monkeypatch.setattr(claude_plan, "_ready_cached", lambda: True)
+    monkeypatch.setattr(claude_plan, "ask_search", lambda q, timeout=20.0, **k: calls["claude"].append((q, timeout))
+                        or "The store opens at 11 AM. Sources: apple.com")
+    monkeypatch.setattr(llm, "client", lambda: pytest.fail("no Gemini call expected"))
+    return web_answer, calls, claude_plan
+
+
+def test_a_blocked_search_engine_falls_back_to_the_claude_plan_with_a_20_s_cap(engine_down):
+    web_answer, calls, _ = engine_down
+    assert web_answer.web_answer("When does the store open?") == "The store opens at 11 AM. Sources: apple.com"
+    assert calls["claude"] == [("When does the store open?", 20.0)]
+
+
+def test_claude_is_not_asked_when_it_is_off_or_when_the_search_merely_found_nothing(engine_down, monkeypatch):
+    from mint.agents import tools as agent_tools
+    web_answer, calls, claude_plan = engine_down
+    monkeypatch.setattr(claude_plan, "_ready_cached", lambda: False)               # not the brain / not signed in
+    assert web_answer.web_answer("x").startswith("FAILED") and calls["claude"] == []
+    monkeypatch.setattr(claude_plan, "_ready_cached", lambda: True)
+    monkeypatch.setattr(agent_tools, "web_search", lambda q, n=6: "No results (DuckDuckGo).")   # the engine worked
+    assert web_answer.web_answer("x").startswith("FAILED") and calls["claude"] == []
+
+
+def test_the_claude_search_has_only_the_websearch_tool(monkeypatch):
+    from mint.agents import claude_plan
+    seen = []
+    monkeypatch.setattr(claude_plan, "_one_shot", lambda prompt, system, which, tools, timeout:
+                        seen.append((tools, timeout)) or "ok")
+    assert claude_plan.ask_search("q", 20.0) == "ok" and seen == [("WebSearch", 20.0)]
+
+
+def test_duckduckgo_is_spaced_out_and_backs_off_after_a_block(monkeypatch):
+    from mint.agents import tools as agent_tools
+    monkeypatch.setattr(agent_tools, "DDG_GAP", 1.0)
+    slept = []
+    monkeypatch.setattr(agent_tools.time, "sleep", slept.append)
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    attempts = []
+
+    def blocked(query, limit):
+        attempts.append(query)
+        raise RuntimeError("blocked by a bot check (HTTP 202)")
+    monkeypatch.setattr(agent_tools, "_ddg_html", blocked)
+    monkeypatch.setattr(agent_tools, "_ddg_lite", blocked)
+    with pytest.raises(RuntimeError, match="did not answer"):
+        agent_tools.web_search("a")
+    assert attempts == ["a"] and agent_tools.ddg_blocked() > 500                      # blocked: lite not tried either
+    with pytest.raises(RuntimeError, match="not asking again"):
+        agent_tools.web_search("b")
+    assert attempts == ["a"]                                                          # no request during the back-off
+    monkeypatch.setitem(agent_tools._ddg_state, "blocked_until", 0.0)
+    monkeypatch.setitem(agent_tools._ddg_state, "last", time.monotonic())
+    monkeypatch.setattr(agent_tools, "_ddg_html", lambda q, n: [("T", "https://example.com", "s")])
+    assert "example.com" in agent_tools.web_search("c")
+    assert slept and 0 < slept[-1] <= agent_tools.DDG_GAP                            # the minimum gap between searches
+
+
+def test_a_slow_web_answer_is_waited_for_and_never_rescued_while_it_runs():
+    import asyncio
+    from mint.app import background
+    assert background.detach_after("web_answer") >= 30
+    from tests.test_never_silent import _mint
+    m = _mint()
+    m._tool_task = None
+
+    async def run():
+        m._tool_task = asyncio.ensure_future(asyncio.sleep(1.0))                   # the tool is still running
+        await m._silence_watch(1, time.monotonic() - 10, 0.1)                      # (long past the wait)
+        m._tool_task.cancel()
+    asyncio.run(run())
+    assert m.session.sent == [] and not m.ui.said
+
+
+def test_the_voice_model_is_told_to_say_one_moment_first():
+    from mint.tools import web_answer
+    assert "One moment" in web_answer.PROMPT and "One moment" in web_answer.declarations()[0].description

@@ -8,7 +8,7 @@
   attempts from one table: quota or a refused key tries the next key on the same model, silence or a stall the next
   model, a dropped connection the next key once and then the next model. New `weather` tool
   (wttr.in, no key) and `web_answer` tool (a fast Gemini text model with Google Search grounding answers in a few
-  spoken sentences with its sources, 8 s limit; without grounding it searches, reads the top pages in parallel and summarises, inside the same call; a 429 is remembered) are declared in every session, so
+  spoken sentences with its sources, 8 s limit; without grounding it searches, reads the top pages in parallel and summarises, inside the same call; a 429 is remembered; if the search engine is blocked, the Claude plan answers with WebSearch only; DuckDuckGo gets a 1 s gap and a 10 minute back-off after a block; the voice model says "one moment" first) are declared in every session, so
   "what's the temperature in ..." or "who won ..." is one call instead of `find_tools`, a search and page reads. If the
   model goes quiet about 6 s after its tools, the request goes again in a fresh session on the next key, then to the
   next model; if none can, Mint says a short sorry aloud instead of only showing "ask me again". Each

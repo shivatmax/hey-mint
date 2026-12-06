@@ -137,6 +137,27 @@ def _summarise(question: str, material: str, deadline: float) -> str:
     return _clean(reply.text)
 
 
+class SearchDown(Exception):
+    """The search engine itself failed (blocked, a bot check, too slow) - as opposed to a search that found nothing."""
+
+
+CLAUDE_TIMEOUT = 20.0
+
+
+def _ask_claude(question: str) -> str:
+    """Last source, only when the search engine is down: Mint's own Claude plan with just WebSearch (slow: 10-15 s).
+    Only when it is the chosen brain and known to be signed in (cached; no CLI call to find out)."""
+    try:
+        from mint.agents import claude_plan
+        if not claude_plan._ready_cached():
+            return ""
+        text = _clean(claude_plan.ask_search(question, CLAUDE_TIMEOUT))
+    except Exception as error:
+        log.info("web_answer claude: %s", str(error)[:120])
+        return ""
+    return text
+
+
 def _search_and_read(question: str, budget: float = FALLBACK_BUDGET) -> str:
     """No grounding: DuckDuckGo (as web_search), the top pages read in parallel, a fast text model summarises. Over
     FALLBACK_BUDGET s the best partial answer comes back (the snippets) - never an empty FAILED for a question the
@@ -149,8 +170,11 @@ def _search_and_read(question: str, budget: float = FALLBACK_BUDGET) -> str:
         found = pool.submit(agent_tools.web_search, question, 5)
         done, _ = wait([found], timeout=budget * 0.5)
         if not done:
-            return ""
-        results = found.result() or ""
+            raise SearchDown("the search took too long")
+        try:
+            results = found.result() or ""
+        except Exception as error:          # the engine itself failed (blocked, 403 / 202): not "no results"
+            raise SearchDown(str(error)) from error
         urls = list(dict.fromkeys(re.findall(r"https?://[^\s)\]>\"']+", results)))[:PAGES]
         if not urls:                     # ("No results (DuckDuckGo)." is not an answer to read out)
             return ""
@@ -184,11 +208,16 @@ def web_answer(question: str) -> str:
             log.info("web_answer grounded: %s", str(error)[:120])
             _grounding_failed(error)
     left = min(FALLBACK_BUDGET, deadline - time.monotonic())
+    text, down = "", False
     try:
         text = _search_and_read(question, left) if left >= 1.5 else ""
+    except SearchDown as error:
+        log.info("web_answer: search engine down: %s", str(error)[:120])
+        down = True
     except Exception as error:
         log.info("web_answer fallback: %s", str(error)[:120])
-        text = ""
+    if not text and down:
+        text = _ask_claude(question)             # ONLY when the search engine itself failed
     return text or ("FAILED: no answer found for that. Say so in one sentence; web_search and read_url may "
                     "still find it.")
 
@@ -203,8 +232,9 @@ Material:
 {material}"""
 
 PROMPT = """Questions that need a lookup (news, scores, prices, opening hours, who / what / when, comparisons, \
-anything current): call web_answer with the question - ONE call returns the answer in plain sentences; say it. Not a \
-browser tab, not web_search then read_url, unless web_answer says it failed."""
+anything current): say "One moment, checking." (it can take several seconds), then call web_answer with the question \
+- ONE call returns the answer in plain sentences; say it. Not a browser tab, not web_search then read_url, unless \
+web_answer says it failed."""
 
 
 def declarations():
@@ -214,7 +244,8 @@ def declarations():
         description=("Look something up and get the answer in one call, ready to say: a few plain sentences and the "
                      "sources. Use it for any question that needs the web - news, scores, prices, opening hours, "
                      "who / what / when, comparisons, anything current. Do NOT open a browser tab or chain "
-                     "web_search and read_url for these; only if this says it failed. (Weather: use weather.)"),
+                     "web_search and read_url for these; only if this says it failed. It can take several seconds: say One moment, checking. first. "
+                     "(Weather: use weather.)"),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "question": types.Schema(type=types.Type.STRING,
                                      description="The question in full, with the place or name and the day.")},

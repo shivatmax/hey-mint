@@ -544,3 +544,14 @@ def _fresh_settings_cache():
     yield
     for name in ("_FACTS_CACHE", "_SHAPES"):
         getattr(settings_window, name, {}).clear()
+
+
+@pytest.fixture(autouse=True)
+def _ddg_quiet(monkeypatch):
+    """DuckDuckGo's spacing and back-off are per process: every test starts unblocked and without the 1 s gap."""
+    try:
+        from mint.agents import tools as agent_tools
+    except Exception:
+        return
+    monkeypatch.setattr(agent_tools, "_ddg_state", {"last": 0.0, "blocked_until": 0.0})
+    monkeypatch.setattr(agent_tools, "DDG_GAP", 0.0)

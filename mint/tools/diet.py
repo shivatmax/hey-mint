@@ -326,7 +326,7 @@ LIVE: dict[str, str] = {
     "get_status": "The local time and date, battery and volume.",
     "weather": "Weather now or a day ahead: temperature, high/low, sky, rain chance.",
     "web_answer": "Look anything up in ONE call (news, scores, prices, hours, who/what/when): an answer ready to "
-                  "say, with sources. Not a browser or search chains.",
+                  "say, with sources. Say One moment first.",
     "recall": "Look up saved memories about the user (instant) before answering anything personal.",
     "background_task": "Run a long job in the BACKGROUND (research, drafts, files, mail) while you keep talking. "
                        "Not for something the user asked to see on screen now (open an app, search, click, type): "
