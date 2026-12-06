@@ -61,6 +61,23 @@ def test_weather_gives_a_short_plain_answer(monkeypatch):
     assert seen[-1] == ""                                        # no place: wttr.in finds where the user is
 
 
+def test_weather_other_days_and_unknown_ones(monkeypatch):
+    data = {"current_condition": [{"temp_C": "5", "weatherDesc": [{"value": "Fog"}]}],
+            "weather": [{"date": "2026-12-07", "maxtempC": "9", "mintempC": "2", "hourly": [{"chanceofrain": "0"}]},
+                        {"date": "2026-12-08", "maxtempC": "8", "mintempC": "1", "hourly": [{"chanceofrain": "5"}]},
+                        {"date": "2026-12-09", "maxtempC": "7", "mintempC": "0", "hourly": [
+                            {"chanceofrain": "60", "weatherDesc": [{"value": "Rain"}]}]}]}
+    monkeypatch.setattr(briefing, "_wttr", lambda place: data)
+    assert briefing.weather("x", "day after tomorrow").startswith("Wednesday in x: 0 to 7°C, rain")
+    assert briefing.weather("x", "Wednesday").startswith("Wednesday in x")
+    assert briefing.weather("x", "tonight").startswith("x now: 5°C")
+    for wrong in ("friday", "next week", "in ten days"):
+        out = briefing.weather("x", wrong)
+        assert out.startswith("FAILED") and "only gives today, tomorrow" in out and "now:" not in out
+    monkeypatch.setattr(briefing, "_wttr", lambda place: {**data, "weather": data["weather"][:1]})
+    assert briefing.weather("x", "tomorrow").startswith("FAILED")      # no tomorrow in the answer: not today's
+
+
 def test_weather_fails_gracefully_and_fast(monkeypatch):
     def down(place):
         raise TimeoutError("timed out")
@@ -161,3 +178,24 @@ def test_the_policy_is_one_table_and_one_key_falls_back_to_the_model(keys3, monk
     live_models.reset_for_tests(live_models.STATE)
     live_models.record("quota", "models/b-live", k1, "429")            # a single key: nothing to hop to
     assert live_models.benched("models/b-live") > 0
+
+
+def test_a_turn_that_ended_unanswered_leaves_nothing_in_the_next_turn_line(monkeypatch):
+    m = session.Mint.__new__(session.Mint)
+    m.printed = []
+    m._print = m.printed.append
+    monkeypatch.setattr(config, "MODEL", "models/a-live")
+    m._asked_at = time.monotonic() - 3.0
+    m._note_latency(time.monotonic() - 2.0)
+    m._turn_hops = [("web_search", 1.0)]                         # request A: unanswered, its line was never written
+    m._asked_at = time.monotonic() - 1.0
+    m._note_latency(time.monotonic() - 0.5)                      # request B begins
+    m._turn_hops = [("weather", 0.4)]
+    m._turn_line("ok")
+    assert "web_search" not in m.printed[0] and "first=0.5s" in m.printed[0]
+
+
+def test_a_second_drop_blames_the_model(keys3):
+    k1, k2 = keys3.ENVS[:2]
+    assert live_models.record("disconnect", "models/a-live", k1, "1006") == "key"
+    assert live_models.record("disconnect", "models/a-live", k2, "1006") == "model"

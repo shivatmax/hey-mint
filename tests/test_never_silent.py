@@ -141,6 +141,20 @@ def test_one_nudge_only_then_a_spoken_sorry_when_no_model_is_left(monkeypatch):
     assert m._window.until != float("inf")                  # now the follow-up window may end
 
 
+def test_a_silent_model_is_not_benched_when_there_is_nowhere_to_go_or_switching_is_off(monkeypatch):
+    from mint.core import prefs
+    from mint.voice import live_models
+    struck = []
+    monkeypatch.setattr(live_models, "record", lambda *a, **k: struck.append(a))
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a, **k: None)
+    m = _mint()
+    m.loop = object()
+    assert m._hand_to_next_model("x") is False and struck == []         # the only model keeps its place
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a, **k: ("models/other-live", ""))
+    monkeypatch.setattr(prefs, "get", lambda key, *a: False if key == "switch_when_slow" else None)
+    assert m._hand_to_next_model("x") is False and struck == []         # the user turned switching off
+
+
 def test_the_sorry_is_spoken_with_the_macs_voice(monkeypatch):
     calls = []
     monkeypatch.setattr(session.subprocess, "Popen", lambda argv, **kw: calls.append(argv))

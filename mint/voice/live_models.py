@@ -230,9 +230,10 @@ def ready(model: str, env: str, now: float | None = None) -> bool:
         return True
 
 
-def record(kind: str, model: str, env: str, why: str) -> None:
+def record(kind: str, model: str, env: str, why: str) -> str:
     """Trouble of `kind` (FAILURE_POLICY) on `model` with key `env`: set aside what the policy blames - the
-    (model, key) pair, or (also when no other key exists to hop to) the model on every key."""
+    (model, key) pair, or (also when no other key exists to hop to) the model on every key. Returns "key" or
+    "model": what was blamed."""
     policy = FAILURE_POLICY.get(kind, "model")
     try:
         from mint.core import gemini_keys
@@ -248,8 +249,9 @@ def record(kind: str, model: str, env: str, why: str) -> None:
         _hops[model] = now
         log.warning("voice model %s on %s set aside %s s (%s)", _short(model), gemini_keys.label(env),
                     KEY_BENCH.get(kind, 90), why[:100])
-        return
+        return "key"
     strike(model, why)
+    return "model"
 
 
 def next_attempt(kind: str, model: str, env: str, now: float | None = None) -> tuple[str, str] | None:

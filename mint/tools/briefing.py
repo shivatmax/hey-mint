@@ -109,29 +109,52 @@ def _wttr(place: str) -> dict:
     return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=WEATHER_TIMEOUT).read())
 
 
+def _day_index(when: str, days: list) -> int | None:
+    """Which of wttr's days (today, tomorrow, the day after) the user means; None when it is none of them."""
+    when = " ".join(when.split())
+    if when in ("", "now", "today", "tonight", "this evening", "this morning", "this afternoon", "currently"):
+        return 0
+    if when in ("tomorrow", "tmrw"):
+        return 1
+    if when in ("day after tomorrow", "the day after tomorrow", "day after"):
+        return 2
+    for i, day in enumerate(days):
+        try:
+            if dt.date.fromisoformat(str(day.get("date"))).strftime("%A").lower() == when.removeprefix("on "):
+                return i
+        except ValueError:
+            continue
+    return None
+
+
 def weather(place: str = "", when: str = "now") -> str:
-    """A short plain weather answer from wttr.in (no key): the temperature now, today's or tomorrow's high and low,
-    the sky and the chance of rain. One request with a small timeout; on any failure a one-line answer that says
-    so (the model then tells the user, or tries web_search) - never a long wait."""
+    """A short plain weather answer from wttr.in (no key): the temperature now, a day's high and low (today,
+    tomorrow or the day after), the sky and the chance of rain. One request with a small timeout; on any failure a
+    one-line answer that says so (the model then tells the user, or tries web_search) - never a long wait."""
     place = " ".join(str(place or "").split())[:80]
     when = str(when or "now").strip().lower()
-    day = 1 if when in ("tomorrow", "tmrw") else 0
     try:
         data = _wttr(place)
         now = data["current_condition"][0]
         days = data["weather"]
-        target = days[min(day, len(days) - 1)]
+        day = _day_index(when, days)
+        if day is None or day >= len(days):
+            return (f"FAILED: the weather service only gives today, tomorrow and the day after, not '{when}'. "
+                    "Say so in one sentence, or try web_search once.")
+        target = days[day]
         area = data.get("nearest_area", [{}])[0].get("areaName", [{}])[0].get("value", "")
         where = place or area or "your area"
         hours = target.get("hourly") or [{}]
         rain = max(int(h.get("chanceofrain") or 0) for h in hours)
-        sky = (hours[len(hours) // 2].get("weatherDesc") or now["weatherDesc"])[0]["value"].strip() if day \
-            else now["weatherDesc"][0]["value"].strip()
         high, low = target["maxtempC"], target["mintempC"]
         if day:
-            return (f"Tomorrow in {where}: {low} to {high}°C, {sky.lower()}, rain chance up to {rain}%.")
+            sky = (hours[len(hours) // 2].get("weatherDesc") or now["weatherDesc"])[0]["value"].strip().lower()
+            label = "Tomorrow" if day == 1 and when in ("tomorrow", "tmrw") else \
+                dt.date.fromisoformat(str(target["date"])).strftime("%A") if target.get("date") else "That day"
+            return f"{label} in {where}: {low} to {high}°C, {sky}, rain chance up to {rain}%."
+        sky = now["weatherDesc"][0]["value"].strip().lower()
         return (f"{where} now: {now['temp_C']}°C (feels like {now.get('FeelsLikeC', now['temp_C'])}°C), "
-                f"{sky.lower()}. Today: high {high}°C, low {low}°C, rain chance up to {rain}%.")
+                f"{sky}. Today: high {high}°C, low {low}°C, rain chance up to {rain}%.")
     except Exception as error:
         log.info("weather %r: %s", place, str(error)[:120])
         return (f"FAILED: the weather service did not answer for {place or 'this place'}. Say so in one sentence, "
@@ -244,7 +267,8 @@ def declarations():
                          "of rain. Use it for any weather or temperature question - no search needed."),
             parameters=types.Schema(type=types.Type.OBJECT, properties={
                 "place": types.Schema(type=S, description="city or town, e.g. 'Lisbon'; empty = where the user is"),
-                "when": types.Schema(type=S, description="'now' (default, also today) or 'tomorrow'")}))]
+                "when": types.Schema(type=S, description="'now' (default, also today), 'tomorrow', 'day after tomorrow' "
+                                                         "or a weekday within three days")}))]
 
 
 HANDLERS = {"briefing": lambda a: brief(str(a.get("focus") or ""), str(a.get("news_topic") or "")),

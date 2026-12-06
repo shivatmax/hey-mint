@@ -1274,6 +1274,8 @@ class Mint:
         self._asked_at = 0.0
         took = max(0.0, now - asked)
         self._turn_t0 = asked
+        self.__dict__.pop("_turn_marks", None)          # a new request starts its turn line clean
+        self.__dict__.pop("_turn_hops", None)
         self._turn_mark("first", now)
         recent = getattr(self, "_latencies", None)
         if recent is None or getattr(self, "_latency_model", "") != config.MODEL:
@@ -2728,11 +2730,13 @@ class Mint:
         """The model stayed silent after its tools and after a nudge: bench it and send the request to the next
         model now (a fresh session, the request sent again). False when there is no other model to go to."""
         from mint.voice import live_models
-        if self.loop is None or self.session is None or getattr(self, "_speed_switching", False):
+        from mint.core import prefs
+        if self.loop is None or self.session is None or getattr(self, "_speed_switching", False) or \
+                prefs.get("switch_when_slow") is False:
             return False
-        live_models.record("silent", config.MODEL, _live_env, "silent after its tool results, even when nudged")
         if live_models.next_attempt("silent", config.MODEL, _live_env) is None:
-            return False
+            return False                              # nowhere to go: the only model is not benched for nothing
+        live_models.record("silent", config.MODEL, _live_env, "silent after its tool results, even when nudged")
         if request:
             self._unanswered = request
         self._print(f"[{live_models.label(config.MODEL)} stayed silent after its tools: asking the next model]")
@@ -4058,14 +4062,14 @@ class Mint:
                 self._resume_handle = None     # a resumption handle belongs to the other model
                 return
         from mint.core import gemini_keys
-        if any(word in lowered for word in ("1006", "handshake", "timed out")) and _live_env and \
+        if any(word in lowered for word in ("1006", "handshake")) and _live_env and \
                 live_models.FAILURE_POLICY.get("disconnect", "model").startswith("key") and \
                 gemini_keys.free_other(_live_env, config.MODEL):
             # A dropped connection or a handshake that timed out: once, the same model on the next key.
             before = _live_env
-            live_models.record("disconnect", config.MODEL, _live_env, _short_error(message))
+            blamed = live_models.record("disconnect", config.MODEL, _live_env, _short_error(message))
             after = gemini_keys.live_key(config.MODEL)[0]
-            if after != before:
+            if blamed == "key" and after != before:
                 print(f"  [{live_models.label(config.MODEL)} dropped on {gemini_keys.label(before)}; trying "
                       f"{gemini_keys.label(after)}]", flush=True)
                 self._resume_handle = None

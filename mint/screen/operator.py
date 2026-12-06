@@ -503,7 +503,7 @@ class GeminiLiveBrain:
 
         from mint.core import config
         from mint.core import gemini_keys
-        _env, key = gemini_keys.live_key()
+        _env, key = gemini_keys.live_key(config.MODEL)
         client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
         system = (SYSTEM.replace("Reply with ONE action as a JSON object and nothing else:",
                                  "Never speak. Answer ONLY by calling the function act once, with the fields below "
