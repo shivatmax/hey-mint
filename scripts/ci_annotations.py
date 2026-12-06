@@ -8,7 +8,7 @@ Test ids are never parsed (they can hold spaces, brackets and " - "): an error i
 wrote it, and a retried test counts as flaky only if no FAILED/ERROR line names it. When unsure, a test is
 reported as failed, never as flaky.
 
-    python3 scripts/ci_annotations.py pytest.log
+    python3 scripts/ci_annotations.py pytest.log [exit status of that run]
 """
 import sys
 
@@ -37,8 +37,9 @@ def _result(line: str, word: str) -> bool:
     return line.startswith(word + " ") and not line.startswith(word + "  ")
 
 
-def annotations(log: str) -> list[str]:
-    lines = _summaries([line.rstrip() for line in log.splitlines()])
+def annotations(log: str, status: int = 0) -> list[str]:
+    raw = [line.rstrip() for line in log.splitlines()]
+    lines = _summaries(raw)
     bad = list(dict.fromkeys(line for line in lines if _result(line, "FAILED") or _result(line, "ERROR")))
     # pytest prints "FAILED id" during the run and "FAILED id - message" in the summary: keep the fuller one
     errors = [line for line in bad if not any(other.startswith(line + " - ") for other in bad)]
@@ -49,6 +50,9 @@ def annotations(log: str) -> list[str]:
     flaky = [test for test in reran if not failed(test)]
 
     out = [f"::error title=pytest::{_escape(text)}" for text in errors[:LIMIT]]
+    if status and not errors:              # the run failed but listed no test (a crash at start-up, a killed run)
+        last = next((line for line in reversed(raw) if line.strip()), "")
+        out.append(f"::error title=pytest::{_escape(f'pytest exited {status} with no failed test listed; last line: {last}')}")
     if len(errors) > LIMIT:
         out.append(f"::error title=pytest::{len(errors) - LIMIT} more failed tests: see the full log")
     out += [f"::warning title=flaky test (passed on retry)::{_escape(test)}" for test in flaky[:LIMIT]]
@@ -58,4 +62,5 @@ def annotations(log: str) -> list[str]:
 
 
 if __name__ == "__main__":
-    print("\n".join(annotations(open(sys.argv[1], errors="replace").read())))
+    status = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+    print("\n".join(annotations(open(sys.argv[1], errors="replace").read(), status)))

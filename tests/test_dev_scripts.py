@@ -332,3 +332,14 @@ def test_ci_annotations_read_only_the_summaries():
                      "========== short test summary info ==========", "FAILED t.py::test_cap - assert 0",
                      "========== 1 failed in 1.0s =========="])
     assert module.annotations(log) == ["::error title=pytest::FAILED t.py::test_cap - assert 0"]
+
+
+def test_ci_annotations_a_run_that_fails_without_results_still_says_so():
+    """Re-audit (6 Dec): a pytest run that crashed (conftest ImportError, os._exit) left no annotation at all."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_annotations", ROOT / "scripts/ci_annotations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    out = module.annotations("ImportError while loading conftest\nE   ImportError: boom\n", status=4)
+    assert out == ["::error title=pytest::pytest exited 4 with no failed test listed; last line: E   ImportError: boom"]
+    assert module.annotations("all good\n", status=0) == []
