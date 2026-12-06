@@ -82,6 +82,14 @@ def test_a_failed_release_goes_back_to_the_branch_it_started_on(tmp_path):
     assert run.returncode != 0
     branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"], capture_output=True, text=True)
     assert branch.stdout.strip() == "main"
+    # Round-4 audit: the branch was already pushed when GitHub refused the pull request; it must go again (here
+    # and on GitHub), or the retry's push is rejected.
+    left = subprocess.run(["git", "-C", str(repo), "ls-remote", "--heads", "origin", "release/*"],
+                          capture_output=True, text=True).stdout
+    local = subprocess.run(["git", "-C", str(repo), "branch", "--list", "release/*"], capture_output=True, text=True)
+    assert left == "" and local.stdout == ""
+    (tmp_path / "bin" / "gh").write_text("#!/bin/sh\nexit 0\n")      # GitHub works again: the retry goes through
+    assert _release(repo, env, "0.9.7").returncode == 0
 
 
 def test_undo_after_an_app_update_keeps_the_update(tmp_path):

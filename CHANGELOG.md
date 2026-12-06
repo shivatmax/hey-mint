@@ -10,6 +10,7 @@
   is cut off on Macs whose system font draws wider.
 - **CI:** tests no longer depend on the Mac they run on (time zone, installed apps, ffmpeg, speed), so pull
   requests get a true green or red.
+  Tests also ignore a contributor's own `.env` keys and never write the real Telegram pairing file.
 
 ## 0.9.5 (2026-12-06)
 

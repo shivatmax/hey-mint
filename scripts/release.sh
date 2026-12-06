@@ -40,12 +40,13 @@ if git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null; then
   echo "A local $BRANCH is left from an earlier try: delete it (git branch -D $BRANCH) and run again." >&2; exit 1
 fi
 START="$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)"     # a branch, or a detached commit
-PUSHED=""
+OPENED=""
 finish() {
-  # Back where you were. If a step failed before the push, drop the half-made release (this script's own
-  # edits only), so the next try starts clean.
-  if [[ -z "$PUSHED" ]]; then
+  # Back where you were. If a step failed before the release pull request was opened, drop the half-made
+  # release (this script's own edits and branch, here and on GitHub), so the next try starts clean.
+  if [[ -z "$OPENED" ]]; then
     git checkout -q -f "$START" && git branch -q -D "$BRANCH" 2>/dev/null
+    git push -q origin --delete "$BRANCH" 2>/dev/null || true
   else
     git checkout -q "$START"
   fi
@@ -67,8 +68,8 @@ open("CHANGELOG.md", "w").write(text)
 PY
 git commit -q -am "Release $VERSION"
 git push -q -u origin "$BRANCH"
-PUSHED=1
 gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
   --body "Version bump and changelog for $VERSION. After it merges: \`scripts/release.sh --tag $VERSION\`."
+OPENED=1
 gh pr merge "$BRANCH" --squash --auto
 echo "Release pull request opened; it merges once CI passes. Then: scripts/release.sh --tag $VERSION"

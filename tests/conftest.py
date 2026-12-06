@@ -268,6 +268,25 @@ def _no_addon_downloads(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_telegram(tmp_path, monkeypatch):
+    """The Telegram bridge keeps its pairing state and audit log in tmp, never in the user's real
+    ~/Library/Application Support/Mint: on a clean Mac (CI, 6 Dec) a Settings test asked for the pairing code and
+    the bridge saved a new telegram.json there."""
+    try:
+        from mint.app import telegram
+    except ImportError:
+        try:
+            from mint import telegram
+        except ImportError:
+            yield
+            return
+    monkeypatch.setattr(telegram.bridge, "state_path", tmp_path / "telegram.json")
+    monkeypatch.setattr(telegram.bridge, "audit_path", tmp_path / "remote.log")
+    monkeypatch.setattr(telegram.bridge, "_state", {})
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _private_connectors(tmp_path, monkeypatch):
     """Connectors (hub.py), their vault and the app map are read from tmp, never from the user's real
     ~/Library/Application Support/Mint/connections: with Linear really connected there, a test of "an app with
