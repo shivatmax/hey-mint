@@ -93,7 +93,13 @@ class IconButton(AppKit.NSButton):
     """A small symbol button that reacts to the pointer: hand cursor, hover and pressed shades."""
 
     def resetCursorRects(self):
-        self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
+        if self.isEnabled():
+            self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
+
+    def setEnabled_(self, on):
+        objc.super(IconButton, self).setEnabled_(on)
+        if self.window() is not None:
+            self.window().invalidateCursorRectsForView_(self)
 
     def updateTrackingAreas(self):
         objc.super(IconButton, self).updateTrackingAreas()

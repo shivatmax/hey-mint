@@ -410,12 +410,16 @@ class _SettingsSideItem(AppKit.NSView):
             self.bounds(), AppKit.NSTrackingMouseEnteredAndExited | AppKit.NSTrackingActiveInKeyWindow
             | AppKit.NSTrackingInVisibleRect, self, None))
 
+    @objc.python_method
+    def _chosen(self) -> bool:
+        return not getattr(self, "found", False) and getattr(self, "key", None) == self.owner.page_key
+
     def mouseEntered_(self, event):
-        if self.layer() is not None and getattr(self, "key", None) != self.owner.page_key:   # (not the chosen one)
+        if self.layer() is not None and not self._chosen():                                  # (not the chosen one)
             self.layer().setBackgroundColor_(_cgc(AppKit.NSColor.labelColor(), 0.07))
 
     def mouseExited_(self, event):
-        if self.layer() is not None and getattr(self, "key", None) != self.owner.page_key:
+        if self.layer() is not None and not self._chosen():
             self.layer().setBackgroundColor_(None)
 
     def mouseDown_(self, event):

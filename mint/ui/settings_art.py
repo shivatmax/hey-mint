@@ -597,6 +597,11 @@ class MintSettingsPopUp(AppKit.NSPopUpButton):
         if self.isEnabled():
             self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
 
+    def setEnabled_(self, on):
+        objc.super(MintSettingsPopUp, self).setEnabled_(on)
+        if self.window() is not None:
+            self.window().invalidateCursorRectsForView_(self)
+
     def mouseEntered_(self, event):
         self.hover = True
         self.setNeedsDisplay_(True)
