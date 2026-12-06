@@ -26,6 +26,7 @@ else
   if [[ ! -f "$MARK" ]]; then
     rm -rf "$BACKUP" && cp -R "$RUNTIME/mint" "$BACKUP"
   fi
+  date > "$MARK"                             # before copying: a copy cut short can still be undone
   rsync -a --exclude '__pycache__' mint/ "$RUNTIME/mint/"
   date > "$MARK"
   echo "Copied mint/ into $RUNTIME/mint (the app's own code is in mint.backup)."

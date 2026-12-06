@@ -20,7 +20,7 @@ fi
 [[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash your changes first." >&2; exit 1; }
 git fetch -q origin main
 # Compare with GitHub's main (what the release branch starts from), not this checkout's files.
-CURRENT="$(git show origin/main:pyproject.toml | sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' | head -1)"
+CURRENT="$( (git show origin/main:pyproject.toml 2>/dev/null || true) | sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' | head -1)"
 [[ -n "$CURRENT" ]] || { echo "Cannot read the version (x.y.z) in origin/main's pyproject.toml" >&2; exit 1; }
 if [[ -z "$TAG_ONLY" ]] && ! python3 -c "import sys; v=lambda s: tuple(map(int, s.split('.'))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))" "$VERSION" "$CURRENT"; then
   echo "$VERSION is not newer than $CURRENT (origin/main)" >&2; exit 1
@@ -39,8 +39,18 @@ BRANCH="release/v$VERSION"
 if git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null; then
   echo "A local $BRANCH is left from an earlier try: delete it (git branch -D $BRANCH) and run again." >&2; exit 1
 fi
-START="$(git rev-parse --abbrev-ref HEAD)"
-trap 'git checkout -q "$START" 2>/dev/null || true' EXIT       # back where you were, also when a step fails
+START="$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)"     # a branch, or a detached commit
+PUSHED=""
+finish() {
+  # Back where you were. If a step failed before the push, drop the half-made release (this script's own
+  # edits only), so the next try starts clean.
+  if [[ -z "$PUSHED" ]]; then
+    git checkout -q -f "$START" && git branch -q -D "$BRANCH" 2>/dev/null
+  else
+    git checkout -q "$START"
+  fi
+}
+trap finish EXIT
 git checkout -q -b "$BRANCH" origin/main
 sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
 sed -i '' "s/^__version__ = \".*\"/__version__ = \"$VERSION\"/" mint/__init__.py
@@ -57,6 +67,7 @@ open("CHANGELOG.md", "w").write(text)
 PY
 git commit -q -am "Release $VERSION"
 git push -q -u origin "$BRANCH"
+PUSHED=1
 gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
   --body "Version bump and changelog for $VERSION. After it merges: \`scripts/release.sh --tag $VERSION\`."
 gh pr merge "$BRANCH" --squash --auto

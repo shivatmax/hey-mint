@@ -97,3 +97,35 @@ def test_undo_after_an_app_update_keeps_the_update(tmp_path):
     (runtime / "shipped.py").write_text("v2")
     run = subprocess.run([str(script), "--undo"], env=env, capture_output=True, text=True)
     assert run.returncode == 1 and (runtime / "shipped.py").read_text() == "v2"
+
+
+def test_a_local_env_blanks_secrets_but_keeps_settings(tmp_path):
+    """Re-audit (6 Dec): blanking every .env name turned MINT_DESKTOP_TIMEOUT into "" (a crash at import)."""
+    import conftest
+    env_file = tmp_path / ".env"
+    env_file.write_text("GEMINI_API_KEY=abc\nexport OPENAI_API_KEY=def\nTELEGRAM_TOKEN=x\n"
+                        "MINT_DESKTOP_TIMEOUT=60\n# PATH=/x\nPATH=/x\n")
+    environ = {"PATH": "/usr/bin"}
+    conftest.ignore_env_secrets(str(env_file), environ)
+    assert environ == {"PATH": "/usr/bin", "GEMINI_API_KEY": "", "OPENAI_API_KEY": "", "TELEGRAM_TOKEN": ""}
+
+
+def test_a_release_that_fails_midway_leaves_a_clean_checkout(tmp_path):
+    """Re-audit (6 Dec): with the changelog step failing, the bump edits followed the user back to main and the
+    local release branch blocked the next try."""
+    env = _stubs(tmp_path)
+    repo = _release_repo(tmp_path)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["rm", "-q", "CHANGELOG.md"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "no changelog"], check=True)
+    subprocess.run(git + ["push", "-q", "origin", "main"], check=True)
+    for start in ("main", "detached"):
+        if start == "detached":
+            subprocess.run(git + ["checkout", "-q", "--detach"], check=True)
+        run = _release(repo, env, "0.9.7")
+        assert run.returncode != 0
+        status = subprocess.run(git + ["status", "--porcelain"], capture_output=True, text=True).stdout
+        branches = subprocess.run(git + ["branch", "--list", "release/*"], capture_output=True, text=True).stdout
+        head = subprocess.run(git + ["rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout
+        assert status == "" and branches == "", (start, status, branches)
+        assert head.strip() == ("main" if start == "main" else "HEAD")

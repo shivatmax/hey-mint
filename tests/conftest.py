@@ -5,12 +5,15 @@ real system (apps, processes, sound, settings): see system_guard.py."""
 import os
 
 
-def _ignore_the_checkouts_env() -> None:
+SECRET_NAME = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
+
+
+def ignore_env_secrets(path: str, environ) -> None:
     """A contributor's own .env (their Gemini key...) must not reach the tests: with a key, background checks
-    called Google for real (6 Dec). mint/core/config.py never overrides a variable that is already set, so every
-    key named in .env is set to empty here, before any mint module is imported. CI has no .env; this makes a
-    developer's run the same."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    called Google for real (6 Dec). mint/core/config.py never overrides a variable that is already set, so each
+    secret named in .env (a name with KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL in it) is set to empty here,
+    before any mint module is imported. Other settings (timeouts, thresholds) are left alone: an empty value
+    would break their defaults. CI has no .env; this makes a developer's run the same."""
     try:
         lines = open(path).read().splitlines()
     except OSError:
@@ -20,10 +23,12 @@ def _ignore_the_checkouts_env() -> None:
         if line.startswith("export "):
             line = line[len("export "):]
         if line and not line.startswith("#") and "=" in line:
-            os.environ[line.split("=", 1)[0].strip()] = ""
+            name = line.split("=", 1)[0].strip()
+            if any(word in name.upper() for word in SECRET_NAME):
+                environ[name] = ""
 
 
-_ignore_the_checkouts_env()
+ignore_env_secrets(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"), os.environ)
 
 import pytest  # noqa: E402
 import system_guard  # noqa: E402
@@ -46,7 +51,8 @@ _SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "
 APP_WRITTEN = ("heartbeat", "ear", "timeline", "agents.sock", "dictations", "clipboard", "history.jsonl",
                "claude-account.json", "claude-live-limits.json", "agent-history.json", ".app-build", "memory",
                "tools.log", "mint.log", "app.log", "stderr", "stdout", "greeted.txt", "usage.json",
-               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "agy", "agy-work", "operator_last")   # the running Mint Lite
+               "file-requests", "lite.", "meeting-ready.json", "meeting.recording-here", "claude", "codex", "agy", "agy-work", "operator_last",
+               "mint.pid", "usage-line")   # the running Mint Lite
 _before: dict = {}
 _fakes_before = [0]
 
