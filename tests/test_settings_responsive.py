@@ -787,3 +787,12 @@ def test_tiles_that_do_something_light_up_and_press(fresh_prefs):
     tiles[0].mouseDown_(None)
     assert clicks == [1]
     assert tiles[0].accessibilityLabel() == "Zoom"
+
+
+def test_a_dictation_with_a_bad_duration_still_draws(fresh_prefs):
+    win, column, page, speech = _entry_page(512)
+    page.section()
+    speech._history_row(win, page, dict(ROW, seconds=None, audio=""), {}, lambda: None)
+    speech._history_row(win, page, dict(ROW, seconds="x", audio=""), {}, lambda: None)
+    page.end()
+    assert sum(t.startswith("So the plan") for t in _texts(column)) == 2

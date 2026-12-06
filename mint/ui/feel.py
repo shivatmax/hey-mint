@@ -167,9 +167,8 @@ def confirm(button, symbol_name: str = "checkmark", tip: str = "") -> None:
 
     def back():
         button.confirming = False
-        if was[0] is not None:
-            button.setImage_(was[0])
-            button.setImagePosition_(AppKit.NSImageOnly)
+        button.setImage_(was[0])
+        button.setImagePosition_(AppKit.NSImageOnly if was[0] is not None else AppKit.NSNoImage)
         button.setContentTintColor_(was[1])
         button.setToolTip_(was[2])
         button.setAccessibilityValue_(None)

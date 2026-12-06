@@ -437,7 +437,11 @@ def _tick(win, model_id: str, use: bool) -> None:
 def _details(row: dict) -> str:
     """The small line under a dictation's date: how long, which model, how fast ("8.1 s · Parakeet Unified · 103 ms")."""
     from mint.voice import local_speech
-    bits = [f"{row.get('seconds', 0):g} s"]
+    bits = []
+    try:
+        bits.append(f"{float(row.get('seconds') or 0):g} s")
+    except (TypeError, ValueError):
+        pass
     if row.get("engine") == "local":
         bits.append((local_speech.entry(row.get("model", "")) or {}).get("name", row.get("model", "")) or "On this Mac")
         if row.get("ms"):
