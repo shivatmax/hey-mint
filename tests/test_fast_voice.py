@@ -307,3 +307,59 @@ def test_web_answer_is_declared_everywhere_and_the_prompts_steer_to_it():
     assert "web_answer" in declared and "Do NOT open a browser" in declared["web_answer"].description
     assert "web_answer" in guides.WEB and "weather" in guides.WEB and "web_answer" in harness.PROMPT
     assert "web_answer" in tools._SYNC
+
+
+def test_an_empty_search_is_failed_not_read_out_as_an_answer(ungrounded, monkeypatch):
+    """Audit: "No results (DuckDuckGo)." came back as the spoken answer when the summariser was down."""
+    from mint.agents import tools as agent_tools
+    from mint.core import llm
+    web_answer, _ = ungrounded
+    monkeypatch.setattr(agent_tools, "web_search", lambda q, n=6: "No results (DuckDuckGo).")
+
+    def boom(*a, **k):
+        raise RuntimeError("503")
+    monkeypatch.setattr(llm, "client", lambda: NS(models=NS(generate_content=boom)))
+    assert web_answer.web_answer("zzz").startswith("FAILED")
+
+
+def test_one_budget_covers_the_grounded_try_and_the_fallback(ungrounded, monkeypatch):
+    """Audit: a slow non-429 grounding failure plus a fresh fallback budget added up to ~14 s of silence."""
+    from mint.core import llm
+    web_answer, _ = ungrounded
+    monkeypatch.setattr(web_answer, "TIMEOUT", 2.0)
+    monkeypatch.setattr(web_answer, "GROUND_TIMEOUT", 1.5)
+    monkeypatch.setattr(web_answer, "FALLBACK_BUDGET", 2.0)
+
+    class Slow:
+        def generate_content(self, model, contents, config):
+            time.sleep(1.4)                                            # a grounding 503, slow; not a 429
+            raise RuntimeError("503 unavailable")
+    monkeypatch.setattr(llm, "client", lambda: NS(models=Slow()))
+    started = time.monotonic()
+    web_answer.web_answer("How hot is Springfield?")
+    assert time.monotonic() - started < 2.3
+
+
+def test_a_429_retry_phrase_is_not_read_as_seconds():
+    from mint.tools import web_answer
+    web_answer._grounding_failed(RuntimeError("retry later: 429 Server busy"))
+    assert web_answer._ground_off_until - time.monotonic() <= web_answer.GROUND_OFF + 1
+    web_answer._ground_off_until = 0.0
+
+
+def test_every_gemini_call_asks_for_a_deadline_gemini_accepts(ungrounded, monkeypatch):
+    """Live 7 Dec: the summary asked for a 2-4 s deadline and Gemini refused every call ("deadline 2s is too short"),
+    so web_answer only ever read out raw snippets."""
+    from mint.core import llm
+    web_answer, calls = ungrounded
+    seen = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            seen.append(config.http_options.timeout)
+            if getattr(config, "tools", None):
+                raise RuntimeError("429 RESOURCE_EXHAUSTED")
+            return NS(text="It is 21 degrees in Springfield.", candidates=[])
+    monkeypatch.setattr(llm, "client", lambda: NS(models=Models()))
+    assert web_answer.web_answer("How hot is Springfield?").startswith("It is 21 degrees")
+    assert seen and min(seen) >= web_answer.MIN_DEADLINE * 1000

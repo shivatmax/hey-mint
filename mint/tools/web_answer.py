@@ -48,6 +48,37 @@ def _sources(reply) -> list[str]:
     return names[:3]
 
 
+MIN_DEADLINE = 10.0         # Gemini rejects a per-call deadline under ~10 s ("Manually set deadline 2s is too short")
+
+
+def _generate(deadline: float, **request):
+    """generate_content bounded by OUR deadline: the request itself gets a deadline Gemini accepts, and we stop
+    waiting at ours (the late reply is dropped on a daemon thread)."""
+    import threading
+    from google.genai import types
+    from mint.core import llm
+    left = deadline - time.monotonic()
+    if left <= 0.5:
+        raise TimeoutError("no time left")
+    request["config"] = request["config"].model_copy(update={"http_options": types.HttpOptions(
+        timeout=int(max(left, MIN_DEADLINE) * 1000))})
+    box: dict = {}
+
+    def run():
+        try:
+            box["reply"] = llm.client().models.generate_content(**request)
+        except Exception as error:
+            box["error"] = error
+    worker = threading.Thread(target=run, name="web-answer-call", daemon=True)
+    worker.start()
+    worker.join(left)
+    if "error" in box:
+        raise box["error"]
+    if "reply" not in box:
+        raise TimeoutError(f"no answer in {left:.1f} s")
+    return box["reply"]
+
+
 def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
     from google.genai import types
     from mint.core import llm
@@ -57,12 +88,11 @@ def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
         if left <= 1.0:
             break
         try:
-            reply = llm.client().models.generate_content(
-                model=model,
+            reply = _generate(
+                deadline, model=model,
                 contents=ASK.format(today=dt.date.today().strftime("%A %-d %B %Y"), question=question),
                 config=types.GenerateContentConfig(
-                    temperature=0, tools=[types.Tool(google_search=types.GoogleSearch())],
-                    http_options=types.HttpOptions(timeout=int((left - 0.3) * 1000))))
+                    temperature=0, tools=[types.Tool(google_search=types.GoogleSearch())]))
             text = _clean(reply.text)
             if text:
                 return text, _sources(reply)
@@ -76,6 +106,7 @@ def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
 
 _ground_off_until = 0.0      # monotonic: grounding answered 429 (no quota / entitlement): don't pay for failing calls
 GROUND_OFF = 600.0           # seconds to skip grounding after a 429 with no retry-after
+GROUND_TIMEOUT = 3.5         # a grounded answer normally takes 1-3 s; the rest of TIMEOUT is for the fallback
 FALLBACK_BUDGET = 6.0        # seconds for search + page reads + summary
 PAGES = 3
 
@@ -87,7 +118,7 @@ def _grounding_failed(error: Exception) -> None:
     text = str(error)
     if not any(w in text for w in ("429", "RESOURCE_EXHAUSTED", "quota")):
         return
-    found = re.search(r"retry(?:Delay)?\D{0,20}(\d+(?:\.\d+)?)\s*s", text, re.I)
+    found = re.search(r"retry(?:Delay\W{0,5}|\s+in\s+|\s+after\s+)(\d+(?:\.\d+)?)\s*s", text, re.I)
     seconds = float(found.group(1)) if found else (3600.0 if "PerDay" in text else GROUND_OFF)
     _ground_off_until = time.monotonic() + min(max(seconds, 30.0), 3600.0)
 
@@ -98,30 +129,31 @@ def _summarise(question: str, material: str, deadline: float) -> str:
     if left <= 1.0:
         raise TimeoutError("no time left to summarise")
     from google.genai import types
-    reply = llm.client().models.generate_content(
-        model=llm.LITE[0],
+    reply = _generate(
+        deadline, model=llm.LITE[0],
         contents=SUMMARISE.format(today=dt.date.today().strftime("%A %-d %B %Y"), question=question,
                                   material=material[:9000]),
-        config=types.GenerateContentConfig(temperature=0, http_options=types.HttpOptions(
-            timeout=int((left - 0.2) * 1000))))
+        config=types.GenerateContentConfig(temperature=0))
     return _clean(reply.text)
 
 
-def _search_and_read(question: str) -> str:
+def _search_and_read(question: str, budget: float = FALLBACK_BUDGET) -> str:
     """No grounding: DuckDuckGo (as web_search), the top pages read in parallel, a fast text model summarises. Over
     FALLBACK_BUDGET s the best partial answer comes back (the snippets) - never an empty FAILED for a question the
     web could answer."""
     from concurrent.futures import ThreadPoolExecutor, wait
     from mint.agents import tools as agent_tools
-    deadline = time.monotonic() + FALLBACK_BUDGET
+    deadline = time.monotonic() + budget
     pool = ThreadPoolExecutor(PAGES + 1)
     try:
         found = pool.submit(agent_tools.web_search, question, 5)
-        done, _ = wait([found], timeout=FALLBACK_BUDGET * 0.5)
+        done, _ = wait([found], timeout=budget * 0.5)
         if not done:
             return ""
-        results = found.result()
+        results = found.result() or ""
         urls = list(dict.fromkeys(re.findall(r"https?://[^\s)\]>\"']+", results)))[:PAGES]
+        if not urls:                     # ("No results (DuckDuckGo)." is not an answer to read out)
+            return ""
         pages = [pool.submit(agent_tools.fetch_url, url, 3000) for url in urls]
         wait(pages, timeout=max(0.5, min(3.0, deadline - time.monotonic() - 1.5)))
         material = results[:2500] + "".join(
@@ -143,15 +175,17 @@ def web_answer(question: str) -> str:
     question = " ".join(str(question or "").split())[:500]
     if not question:
         return "FAILED: no question."
+    deadline = time.monotonic() + TIMEOUT       # ONE budget for the whole call: grounded, then the fallback
     if time.monotonic() >= _ground_off_until:
         try:
-            text, sources = _ask(question, time.monotonic() + TIMEOUT)
+            text, sources = _ask(question, time.monotonic() + min(GROUND_TIMEOUT, TIMEOUT))
             return text + (f" (Sources: {', '.join(sources)}.)" if sources else "")
         except Exception as error:
             log.info("web_answer grounded: %s", str(error)[:120])
             _grounding_failed(error)
+    left = min(FALLBACK_BUDGET, deadline - time.monotonic())
     try:
-        text = _search_and_read(question)
+        text = _search_and_read(question, left) if left >= 1.5 else ""
     except Exception as error:
         log.info("web_answer fallback: %s", str(error)[:120])
         text = ""
