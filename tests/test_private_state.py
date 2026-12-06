@@ -13,4 +13,4 @@ def test_the_telegram_bridge_saves_to_the_tests_own_folder(tmp_path):
     assert telegram.bridge.audit_path != telegram.AUDIT
     telegram.bridge.unpair()                       # saves, and makes a new pairing code (saved again)
     assert telegram.bridge.state_path.exists()
-    assert str(telegram.bridge.state_path).startswith(str(tmp_path.parent.parent))
+    assert telegram.bridge.state_path.parent == tmp_path

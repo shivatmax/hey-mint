@@ -137,3 +137,20 @@ def test_a_release_that_fails_midway_leaves_a_clean_checkout(tmp_path):
         head = subprocess.run(git + ["rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout
         assert status == "" and branches == "", (start, status, branches)
         assert head.strip() == ("main" if start == "main" else "HEAD")
+
+
+def test_a_release_never_deletes_a_release_branch_it_did_not_push(tmp_path):
+    """Round-5 audit (6 Dec): with the release pull request already open (its branch on GitHub, the local one
+    deleted), a second run's push was rejected and its cleanup deleted the open pull request's branch."""
+    env = _stubs(tmp_path)
+    repo = _release_repo(tmp_path)
+    git = ["git", "-C", str(repo)]
+    assert _release(repo, env, "0.9.7").returncode == 0
+    subprocess.run(git + ["branch", "-q", "-D", "release/v0.9.7"], check=True)
+    before = subprocess.run(git + ["ls-remote", "--heads", "origin", "release/v0.9.7"], capture_output=True,
+                            text=True).stdout
+    run = _release(repo, env, "0.9.7")
+    assert run.returncode == 1 and "already on GitHub" in run.stderr, run.stderr
+    after = subprocess.run(git + ["ls-remote", "--heads", "origin", "release/v0.9.7"], capture_output=True,
+                           text=True).stdout
+    assert after == before != ""
