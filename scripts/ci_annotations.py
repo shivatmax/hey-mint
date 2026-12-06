@@ -27,10 +27,13 @@ def annotations(log: str) -> list[str]:
         if line.startswith(("FAILED ", "ERROR ")):        # an id this parser does not understand: still shown
             failed.setdefault(line, line)
             continue
-        m = re.match(r"^RERUN ([^\s\[]+(?:\[.*?\])?)", line)
+        m = re.match(r"^RERUN (.+?)\s*$", line)          # nothing follows the id on a RERUN line
         if m:
             reran.add(m.group(1))
-    out = [f"::error title=pytest::{_escape(text)}" for text in list(failed.values())[:20]]
+    texts = list(failed.values())
+    out = [f"::error title=pytest::{_escape(text)}" for text in texts[:20]]
+    if len(texts) > 20:
+        out.append(f"::error title=pytest::{len(texts) - 20} more failed tests: see the full log")
     out += [f"::warning title=flaky test (passed on retry)::{_escape(test)}"
             for test in sorted(reran - set(failed))[:20]]
     return out

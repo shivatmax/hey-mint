@@ -287,3 +287,16 @@ def test_ci_annotations_keep_parametrized_ids_with_spaces_whole():
     out = module.annotations(log)
     assert out == ["::error title=pytest::FAILED t.py: :test_p[x y] - assert [1] == []",
                    "::warning title=flaky test (passed on retry)::t.py: :test_q[a - b]"]
+
+
+def test_ci_annotations_nested_brackets_are_not_called_flaky():
+    """Re-audit (6 Dec): `RERUN t.py::test_p[n[1]]` was read as `test_p[n[1]`, so a test failing every retry was
+    also called flaky. And more than 20 failures say how many were left out."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_annotations", ROOT / "scripts/ci_annotations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    out = module.annotations("RERUN t.py::test_p[n[1]]\nFAILED t.py::test_p[n[1]]")
+    assert out == ["::error title=pytest::FAILED t.py: :test_p[n[1]]"]
+    many = module.annotations("\n".join(f"FAILED t.py::test_{i} - x" for i in range(25)))
+    assert len(many) == 21 and "5 more" in many[-1]
