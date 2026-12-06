@@ -74,7 +74,7 @@ Mint, and voice recordings. Keep them out of commits.
 
 `make dev-install` copies this checkout's `mint/` over the downloaded app's runtime copy
 (`~/Library/Application Support/Hey Mint/mint`, keeping `mint.backup`) and restarts Hey Mint;
-`scripts/dev_install.sh --undo` puts the backup back. The next app update replaces it again.
+`scripts/dev_install.sh --undo` puts the app's own code back (a second install keeps that backup). The next app update replaces it again.
 
 ### Branches and pull requests
 

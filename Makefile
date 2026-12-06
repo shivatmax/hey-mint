@@ -5,8 +5,9 @@ PY ?= .venv/bin/python
 help:            ## Show the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
 
-setup:           ## Create .venv and install dependencies (plus pytest and ruff)
+setup:           ## Create .venv: dependencies, pytest, ruff and the wake word feature models
 	python3 -m venv .venv && $(PY) -m pip install -q -r requirements.txt pytest pytest-xdist ruff
+	$(PY) scripts/fetch_wake_models.py
 
 engine:          ## Build the screen-control engine (the desktop tool) for make run: build/MintEngine
 	cd launcher/engine && xcrun swift build -c release
