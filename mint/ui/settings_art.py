@@ -593,6 +593,10 @@ class MintSettingsPopUp(AppKit.NSPopUpButton):
             self.bounds(), AppKit.NSTrackingMouseEnteredAndExited | AppKit.NSTrackingActiveInKeyWindow
             | AppKit.NSTrackingInVisibleRect, self, None))
 
+    def resetCursorRects(self):
+        if self.isEnabled():
+            self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
+
     def mouseEntered_(self, event):
         self.hover = True
         self.setNeedsDisplay_(True)
@@ -661,7 +665,11 @@ def add_item(button, title: str, icon=None, subtitle: str = "", attributed=None)
 
 class MintSettingsButton(AppKit.NSButton):
     """A push button at least `min_w` wide that grows to fit its title (and image) - again whenever the title
-    changes (Connect… -> Disconnect), keeping its right edge where it was."""
+    changes (Connect… -> Disconnect), keeping its right edge where it was. The pointer is a pointing hand."""
+
+    def resetCursorRects(self):
+        if self.isEnabled():
+            self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
 
     def setTitle_(self, title):
         objc.super(MintSettingsButton, self).setTitle_(plain_title(title))

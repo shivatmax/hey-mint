@@ -21,6 +21,7 @@ import AppKit
 from PyObjCTools import AppHelper
 
 from mint.core import prefs
+from mint.ui import feel
 
 ENGINES = [("auto", "Automatic", ("sparkles", (0.55, 0.45, 0.95)), "On this Mac once a model is downloaded"),
            ("local", "On this Mac", ("laptopcomputer", (0.2, 0.75, 0.55)), "Private and instant, works offline"),
@@ -171,7 +172,7 @@ def _selected_model(facts: dict) -> dict | None:
     return next((m for m in models if m.get("selected")), models[0] if models else None)
 
 
-def _open_history(win, facts: dict) -> None:
+def _open_history(win, facts: dict, present: bool = True):
     from mint.ui import settings_sheets
 
     def fill(sheet, sheet_page) -> None:
@@ -179,7 +180,7 @@ def _open_history(win, facts: dict) -> None:
         _history_rows(sheet_page, facts)
         sheet_page.end()
         sheet.extra_buttons = [("Open folder", _open_folder), ("Clear history", lambda: _clear(sheet))]
-    settings_sheets.open_sheet(win, "Dictation history", fill)
+    return settings_sheets.open_sheet(win, "Dictation history", fill, present=present)
 
 
 def _open_models(win, facts: dict) -> None:
@@ -202,16 +203,11 @@ def _recent_card(win, page, facts: dict) -> None:
               [("See all" + (f" {len(rows)}" if len(rows) > RECENT else ""), 100,
                 lambda: _open_history(win, facts), True)] if rows else [])
     for row in shown:
-        text = row.get("text") or ""
-        made: list = []
-
-        def copy(t=text, button=made) -> None:
-            _copy(t)
-            if button:
-                button[0].setTitle_("Copied ✓")
-        label = row.get("text") or (f"Failed: {row['error']}" if row.get("error") else "(nothing recognised)")
-        made.extend(win._row_buttons(page, _when(row.get("at", 0)), [("Copy", 90, copy, True)] if text else [],
-                                     _clip(label, 160)))
+        box: list = []
+        buttons = [("Copy", lambda t=row["text"], b=box: _copy_with_feel(b, t))] if row.get("text") else []
+        made = _entry(win, page, row, buttons, lines=2)
+        if buttons:
+            box.append(made[0])
     page.end()
 
 
@@ -438,20 +434,80 @@ def _tick(win, model_id: str, use: bool) -> None:
     AppHelper.callAfter(lambda: _redraw(win, later=True))
 
 
+def _details(row: dict) -> str:
+    """The small line under a dictation's date: how long, which model, how fast ("8.1 s · Parakeet Unified · 103 ms")."""
+    from mint.voice import local_speech
+    bits = [f"{row.get('seconds', 0):g} s"]
+    if row.get("engine") == "local":
+        bits.append((local_speech.entry(row.get("model", "")) or {}).get("name", row.get("model", "")) or "On this Mac")
+        if row.get("ms"):
+            bits.append(f"{row['ms']} ms")
+    else:
+        bits.append("Gemini")
+    return " · ".join(b for b in bits if b)
+
+
+def _entry(win, page, row: dict, buttons: list, lines: int = 3) -> None:
+    """One dictation as a row: the date and, in small grey under it, the details; the action icons at the right of
+    those two lines; then the text across the whole width, cut after `lines` lines (all of it in the tooltip and
+    selectable). `buttons`: [(title, handler)] - icon buttons (Copy, Again, Delete)."""
+    full = row.get("text") or (f"Failed: {row['error']}" if row.get("error") else "(nothing recognised)")
+    width = page.width - 32
+    one = settings_ui_line(13)
+    wanted = min(settings_text_height(full, 13, width), lines * one + 2)
+    height = 12 + 18 + 15 + 8 + wanted + 12
+    card, top = page.block(height)
+    room = width - len(buttons) * (feel.SIZE + 4)
+    title = win._label(card, ("★ " if row.get("starred") else "") + _when(row.get("at", 0)), 16, top + 12, room, h=18,
+                       size=13, bold=True)
+    title.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+    details = _details(row)
+    small = win._label(card, details, 16, top + 30, room, h=15, size=11, alpha=0.55)
+    small.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+    small.setToolTip_(details)
+    made = []
+    x = page.width - 16 - feel.SIZE
+    for words, handler in reversed(buttons):
+        made.append(win._button(card, words, x, top + 12 + (33 - 28) / 2, feel.SIZE, handler))
+        x -= feel.SIZE + 4
+    body = win._label(card, full, 16, top + 12 + 18 + 15 + 8, width, h=wanted, size=13,
+                      alpha=0.9 if row.get("text") else 0.6, lines=lines)
+    body.cell().setTruncatesLastVisibleLine_(True)            # "…" after the last of `lines` lines
+    body.setSelectable_(True)
+    if len(full) > 120:
+        body.setToolTip_(full if len(full) <= 1200 else full[:1199] + "…")
+    return list(reversed(made))
+
+
+def settings_text_height(text: str, size: float, width: float) -> float:
+    from mint.ui import settings
+    return settings._text_height(text, size, width)
+
+
+def settings_ui_line(size: float) -> float:
+    """One line of `size` text, as a label lays it out."""
+    return settings_text_height("Ag", size, 1000) - 2
+
+
+def _copy_with_feel(button_box: list, text: str) -> None:
+    _copy(text)
+    feel.haptic("level")
+    if button_box:
+        feel.confirm(button_box[0], tip="Copied")
+
+
 def _history_row(win, page, row: dict, facts: dict, changed) -> None:
     from mint.voice import local_speech
-    when = _when(row.get("at", 0))
-    how = (f"{(local_speech.entry(row.get('model', '')) or {}).get('name', row.get('model', ''))}, "
-           f"{row.get('ms', 0)} ms" if row.get("engine") == "local" else "Gemini")
-    text = row.get("text") or (f"Failed: {row['error']}" if row.get("error") else "(nothing recognised)")
-    hint = (text if len(text) <= 220 else text[:217] + "…") + f"   - {row.get('seconds', 0):g} s, {how}"
+    box: list = []
     buttons = []
     if row.get("text"):
-        buttons.append(("Copy", 60, lambda t=row["text"]: _copy(t)))
+        buttons.append(("Copy", lambda t=row["text"]: _copy_with_feel(box, t)))
     if row.get("audio") and local_speech.ready():
-        buttons.append(("Again", 64, lambda at=row["at"]: _again(win, at)))
-    buttons.append(("Delete", 64, lambda at=row["at"]: _delete(win, at)))
-    win._row_buttons(page, ("★ " if row.get("starred") else "") + when, buttons, hint)
+        buttons.append(("Again", lambda at=row["at"]: _again(win, at)))
+    buttons.append(("Delete", lambda at=row["at"]: _delete(win, at)))
+    made = _entry(win, page, row, buttons)
+    if row.get("text"):
+        box.append(made[0])
 
 
 def _use_model(win, model_id: str) -> None:

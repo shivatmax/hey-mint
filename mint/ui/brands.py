@@ -261,7 +261,12 @@ class _BrandTile(AppKit.NSView):
 APPS = {"openai": ("com.openai.chat", "com.openai.codex"), "anthropic": ("com.anthropic.claudefordesktop",),
         "gemini": ("com.google.GeminiMacOS",), "telegram": ("ru.keepcoder.Telegram", "org.telegram.desktop"),
         "ollama": ("com.electron.ollama",), "shortcuts": ("com.apple.shortcuts",),
-        "calendar_app": ("com.apple.iCal",), "mail": ("com.apple.mail",)}
+        "calendar_app": ("com.apple.iCal",), "mail": ("com.apple.mail",),
+        # call apps (Settings ▸ Meetings): their own icon when installed, else the symbol tile
+        "slack": ("com.tinyspeck.slackmacgap",), "teams": ("com.microsoft.teams2", "com.microsoft.teams"),
+        "zoom": ("us.zoom.xos",), "whatsapp": ("net.whatsapp.WhatsApp", "desktop.WhatsApp"),
+        "facetime": ("com.apple.FaceTime",), "discord": ("com.hnc.Discord",)}
+CALL_APPS = ("slack", "teams", "zoom", "whatsapp", "facetime", "discord")
 _HERE = Path(__file__).resolve().parent
 ASSET_DIRS = (_HERE / "assets" / "brands", _HERE.parent / "assets" / "brands")
 _apps: dict[str, str | None] = {}          # kind -> the app's path (None: not installed)

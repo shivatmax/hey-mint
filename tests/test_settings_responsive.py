@@ -12,7 +12,7 @@ import pytest
 try:
     from mint.app import ear, power
     from mint.core import permissions, prefs
-    from mint.ui import brands, settings_connectors, settings_models
+    from mint.ui import brands, feel, settings_connectors, settings_models
     from mint.ui import settings as settings_window
 except ImportError:
     from mint import brands, ear, permissions, power, prefs, settings_connectors, settings_models, settings_window
@@ -673,3 +673,117 @@ def test_cody_facts_resolve_the_engine_and_each_ones_problem(fresh_prefs, monkey
     facts = settings_models._cody_facts(agent)
     assert facts["engine"] == "codex" == registry.engine_of(agent)
     assert facts["problems"] == {"claude": "Claude Code isn't signed in.", "codex": ""}
+
+
+# --- the history rows, icon buttons and the feel of Settings -------------------------------------------------
+
+def _buttons(view, out=None):
+    out = [] if out is None else out
+    if isinstance(view, AppKit.NSButton):
+        out.append(view)
+    for sub in view.subviews():
+        _buttons(sub, out)
+    return out
+
+
+def _entry_page(width):
+    from mint.ui import settings_speech
+    win = _window()
+    column = settings_window._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, width, 10))
+    page = settings_window._Page(win, column, width)
+    return win, column, page, settings_speech
+
+
+LONG = ("So the plan for the launch is to ship the new onboarding on Tuesday and send the announcement on "
+        "Wednesday morning. " * 4)
+ROW = {"at": 1_700_000_000.0, "text": LONG, "seconds": 8.1, "engine": "local",
+       "model": "parakeet-unified-en-0.6b", "ms": 103, "audio": "a.wav"}
+
+
+@pytest.mark.parametrize("width", [512, 400])
+def test_dictation_row_has_icon_buttons_and_a_separate_details_line(fresh_prefs, monkeypatch, width):
+    from mint.voice import local_speech
+    monkeypatch.setattr(local_speech, "ready", lambda model_id=None: True)
+    win, column, page, speech = _entry_page(width)
+    page.section()
+    speech._history_row(win, page, ROW, {}, lambda: None)
+    page.end()
+    buttons = [b for b in _buttons(column) if isinstance(b, feel.IconButton)]
+    assert sorted(b.accessibilityLabel() for b in buttons) == ["Copy", "Delete", "Transcribe again"]
+    assert all(b.toolTip() and b.frame().size.width == feel.SIZE for b in buttons)
+    texts = _texts(column)
+    assert "8.1 s · Parakeet Unified (English) · 103 ms" in texts          # its own small line
+    body = next(t for t in texts if t.startswith("So the plan"))
+    assert "103 ms" not in body and "Parakeet" not in body                  # not appended to the words
+    # nothing is wider than the card, and the words get the whole width (not a column beside the buttons)
+    for field in [v for v in column.subviews()[0].subviews() if isinstance(v, AppKit.NSTextField)]:
+        assert field.frame().origin.x + field.frame().size.width <= width - 16 + 0.5, field.stringValue()
+    body_field = next(v for v in column.subviews()[0].subviews()
+                      if isinstance(v, AppKit.NSTextField) and str(v.stringValue()).startswith("So the plan"))
+    assert body_field.frame().size.width >= width - 32 - 0.5
+    assert body_field.maximumNumberOfLines() == 3
+    assert body_field.toolTip() and body_field.toolTip().startswith("So the plan")       # the whole text on hover
+
+
+def test_copy_icon_taps_the_trackpad_and_confirms(fresh_prefs, monkeypatch):
+    from mint.voice import local_speech
+    monkeypatch.setattr(local_speech, "ready", lambda model_id=None: False)
+    taps, copied = [], []
+    monkeypatch.setattr(feel, "haptic", lambda kind="generic": taps.append(kind))
+    win, column, page, speech = _entry_page(512)
+    monkeypatch.setattr(speech, "_copy", lambda text: copied.append(text))
+    page.section()
+    speech._history_row(win, page, dict(ROW, text="Hello Alex"), {}, lambda: None)
+    page.end()
+    copy = next(b for b in _buttons(column) if b.accessibilityLabel() == "Copy")
+    copy.performClick_(None)
+    assert copied == ["Hello Alex"]
+    assert taps == ["generic", "level"]                         # the press, then "done"
+    assert copy.contentTintColor() == AppKit.NSColor.systemGreenColor()      # the green check, for a moment
+
+
+def test_haptics_use_the_system_performer_and_respect_the_switch(fresh_prefs, monkeypatch):
+    calls = []
+
+    class Performer:
+        def performFeedbackPattern_performanceTime_(self, pattern, when):
+            calls.append(pattern)
+    import types
+    monkeypatch.setattr(feel, "AppKit", types.SimpleNamespace(
+        NSHapticFeedbackManager=types.SimpleNamespace(defaultPerformer=lambda: Performer()),
+        NSHapticFeedbackPerformanceTimeDefault=0))
+    feel.haptic("alignment")
+    feel.haptic("level")
+    assert calls == [1, 2]
+    prefs.set("haptics", False)
+    feel.haptic("generic")
+    assert calls == [1, 2]
+
+
+def test_a_switch_taps_alignment_and_obvious_buttons_become_icons(fresh_prefs, monkeypatch):
+    taps = []
+    monkeypatch.setattr(feel, "haptic", lambda kind="generic": taps.append(kind))
+    win = _window()
+    column = _column()
+    page = settings_window._Page(win, column, 500)
+    page.section()
+    switch = win._row_switch(page, "ui_sounds", "Little sounds")
+    switch.performClick_(None)
+    assert taps == ["alignment"]
+    made = win._row_buttons(page, "Folder", [("Open folder", 100, lambda: None), ("Clear history", 110, lambda: None)])
+    assert isinstance(made[0], feel.IconButton) and made[0].frame().size.width == feel.SIZE
+    assert not isinstance(made[1], feel.IconButton)              # a destructive action keeps its words
+
+
+def test_tiles_that_do_something_light_up_and_press(fresh_prefs):
+    win = _window()
+    column = _column()
+    page = settings_window._Page(win, column, 500)
+    page.section()
+    clicks = []
+    tiles = win._tiles(page, [{"title": "Zoom", "on_click": lambda t: clicks.append(1)}, {"title": "Plain"}])
+    tiles[0].mouseEntered_(None)
+    assert tiles[0]._veil is not None
+    tiles[0].mouseDown_(None)
+    assert clicks == [1]
+    assert tiles[0].accessibilityLabel() == "Zoom"

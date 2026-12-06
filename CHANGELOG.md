@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- **Faster tests:** `make test` runs in about half the time (workers follow cores and RAM, slow waits are events or short fake timeouts, the DMG check builds its disk images side by side) and `find_tools` ranking no longer recomputes word weights per tool.
+- **Faster tests:** `make test` runs about a quarter faster (workers follow cores and RAM, slow waits are events or short fake timeouts, the DMG check builds its disk images side by side) and `find_tools` ranking no longer recomputes word weights per tool.
+- **Settings feel:** obvious actions (copy, delete, transcribe again, refresh, open folder, edit, clear) are small
+  icon buttons with tooltips and VoiceOver labels; the filled main actions (Connect, Add key) keep their words.
+  Dictation history rows give the text the whole width, with duration, model and speed on a small line under the date
+  (the text is cut after three lines, all of it on hover), and Copy shows a green check. Personality is a full-width
+  field with Presets beside it and the counter inline. Tiles, sidebar entries and buttons show a pointing hand, light
+  up under the pointer and dim while pressed; switches, copy and tiles tap a Force Touch trackpad (new switch
+  Appearance & Sound ▸ Haptic feedback). Call apps in Meetings show the app's own icon when it is installed.
 - **Open development:** Hey Mint is now developed in the open, one pull request at a time, by everyone including
   the maintainer. New: `AGENTS.md` (also read by Claude Code via `CLAUDE.md`), `NOTICE`, a licence header in every
   source file, `CODEOWNERS`, `scripts/release.sh` (releases through a pull request), `make dev-install`, and

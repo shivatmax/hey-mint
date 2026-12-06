@@ -120,7 +120,8 @@ def test_recent_tile_is_near_the_top_and_copy_uses_the_clipboard(fresh, theme, m
     assert max(_top(b, page.doc) for b in copies) < 330           # near the top
     copies[0].performClick_(None)
     assert copied == ["dictation number 8"]
-    assert str(copies[0].title()) == "Copied ✓"
+    assert str(copies[0].toolTip()) == "Copied"                   # a green check for a moment, not words
+    assert copies[0].contentTintColor() == AppKit.NSColor.systemGreenColor()
 
 
 def test_see_all_opens_the_full_history_with_copy_again_delete(fresh, theme, monkeypatch):

@@ -88,6 +88,7 @@ DEFAULTS: dict = {
     "notch_composer": True,
     "notch_agents_bar": True,   # notch mode: a slim bar under the notch with what your coding agents are doing     # notch mode: type to Mint right in the notch
     "ui_sounds": False,         # soft little sounds for open, done, error, pokes (off until the user turns them on)
+    "haptics": True,            # a small tap on a Force Touch trackpad for switches, copy and done (Settings)
     "sound_volume": 0.7,        # how loud those sounds are, 0..1
     "sounds_notch": True,       # sounds: the notch opening and closing
     "sounds_tasks": True,       # sounds: a task done or failed, a message sent, a file dropped

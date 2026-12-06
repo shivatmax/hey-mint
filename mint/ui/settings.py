@@ -69,6 +69,7 @@ from PyObjCTools import AppHelper
 
 from mint.voice import devices as audio_devices
 from mint.core import prefs
+from mint.ui import feel
 from mint.ui import settings_art
 from mint.voice import voicelock
 from mint.voice import voices
@@ -397,7 +398,28 @@ class _SettingsSideItem(AppKit.NSView):
     def isFlipped(self):
         return True
 
+    def resetCursorRects(self):
+        self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
+
+    def updateTrackingAreas(self):
+        objc.super(_SettingsSideItem, self).updateTrackingAreas()
+        for area in list(self.trackingAreas()):
+            if area.owner() is self:
+                self.removeTrackingArea_(area)
+        self.addTrackingArea_(AppKit.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+            self.bounds(), AppKit.NSTrackingMouseEnteredAndExited | AppKit.NSTrackingActiveInKeyWindow
+            | AppKit.NSTrackingInVisibleRect, self, None))
+
+    def mouseEntered_(self, event):
+        if self.layer() is not None and getattr(self, "key", None) != self.owner.page_key:   # (not the chosen one)
+            self.layer().setBackgroundColor_(_cgc(AppKit.NSColor.labelColor(), 0.07))
+
+    def mouseExited_(self, event):
+        if self.layer() is not None and getattr(self, "key", None) != self.owner.page_key:
+            self.layer().setBackgroundColor_(None)
+
     def mouseDown_(self, event):
+        feel.haptic("generic")
         if getattr(self, "found", False):            # a search result: the search is done
             self.owner._open_result(self.key, self.anchor)
         else:
@@ -527,15 +549,56 @@ def _prominent(button, color=None) -> None:
 
 
 class _SettingsTile(_SettingsFlipped):
-    """A clickable tile (a connector, a call app, a recent dictation): `on_click(tile)` on a click."""
+    """A clickable tile (a connector, a call app, a recent dictation): `on_click(tile)` on a click. A tile that
+    does something shows a pointing hand, lights up under the pointer, dims a little while pressed and taps the
+    trackpad."""
 
     def acceptsFirstMouse_(self, event):
         return True
 
+    def resetCursorRects(self):
+        if getattr(self, "on_click", None) is not None:
+            self.addCursorRect_cursor_(self.bounds(), AppKit.NSCursor.pointingHandCursor())
+
+    def updateTrackingAreas(self):
+        objc.super(_SettingsTile, self).updateTrackingAreas()
+        for area in list(self.trackingAreas()):
+            if area.owner() is self:
+                self.removeTrackingArea_(area)
+        if getattr(self, "on_click", None) is not None:
+            self.addTrackingArea_(AppKit.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+                self.bounds(), AppKit.NSTrackingMouseEnteredAndExited | AppKit.NSTrackingActiveInKeyWindow
+                | AppKit.NSTrackingInVisibleRect, self, None))
+
+    @objc.python_method
+    def _glow(self, amount: float) -> None:
+        """A veil over the tile's own fill: `amount` 0 (none) .. 1 (pressed)."""
+        layer = self.layer()
+        if layer is None:
+            return
+        veil = getattr(self, "_veil", None)
+        if veil is None:
+            import Quartz
+            veil = self._veil = Quartz.CALayer.layer()
+            veil.setFrame_(self.bounds())
+            veil.setCornerRadius_(10)
+            layer.addSublayer_(veil)
+        veil.setFrame_(self.bounds())
+        veil.setBackgroundColor_(_cgc(AppKit.NSColor.labelColor(), 0.07 * amount) if amount else None)
+
+    def mouseEntered_(self, event):
+        self._glow(1.0)
+
+    def mouseExited_(self, event):
+        self._glow(0.0)
+
     def mouseDown_(self, event):
         handler = getattr(self, "on_click", None)
         if handler is not None:
+            self._glow(2.0)
+            feel.haptic("generic")
             handler(self)
+            AppHelper.callLater(0.12, lambda: self._glow(1.0 if self.window() is not None else 0.0))
 
     def accessibilityPerformPress(self):
         self.mouseDown_(None)
@@ -565,6 +628,24 @@ def _symbol_icon(symbol: str, rgb: tuple):
             glyph.setContentTintColor_(AppKit.NSColor.whiteColor())
             tile.addSubview_(glyph)
         card.addSubview_(tile)
+    return draw
+
+
+def _app_icon(kind: str, symbol: str, rgb: tuple):
+    """A tile's picture (callable icon): the installed app's own icon when `kind` is a known app (brands.APPS), else
+    the coloured symbol tile."""
+    from mint.ui import brands
+    fallback = _symbol_icon(symbol, rgb)
+    path = brands.app_path(kind) if kind in brands.APPS else None
+    if not path:
+        return fallback
+
+    def draw(card, x, y, size):
+        image = brands.brand_image(kind, size + 4)         # (cached per kind and size)
+        view = AppKit.NSImageView.alloc().initWithFrame_(AppKit.NSMakeRect(x - 2, y - 2, size + 4, size + 4))
+        view.setImage_(image)
+        view.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
+        card.addSubview_(view)
     return draw
 
 
@@ -662,6 +743,19 @@ class _Page:
         if band:                            # the controls' line: callers centre their controls in (top, h)
             return self.card, top + text_h - 6, self.width - 16 - control_w, band
         return self.card, top, self.width - 16 - control_w, height
+
+    def block(self, height: float) -> tuple:
+        """A row laid out by the caller (a dictation: date, details, text and buttons): the separator, then `height`
+        points of room. -> (card, top of the row)."""
+        if self.card_y:
+            line = AppKit.NSBox.alloc().initWithFrame_(AppKit.NSMakeRect(16, self.card_y, self.width - 32, 1))
+            line.setBoxType_(AppKit.NSBoxSeparator)
+            self.card.addSubview_(line)
+        top = self.card_y
+        self.card_y += height
+        if self.shape:
+            self.shape[-1][1]["rows"].append((height, False))
+        return self.card, top
 
     def text(self, text: str, size: float = 12, alpha: float = 0.75) -> object:
         """A full-width paragraph inside the card."""
@@ -828,17 +922,24 @@ class SettingsWindow:
         switch = AppKit.NSSwitch.alloc().initWithFrame_(AppKit.NSMakeRect(x, y, 38, 22))
         switch.setControlSize_(AppKit.NSControlSizeSmall)
         switch.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
-        self._on(switch, lambda c: handler(c.state() == AppKit.NSControlStateValueOn))
+        self._on(switch, lambda c: (feel.haptic("alignment"), handler(c.state() == AppKit.NSControlStateValueOn)))
         view.addSubview_(switch)
         return switch
 
-    def _button(self, view, title, x, y, w, handler, primary=False):
+    def _button(self, view, title, x, y, w, handler, primary=False, icon="auto"):
         """A push button; `primary` (True, or a colour): the row's main action, filled in the accent colour.
-        `w` is a minimum: it grows to fit its title (now and when the title changes), keeping its right edge."""
-        button = settings_art.push_button(title, AppKit.NSMakeRect(x, y, w, 28))
-        if primary:
-            _prominent(button, None if primary is True else primary)
-        self._on(button, lambda c: handler())
+        `w` is a minimum: it grows to fit its title (now and when the title changes), keeping its right edge.
+        Obvious actions (Copy, Delete, Remove, Refresh, Open folder…, see feel.ICONS) are small icon buttons
+        instead - 26 pt, at the right edge of the room `w` - unless `primary` or icon=None."""
+        spec = feel.icon_for(title) if icon == "auto" and not primary else (icon if isinstance(icon, tuple) else None)
+        if spec:
+            button = feel.icon_button(spec[0], spec[1], title=settings_art.plain_title(title))
+            button.setFrameOrigin_(AppKit.NSMakePoint(x + max(w, feel.SIZE) - feel.SIZE, y + (28 - feel.SIZE) / 2))
+        else:
+            button = settings_art.push_button(title, AppKit.NSMakeRect(x, y, w, 28))
+            if primary:
+                _prominent(button, None if primary is True else primary)
+        self._on(button, lambda c: (feel.haptic("generic"), handler()))
         view.addSubview_(button)
         return button
 
@@ -886,7 +987,8 @@ class SettingsWindow:
     def _row_buttons(self, page, title, buttons, hint="", icon=""):
         """buttons: [(title, width, handler)] or [(title, width, handler, primary)], right-aligned in order. A width
         is a minimum: each button is as wide as its title needs."""
-        buttons = [(words, settings_art.button_width(words, w), handler, *style)
+        buttons = [(words, feel.SIZE if feel.icon_for(words) and not (style and style[0])
+                    else settings_art.button_width(words, w), handler, *style)
                    for words, w, handler, *style in buttons]
         total = sum(b[1] for b in buttons) + 8 * (len(buttons) - 1)
         card, top, x, h = page.row(title, hint, control_w=total, icon=icon)
@@ -1678,11 +1780,19 @@ class SettingsWindow:
     def _personality_row(self, page, name: str) -> None:
         """How the assistant comes across: a short line in the user's words, or a preset."""
         from mint.core.custom import PERSONALITY_LIMIT
-        card, top, x, h = page.row("Personality", f"How {name} speaks and behaves - funny, calm, argumentative… "
-                                   f"Up to {PERSONALITY_LIMIT} characters; empty is the default.", control_w=350)
-        field = self._text(card, "personality", x, top + (h - 24) / 2, 250, "e.g. funny and a bit sarcastic",
+        hint = (f"How {name} speaks and behaves - funny, calm, argumentative… "
+                f"Up to {PERSONALITY_LIMIT} characters; empty is the default.")
+        width = page.width - 32
+        count_w = 60.0
+        hint_h = _text_height(hint, 11, width)
+        card, top = page.block(12 + 18 + 2 + hint_h + 10 + 26 + 14)      # title and counter, hint, then the field
+        self._label(card, "Personality", 16, top + 12, width - count_w, h=18, size=13)
+        count = self._label(card, "", 16 + width - count_w, top + 14, count_w, h=14, size=10, alpha=0.5)
+        self._label(card, hint, 16, top + 32, width, h=hint_h, size=11, alpha=0.55, lines=0)
+        presets_w = 104.0
+        row_y = top + 32 + hint_h + 10
+        field = self._text(card, "personality", 16, row_y + 1, width - presets_w - 8, "e.g. funny and a bit sarcastic",
                            settle=3.0)
-        count = self._label(card, "", x, top + (h - 24) / 2 + 26, 250, h=14, size=10, alpha=0.5)
         count.setAlignment_(AppKit.NSTextAlignmentRight)
         save_later = self._handlers[objc.pyobjc_id(field)]
 
@@ -1697,7 +1807,7 @@ class SettingsWindow:
         self._handlers[objc.pyobjc_id(field)] = typed
         count.setStringValue_(f"{len(str(field.stringValue()))}/{PERSONALITY_LIMIT}")
 
-        presets = _menu(settings_art.popup(AppKit.NSMakeRect(x + 258, top + (h - 26) / 2, 92, 26), True),
+        presets = _menu(settings_art.popup(AppKit.NSMakeRect(16 + width - presets_w, row_y, presets_w, 26), True),
                         [(None, "Presets")] + PERSONALITIES)
         card.addSubview_(presets)
 
@@ -1923,6 +2033,8 @@ class SettingsWindow:
                          "Off unless you turn it on. Soft sounds for done, error and pokes; quiet while you "
                          "dictate or are on a call.")
         self._row_slider(page, "sound_volume", "Volume", 0.0, 1.0, on_release=lambda: self._sample_sound("done"))
+        self._row_switch(page, "haptics", "Haptic feedback",
+                         "A small tap on a Force Touch trackpad when you flip a switch or copy something.")
         self._rare(page, "Which sounds", SettingsWindow._sound_rows,
                    hint="Notch, tasks and play sounds one by one, and a way to hear them.")
         page.end()
@@ -3189,6 +3301,9 @@ class SettingsWindow:
         try:
             import datetime
 
+            from mint.ui import brands
+            brands.warm(list(brands.CALL_APPS))          # which call apps are installed (LaunchServices): not here later
+
             from mint.ui import meeting_notes_window
             from mint.tools import meetings
             today = datetime.date.today()
@@ -3253,7 +3368,7 @@ class SettingsWindow:
         for row in rows:
             symbol, rgb = self.CALL_ICONS.get(row["key"], ("globe" if row["custom"] else "app.fill", (0.5, 0.54, 0.62)))
             words, tone = self.CALL_TONES.get(row["mode"], ("Ask", "info"))
-            items.append({"title": row["title"], "icon": _symbol_icon(symbol, rgb), "chip": (words, tone),
+            items.append({"title": row["title"], "icon": _app_icon(row["key"], symbol, rgb), "chip": (words, tone),
                           "rgb": (0.2, 0.75, 0.4) if row["mode"] == "auto" else None, "on_click": pick, "row": row,
                           "tooltip": f"{row['title']}: {settings_meetings.mode_title(row['mode'])}. Click to change."})
         if items:
