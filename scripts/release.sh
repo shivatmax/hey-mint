@@ -6,7 +6,8 @@
 #
 #   scripts/release.sh 0.9.6          bump the version, turn CHANGELOG "Unreleased" into 0.9.6, open a
 #                                     release pull request (squash-merges itself once CI passes)
-#   scripts/release.sh --tag 0.9.6    after it merged: tag main; GitHub builds the DMG and publishes the
+#   scripts/release.sh --tag 0.9.6    after it merged: tag GitHub's main (never a local commit); GitHub
+#                                     builds the DMG and publishes the
 #                                     release (about 5 minutes)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,11 +28,14 @@ if [[ -z "$TAG_ONLY" ]] && ! python3 -c "import sys; v=lambda s: tuple(map(int, 
 fi
 
 if [[ -n "$TAG_ONLY" ]]; then
-  git checkout -q main && git merge -q --ff-only origin/main
-  grep -q "^version = \"$VERSION\"" pyproject.toml || { echo "main is not at $VERSION yet: merge the release pull request first" >&2; exit 1; }
-  git tag -a "v$VERSION" -m "Hey Mint $VERSION"
-  git push -q origin "v$VERSION"
-  echo "Tagged v$VERSION: https://github.com/shivatmax/hey-mint/actions/workflows/release.yml"
+  # Tags GitHub's main itself (what went through review), never a local commit; the checkout is not touched.
+  [[ "$CURRENT" == "$VERSION" ]] || { echo "origin/main is at $CURRENT, not $VERSION: merge the release pull request first" >&2; exit 1; }
+  git tag -a "v$VERSION" -m "Hey Mint $VERSION" origin/main
+  if ! git push -q origin "refs/tags/v$VERSION"; then
+    git tag -d "v$VERSION" >/dev/null               # only the tag this run just made
+    echo "GitHub refused the tag v$VERSION; nothing was tagged." >&2; exit 1
+  fi
+  echo "Tagged v$VERSION at origin/main: https://github.com/shivatmax/hey-mint/actions/workflows/release.yml"
   exit 0
 fi
 
@@ -78,5 +82,9 @@ PUSHED=1
 gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
   --body "Version bump and changelog for $VERSION. After it merges: \`scripts/release.sh --tag $VERSION\`."
 OPENED=1
-gh pr merge "$BRANCH" --squash --auto
-echo "Release pull request opened; it merges once CI passes. Then: scripts/release.sh --tag $VERSION"
+if gh pr merge "$BRANCH" --squash --auto; then
+  echo "Release pull request opened; it merges once CI passes. Then: scripts/release.sh --tag $VERSION"
+else
+  echo "The release pull request is open, but auto-merge could not be turned on: merge it on GitHub once CI passes."
+  echo "Then: scripts/release.sh --tag $VERSION"
+fi

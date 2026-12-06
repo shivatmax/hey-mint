@@ -225,7 +225,8 @@ by GitHub, not on your Mac:
 
    It bumps `pyproject.toml` and `mint/__init__.py`, turns "Unreleased" into `## 0.9.6 (date)`, pushes
    `release/v0.9.6` and opens a pull request set to squash-merge itself once CI passes.
-3. After it merges, tag `main`:
+3. After it merges, tag GitHub's `main` (the script tags `origin/main` itself, never a local commit, and
+   leaves your checkout alone):
 
    ```sh
    scripts/release.sh --tag 0.9.6

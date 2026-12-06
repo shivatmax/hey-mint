@@ -154,3 +154,47 @@ def test_a_release_never_deletes_a_release_branch_it_did_not_push(tmp_path):
     after = subprocess.run(git + ["ls-remote", "--heads", "origin", "release/v0.9.7"], capture_output=True,
                            text=True).stdout
     assert after == before != ""
+
+
+def _merged_release(tmp_path, env, version="0.9.7"):
+    """A repo whose GitHub main is already at `version` (the release pull request merged)."""
+    repo = _release_repo(tmp_path, local="0.9.5", remote=version)
+    subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", "origin/main"], check=True)
+    return repo
+
+
+def test_tag_marks_githubs_main_never_a_local_commit(tmp_path):
+    """Round-6 audit (6 Dec): --tag tagged local main, which can hold a commit that never went through review."""
+    env = _stubs(tmp_path)
+    repo = _merged_release(tmp_path, env)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "unreviewed"], check=True)
+    subprocess.run(git + ["checkout", "-q", "-b", "feature"], check=True)
+    assert _release(repo, env, "--tag", "0.9.7").returncode == 0
+    tagged = subprocess.run(git + ["rev-parse", "v0.9.7^{commit}"], capture_output=True, text=True).stdout
+    origin = subprocess.run(git + ["rev-parse", "origin/main"], capture_output=True, text=True).stdout
+    assert tagged == origin
+    branch = subprocess.run(git + ["branch", "--show-current"], capture_output=True, text=True).stdout
+    assert branch.strip() == "feature"                             # the checkout was not touched
+
+
+def test_a_tag_github_refuses_is_not_left_behind(tmp_path):
+    env = _stubs(tmp_path)
+    repo = _merged_release(tmp_path, env)
+    hook = tmp_path / "origin.git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    run = _release(repo, env, "--tag", "0.9.7")
+    assert run.returncode != 0
+    assert subprocess.run(["git", "-C", str(repo), "tag", "-l", "v0.9.7"], capture_output=True, text=True).stdout == ""
+
+
+def test_auto_merge_refused_still_reports_the_open_pull_request(tmp_path):
+    env = _stubs(tmp_path)
+    (tmp_path / "bin" / "gh").write_text('#!/bin/sh\n[ "$1 $2" = "pr merge" ] && exit 1\nexit 0\n')
+    repo = _release_repo(tmp_path)
+    run = _release(repo, env, "0.9.7")
+    assert run.returncode == 0 and "merge it on GitHub" in run.stdout, run.stdout + run.stderr
+    left = subprocess.run(["git", "-C", str(repo), "ls-remote", "--heads", "origin", "release/v0.9.7"],
+                          capture_output=True, text=True).stdout
+    assert left != ""                                              # the open pull request keeps its branch
