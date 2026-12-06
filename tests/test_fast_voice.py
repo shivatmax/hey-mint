@@ -32,7 +32,7 @@ def test_the_default_order_is_fast_first_and_the_newest_is_not_first(pool):
     ranked = live_models.rank(found)
     assert ranked == ["models/gemini-3.1-flash-live-preview", "models/gemini-3.8-live", "models/gemini-4-live"]
     assert "thinking" not in " ".join(ranked) and "transcribe" not in " ".join(ranked)     # they end turns unanswered
-    assert config.MODEL.endswith("gemini-3.1-flash-live-preview")
+    assert live_models.POOL[0].endswith("gemini-3.1-flash-live-preview")     # (config.MODEL is moved by other tests)
     assert config.FALLBACK_MODEL.endswith("gemini-3.8-live")
 
 
