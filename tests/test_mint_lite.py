@@ -915,7 +915,7 @@ def test_every_ear_start_restart_and_stop_of_lite_is_in_the_swift_ear():
     assert "let lite = LiteSupervisor()" in main
     launch = main.split("func applicationDidFinishLaunching")[1].split("func applicationShouldHandleReopen")[0]
     assert "lite.start()" in launch and launch.index("lite.start()") < launch.index('launch(reason: "launch")')
-    assert "lite.stop()" in main.split("func quitAll()")[1].split("func askRestart")[0]
+    assert "lite.stop()" in main.split("func quitAll(")[1].split("func askRestart")[0]
     assert "lite.stop()" in main.split("func applicationWillTerminate")[1].split("// --- Mint Ear")[0]
     assert "static let backoff: [Double] = [1, 5, 10, 10]" in sup
     assert 'Bundled.root + "/.venv/bin/python"' in sup and "mint.app.lite" in sup

@@ -117,6 +117,10 @@ def running_app() -> Path | None:
     for parent in Path(os.path.realpath(sys.executable)).parents:
         if parent.suffix == ".app":
             return parent
+    from mint.core import config
+    for app in config.app_bundles():          # Lite started by an older Ear: the installed app
+        if (app / "Contents" / "Info.plist").is_file():
+            return app
     return None
 
 
@@ -481,18 +485,18 @@ def _prepare(offer: dict, app: Path) -> Path:
         if old.name != offer["version"]:
             shutil.rmtree(old, ignore_errors=True)
     folder.mkdir(parents=True, exist_ok=True)
-    dmg = _download(offer, folder)
-    _set("verifying", f"Checking Hey Mint {offer['version']}…", 1.0)
     try:
-        new = _extract(dmg, folder)
-    finally:
-        dmg.unlink(missing_ok=True)
-    try:
+        dmg = _download(offer, folder)
+        _set("verifying", f"Checking Hey Mint {offer['version']}…", 1.0)
+        try:
+            new = _extract(dmg, folder)
+        finally:
+            dmg.unlink(missing_ok=True)
         verify(new, app, offer["version"])
-    except UpdateError:
+        subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(new)], capture_output=True, timeout=120)
+    except BaseException:                     # no half-made folder (a .part, a mount folder, a bad app) is left behind
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(new)], capture_output=True, timeout=120)
     with _lock:
         _staged = new
     _set("ready", f"Hey Mint {offer['version']} is ready to install.", 1.0)
@@ -517,6 +521,29 @@ def _prepare_async() -> None:
 
         _worker = threading.Thread(target=work, name="mint-update", daemon=True)
         _worker.start()
+
+
+def sweep_stale(keep: str = "", cache: Path | None = None, max_age: float = 2 * 86400) -> list[str]:
+    """Delete what earlier downloads left in the updates cache: a version that is not newer than this one (already
+    installed, or older), anything not a version folder, and a folder nobody touched for `max_age` seconds (a download
+    that died). `keep` (the version being fetched) is never removed. Returns the names removed."""
+    cache = cache or CACHE
+    removed: list[str] = []
+    if not cache.is_dir():
+        return removed
+    mine = current_version()
+    for entry in cache.iterdir():
+        try:
+            stale = (entry.name != keep and (not newer(entry.name, mine) or not entry.is_dir()
+                                             or time.time() - entry.stat().st_mtime > max_age))
+            if stale:
+                shutil.rmtree(entry, ignore_errors=True) if entry.is_dir() else entry.unlink(missing_ok=True)
+                removed.append(entry.name)
+        except OSError:
+            continue
+    if removed:
+        log.info("update: removed old downloads: %s", ", ".join(sorted(removed)))
+    return removed
 
 
 # --- installing ------------------------------------------------------------------------------------
@@ -1005,7 +1032,10 @@ def start(can_install=None) -> None:
             _welcome_back()
         except Exception as error:
             log.info("update card: %s", error)
-        shutil.rmtree(CACHE / current_version(), ignore_errors=True)   # what we just installed
+        try:
+            sweep_stale()                            # what we just installed, and old downloads that never finished
+        except Exception as error:
+            log.info("update cleanup: %s", error)
         try:
             _resume_request()                        # asked for before a reload: carry on now
         except Exception as error:

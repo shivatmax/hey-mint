@@ -27,7 +27,8 @@ OFFER_EVERY = 1800.0           # the spoken/typed offer is not repeated within t
 DONE_SHOW = 12.0
 RESUME_EVERY = 6 * 3600.0       # unfinished meetings are looked at this often (and at start and on wake)
 IDLE_CHECK = 60.0              # with a mic listener: the slow safety net while nobody has the microphone
-PROBLEM_SHOW = 4.0             # how long the reason a recording did not start stays in the pill
+PROBLEM_SHOW = 4.0             # how long a minor problem (the notes worker's) stays in the pill
+PROBLEM_STICKY_MAX = 600.0     # a recording that did not start stays (Try again / Dismiss) until clicked, the call ends, or this long
 
 
 _UNSET = object()
@@ -194,6 +195,25 @@ class Detector:
         self.on_offer(app)
 
 
+def problem_shown(m, now: float, problem) -> bool:
+    """A problem is (text, at) - shown PROBLEM_SHOW seconds - or (text, at, call_since, True): a recording that did not
+    start. That one stays, with Try again and Dismiss, until it is clicked away, the call it was for has ended, or
+    PROBLEM_STICKY_MAX seconds went by (a failed auto-record used to flash by in 4 s, in the middle of a call)."""
+    text, at = problem[0], problem[1]
+    if len(problem) > 3 and problem[3]:
+        if now - at > PROBLEM_STICKY_MAX:
+            return False
+        since = problem[2]
+        if since is not None:
+            try:
+                call = m.on_call() or {}
+            except Exception:
+                call = {}
+            return call.get("since") == since
+        return True
+    return now - at < PROBLEM_SHOW
+
+
 def pill_state(m, now: float, dismissed_call=None, done_dismissed: str = "", offer_on: bool = True,
                problem=None) -> dict | None:
     """What the pill shows, from the meeting state (meetings.py): the same order of importance as the island's capsule.
@@ -205,8 +225,8 @@ def pill_state(m, now: float, dismissed_call=None, done_dismissed: str = "", off
             return None
         return {"mode": phase, "view": view if phase == "recording" else "full", "title": m.current_title(),
                 "elapsed": m.elapsed()}
-    if problem and now - problem[1] < PROBLEM_SHOW:
-        return {"mode": "problem", "text": problem[0]}
+    if problem and problem_shown(m, now, problem):
+        return {"mode": "problem", "text": problem[0], "sticky": len(problem) > 3 and bool(problem[3])}
     working = m.processing()
     if working:
         return {"mode": "writing", "what": next(iter(working.values()), "")}
@@ -247,6 +267,7 @@ class Service:
     def start(self) -> None:
         self.m.LITE = True
         self.m.on_change(self.refresh)
+        self.check_recorder()
         if self._own_watcher:
             try:
                 from mint.voice import mic_events
@@ -258,6 +279,20 @@ class Service:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="lite-meetings")
         self.thread.start()
         self.schedule_resume(20.0)                             # meetings a crash or a quit left unfinished
+
+    def check_recorder(self) -> bool:
+        """At start: is MintRecorder there? One line in lite.log now, so a missing recorder shows early and not in the
+        middle of the first call (it was found only when a Google Meet auto-record failed)."""
+        try:
+            found = self.m.recorder_path()
+        except Exception:
+            found = None
+        if found is None:
+            message = ("the meeting recorder (MintRecorder) was not found in Hey Mint.app or next to this code; "
+                       "meetings cannot be recorded until it is (reinstall or update Hey Mint)")
+            log.warning(message)
+            print(f"  [meetings] {message}", flush=True)
+        return found is not None
 
     def _resume(self) -> None:
         if not self.stopped.is_set():
@@ -371,23 +406,26 @@ class Service:
     def actions(self) -> dict:
         return {"record": self.record, "stop": self.stop_recording, "minimise": lambda: self.m.set_recorder_view("mini"),
                 "hide": lambda: self.m.set_recorder_view("hidden"), "expand": lambda: self.m.set_recorder_view("full"),
-                "dismiss": self.dismiss, "open": self.open_notes, "close": self.close_done}
+                "dismiss": self.dismiss, "open": self.open_notes, "close": self.close_done, "retry": self.retry}
 
     def record(self) -> None:
         threading.Thread(target=self.run_start, daemon=True, name="meeting-start").start()
 
     def run_start(self) -> None:
         """Start recording (blocks up to ~10 s). If nothing is recording after it, the reason (a refused microphone
-        permission, no recorder...) shows in the pill for PROBLEM_SHOW seconds and goes to the log."""
+        permission, no recorder...) stays in the pill (Try again / Dismiss) and goes to the log."""
         text = self.m.start(video=self.video, mic=self.mic)
         print(f"  [meeting start] {text}", flush=True)
-        if not (self.m.is_recording() or self.m.phase()):
+        if self.m.is_recording() or self.m.phase():
+            self.problem = None                                 # it works now: an old "did not start" notice must not come back
+        else:
             log.warning("the recording did not start: %s", text)
-            self.problem = (str(text)[:140], time.time())
+            try:
+                since = (self.m.on_call() or {}).get("since")
+            except Exception:
+                since = None
+            self.problem = (str(text)[:140], time.time(), since, True)       # stays until clicked or the call ends
             self.refresh()
-            timer = threading.Timer(PROBLEM_SHOW + 0.3, self.refresh)
-            timer.daemon = True
-            timer.start()
 
     def stop_recording(self) -> None:
         threading.Thread(target=lambda: print(f"  [meeting stop] {self.m.stop()}", flush=True), daemon=True,
@@ -395,6 +433,12 @@ class Service:
 
     def dismiss(self) -> None:
         self.dismissed_call = (self.m.on_call() or {}).get("since")      # (None: the call has ended already)
+
+    def retry(self) -> None:
+        """"Try again" on a recording that did not start."""
+        self.problem = None
+        self.refresh()
+        self.record()
 
     def close_done(self) -> None:
         self.problem = None

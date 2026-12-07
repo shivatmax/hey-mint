@@ -106,9 +106,13 @@ class FaceView:
         self._faces: dict = {}             # (eyes, mouth, gap) -> NSImage, drawn once
         self.key = None                    # what the button shows now
         self._dot = None
+        self.dim = False
 
-    def apply(self, state: str) -> None:
+    def apply(self, state: str, dim: bool = False) -> None:
         button = self.button
+        if dim != self.dim:                # everything paused: the whole icon is dimmed (and back)
+            self.dim = dim
+            button.setAlphaValue_(DIMMED if dim else 1.0)
         if not prefs.get("menubar_face"):
             if self.key is not None:
                 button.setImage_(None)
@@ -168,11 +172,37 @@ LABELS = {                                   # what the full Mint is doing (the 
     "error": "Something went wrong", "done": "Done",
 }
 HOOKS = ("talk", "notes", "record", "clipboard", "files", "pause", "settings", "chat", "sleep", "restart", "log", "report",
-         "more_settings", "quit")
+         "more_settings", "mic_on", "quit")
 
 
-def status_line(loaded: bool, state: str = "awake") -> str:
-    return LABELS.get(state, state) if loaded else RESTING.format(name=prefs.name())
+MIC_OFF = "Microphone off - Hey Mint can't hear you"
+HIDDEN_MIC_OFF = "Mint is hidden and the microphone is off"
+PAUSED = "Paused - automations off"
+BUSY = ("thinking", "working", "speaking", "error", "offline", "done")     # states worth showing over "mic off / paused"
+DIMMED = 0.45                    # the icon's alpha while everything is paused
+KEY = "Hey Mint"
+
+
+def status_lines(loaded: bool, state: str = "awake", mic: bool = True, paused: bool = False,
+                 hidden: bool = False) -> list[str]:
+    """What the top of the menu says, one or two plain lines. The first is the answer to "why is nothing happening?":
+    the microphone is off (and Mint hidden too: one line), or everything is paused, else what Mint is doing. The
+    second, only when both are true, says what is paused."""
+    if loaded and state in BUSY:
+        return [LABELS.get(state, state)]
+    lines: list[str] = []
+    if not mic:
+        lines.append(HIDDEN_MIC_OFF if hidden else MIC_OFF)
+    if paused:
+        lines.append(PAUSED)
+    if lines:
+        return lines
+    return [LABELS.get(state, state) if loaded else RESTING.format(name=prefs.name())]
+
+
+def status_line(loaded: bool, state: str = "awake", mic: bool = True, paused: bool = False,
+                hidden: bool = False) -> str:
+    return status_lines(loaded, state, mic, paused, hidden)[0]
 
 
 class _MenuBarTarget(AppKit.NSObject):
@@ -196,8 +226,11 @@ class MenuBarItem:
     """The status item of Mint Lite. `hooks` maps talk / clipboard / files / settings / quit to callables (fakes in the
     tests); `bar` is the NSStatusBar (a fake in the tests). Everything here runs on the main thread."""
 
-    def __init__(self, hooks: dict, bar=None, paused=None, recording=None, usage=None, check=None) -> None:
+    def __init__(self, hooks: dict, bar=None, paused=None, recording=None, usage=None, check=None, mic=None,
+                 hidden=None) -> None:
         self.hooks = hooks
+        self.mic = mic or (lambda: True)           # the microphone setting (pref "mic"); asked when the menu opens
+        self.hidden = hidden or (lambda: False)    # "Hidden until needed" (pref "stay_hidden")
         self.usage = usage or (lambda: "")         # the plan-usage line (a cached file), only shown while the full Mint is up
         self.check = check or (lambda: None)       # looked at when the menu opens: is the full Mint still there?
         self.recording = recording or (lambda: None)   # seconds of a recording in progress, else None
@@ -243,9 +276,23 @@ class MenuBarItem:
         self.state, self.loaded = state, loaded
         self.refresh()
 
+    def lines(self) -> list[str]:
+        return status_lines(self.loaded, self.state, bool(self.mic()), bool(self.paused()), bool(self.hidden()))
+
     def refresh(self) -> None:
-        if self.view is not None:
-            self.view.apply(self.state if self.loaded else "sleeping")
+        """The icon follows what is true now: the state's face (grey, mouth closed, while the microphone is off), dimmed
+        while everything is paused; its tooltip says the same as the menu's first line. Called on events, never on a timer."""
+        if self.view is None:
+            return
+        mic, paused = bool(self.mic()), bool(self.paused())
+        state = self.state if self.loaded else "sleeping"
+        if not mic and state in ("sleeping", "awake"):
+            state = "paused"
+        self.view.apply(state, dim=paused)
+        try:
+            self.item.button().setToolTip_(" · ".join(self.lines()) if (paused or not mic) else prefs.name())
+        except Exception:
+            pass
 
     def fill(self, menu) -> None:
         """Worked out each time the menu opens (no timers): the state label, the pause and recording rows, the More rows."""
@@ -253,7 +300,10 @@ class MenuBarItem:
         menu.removeAllItems()
         name = prefs.name()
         sep = AppKit.NSMenuItem.separatorItem
-        self._row(menu, status_line(self.loaded, self.state), None)
+        for line in self.lines():
+            self._row(menu, line, None)
+        if not self.mic():
+            self._row(menu, "Turn microphone on", "mic_on")
         menu.addItem_(sep())
         self._row(menu, f"Talk to {name}", "talk")
         self._row(menu, "Meeting notes…", "notes")

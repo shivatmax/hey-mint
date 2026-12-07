@@ -999,6 +999,12 @@ target is found in the front window), `harness_probe_attrs {"role": "AXRow"}`,
 | "has not allowed Mint to control that app" | System Settings ▸ Privacy & Security ▸ Automation ▸ Mint |
 | browser: "does not allow JavaScript from Apple Events" | Fine: reading and clicking still work through Accessibility. For `js`, turn it on in Chrome's View ▸ Developer menu |
 | "macOS did not let Mint read it" | System Settings ▸ Privacy & Security ▸ Files and Folders ▸ Mint |
+| The menu says "Microphone off - Hey Mint can't hear you" | The microphone setting is off (Settings ▸ Microphone & voice). The menu's **Turn microphone on** row switches it on; the Ear and Mint follow at once. The resting notch shows a grey ring instead of the mint glow while it is off |
+| The menu says "Paused - automations off" and the icon is dimmed | **Pause everything** is on; **Resume everything** in the same menu turns automations back on |
+| "Mint is hidden and the microphone is off" | Both "Hidden until needed" and the microphone are off, so nothing shows and nothing listens: turn the microphone on from the menu |
+| Mint "restarts" every few minutes | It does not crash: after `unload_after_minutes` idle it frees its memory and the Ear reloads it on the next wake word (mint.log: "reloaded ... had unloaded itself"). It stays loaded while Settings or any Mint window is open and for 5 minutes after the last one closed. An install or update stops the Ear with SIGTERM; mint.log says `[ear] quitting: SIGTERM (an install ...)` |
+| An orange "did not start" notice on a call | It stays with **Try again** and **Dismiss** until clicked or the call ends. Lite's log says at start whether MintRecorder was found |
+| Meeting recording says the recorder is not installed | Fixed: Mint Lite now finds MintRecorder in the installed Hey Mint.app (it is given `MINT_APP_PATH` like the full Mint). Update the app if it still happens |
 | It hears the room | Train your voice, or turn the mic off and type (⌘J) |
 | It hangs | `kill -USR1 <pid>` writes every thread's stack to the log |
 

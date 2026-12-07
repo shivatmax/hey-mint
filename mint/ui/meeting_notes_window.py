@@ -439,6 +439,12 @@ class NotesModel:
             return f"No notes yet ({row.status or 'unknown state'})."
         return strip_title(text)[1]
 
+    def tabs_visible(self) -> bool:
+        """A day's "Minutes" row has no transcript or action items of its own: the tabs are hidden there (a meeting shows
+        them) instead of three tabs with two of them dead."""
+        row = self.current()
+        return not (row is not None and row.kind == "minutes")
+
     def tabs(self) -> list[tuple[str, str, bool]]:
         """(id, title, enabled)."""
         minutes = bool(self.current() and self.current().kind == "minutes")
@@ -810,6 +816,7 @@ def _make_window():
             for i, (_t, _title, enabled) in enumerate(model.tabs()):
                 self.tabs.setEnabled_forSegment_(enabled, i)
             self.tabs.setSelectedSegment_(TABS.index(model.tab))
+            self.tabs.setHidden_(not model.tabs_visible())
             for ident, on in model.buttons().items():
                 self.buttons[ident].setEnabled_(on)
             self.web.loadHTMLString_baseURL_(page_html(model.heading(), model.markdown()), None)

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -54,6 +55,41 @@ CHUNK_SIZE = 1024
 # --- Paths -------------------------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+APP_NAMES = ("Hey Mint.app", "Mint.app")
+
+
+def app_bundles() -> list[Path]:
+    """Every place the Hey Mint .app may be, best first: the one the launcher says ($MINT_APP_PATH; the Ear sets it
+    for Mint and for Mint Lite), the .app that holds this Python or this code, then the usual install folders. The
+    runtime lives in ~/Library/Application Support/Hey Mint, so a process started without the variable (an older
+    launcher, a hand-run Lite) still finds the helpers in the installed app."""
+    found: list[Path] = []
+    if os.environ.get("MINT_APP_PATH"):
+        found.append(Path(os.environ["MINT_APP_PATH"]))
+    for start in (sys.executable, __file__):
+        try:
+            parents = Path(os.path.realpath(start)).parents
+        except (OSError, ValueError):
+            continue
+        found += [p for p in parents if p.suffix == ".app"][:1]
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        found += [base / name for name in APP_NAMES]
+    unique: list[Path] = []
+    for place in found:
+        if place not in unique:
+            unique.append(place)
+    return unique
+
+
+def bundled_binary(name: str, dev: Path | str | None = None) -> Path | None:
+    """An executable inside one of app_bundles() (Contents/MacOS/<name>), or None. The order the callers always had:
+    the app the launcher named ($MINT_APP_PATH), then `dev` (this checkout's build/ folder), then the other apps."""
+    def usable(place) -> bool:
+        return os.path.isfile(place) and os.access(place, os.X_OK)
+    named = os.environ.get("MINT_APP_PATH")
+    places = ([Path(named) / "Contents" / "MacOS" / name] if named else []) + ([Path(dev)] if dev else [])
+    places += [app / "Contents" / "MacOS" / name for app in app_bundles()]
+    return next((place for place in places if usable(place)), None)
 
 # Where everything Mint makes for the user goes (Settings > Storage), one folder per kind.
 STORAGE_KINDS = ("Documents", "Meetings", "Videos", "Agents", "Spreadsheets", "Images")
@@ -111,14 +147,12 @@ def engine() -> tuple[str, Path] | None:
     None when there is none, or no TypeSafe key for it to choose actions with."""
     if not os.environ.get("TYPESAFE_API_KEY") or not Path("/usr/bin/log").exists():
         return None
-    places = [os.environ.get("MINT_ENGINE", "")]
-    if os.environ.get("MINT_APP_PATH"):
-        places.append(str(Path(os.environ["MINT_APP_PATH"]) / "Contents" / "MacOS" / ENGINE_NAME))
-    places += [str(PROJECT_ROOT / "build" / ENGINE_NAME),
-               str(Path.home() / "Applications" / "Mint.app" / "Contents" / "MacOS" / ENGINE_NAME)]
-    for place in places:
-        if place and os.access(place, os.X_OK):
-            return "bundled", Path(place)
+    explicit = os.environ.get("MINT_ENGINE", "")
+    if explicit and os.access(explicit, os.X_OK):
+        return "bundled", Path(explicit)
+    found = bundled_binary(ENGINE_NAME, PROJECT_ROOT / "build" / ENGINE_NAME)
+    if found:
+        return "bundled", found
     if JEV_APP.exists():
         return "app", JEV_APP
     return None

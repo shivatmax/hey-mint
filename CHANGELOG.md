@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Hey Mint no longer looks broken when it is not:** the menu bar menu says why nothing happens ("Microphone off - Hey Mint
+  can't hear you" with a **Turn microphone on** row, "Paused - automations off", or one line when Mint is hidden and the
+  microphone is off) and the icon is dimmed while everything is paused and grey while the microphone is off. The Ear's
+  resting notch has a soft mint dot (a grey ring when the microphone is off) and a tooltip; it is a still picture, no timer.
+- **Meetings record from Lite again:** Mint Lite gets `MINT_APP_PATH` from the Ear, and MintRecorder, MintScreen, the
+  screen engine and the updater also look in the installed Hey Mint.app (`config.app_bundles`).
+- **A recording that did not start stays on screen:** the pill keeps the reason with **Try again** and **Dismiss** until
+  you click, the call ends or 10 minutes pass (it flashed by in 4 s, mid-call). Lite checks for MintRecorder at start and
+  logs one line if it is missing. Meeting Notes hides the Transcript and Action items tabs on a day's "Minutes" row.
+  The day's minutes cut a request's outcome at a word with "…" (170 characters, requests 300), record a plain "Stopped."
+  as "stopped by you" and a clarifying question as "asked a question".
+- **Fewer "crashes":** Mint does not unload while Settings or any Mint window is open or was open in the last 5
+  minutes, a reload after an unload writes one quiet "reloaded" line instead of a "Mint started" banner, the Ear logs why it
+  quit (menu, SIGTERM from an install or update, logout), and `scripts/dev_install.sh` stops it with SIGTERM and waits up to 5 s.
+- **Updates tidy up:** old `updates/` folders (an installed or older version, strays, downloads nobody finished) are
+  swept at start, and a failed download, extract or check removes its half-made folder.
+- **Settings ▸ Subscriptions opens at once:** it shows what is cached ("Checking…" for a plan not yet known) and fills in
+  when the slow `agy` / `claude` / Codex checks finish in the background, instead of waiting 8-25 s.
+
 ## 0.9.7 (2026-12-07)
 
 - **Spoken tool syntax:** the leading-comma form (",name:web_goal}") is cut too.

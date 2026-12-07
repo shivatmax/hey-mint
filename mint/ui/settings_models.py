@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import re
+import logging
 import threading
 
 import AppKit
@@ -63,14 +64,83 @@ def facts() -> dict:
             "agents": registry.load(), "pals": _pals()}
 
 
-def plan_facts() -> dict:
+log = logging.getLogger("mint.settings")
+
+
+def plan_facts(quick: bool = False) -> dict:
     """Settings' reader thread (the "plans" part): each plan's sign-in as its CLI says (cached by the plan modules),
     and Cody's engine with why each engine can't run. Never on the main thread: these run `claude auth status`,
-    Codex's app-server and `agy`."""
+    Codex's app-server and `agy`.
+
+    quick=True runs no command at all (the page must not wait 8-25 s for `agy usage`, Codex's app-server...): each plan
+    gives what its module has cached, "checking" when it has nothing yet (its check then starts in the background),
+    and Cody's side is what the last full read said."""
+    if quick:
+        return quick_plan_facts()
     coder = next((a for a in registry.load() if registry.is_coder(a)), None)
     return {"claude": _claude_facts(), "chatgpt": _chatgpt_facts(), "google": _google_facts(),
             "coder": coder, "cody": _cody_facts(coder), "codex_models": _codex_models(),
             "pals": _pals() if coder else {}}
+
+
+def quick_plan_facts() -> dict:
+    """plan_facts without a single command: cached answers (a check starts behind them for what is not cached), and
+    "checking": True on a plan whose sign-in is not known yet. Cody's engine and the pals are the last full read's."""
+    from mint.ui import settings as sw
+    last = sw._FACTS_CACHE.get("plans")
+    old = last[1][1] if last and last[1][0] else {}
+    out = {"claude": _quiet(_claude_quick), "chatgpt": _quiet(_chatgpt_quick), "google": _quiet(_google_quick),
+           "coder": old.get("coder"), "cody": old.get("cody") or {}, "codex_models": old.get("codex_models") or
+           {"list": [], "selected": ""}, "pals": old.get("pals") or {}}
+    for kind in ("claude", "chatgpt", "google"):
+        if out[kind].get("checking") and old.get(kind):
+            out[kind] = old[kind]                # nothing cached, but a full read answered before: that, not "Checking…"
+    out["checking"] = any(out[k].get("checking") for k in ("claude", "chatgpt", "google"))
+    return out
+
+
+def _quiet(read) -> dict:
+    try:
+        return read()
+    except Exception:
+        log.debug("settings: a quick plan read failed", exc_info=True)
+        return {"installed": False, "status": {}, "checking": True}
+
+
+def _claude_quick() -> dict:
+    from mint.agents import claude_plan
+    have = bool(claude_plan.binary())
+    state = claude_plan._cached_or_refresh() if have else {}
+    return {"installed": have, "status": state, "running": claude_plan.running(), "paused": claude_plan.auth_paused(),
+            "problem": "", "checking": have and not state}
+
+
+def _chatgpt_quick() -> dict:
+    from mint.agents import codex_plan
+    have = bool(codex_plan.binary())
+    state = codex_plan._cached_or_refresh() if have else {}
+    return {"installed": have, "status": state, "paused": codex_plan.auth_paused(), "blocked": codex_plan.plan_blocked(),
+            "problem": "", "limits": codex_plan.limits_cached() if state.get("loggedIn") else None,
+            "limits_age": codex_plan.limits_age(), "login_pending": codex_plan.login_pending(),
+            "login_note": codex_plan.login_note(), "checking": have and not state}
+
+
+def _google_quick() -> dict:
+    agy = _agy()
+    if agy is None:
+        return {"available": False}
+    have = bool(agy.binary())
+    state = dict(agy._cached_or_refresh() or {}) if have else {}
+    out = {"available": True, "installed": have, "status": state, "pending": False, "limits": None, "login_note": "",
+           "checking": have and not state}
+    try:
+        out["pending"] = bool(agy.login_pending())
+        out["login_note"] = str(agy.login_note() or "")
+    except Exception:
+        pass
+    if state.get("signed_in"):
+        out["limits"] = agy.limits_cached()           # never `agy usage` here: the Refresh button and the sheet do
+    return out
 
 
 def _agy():
@@ -388,11 +458,15 @@ def plan_state(kind: str, info: dict) -> dict:
     out = {"available": True, "installed": bool(info.get("installed")), "connected": False, "pending": False,
            "words": "", "account": "", "trouble": ""}
     app = PLAN_APPS[kind]
+    out["checking"] = bool(info.get("checking"))
     if kind == "google" and not info.get("available", True):
         out.update(available=False, installed=False, words="Not in this version of Mint yet")
         return out
     if not out["installed"]:
         out["words"] = f"Not installed - it needs {app} on this Mac"
+        return out
+    if out["checking"]:                      # the plan's own command is still being asked: the page says so, and fills in
+        out["words"] = "Checking…"
         return out
     if kind == "claude":
         st = info.get("status") or {}
@@ -474,6 +548,8 @@ def _subscriptions_section(win, page, facts: dict) -> None:
             buttons = []
         elif not state["installed"]:
             buttons = [("Get it…", 90, lambda k=kind: _open(GET_URLS[k])), details]
+        elif state.get("checking"):
+            buttons = [details]
         elif state["pending"]:
             buttons = [("Cancel", 90, lambda k=kind: plan_cancel(win, k)), ("Details…", 90,
                                                                           lambda k=kind: open_plan_sheet(win, k), True)]

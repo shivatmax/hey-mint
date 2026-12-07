@@ -37,7 +37,7 @@ DONE_SHOW = 12.0                   # seconds "Notes ready" stays
 ORANGE = (1.0, 0.65, 0.3)
 WORDS = {"stop": "Stop and save notes", "hide": "Hide the recorder (keeps recording)", "minimise": "Make it small",
          "expand": "Show the recorder", "record": "Record this meeting", "dismiss": "Not a meeting",
-         "open": "Open the notes", "close": "Close"}          # tooltips and accessibility labels: real words
+         "open": "Open the notes", "close": "Close", "retry": "Try recording again"}          # tooltips and accessibility labels: real words
 
 
 def stamp(seconds: float) -> str:
@@ -66,8 +66,10 @@ def layout(state: dict) -> list[tuple]:
         return [("dot", MINT), ("text", f"Notes ready · {title}" if title else "Notes ready", TITLE_W + 60, INK),
                 ("button", "Open", "open"), ("button", "×", "close")]
     if mode == "problem":
-        return [("dot", ORANGE), ("text", str(state.get("text") or "It did not start"), TITLE_W + 120, INK),
-                ("button", "×", "close")]
+        words = ("text", str(state.get("text") or "It did not start"), TITLE_W + 120, INK)
+        if state.get("sticky"):                 # a recording that did not start: stays until clicked or the call ends
+            return [("dot", ORANGE), words, ("button", "Try again", "retry"), ("button", "Dismiss", "close")]
+        return [("dot", ORANGE), words, ("button", "×", "close")]
     if mode == "offer":
         return [("dot", RED), ("text", "On a call?", None, INK), ("button", "● Record", "record"),
                 ("button", "Not this call", "dismiss")]
