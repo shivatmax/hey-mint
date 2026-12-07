@@ -30,6 +30,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from mint.core import pools
+
 log = logging.getLogger("mint.tools.meeting_context")
 
 CACHE_SECONDS = 60
@@ -1016,7 +1018,9 @@ def _watch_step(stop, briefed: set) -> bool:
 def _watch_loop(stop: threading.Event, briefed: set) -> None:
     while not stop.is_set():
         try:
-            if not _watch_step(stop, briefed):
+            with pools.pool():
+                more = _watch_step(stop, briefed)
+            if not more:
                 return
         except Exception:
             log.info("meeting watch step failed", exc_info=True)

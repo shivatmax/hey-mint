@@ -263,8 +263,20 @@ def _request_now() -> str:
         return ""
 
 
+def normalize_args(args) -> dict:
+    """Tool arguments as a dict whatever arrived: a JSON string is parsed (a model sent '{"query": "x"}' as text,
+    4 failed calls in mint.log), anything that is not an object becomes {}."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return {}
+    return args if isinstance(args, dict) else {}
+
+
 def _repeat_ok(name: str, args: dict) -> bool:
     """Calls that are fine to repeat as they are: waiting, looking, keys, scrolling."""
+    args = normalize_args(args)
     return name in _EXEMPT or name in {"scroll", "press_key", "media_key", "set_volume", "music"} or (
         name == "browser" and str((args or {}).get("action")) in {"scroll", "back", "forward", "reload", "read"})
 
@@ -272,6 +284,7 @@ def _repeat_ok(name: str, args: dict) -> bool:
 def looping(name: str, args: dict) -> str:
     """Before a call: why not to run it (the same call, same arguments, same outcome twice already in this
     request), or ''."""
+    args = normalize_args(args)
     if _repeat_ok(name, args):
         return ""
     now = time.monotonic()
@@ -287,9 +300,7 @@ def looping(name: str, args: dict) -> str:
 
 
 def _fingerprint(name: str, args: dict) -> str:
-    if not isinstance(args, dict):
-        args = {"value": args}
-    clean = {k: (" ".join(v.lower().split()) if isinstance(v, str) else v) for k, v in (args or {}).items()}
+    clean = {k: (" ".join(v.lower().split()) if isinstance(v, str) else v) for k, v in normalize_args(args).items()}
     return hashlib.sha1(json.dumps({name: clean}, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -301,6 +312,7 @@ def _failed(result: str) -> bool:
 
 def check(name: str, args: dict, result: str) -> str:
     """The loop warning to add to `result`, or ''."""
+    args = normalize_args(args)
     now = time.monotonic()
     if _repeat_ok(name, args):
         _outcomes.append(_failed(result))
@@ -344,6 +356,8 @@ def check(name: str, args: dict, result: str) -> str:
 async def guard(core, name: str, args: dict):
     """Around every tool call."""
     import asyncio
+
+    args = normalize_args(args)
 
     if name == "type_text" and await asyncio.to_thread(_password_field):
         return ("REFUSED: the focused field is a password field. Mint never types passwords - ask the user "

@@ -1245,3 +1245,129 @@ def test_the_full_mint_unloads_when_idle_by_default_now_that_lite_keeps_the_dail
     """0.9.1: the ~250 MB assistant frees itself after 20 idle minutes unless the user chose Never; dictation, the
     clipboard, meetings and file actions keep working in Lite meanwhile."""
     assert prefs.DEFAULTS["unload_after_minutes"] == 20
+
+
+# --- memory that Lite must give back (7 Dec 2026: 167 MB after an hour, 108 fresh) -----------------------------------------
+
+PICTURES = """
+import os, sys, threading
+os.environ["HOME"] = sys.argv[1]
+from pathlib import Path
+import AppKit
+from mint.tools import clipboard as clip
+from mint.core import pools
+import ctypes
+buf = (ctypes.c_uint64 * 40)()
+def footprint():
+    ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(os.getpid(), 2, buf)
+    return buf[9] / 1048576
+clip.STORE = Path(sys.argv[1]) / "clip"
+board = AppKit.NSPasteboard.pasteboardWithUniqueName()          # (a private board: the user's clipboard is never touched)
+image = AppKit.NSImage.alloc().initWithSize_((1200, 800))
+image.lockFocus(); AppKit.NSColor.redColor().set(); AppKit.NSRectFill(((0, 0), (600, 400))); image.unlockFocus()
+tiff = image.TIFFRepresentation()
+sizes = []
+def run():
+    for i in range(10):
+        board.clearContents(); board.setData_forType_(tiff, "public.tiff")
+        with pools.pool():                                 # (what the watcher does on every look)
+            entry = clip._snapshot(board)
+        assert entry["kind"] == "image" and entry["label"].startswith("image "), entry
+        sizes.append(footprint())
+t = threading.Thread(target=run); t.start(); t.join()
+print(max(sizes) - sizes[2])
+"""
+
+
+def test_copying_pictures_does_not_pile_up_memory(scratch):
+    """A picture copied to the clipboard was read through an NSImage + TIFFRepresentation: ~50 MB of decoded pixels stayed
+    behind per retina picture, pool or none (a scratch process grew 450 MB over 9 copies). Read straight from the TIFF it
+    levels off after the first copies."""
+    done = subprocess.run([sys.executable, "-c", PICTURES, str(scratch)], cwd=ROOT, capture_output=True, text=True, timeout=90,
+                          env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT)] + sys.path)})
+    assert done.returncode == 0, done.stderr[-800:]
+    assert float(done.stdout.strip().splitlines()[-1]) < 40, done.stdout
+
+
+def test_the_clipboard_watcher_looks_inside_an_autorelease_pool(watcher, monkeypatch, scratch):
+    """Every look is made on a thread of its own, which has no pool: what AppKit autoreleased (30,000 looks = 11 MB, far more
+    with a picture) was never freed. Each look runs inside `pools.pool()`."""
+    entered = []
+
+    class Counting:
+        def __enter__(self):
+            entered.append(1)
+
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(clip_tools.pools, "pool", lambda: Counting())
+    monkeypatch.setattr(clip_tools, "LITE", True)
+    monkeypatch.setattr(lite_client, "_in_lite", [True])
+    clip_tools.start_watching()
+    assert wait_for(lambda: len(entered) >= 3)
+    watcher.put("one more")
+    assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY][:1] == ["one more"])
+
+
+def test_every_new_thread_runs_in_a_pool_once_lite_has_started(monkeypatch):
+    from mint.core import pools
+    entered = []
+
+    class Counting:
+        def __enter__(self):
+            entered.append(1)
+
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(pools, "pool", lambda: Counting())
+    pools.install_thread_pools()
+    pools.install_thread_pools()                           # (twice, or after another test's Lite: still one wrapper)
+    ran = []
+    t = threading.Thread(target=lambda: ran.append(1))
+    t.start()
+    t.join()
+    assert ran == [1] and entered == [1]
+
+
+def test_png_size_comes_from_the_header():
+    assert clip_tools._png_size(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (640).to_bytes(4, "big") + (480).to_bytes(4, "big")) == "640x480"
+    assert clip_tools._png_size(b"not a png") == "?"
+
+
+def test_the_pill_and_the_clipboard_card_are_given_back_when_hidden(monkeypatch):
+    """Both windows were built once and kept for ever (~10 MB and ~30 MB of Lite's footprint): hidden for a while, they go."""
+    class Win:
+        def __init__(self, visible=False):
+            self.visible, self.closed = visible, 0
+
+        def isVisible(self):
+            return self.visible
+
+        def orderOut_(self, _):
+            self.visible = False
+
+        def close(self):
+            self.closed += 1
+    card = clipboard_window.ClipboardWindow()
+    card.panel, card.preview = Win(), Win()
+    panel = card.panel
+    card._hidden_gen = 4
+    assert card.release(3) is False and card.panel is panel, "a show() since: the old timer does nothing"
+    card.panel.visible = True
+    assert card.release(4) is False, "on screen: kept"
+    card.panel.visible = False
+    assert card.release(4) is True and card.panel is None and card.preview is None and panel.closed == 1
+    assert card.release(4) is False, "already released"
+
+    from mint.voice import dictation_live
+    view = dictation_live._View()
+    view.panel, view.xpanel, view.generation = Win(), Win(), 7
+    view.rows, view.bars = [1], [2]
+    view.visible = True
+    view._release(7)
+    assert view.panel is not None, "visible: kept"
+    view.visible = False
+    view._release(6)
+    assert view.panel is not None, "a newer dictation: kept"
+    view._release(7)
+    assert view.panel is None and view.xpanel is None and view.rows == [] and view.bars == []

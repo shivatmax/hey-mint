@@ -559,11 +559,30 @@ class _View:
             if generation == self.generation and not self.visible:
                 panel.orderOut_(None)
         threading.Timer(0.3, lambda: AppHelper.callAfter(close)).start()
+        threading.Timer(RELEASE_AFTER, lambda: AppHelper.callAfter(self._release, generation)).start()
+
+    def _release(self, generation: int) -> None:
+        """Hidden for RELEASE_AFTER seconds: give the two windows and their layers back (~10 MB in Mint Lite, which
+        keeps this panel for ever otherwise). The next dictation builds them again (_begin), about 30 ms."""
+        if generation != self.generation or self.visible or self.panel is None:
+            return
+        self._unwatch_esc()
+        for window in (self.panel, self.xpanel):
+            try:
+                window.orderOut_(None)
+                window.close()
+            except Exception:
+                log.debug("live dictation release", exc_info=True)
+        self.panel = self.pill = self.content = self.meter = self.glyph = self.hint = None
+        self.xpanel = self.xbutton = self.target = self.mask = None
+        self.bars, self.rows = [], []
 
 
 def _cg(rgb, alpha=1.0):
     return AppKit.NSColor.colorWithRed_green_blue_alpha_(rgb[0], rgb[1], rgb[2], alpha).CGColor()
 
+
+RELEASE_AFTER = 20.0       # s hidden before the panel is released (Mint Lite's memory: a window kept for ever is ~10 MB)
 
 _view = _View()
 

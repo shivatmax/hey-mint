@@ -1002,6 +1002,8 @@ _dispatch_before_diet = dispatch
 
 async def dispatch(name: str, args: dict) -> tuple[str, dict | None]:  # noqa: F811
     from mint.tools import diet as tool_diet
+    from mint.tools.harness import normalize_args
+    args = normalize_args(args)
     if name == "find_tools":
         return await asyncio.to_thread(tool_diet.find_for_request, str((args or {}).get("query", ""))), None
     if name == "use_tool":

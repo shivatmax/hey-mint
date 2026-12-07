@@ -306,24 +306,28 @@ def _messaging_front() -> bool:
         return True
 
 TRACE = os.path.expanduser("~/Library/Logs/Mint/tools.log")
-TRACE_MAX = 4_000_000        # bytes; the older half is dropped past this
+TRACE_MAX = 4_000_000        # bytes: past this tools.log moves to tools.log.1 (the one before is dropped), like mint.log
+TRACE_BACKUPS = 1            # ...so at most ~8 MB of it on disk
+_trace_lock = threading.Lock()   # tool calls run on several threads: one rotation per overflow, no lost backup
 
 
 def _trace(name: str, args: dict, result: str) -> None:
     """Every tool call with its arguments and its whole result, in ~/Library/Logs/Mint/tools.log: mint.log keeps
     one short line per call, which hid what Mint actually saw (a VS Code run looked like 4 controls)."""
     try:
-        if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
-            with open(TRACE, "rb") as fh:
-                fh.seek(TRACE_MAX // 2)
-                keep = fh.read()
-            with open(TRACE, "wb") as fh:
-                fh.write(keep[keep.find(b"\n====") + 1:])
+        os.makedirs(os.path.dirname(TRACE), exist_ok=True)
         shown = json.dumps(args, ensure_ascii=False, default=str)[:600]
-        with open(TRACE, "a", encoding="utf-8") as fh:
-            fh.write(f"==== {time.strftime('%Y-%m-%d %H:%M:%S')} {name} {shown}\n{str(result)[:8000]}\n")
+        with _trace_lock:
+            if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
+                for i in range(TRACE_BACKUPS, 0, -1):
+                    older = TRACE if i == 1 else f"{TRACE}.{i - 1}"
+                    os.replace(older, f"{TRACE}.{i}")
+            fd = os.open(TRACE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # it holds whole results: owner only
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
+                fh.write(f"==== {time.strftime('%Y-%m-%d %H:%M:%S')} {name} {shown}\n{str(result)[:8000]}\n")
     except Exception:
         log.debug("tool trace failed", exc_info=True)
+
 
 class _NoUI:
     """Stand-in when there is no menu bar or HUD."""
@@ -354,6 +358,7 @@ class Mint:
                                     quiet_asleep=self._quiet_asleep_wanted())
             echo_cancelled = self.audio.full_duplex
             self.audio.on_reconfigure = self._audio_reconfigured
+            self.audio.on_degraded = self._audio_degraded
             self._voice_allowance(self.audio)
             self._print(f"[audio: {self.audio.status}]")
         except Exception as error:
@@ -831,6 +836,15 @@ class Mint:
         voicelock.listening_plain = plain_mic       # voicelock.current(): the plain-mic voiceprint while listening plain
         voicelock.capture_shift = voicelock.PLAIN_MIC if getattr(audio, "plain_on_speakers", False) \
             and not voicelock.plain.enrolled else 0.0
+
+    def _audio_degraded(self, audio) -> None:
+        """The microphone would not start again after several tries: said once, then the engine leaves it alone."""
+        self._print("[audio: the microphone will not start - check it is plugged in and not used by another app; "
+                    "changing it in settings tries again]")
+        try:
+            self.ui.flash_face("error")
+        except Exception:
+            pass
 
     def _audio_reconfigured(self, audio) -> None:
         """The engine was rebuilt (devices, echo mode, or it had stopped)."""

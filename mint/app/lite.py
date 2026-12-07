@@ -1015,6 +1015,8 @@ class Lite:
         from PyObjCTools import AppHelper
         atexit.register(self.cleanup)
         self.watch_sigterm()
+        from mint.core import pools
+        pools.install_thread_pools()               # a thread's AppKit calls leave autoreleased objects nobody frees
         self.start_background()
         self.running = True
         say(f"ready (pid {self.pid})")

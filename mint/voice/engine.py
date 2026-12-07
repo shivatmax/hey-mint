@@ -112,6 +112,18 @@ class VoiceAudio:
     _floor_raw = None
     _floor_proc = None
 
+    # Restarts that keep failing (a device that will not start, 7 Dec: "audio restart attempt 1 failed" x3, over
+    # and over from the 2-second watchdog): each failed round waits twice as long as the one before, and after
+    # MAX_FAILED_ROUNDS the engine stops trying by itself ("degraded"), tells the user once, and leaves the wake
+    # word to whatever still works. A change the user makes (settings, wake, resume) tries again.
+    MAX_FAILED_ROUNDS = 3
+    BACKOFF_BASE = 10.0
+    BACKOFF_MAX = 120.0
+    _failed_rounds = 0
+    _retry_after = 0.0
+    degraded = False
+    on_degraded = None                         # callback(audio), once per run of failures
+
     def __init__(self, echo: str = "auto", input_uid: str = "", output_uid: str = "", defer: bool = False,
                  quiet_asleep: bool = True) -> None:
         self.muted = False
@@ -253,7 +265,7 @@ class VoiceAudio:
         center = NSNotificationCenter.defaultCenter()
         self._observers = [center.addObserverForName_object_queue_usingBlock_(
             A.AVAudioEngineConfigurationChangeNotification, engine, None,
-            lambda note: self._schedule_restart("the audio setup changed"))
+            lambda note: self._schedule_restart("the audio setup changed", device_change=True))
             for engine in {id(self.engine): self.engine, id(self.out_engine): self.out_engine}.values()]
         self.status = self._describe(in_id, out_id)
         log.info("audio: %s", self.status)
@@ -417,6 +429,24 @@ class VoiceAudio:
             threading.Timer(1.0, audio_devices.unduck).start()
         log.info("audio started: %s", self.status)
 
+    def _may_retry(self) -> bool:
+        """The automatic callers (watchdog, device notifications) ask before rebuilding."""
+        return not self.degraded and time.monotonic() >= self._retry_after
+
+    def _round_failed(self, error) -> None:
+        self._failed_rounds += 1
+        wait = min(self.BACKOFF_MAX, self.BACKOFF_BASE * 2 ** (self._failed_rounds - 1))
+        self._retry_after = time.monotonic() + wait
+        if self._failed_rounds >= self.MAX_FAILED_ROUNDS and not self.degraded:
+            self.degraded = True
+            log.error("audio: giving up after %d failed restarts (%s); not trying again until something changes",
+                      self._failed_rounds, error)
+            if self.on_degraded is not None:
+                try:
+                    self.on_degraded(self)
+                except Exception:
+                    log.exception("on_degraded failed")
+
     def restart(self, reason: str) -> None:
         """Rebuild the engine from scratch (new devices, new mode, or it stopped)."""
         with self._build_lock:
@@ -435,6 +465,7 @@ class VoiceAudio:
                     try:
                         self._build()
                         self._start()
+                        self._failed_rounds, self._retry_after, self.degraded = 0, 0.0, False
                         break
                     except Exception as error:
                         if attempt == 3:
@@ -445,6 +476,7 @@ class VoiceAudio:
             except Exception as error:
                 log.error("audio restart failed: %s", error)
                 print(f"  [audio: could not restart the microphone: {error}]", flush=True)
+                self._round_failed(error)
             finally:
                 self._restarting = False
                 self._restarted_at = time.monotonic()
@@ -454,10 +486,13 @@ class VoiceAudio:
                 except Exception:
                     log.exception("on_reconfigure failed")
 
-    def _schedule_restart(self, reason: str) -> None:
-        """From any thread; several notifications in a burst make one restart."""
+    def _schedule_restart(self, reason: str, device_change: bool = False) -> None:
+        """From any thread; several notifications in a burst make one restart. A real device change (a mic plugged
+        in) is "something changed": it ends the back-off and the given-up state and tries again."""
+        if device_change and not (self._closed or self.suspended or self.resting):
+            self._failed_rounds, self._retry_after, self.degraded = 0, 0.0, False
         if self._closed or self._restart_pending or self.suspended or self.resting or self._restarting \
-                or time.monotonic() < self._settle_until:
+                or time.monotonic() < self._settle_until or not self._may_retry():
             return
         self._restart_pending = True
         threading.Timer(0.5, lambda: self.restart(reason)).start()
@@ -621,6 +656,8 @@ class VoiceAudio:
                     # (a rebuild right after another one tore down an audio unit macOS still had a callback
                     # queued for: SIGSEGV in AVAudioIOUnit::_GetHWFormat, 6 Oct)
                     continue
+                if not self._may_retry():
+                    continue                   # backing off, or given up (degraded): the watchdog stays quiet
                 if (self._started and not self.suspended and not self._restart_pending
                         and time.monotonic() - self._last_tap > 3.0):
                     await asyncio.to_thread(self.restart, "the microphone went silent")

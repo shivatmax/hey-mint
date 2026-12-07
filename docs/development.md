@@ -275,3 +275,13 @@ summary page.
 | The wake word check is skipped in `make test` | Its models are downloaded by `./install.sh`; run it once. |
 | The downloaded app won't open | Not notarized: System Settings ▸ Privacy & Security ▸ Open Anyway. |
 | Start over with a clean app | `./install.sh --remove` removes the dev app, its data and the login item. For the downloaded app, delete it and `~/Library/Application Support/Hey Mint`. |
+
+## Memory rules for code that runs in Mint Lite
+
+- A loop on your own thread that calls AppKit, Foundation or Quartz runs each pass inside `with pools.pool():`
+  (`mint.core.pools`). The main thread's run loop drains autoreleased objects; a thread has no pool and leaks them.
+- Read a pasteboard picture from its bytes (`dataForType_("public.tiff")` into `NSBitmapImageRep`), never through
+  `NSImage` + `TIFFRepresentation`: that kept ~50 MB per retina picture.
+- A window or panel you build once is released after it has been hidden for a while (see `clipboard_window.release`
+  and `dictation_live._View._release`); the next use builds it again.
+- A file a child process appends to is opened with `mint.core.logs.open_capped`.
