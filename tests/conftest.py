@@ -309,6 +309,23 @@ def _no_addon_downloads(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_app_scan():
+    """Building the Connectors page starts a deep scan that runs `sdef` (10 s timeout) on every app installed on
+    this Mac. On CI (7 Dec) a test that runs threads inline did that scan on the main thread and the 3.12 job hung
+    for 15+ minutes, with 17 more scans left running by earlier page builds. Tests never read this Mac's apps'
+    scripting dictionaries: whole session, so a thread that outlives its test is covered too. A test that needs
+    one patches connectors.scripting_definition itself."""
+    try:
+        from mint.tools import connectors
+    except ImportError:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(connectors, "scripting_definition", lambda path: None)
+        yield
+
+
 SESSION_TELEGRAM: dict | None = None
 
 
