@@ -279,3 +279,10 @@ def test_connection_paths_are_scratch_for_the_whole_run_even_outside_a_test(monk
     real = os.path.expanduser("~/Library/Application Support/Mint")
     for path in (hub.STATE, hub.DIR, vault.FILE, app_map.MAP_FILE):
         assert not str(path).startswith(real), path
+
+
+def test_no_test_reads_this_macs_app_dictionaries():
+    """CI hang of 7 Dec: building the Connectors page ran `sdef` on every installed app, inline in one test and
+    in leftover threads from others. Mail ships a scripting dictionary on every Mac; tests must not read it."""
+    from mint.tools import connectors
+    assert connectors.scripting_definition("/System/Applications/Mail.app") is None

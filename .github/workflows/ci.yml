@@ -53,11 +53,12 @@ jobs:
           set +e
           # A slow shared runner trips a different timing test now and then: CI retries a failed test up to twice
           # and reports every retry as a warning, so flaky tests stay visible (make test locally never retries).
-          python -m pytest -rfER -q -n auto --dist loadfile -m "not serial" --reruns 2 --reruns-delay 1 > pytest-1.log 2>&1
-          first=$?
-          python -m pytest -rfER -q -m serial --reruns 2 --reruns-delay 1 > pytest-2.log 2>&1
-          second=$?
-          cat pytest-1.log pytest-2.log
+          # Output streams to the job log as it runs and a test stuck for 5 minutes prints every thread's stack, so a
+          # hung test is named even when GitHub cancels the job.
+          python -m pytest -rfER -q -n auto --dist loadfile -m "not serial" --reruns 2 --reruns-delay 1 -o faulthandler_timeout=300 2>&1 | tee pytest-1.log
+          first=${PIPESTATUS[0]}
+          python -m pytest -rfER -q -m serial --reruns 2 --reruns-delay 1 -o faulthandler_timeout=300 2>&1 | tee pytest-2.log
+          second=${PIPESTATUS[0]}
           python3 scripts/ci_annotations.py pytest-1.log "$first"
           python3 scripts/ci_annotations.py pytest-2.log "$second"
           [[ $first -eq 0 && $second -eq 0 ]]
