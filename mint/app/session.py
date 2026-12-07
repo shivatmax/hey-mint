@@ -308,6 +308,7 @@ def _messaging_front() -> bool:
 TRACE = os.path.expanduser("~/Library/Logs/Mint/tools.log")
 TRACE_MAX = 4_000_000        # bytes: past this tools.log moves to tools.log.1 (the one before is dropped), like mint.log
 TRACE_BACKUPS = 1            # ...so at most ~8 MB of it on disk
+_trace_lock = threading.Lock()   # tool calls run on several threads: one rotation per overflow, no lost backup
 
 
 def _trace(name: str, args: dict, result: str) -> None:
@@ -315,14 +316,15 @@ def _trace(name: str, args: dict, result: str) -> None:
     one short line per call, which hid what Mint actually saw (a VS Code run looked like 4 controls)."""
     try:
         os.makedirs(os.path.dirname(TRACE), exist_ok=True)
-        if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
-            for i in range(TRACE_BACKUPS, 0, -1):
-                older = TRACE if i == 1 else f"{TRACE}.{i - 1}"
-                os.replace(older, f"{TRACE}.{i}")
         shown = json.dumps(args, ensure_ascii=False, default=str)[:600]
-        fd = os.open(TRACE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)     # it holds whole results: owner only
-        with os.fdopen(fd, "a", encoding="utf-8") as fh:
-            fh.write(f"==== {time.strftime('%Y-%m-%d %H:%M:%S')} {name} {shown}\n{str(result)[:8000]}\n")
+        with _trace_lock:
+            if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
+                for i in range(TRACE_BACKUPS, 0, -1):
+                    older = TRACE if i == 1 else f"{TRACE}.{i - 1}"
+                    os.replace(older, f"{TRACE}.{i}")
+            fd = os.open(TRACE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # it holds whole results: owner only
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
+                fh.write(f"==== {time.strftime('%Y-%m-%d %H:%M:%S')} {name} {shown}\n{str(result)[:8000]}\n")
     except Exception:
         log.debug("tool trace failed", exc_info=True)
 

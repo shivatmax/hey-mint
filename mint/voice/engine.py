@@ -265,7 +265,7 @@ class VoiceAudio:
         center = NSNotificationCenter.defaultCenter()
         self._observers = [center.addObserverForName_object_queue_usingBlock_(
             A.AVAudioEngineConfigurationChangeNotification, engine, None,
-            lambda note: self._schedule_restart("the audio setup changed"))
+            lambda note: self._schedule_restart("the audio setup changed", device_change=True))
             for engine in {id(self.engine): self.engine, id(self.out_engine): self.out_engine}.values()]
         self.status = self._describe(in_id, out_id)
         log.info("audio: %s", self.status)
@@ -486,8 +486,11 @@ class VoiceAudio:
                 except Exception:
                     log.exception("on_reconfigure failed")
 
-    def _schedule_restart(self, reason: str) -> None:
-        """From any thread; several notifications in a burst make one restart."""
+    def _schedule_restart(self, reason: str, device_change: bool = False) -> None:
+        """From any thread; several notifications in a burst make one restart. A real device change (a mic plugged
+        in) is "something changed": it ends the back-off and the given-up state and tries again."""
+        if device_change and not (self._closed or self.suspended or self.resting):
+            self._failed_rounds, self._retry_after, self.degraded = 0, 0.0, False
         if self._closed or self._restart_pending or self.suspended or self.resting or self._restarting \
                 or time.monotonic() < self._settle_until or not self._may_retry():
             return

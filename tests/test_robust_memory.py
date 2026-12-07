@@ -126,6 +126,17 @@ def test_restarts_that_keep_failing_back_off_and_then_stop(monkeypatch):
     assert told == [a], "not told again while it stays broken"
 
 
+def test_a_mic_plugged_in_after_giving_up_tries_again(monkeypatch):
+    """Audit: once given up, a real device change (the user plugs a mic in, as the message asks) did nothing."""
+    monkeypatch.setattr(audio_engine.time, "sleep", lambda s: None)
+    started = []
+    monkeypatch.setattr(audio_engine.threading, "Timer", lambda t, fn: type("T", (), {"start": lambda self: started.append(fn)})())
+    a = _engine()
+    a.degraded, a._failed_rounds, a._retry_after = True, 3, 9e18
+    a._schedule_restart("the audio setup changed", device_change=True)
+    assert a._restart_pending and started and not a.degraded
+
+
 def test_a_good_start_clears_the_failures(monkeypatch):
     monkeypatch.setattr(audio_engine.time, "sleep", lambda s: None)
     a = _engine()
@@ -165,3 +176,28 @@ def test_logs_that_children_append_to_are_capped(tmp_path):
     assert path.stat().st_size <= 1400 and (tmp_path / "meeting-worker.log.1").exists()
     assert not (tmp_path / "meeting-worker.log.2").exists()
     assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_two_threads_rotating_tools_log_keep_the_backup(monkeypatch, tmp_path):
+    """Audit: two tool threads both saw tools.log over the cap; the second rotation replaced the backup."""
+    import threading as th
+    from mint.app import session as sess
+    log = tmp_path / "tools.log"
+    monkeypatch.setattr(sess, "TRACE", str(log))
+    monkeypatch.setattr(sess, "TRACE_MAX", 100)
+    log.write_text("x" * 200)
+    gate = th.Barrier(2)
+    real = sess.os.path.getsize
+
+    def slow_size(p):
+        size = real(p)
+        try:
+            gate.wait(0.3)
+        except th.BrokenBarrierError:
+            pass
+        return size
+    monkeypatch.setattr(sess.os.path, "getsize", slow_size)
+    threads = [th.Thread(target=sess._trace, args=(f"t{i}", {}, "r")) for i in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert (tmp_path / "tools.log.1").read_text() == "x" * 200

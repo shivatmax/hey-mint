@@ -139,6 +139,9 @@ def _session_connection_paths() -> None:
     hub.DIR, hub.STATE, hub.BUILT_DIR = base, base / "state.json", base / "built"
     app_map.SUPPORT, app_map.MAP_FILE = base, base / "app-map.json"
     app_map.CLEANUP_FLAG = base / "cleanup-v1.json"
+    # A sign-in that answers after its test ended tells the outcome with a real notification (osascript): quiet
+    # for the whole run - the guard blocked it, but it failed whichever test happened to be running.
+    hub._tell = lambda text: None
 
 
 def pytest_configure(config):
