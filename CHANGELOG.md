@@ -35,6 +35,19 @@
   change a setting, wake it or a call ends.
 - **Log caps:** `tools.log` rotates at 4 MB into `tools.log.1` like `mint.log` (and is owner-only); the meeting worker
   and Chrome bridge logs rotate at 2 MB. "Forget conversation history" clears `tools.log.1` too.
+- **Honest desktop tasks:**
+  - No false "done": work that only starts (the screen operator, background jobs) answers "STARTED, not finished";
+    the outcome is said only from the finish message, and a "done" said while work still runs is corrected at once
+    (`mint/app/pending_work.py`).
+  - Desktop icons: `tidy action=list_icons / move_icons` place icons with Finder's own positions. Every icon's place
+    is saved before any move or arrange; "put it back" restores them exactly (never Cmd-Z), one change at a time.
+    Snap to grid is switched off while placing and back on after, and Mint says so. The operator no longer takes
+    Desktop-icon jobs.
+  - The screen operator always logs its steps (`tools.log`, plus a `report.md`), not only with `report=true`.
+  - Long reads (`ask_apps`) say "Reading Slack, about 20 seconds" at once; an answer that arrives after you pressed
+    Stop is kept and shown ("Here's what I found before you stopped").
+  - Stopping says "Stopped by you." instead of a bare "Stopped.".
+  - Tests no longer write to your real undo journal.
 
 ## 0.9.7 (2026-12-07)
 
