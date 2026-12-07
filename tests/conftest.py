@@ -284,6 +284,14 @@ def _private_tool_log(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_undo_log(tmp_path, monkeypatch):
+    """Mint's undo journal (tidy, files, settings...) is the user's real one: a test that records an action must not
+    add to it (7 Dec: a Desktop-icon test did)."""
+    from mint.tools import undo
+    monkeypatch.setattr(undo, "JOURNAL", tmp_path / "undo-journal" / "undo.jsonl")
+
+
+@pytest.fixture(autouse=True)
 def _no_addon_downloads(tmp_path, monkeypatch):
     """Add-ons (mint/core/extras.py: the video add-on, ~75 MB from PyPI) are never fetched by a test, and never
     looked for in the user's real ~/Library/Application Support/Hey Mint/extras. Tests of extras itself call

@@ -564,7 +564,7 @@ click it to open the chat.
 |---|---|
 | "make this more formal", "fix the grammar", "turn this into bullets", "translate this to Hindi" | `edit_selection` rewrites the selected text in any app and replaces it in place; "undo that" or ⌘Z brings it back |
 | "put all the invoices in Downloads into a spreadsheet" | `make_spreadsheet` reads every file, including scans and photos of receipts, and saves an .xlsx with one row per document |
-| "clean up my Downloads", "sort my Desktop by project" | `tidy` plans first (nothing moves), asks, then moves; "undo that" puts everything back |
+| "clean up my Downloads", "sort my Desktop by project" | `tidy` plans first (nothing moves), asks, then moves; "undo that" puts everything back; Desktop icons are moved by Finder's own positions and put back exactly |
 | "volume 30", "next song", "pause", "mute", "lock the screen" | runs the moment you stop talking (`mint/app/instant.py`) |
 | "save everything in my Dropbox from now on" | `set_preference storage_folder` |
 
@@ -586,6 +586,28 @@ click it to open the chat.
   - Duplicates: exact duplicates go to a Duplicates folder. Nothing is ever deleted and nothing is
     overwritten.
   - Undo: every move is journaled in `~/Library/Application Support/Mint/tidy/`.
+  - **Desktop icons** (`tidy action=list_icons / move_icons / arrange`).
+    - "Move these six app icons to the right, leave three" is done with Finder's own icon positions, not by
+      dragging with the screen operator. `operate` refuses Desktop-icon jobs and points to `tidy`.
+    - Before any change Mint saves every icon's place (`~/Library/Application Support/Mint/tidy/desktop/`, the
+      last 12). "Put it back" or "undo that" restores them exactly (`tidy action=undo`), one change at a time,
+      newest first. Mint never presses ⌘Z for this: it cannot undo Finder icon moves.
+    - Finder's **snap to grid** pulls icons back to its grid as soon as they are placed. Mint switches it off while
+      it places icons, turns it back on afterwards and says so ("each icon sits on the nearest grid spot"). An
+      icon Finder still will not keep in place is named in a PARTIAL answer, never reported as moved.
+    - Tests use a fake Finder; they never touch the real Desktop.
+- **Honest "done"** (`mint/app/pending_work.py`).
+  - Work that only starts (the screen operator, a background job) answers "STARTED, not finished". Mint says it is
+    on it; the outcome is said only when the finish message arrives ("FINISHED" or "FAILED: ...").
+  - If the voice model says "done" while work is still running, Mint tells it at once that this was not true.
+  - The operator always writes its steps: one INFO line per step in `~/Library/Logs/Mint/tools.log`
+    (`operate:step N`, `operate:result`) and a `report.md` under `~/Library/Application Support/Mint/Operator/logs/`
+    (the newest 30), with or without `report=true` (which also saves the screenshots).
+- **Long reads** (`ask_apps`, `web_answer`).
+  - Mint says one short line at once ("Reading Slack, about 20 seconds") and the notch shows each step.
+  - If you press Stop and the answer still arrives, it is kept and shown on screen under "Here's what I found
+    before you stopped"; nothing is read out.
+  - Stop is worded plainly: "Stopped by you."
 - **Instant commands.**
   - How they work: the live transcript is checked against a short, fixed list of whole sentences.
     If one matches and nothing more is said for 0.6 s, it runs locally.
@@ -1093,7 +1115,7 @@ each description.
 | `edit_selection` | instruction, replace, action | Rewrite the text the user has selected, in any app, and replace it in place: more formal, friendlier, shorter, fix grammar, bullet points, translate, expand, as a reply... |
 | `make_spreadsheet` | source, pattern, what, columns, name, save_to | Read many documents (PDFs, Word, text, scans, photos of receipts) and put the same fields from each into one .xlsx spreadsheet, one row per document (or per item in a statement), then open it. |
 | `edit_spreadsheet` | path, add_rows, set_cells, total, sheet | Change an existing Excel .xlsx file in place, without opening it: add rows at the bottom, set cells, add a Total row (=SUM of every number column, below the data; an existing Total row moves below new rows). |
-| `tidy` | action, folder, how | Organise a folder's loose files into sub-folders (by kind, topic, project or month) with a preview: plan (nothing moves), apply (after the user agrees), undo (put the last tidy-up back). |
+| `tidy` | action, folder, how, names, where, leave | Desktop icons: list_icons, move_icons (saved first, undo restores exactly), arrange. Organise a folder's loose files into sub-folders (by kind, topic, project or month) with a preview: plan (nothing moves), apply (after the user agrees), undo (put the last tidy-up back). |
 | `teach` | action, goal, title, narration | Learn a task by watching the user do it once, then save it as a skill Mint can follow later. |
 | `tutor` | action, task, app | Teach the user a task on screen instead of doing it: Mint plans the steps, points at each control with an arrow and a note, waits until the user has done it, then shows the next. |
 | `meeting` | action, video, title, which, show, everyone | Record a meeting/call on this Mac without a bot (the user's microphone and the call audio as two tracks), then a transcript and notes (summary, decisions, action items, quotes) saved in Mint's Meetings folder. |

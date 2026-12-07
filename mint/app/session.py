@@ -328,6 +328,24 @@ def _trace(name: str, args: dict, result: str) -> None:
     except Exception:
         log.debug("tool trace failed", exc_info=True)
 
+async def _announce_slow(mint, name: str, args: dict, work: asyncio.Future) -> None:
+    """A long read (ask_apps: 10-30 s) says one short line at once - "Reading Slack, about 20 seconds" - instead
+    of leaving the user in silence (7 Dec, 02:42). The line is not a result: it says the read is NOT finished."""
+    from mint.app import pending_work
+    line = pending_work.slow_line(name, args)
+    if not line:
+        return
+    try:
+        await asyncio.sleep(0.6)
+        if work.done() or mint.session is None:
+            return
+        mint._print(f"[{name}: {line}]")
+        await mint.session.send_realtime_input(text=pending_work.slow_note(line))
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        log.debug("slow-read line", exc_info=True)
+
 
 class _NoUI:
     """Stand-in when there is no menu bar or HUD."""
@@ -2163,6 +2181,27 @@ class Mint:
             self._window.handling()
             self.loop.create_task(self.session.send_realtime_input(text=note))
 
+    def _check_false_done(self, said: str) -> None:
+        """The model said it was done while the screen operator or a background job is still running (7 Dec: "Done,
+        Boss! Everything back" 40 s before the operator reported it had failed): tell it at once, so it corrects itself
+        out loud. The real outcome is only ever said from the finish message (pending_work.py)."""
+        started, self._started_turn = bool(getattr(self, "_started_turn", False)), False
+        if self._suppress_turn or not said:
+            return
+        from mint.app import pending_work
+        from mint.app import control
+        if control.stopped():
+            return
+        note = pending_work.correction(said, jobs=started)
+        if not note or getattr(self, "_false_done_at", 0) > time.monotonic() - 20:
+            return
+        self._false_done_at = time.monotonic()
+        self._print(f"[the model said 'done' while work is still running: correcting it] {' '.join(said.split())[:80]}")
+        if self.loop is not None and self.session is not None:
+            self._turn_open = True
+            self._window.handling()
+            self.loop.create_task(self.session.send_realtime_input(text=note))
+
     def _check_refused_job(self, said: str) -> None:
         """The user asked for a background job and the model said it can't (see background.refused_job):
         correct it once, so it starts the job instead of repeating the refusal."""
@@ -2412,6 +2451,7 @@ class Mint:
                     # should follow. Watch that one does (_promise_watch).
                     self.loop.create_task(self._promise_watch(request, time.monotonic(), self._stop_epoch))
                 self._check_empty_done(finished_said)
+                self._check_false_done(finished_said)
                 self._check_refused_job(finished_said)
                 if not unanswered:
                     self._turn_line(finished_said)      # (an unanswered turn goes on: the rescue's words close it)
@@ -2440,7 +2480,7 @@ class Mint:
             # "stop" came between two tool calls: the model's turn goes on, but nothing more is done in it.
             self._print(f"[stopped: refused {', '.join(f.name for f in response.tool_call.function_calls)}]")
             asyncio.create_task(self._answer_all(response.tool_call, "STOPPED: the user said stop. Do nothing more, "
-                                                                     "don't retry: just say 'Stopped.' and wait."))
+                                                                     "don't retry: just say 'Stopped by you.' and wait."))
         elif response.tool_call is not None:
             self._tool_call_at = time.monotonic()
             if any(f.name not in self._QUIET_TOOLS for f in response.tool_call.function_calls):
@@ -3027,7 +3067,7 @@ class Mint:
             note = ("STOPPED: the user said stop. Everything was cut off and nothing more will "
                     "be done. Do not continue, retry or resume the task" +
                     (" (the task plan was cancelled)" if had_task else "") +
-                    ". Just say 'Stopped.' and wait." +
+                    ". Just say 'Stopped by you.' and wait. Never say it was finished." +
                     (f" ({still_running} They were NOT stopped - if the user meant them too, stop them with "
                      "stop_agent.)" if still_running else ""))
             responses = [types.FunctionResponse(
@@ -3482,6 +3522,8 @@ class Mint:
                             typed_map.clear()
                         if send_key:
                             sends[send_key] = (time.monotonic(), result)
+                if str(result).startswith(("STARTED, not finished", "STILL RUNNING")):
+                    self._started_turn = True               # this turn began work that is not finished (pending_work)
                 result = tool_diet.fit(name, result)        # a huge result: head + tail, the rest in a file
                 self.__dict__.setdefault("_turn_hops", []).append((name, time.monotonic() - hop_started))
                 self._print(f"[{name}] {result[:160]}")
@@ -3527,6 +3569,9 @@ class Mint:
         work = asyncio.ensure_future(self._run_one(name, args))
         self._detach_now = asyncio.Event()
         started = time.monotonic()
+        from mint.app import pending_work
+        announce = asyncio.ensure_future(_announce_slow(self, name, args, work)) \
+            if pending_work.slow_line(name, args) else None
         try:
             stays = name in background.NEVER_DETACH
             while not work.done():
@@ -3548,7 +3593,11 @@ class Mint:
             # Stopped (stop_everything) - the call goes too.
             work.cancel()
             raise
+        finally:
+            if announce is not None:
+                announce.cancel()
         return work.result()
+
 
     async def _run_one(self, name: str, args: dict) -> tuple[str, dict | None]:
         from mint.app import telegram

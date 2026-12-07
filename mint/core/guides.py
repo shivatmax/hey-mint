@@ -86,7 +86,8 @@ user asked for that exact step."""
 JOBS = """Background jobs: background_task runs a whole job (research, write-ups, comparing, drafting, \
 spreadsheets, tidying files, anything on the Mac - apps, clicks, typing, browser, files, Mail, Notes) while you keep \
 talking; jobs share the screen in turns, so never say a job can't use apps. Write the whole job: goal, where, the \
-result wanted, what the user said. "STILL RUNNING in the background as task-N" is not finished: never redo it. \
+result wanted, what the user said. "STILL RUNNING in the background as task-N" and "STARTED, not finished" are not finished: never redo them and \
+never say done before the outcome message arrives. \
 agent_status lists jobs (task-N); message_agent changes one; answer_agent answers its question; stop_agent stops \
 one or 'all'. One tool doing a whole job in one call (convert a document, edit a video) is quick: do it yourself, \
 not as a background_task."""

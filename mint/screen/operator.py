@@ -971,6 +971,7 @@ class Run:
     steps: list = field(default_factory=list)
     approved_step: tuple | None = None                # (words, step) the user's plain yes covers, once
     folder: Path | None = None
+    log_folder: Path | None = None        # where report.md went (always written)
     stop_flag: threading.Event = field(default_factory=threading.Event)
 
 
@@ -1212,7 +1213,7 @@ def _loop(run: Run) -> None:
         for n in range(1, MAX_STEPS + 1):
             run.step = n
             if _stopped(run, generation):
-                run.state, run.answer = "stopped", "Stopped."
+                run.state, run.answer = "stopped", _stopped_words(run)
                 return
             if time.monotonic() - run.started > MAX_SECONDS:
                 run.state, run.answer = "failed", f"Ran out of time after {n - 1} steps."
@@ -1283,7 +1284,7 @@ def _loop(run: Run) -> None:
             if any(w in words for w in ("quit", "close", "hide", "minimize")):
                 a["_allowed"] = True                          # the user's OK (or request) covers exactly this
             if _stopped(run, generation):                      # said while it was thinking: nothing more is done
-                run.state, run.answer = "stopped", "Stopped."
+                run.state, run.answer = "stopped", _stopped_words(run)
                 return
             run.doing = thought or kind
             try:
@@ -1301,6 +1302,7 @@ def _loop(run: Run) -> None:
             run.steps.append(line)
             brain.record(line)
             log.info("operator %s", line[:300])
+            _trace(run, f"step {n}", {"action": kind}, line)
             note, previous, before = result, a, shot.image
             time.sleep(SETTLE)
         run.state, run.answer = "failed", f"Stopped after {MAX_STEPS} steps without finishing."
@@ -1309,8 +1311,7 @@ def _loop(run: Run) -> None:
         run.state, run.answer = "failed", f"Something went wrong: {error}"
     finally:
         brain.close()
-        if run.folder is not None:
-            _write_report(run)
+        _write_report(run)
 
 
 def _save_step(run: Run, shot: Shot, a: dict) -> None:
@@ -1320,28 +1321,83 @@ def _save_step(run: Run, shot: Shot, a: dict) -> None:
         pass
 
 
+def _stopped_words(run: Run) -> str:
+    from mint.app.pending_work import STOPPED_SAY
+    if not run.steps:
+        return f"{STOPPED_SAY} It had not done anything yet."
+    return f"{STOPPED_SAY} It had done {len(run.steps)} step(s); the last: {run.steps[-1][:160]}"
+
+
+def _trace(run: Run, name: str, args: dict, result: str) -> None:
+    """The operator's steps in ~/Library/Logs/Mint/tools.log, like every tool call: a failed run (7 Dec: "Finder keeps
+    snapping the icons back") can be diagnosed after the fact, without report=true."""
+    try:
+        from mint.app.session import _trace as write
+        write(f"operate:{name}", dict(args, goal=run.goal[:120]), result)
+    except Exception:
+        log.debug("operator trace failed", exc_info=True)
+
+
+def _report_folder(run: Run) -> Path | None:
+    """Where the step-by-step report goes: the run's own folder (report=true: with screenshots), else a small text
+    report in the Operator folder - always written."""
+    if run.folder is not None:
+        return run.folder
+    try:
+        from mint.core import config
+        stamp = time.strftime("%Y-%m-%d %H.%M.%S")
+        short = re.sub(r"[^\w -]", "", run.goal)[:40].strip()
+        folder = config.storage("Operator") / "logs" / f"{stamp} {short}"
+        folder.mkdir(parents=True, exist_ok=True)
+        _prune_logs(folder.parent)
+        return folder
+    except Exception:
+        log.debug("operator log folder", exc_info=True)
+        return None
+
+
+def _prune_logs(parent: Path, keep: int = 30) -> None:
+    try:
+        old = sorted(p for p in parent.iterdir() if p.is_dir())
+        for stale in old[:-keep]:
+            for f in stale.iterdir():
+                f.unlink(missing_ok=True)
+            stale.rmdir()
+    except OSError:
+        pass
+
+
 def _write_report(run: Run) -> None:
     lines = [f"# {run.goal}", "", f"Result: **{run.state}** - {run.answer}", "",
              f"Brain: {run.brain_name} · {run.step} steps · {time.monotonic() - run.started:.0f} s", "", "## Steps", ""]
     lines += [f"- {s}" for s in run.steps]
+    log.info("operator finished: %s after %d steps: %s", run.state, run.step, run.answer[:300])
+    _trace(run, "result", {"state": run.state, "steps": run.step}, "\n".join(lines))
+    folder = _report_folder(run)
+    if folder is None:
+        return
+    run.log_folder = folder
     try:
-        (run.folder / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (folder / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError:
         pass
 
 
 def _finish(run: Run) -> None:
-    """Tell Mint (it speaks it) - unless the user stopped it."""
+    """Tell Mint (it speaks it) - unless the user stopped it. This message is the ONLY place the outcome is worded:
+    the start result says "STARTED, not finished"."""
     if run.state == "stopped":
         return
     text = {"done": run.answer, "failed": f"I couldn't finish: {run.answer}",
             "needs_user": run.answer}.get(run.state, run.answer)
-    where = f" The step-by-step report is in {run.folder}." if run.folder else ""
+    folder = run.log_folder or run.folder
+    where = f" The step-by-step report is in {folder}." if folder and run.state != "done" else ""
+    if run.state == "needs_user":
+        where += " Ask them, and if they agree call operate again with confirm set to their words."
     try:
+        from mint.app import pending_work
         from mint.tools.work import _notify_mint
-        _notify_mint(f"(Mint's operator, about the user's request \"{run.goal[:120]}\".) {text}{where} "
-                     "Tell the user briefly." + (" Ask them, and if they agree call operate again with confirm set "
-                                                 "to their words." if run.state == "needs_user" else ""))
+        _notify_mint(pending_work.finish_message(run.goal, text, run.state, where))
     except Exception:
         log.debug("notify", exc_info=True)
 
@@ -1351,6 +1407,10 @@ def start(goal: str, confirm: str = "", report: bool = False) -> str:
     goal = " ".join(str(goal or "").split())
     if not goal:
         return "What should I do on the screen?"
+    if _desktop_icons(goal):
+        return ("NOT STARTED on the screen: moving or arranging Desktop icons is done exactly, and can be put back, "
+                "by tidy - tidy action=list_icons, then action=move_icons (names=, where=, leave=) or "
+                "action=arrange; \"put it back\" is tidy action=undo. Use that. Never dragging, and never Cmd-Z.")
     from mint.tools import fastinput
     if not fastinput.has_accessibility():
         return "I need Accessibility permission to use the pointer and keyboard (System Settings ▸ Privacy)."
@@ -1359,6 +1419,8 @@ def start(goal: str, confirm: str = "", report: bool = False) -> str:
             return f"I'm still working on \"{_run.goal}\" (step {_run.step}). Say stop first, or wait."
         run = Run(goal, confirmed=str(confirm or ""), report=bool(report))
         _carry_pause(run)
+        log.info("operator started: %s", goal[:200])
+        _trace(run, "start", {"report": bool(report)}, goal)
         if report:
             stamp = time.strftime("%Y-%m-%d %H.%M")
             from mint.core import config
@@ -1371,8 +1433,9 @@ def start(goal: str, confirm: str = "", report: bool = False) -> str:
         _loop(run)
         _finish(run)
     threading.Thread(target=go, daemon=True, name="operator").start()
-    return (f"On it - I'm doing it on the screen myself (\"{goal}\"); I'll say when it's done. Say stop to stop me. "
-            "Tell the user briefly and don't do other screen actions meanwhile.")
+    from mint.app import pending_work
+    return pending_work.started(f"the screen operator is working on \"{goal[:100]}\" on the screen by itself",
+                                "Say stop to stop it; don't do other screen actions meanwhile.")
 
 
 def stop() -> str:
@@ -1415,13 +1478,21 @@ def _tool(args: dict) -> str:
     return start(str(args.get("goal") or ""), str(args.get("confirm") or ""), bool(args.get("report")))
 
 
-PROMPT = """Using the screen yourself: when the job needs seeing and pointing - arranging or organizing Desktop \
-icons, working in an app that has no tool or connector, clicking through a website or app flow, testing a sign-up \
+PROMPT = """Using the screen yourself: when the job needs seeing and pointing - working in an app that has no tool or connector, clicking through a website or app flow, testing a sign-up \
 or checkout ("test the login on localhost:3000") - call operate with goal = the user's request in their words \
 (and report=true for testing, which saves every step's screenshot). It works on its own in the background and \
-reports back; don't do other screen actions while it runs. "Stop" stops it; operate action=status says how far it \
+reports back; its result says STARTED, not finished: say you're on it and wait - never say it is done until the \
+operator's own message arrives (FINISHED / FAILED). Desktop icons are not for operate: tidy action=move_icons / \
+arrange / undo. Don't do other screen actions while it runs. "Stop" stops it; operate action=status says how far it \
 is. If it comes back needing the user's OK for a risky step, ask them, then call operate again with confirm = \
 their words."""
+
+
+def _desktop_icons(goal: str) -> bool:
+    """A job about moving or lining up Desktop icons: tidy does it exactly (Finder's own positions, saved first)."""
+    text = str(goal or "").lower()
+    return "desktop" in text and bool(re.search(
+        r"\bicons?\b|\barrang|\borgani[sz]|\btidy|\bneaten|\bline up|\bclean ?up|\bsort\b", text))
 
 
 def enabled() -> bool:
@@ -1441,7 +1512,7 @@ def declarations():
     return [types.FunctionDeclaration(
         name="operate",
         description=("Do a job on the screen yourself, like a person (look, click, drag, type, check, repeat): "
-                     "organize Desktop icons, use an app with no other tool, click through or test a site/app. "
+                     "use an app with no other tool, click through or test a site/app (not Desktop icons: use tidy). "
                      "Background; reports back."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "goal": types.Schema(type=S, description="the job, in the user's words"),

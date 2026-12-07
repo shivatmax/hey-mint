@@ -340,6 +340,7 @@ def _guides(services: list) -> str:
 ASK_MODELS = ["gemini/gemini-3.6-flash", "gemini/gemini-3.5-flash", "gemini/gemini-3.5-flash-lite",
               "gemini/gemini-3.1-flash-lite", "gemini/gemini-3.8-flash", "gemini/gemini-3.7-flash"]
 CALL_LIMIT = 15.0
+LATE_TITLE = "Here's what I found before you stopped"
 
 
 def _agent() -> dict:
@@ -442,6 +443,8 @@ def ask(question: str, apps: str = "", show: bool = True, deadline: float = DEAD
         return ("NOT DONE: no app is connected yet. Connect one first (\"connect Linear\"); Settings ▸ Accounts & "
                 "connections lists them.")
     started = time.monotonic()
+    from mint.app import control
+    stop_mark = control.generation()             # a Stop while this reads: the answer is still kept and shown
     names = ", ".join(s.name for s in services)
     from mint.tools import connector_guide
     first = [s.name for s in services
@@ -510,15 +513,26 @@ def ask(question: str, apps: str = "", show: bool = True, deadline: float = DEAD
             except Exception:
                 log.debug("guide check", exc_info=True)
     title, say, body = _say_and_body(reply)
+    late = control.generation() != stop_mark
     shown = False
-    if show and body:
+    if late:
+        # The user pressed Stop, but the answer arrived anyway (7 Dec, 02:42: it was dropped and Mint said "Stopped.").
+        # It is kept and put on screen, plainly labelled; nothing is spoken (they said stop).
+        title = f"{LATE_TITLE}: {title or question[:60]}"
+        body = body or say or reply
+        _progress(LATE_TITLE, shown_as)
+    if (show or late) and body:
         shown = data_view.show({"title": title or question[:80], "app": names, "markdown": body,
                                 "domains": sorted(app_domains(services))})
+    if late:
+        log.info("ask_apps: answered after Stop; shown on screen: %s", shown)
     took = time.monotonic() - started
     note = f"(Read {reads} time{'s' if reads != 1 else ''} from {names} in {took:.0f} s"
     note += "; the details are on screen)" if shown else ")"
     # Written from the apps' data: always fenced here, whatever its first word (untrusted.fence lets Mint's own
     # "FAILED ..." through unfenced, and a crafted answer could start that way).
+    if late:
+        note += " The user pressed Stop before it finished: it is on screen, not to be read out unless they ask."
     return untrusted.wrap("ask_apps", (say or "Here is what Mint found.") + "\n" + note
                           + ("" if shown else "\n" + body[:3000]))
 
