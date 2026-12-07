@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.8 (2026-12-07)
+
 - **Hey Mint no longer looks broken when it is not:** the menu bar menu says why nothing happens ("Microphone off - Hey Mint
   can't hear you" with a **Turn microphone on** row, "Paused - automations off", or one line when Mint is hidden and the
   microphone is off) and the icon is dimmed while everything is paused and grey while the microphone is off. The Ear's
