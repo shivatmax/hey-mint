@@ -95,7 +95,8 @@ def archive_dir() -> Path:
 def forgotten_files() -> list[Path]:
     """Files besides history.jsonl that hold what was said or done (cleared by "Forget conversation history")."""
     logs = Path.home() / "Library" / "Logs" / "Mint"
-    return [HISTORY.parent / "agents-experience.jsonl", HISTORY.parent / "web-runs.jsonl", logs / "tools.log"]
+    return [HISTORY.parent / "agents-experience.jsonl", HISTORY.parent / "web-runs.jsonl", logs / "tools.log",
+            logs / "tools.log.1"]
 
 
 def forgotten_folders() -> list[Path]:

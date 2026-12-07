@@ -29,7 +29,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from mint.core import config
+from mint.core import config, logs
 
 log = logging.getLogger("mint.tools.cdp")
 
@@ -333,7 +333,7 @@ def _start_bridge(wait: float = 6.0) -> bool:
     package = __name__.rsplit(".", 1)[0]
     log_path = config.PROJECT_ROOT / "chrome-bridge.log"
     try:
-        with open(log_path, "ab") as out:
+        with logs.open_capped(log_path) as out:
             sp.Popen([sys.executable, "-m", f"{package}.chrome_bridge"], stdin=sp.DEVNULL, stdout=out,
                      stderr=out, start_new_session=True, close_fds=True,
                      env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})

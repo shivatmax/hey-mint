@@ -83,23 +83,33 @@ def _own_panel(pid: int):
 OWN_CHAT = None      # the ChatPanel, registered by chat.py
 
 
-def _on_main(fn, timeout: float = 3.0):
-    """Run fn on the main thread and wait for its result (AppKit objects live there)."""
+def _on_main(fn, timeout: float = 3.0, run_for: float | None = None):
+    """Run fn on the main thread and wait for its result (AppKit objects live there).
+
+    `timeout` is how long the main thread may take to START fn (it is busy or tracking a menu); once fn is running
+    it gets `run_for` seconds (default: as long as it takes, up to 30 s) - a click that opens the settings window
+    can take more than 3 s on the main thread and used to be reported as "the main thread did not answer" although
+    it had worked. With run_for set, a still-running fn returns None instead (fire and carry on)."""
     import threading
     from PyObjCTools import AppHelper
     if threading.current_thread() is threading.main_thread():
         return fn()
-    box, done = {}, threading.Event()
+    box, started, done = {}, threading.Event(), threading.Event()
 
     def run():
+        started.set()
         try:
             box["value"] = fn()
         except Exception as error:
             box["error"] = error
         done.set()
     AppHelper.callAfter(run)
-    if not done.wait(timeout):
+    if not started.wait(timeout):
         raise TimeoutError("the main thread did not answer")
+    if not done.wait(30.0 if run_for is None else run_for):
+        if run_for is None:
+            raise TimeoutError("the main thread did not finish")
+        return None
     if "error" in box:
         raise box["error"]
     return box["value"]
@@ -151,7 +161,7 @@ def own_act(action: str, target: str, text: str = "") -> str:
     if best is None or best_score < 0.5:
         names = ", ".join(c["label"] for c in controls)
         return f"FAILED: Mint's chat has no '{target}'. Its buttons: {names}."
-    _on_main(lambda: best["view"].performClick_(None))
+    _on_main(lambda: best["view"].performClick_(None), run_for=0.5)   # a click may open a window: no wait for it
     from mint.core import prefs
     return f"Clicked {prefs.name()}'s '{best['label']}' button."
 

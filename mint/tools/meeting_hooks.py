@@ -109,7 +109,7 @@ def _v2_at_start(meta: dict) -> None:
 def _v2_spawn(command: str, folder: Path):
     """A detached worker (`live` / `review`) for a meeting folder, logging where the notes worker logs."""
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
-    out = open(M.worker_log(), "ab")
+    out = M.logs.open_capped(M.worker_log())
     try:
         proc = subprocess.Popen([sys.executable, "-m", M.worker_module(), command, str(folder)], stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=out, env=env, cwd=str(M.config.PROJECT_ROOT), start_new_session=True)

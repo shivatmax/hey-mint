@@ -37,6 +37,8 @@ import threading
 import time
 from pathlib import Path
 
+from mint.core import pools
+
 log = logging.getLogger("mint.clip")
 
 # google.genai (the tool declarations) loads only when the declarations are built: Mint Lite uses this module for the
@@ -411,17 +413,34 @@ def _snapshot(board) -> dict | None:
             # dropped after SECRET_MINUTES.
             return {"kind": "text", "text": text, "label": mask(text), "secret": True}
         return {"kind": "text", "text": text, "label": " ".join(text.split())[:80]}
-    png = board.dataForType_("public.png")
-    if png is None and board.dataForType_("public.tiff") is not None:
-        image = _image(board)
-        rep = _bitmap(image) if image is not None else None
-        png = rep.representationUsingType_properties_(4, None) if rep is not None else None   # 4 = PNG
+    png, size = board.dataForType_("public.png"), "?"
     if png is not None:
-        image = _image(board)
-        rep = image.representations()[0] if image is not None and image.representations() else None
-        size = f"{rep.pixelsWide()}x{rep.pixelsHigh()}" if rep else "?"
+        size = _png_size(bytes(png)[:32])
+    else:
+        # A TIFF-only copy (a screenshot to the clipboard, most apps): turned into PNG straight from its bytes. Going
+        # through an NSImage (readObjectsForClasses + TIFFRepresentation) kept ~50 MB of decoded pixels per retina
+        # picture that no autorelease pool gave back (7 Dec 2026: Mint Lite at 167 MB after an hour; 9 copies of a
+        # picture grew a scratch process by 450 MB, and by 0 once read this way).
+        tiff = board.dataForType_("public.tiff")
+        rep = _bitmap_of(tiff) if tiff is not None else None
+        if rep is not None:
+            size = f"{rep.pixelsWide()}x{rep.pixelsHigh()}"
+            png = rep.representationUsingType_properties_(4, None)    # 4 = PNG
+    if png is not None:
         return {"kind": "image", "png": bytes(png), "label": f"image {size}"}
     return None
+
+
+def _png_size(head: bytes) -> str:
+    """"WxH" from a PNG's first bytes (the IHDR chunk), or "?"."""
+    if len(head) >= 24 and head[:8] == b"\x89PNG\r\n\x1a\n":
+        return f"{int.from_bytes(head[16:20], 'big')}x{int.from_bytes(head[20:24], 'big')}"
+    return "?"
+
+
+def _bitmap_of(data):
+    import AppKit
+    return AppKit.NSBitmapImageRep.imageRepWithData_(data)
 
 
 def _bitmap(image):
@@ -683,18 +702,19 @@ def start_watching() -> None:
                 looked = time.time()
             if BOARD_LOCK.acquire(blocking=False):      # busy: someone is using the clipboard - next beat
                 try:
-                    board = _board()
-                    count = board.changeCount()
-                    if mint_used_it and not (LITE and lite_client.clipboard_activity()[0]):
-                        last, mint_used_it = count, False
-                    elif mint_used_it:
-                        pass                            # Mint is still at it: look again in a moment
-                    elif count != last:
-                        last = count
-                        entry = _snapshot(board) if count not in _own_counts else None
-                        if entry:
-                            _remember(entry)
-                    _screenshots_saved()
+                    with pools.pool():           # this thread has no pool: each look leaked what AppKit autoreleased
+                        board = _board()
+                        count = board.changeCount()
+                        if mint_used_it and not (LITE and lite_client.clipboard_activity()[0]):
+                            last, mint_used_it = count, False
+                        elif mint_used_it:
+                            pass                            # Mint is still at it: look again in a moment
+                        elif count != last:
+                            last = count
+                            entry = _snapshot(board) if count not in _own_counts else None
+                            if entry:
+                                _remember(entry)
+                        _screenshots_saved()
                 except Exception as error:
                     log.debug("clipboard watch: %s", error)
                 finally:

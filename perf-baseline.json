@@ -111,7 +111,7 @@
     "logs_mb": {
       "value": 4.6,
       "version": "0.9.3",
-      "how": "~/Library/Logs/Mint: mint.log 2.8 (rotates at 5 MB x2), tools.log 0.7 (halves at 4 MB), lite.log rotated"
+      "how": "~/Library/Logs/Mint: mint.log 2.8 (rotates at 5 MB x2), tools.log 0.7 (halves at 4 MB), lite.log rotated; 2026-12-07: tools.log now rotates into tools.log.1 at 4 MB (<= 8 MB), meeting-worker.log and chrome-bridge.log rotate at 2 MB"
     },
     "lite_import_total_ms": {
       "value": 380,
@@ -246,6 +246,30 @@
       "after": "1 per 200 s at most, only when the words are unchanged; immediately when they change",
       "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
       "how": "lite_client.write_usage skips an unchanged line younger than USAGE_MAX_AGE/3"
+    },
+    "scratch_lite_feature_loop_footprint_mb": {
+      "value": 95,
+      "before_fix": 133,
+      "init": 53.2,
+      "floor_mb": 27.7,
+      "budget": "floor+15 after init (met); after one use of each feature: NOT met",
+      "version": "fix/robust-memory 2026-12-07",
+      "how": "scratch Lite (temp HOME, MINT_LITE_DIR, fake status bar, real run loop) on python 3.14 venv: 200 clipboard items (50 PNG), clipboard card x50, File Actions x50, dictation pill x50, then 2 s and trim(force). Before: 52 / 70 / 103 / 121 / 133 / 133. After: 53 / 68 / 101 / 106 / 100 / 100 (range 89-100 over 3 runs). The first card, panel and pill each keep ~45 MB of AppKit drawing caches in total that releasing the windows does not return."
+    },
+    "clipboard_picture_copy_leak_mb_per_copy": {
+      "value": 0,
+      "before_fix": 50,
+      "budget": 0.5,
+      "version": "fix/robust-memory 2026-12-07",
+      "how": "private NSPasteboard, 1600x1000 TIFF, 9 snapshots on a worker thread: 680 MB then growing (NSImage + TIFFRepresentation) vs flat at 308-311 MB (NSBitmapImageRep.imageRepWithData_ on the TIFF bytes). Test: test_copying_pictures_does_not_pile_up_memory"
+    },
+    "clipboard_watch_leak_kb_per_look": {
+      "value": 0.0,
+      "before_fix": 0.32,
+      "budget": 0.01,
+      "version": "fix/robust-memory 2026-12-07",
+      "how": "30,000 looks (changeCount, types) on a plain thread: +10.5 MB without an autorelease pool, +0.2 MB inside one"
     }
-  }
+  },
+  "date_updated": "2026-12-07"
 }

@@ -20,6 +20,21 @@
   swept at start, and a failed download, extract or check removes its half-made folder.
 - **Settings ▸ Subscriptions opens at once:** it shows what is cached ("Checking…" for a plan not yet known) and fills in
   when the slow `agy` / `claude` / Codex checks finish in the background, instead of waiting 8-25 s.
+- **Mint Lite memory:** copying a picture (a screenshot to the clipboard) no longer leaves ~50 MB behind per copy: the
+  clipboard watcher turns a TIFF copy into PNG straight from its bytes instead of through an NSImage, and every look
+  runs in an autorelease pool (the watcher's thread had none: 30,000 looks left 11 MB behind). Meeting watchers and
+  every thread of a running Lite do the same. The dictation pill and the clipboard card are given back 20 and 30 s
+  after they close (about 10 and 30 MB). Scratch Lite after using every feature once: 133 MB before, 89-100 MB now
+  (the first use of AppKit's drawing keeps about 45 MB that no code of ours can free).
+- **Tool arguments sent as text:** a JSON string, or anything that is not an object, is normalised before the loop check
+  and the dispatch (4 failed calls in `mint.log` with `'str' object has no attribute 'items'`).
+- **`ui_act` no longer fails with "the main thread did not answer"** when its click opens a window that keeps the main
+  thread busy for a few seconds: only a main thread that never starts the call is an error now.
+- **Microphone restarts are bounded:** a restart that fails backs off (10 s, 20 s, 40 s), and after three failed
+  rounds Mint stops trying by itself, says so once ("the microphone will not start...") and tries again when you
+  change a setting, wake it or a call ends.
+- **Log caps:** `tools.log` rotates at 4 MB into `tools.log.1` like `mint.log` (and is owner-only); the meeting worker
+  and Chrome bridge logs rotate at 2 MB. "Forget conversation history" clears `tools.log.1` too.
 
 ## 0.9.7 (2026-12-07)
 

@@ -42,7 +42,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from mint.core import config
+from mint.core import config, logs, pools
 
 log = logging.getLogger("mint.tools.meetings")
 
@@ -728,7 +728,8 @@ def _watch_call(rec: dict) -> None:
         with _lock:
             if _rec is not rec or rec.get("stopping") or proc.poll() is not None:
                 return
-        active = _call_active(proc.pid, state)
+        with pools.pool():                  # (this thread has no autorelease pool: CoreAudio / AppKit calls leaked)
+            active = _call_active(proc.pid, state)
         now = time.time()
         if active is None:
             continue
@@ -2427,7 +2428,7 @@ def spawn_worker(folder: Path | str):
         log.info("notes for %s: a worker is already on it", folder.name)
         return None
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
-    out = open(worker_log(), "ab")
+    out = logs.open_capped(worker_log())
     try:
         return subprocess.Popen([sys.executable, "-m", worker_module(), "process", str(folder)], stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=out, env=env, cwd=str(config.PROJECT_ROOT), start_new_session=True)

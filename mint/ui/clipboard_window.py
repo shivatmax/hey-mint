@@ -42,6 +42,8 @@ from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.clipboard_window")
 
+RELEASE_AFTER = 30.0       # s hidden before the card is released (Mint Lite keeps no window for ever: ~30 MB)
+
 W, H = 364, 480
 ROW = 50
 FACE = 24
@@ -235,6 +237,8 @@ class ClipboardWindow:
         self.sticky = False                    # opened with Space: stays until Space or Esc
         self.copied_id, self.copied_at = "", 0.0
         self._rows: dict = {}                  # look -> its row view: a rebuild keeps the rows that look the same
+        self.ticker = None                     # the 20 Hz tick, only while the card is up (_ticking)
+        self._hidden_gen = 0                   # which hide a pending release() belongs to (a show() cancels it)
 
     # --- building -------------------------------------------------------------------------------
 
@@ -488,6 +492,7 @@ class ClipboardWindow:
         AppKit.NSAnimationContext.endGrouping()
 
     def show(self) -> None:
+        self._hidden_gen += 1
         if self.panel is None:
             self._build()
         front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -519,7 +524,32 @@ class ClipboardWindow:
             self._ticking(False)
             self.card.layer().removeAnimationForKey_("morph")
             self._orb_alpha(1.0, 0.18)
+            self._hidden_gen += 1
+            gen = self._hidden_gen
+            AppHelper.callLater(RELEASE_AFTER, lambda: self.release(gen))
         AppHelper.callLater(0.24, done)
+
+    def release(self, gen: int | None = None) -> bool:
+        """Hidden for RELEASE_AFTER seconds: give the card, its rows and the preview back (~30 MB in Mint Lite, which
+        kept them for ever). show() builds them again. -> whether it released."""
+        if self.panel is None or self.panel.isVisible() or (gen is not None and gen != self._hidden_gen):
+            return False
+        self._ticking(False)
+        self.hide_preview()
+        for window in (self.preview, self.panel):
+            try:
+                if window is not None:
+                    window.orderOut_(None)
+                    window.close()
+            except Exception:
+                log.debug("clipboard window release", exc_info=True)
+        for name in ("panel", "root", "card", "target", "count", "face_host", "face", "x_button", "field", "list",
+                     "scroll", "hint", "preview"):
+            setattr(self, name, None)
+        self.tabs, self.actions, self._rows = [], [], {}
+        self.preview_id = ""
+        self.version = -1
+        return True
 
     def toggle(self) -> None:
         if self.panel is not None and self.panel.isVisible():
