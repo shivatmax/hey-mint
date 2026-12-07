@@ -117,11 +117,22 @@ def running_app() -> Path | None:
     for parent in Path(os.path.realpath(sys.executable)).parents:
         if parent.suffix == ".app":
             return parent
+    if not _packaged_runtime():
+        return None                           # a checkout / dev run: never treat the installed app as ours
     from mint.core import config
     for app in config.app_bundles():          # Lite started by an older Ear: the installed app
         if (app / "Contents" / "Info.plist").is_file():
             return app
     return None
+
+
+def _packaged_runtime() -> bool:
+    """This code runs from the installed runtime (~/Library/Application Support/Hey Mint), not from a checkout."""
+    runtime = (Path.home() / "Library" / "Application Support" / "Hey Mint").resolve()
+    try:
+        return Path(os.path.realpath(__file__)).is_relative_to(runtime)
+    except (OSError, ValueError):
+        return False
 
 
 def _info(app: Path) -> dict:

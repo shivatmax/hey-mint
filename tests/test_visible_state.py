@@ -95,7 +95,21 @@ def test_the_updater_finds_the_installed_app_for_lite(monkeypatch, tmp_path):
     monkeypatch.delenv("MINT_APP_PATH", raising=False)
     monkeypatch.setattr(config, "app_bundles", lambda: [app])
     monkeypatch.setattr(updater.os.path, "realpath", lambda p: "/usr/bin/python3")
+    monkeypatch.setattr(updater, "_packaged_runtime", lambda: True)          # Lite runs from the installed runtime
     assert updater.running_app() == app
+
+
+def test_a_checkout_run_never_takes_the_installed_app_as_its_own(monkeypatch, tmp_path):
+    """Audit: a dev run (python -m mint from a checkout) got /Applications/Hey Mint.app back, so the auto-updater
+    could stage and install over the user's app from a process that isn't that app."""
+    app = tmp_path / "Hey Mint.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents" / "Info.plist").write_bytes(b"x")
+    monkeypatch.delenv("MINT_APP_PATH", raising=False)
+    monkeypatch.setattr(config, "app_bundles", lambda: [app])
+    monkeypatch.setattr(updater.os.path, "realpath", lambda p: "/usr/bin/python3")
+    monkeypatch.setattr(updater, "_packaged_runtime", lambda: False)
+    assert updater.running_app() is None
 
 
 def test_the_ear_gives_lite_the_app_path():
