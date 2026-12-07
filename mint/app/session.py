@@ -4350,14 +4350,25 @@ class Mint:
                 return False
         except Exception:
             pass
-        # Settings, Skills & Memory, training: a window the user is in.
+        # Settings, Skills & Memory, training: a window the user is in - open now, or closed less than WINDOW_GRACE ago
+        # (Settings is opened and closed again and again while someone sets Mint up; each unload looked like a crash).
+        if self._window_open() or time.monotonic() - self._window_seen < self.WINDOW_GRACE:
+            return False
+        return True
+
+    WINDOW_GRACE = 5 * 60                      # seconds after the last Mint window was open (or a setting changed)
+    _window_seen = -1e9                        # time.monotonic() of that moment
+
+    def _window_open(self) -> bool:
+        """Any Mint window the user can type in (Settings, chat, notes...) is visible now; remembers when it last was (a Settings visit is seen by the 15 s look of _unload_watch)."""
         try:
             import AppKit
             if any(w.isVisible() and w.canBecomeKeyWindow() for w in AppKit.NSApp.windows()):
-                return False
+                self._window_seen = time.monotonic()
+                return True
         except Exception:
             pass
-        return True
+        return False
 
     async def _date_watch(self) -> None:
         """The instructions carry the date the session started. After midnight "tomorrow" meant the wrong
@@ -4383,6 +4394,7 @@ class Mint:
             return
         while True:
             await asyncio.sleep(15)
+            self._window_open()                  # (remembers when a window was last open: no unloading right after)
             if prefs.get("notch_mode") and not ear.stands_in_for_notch():
                 continue                     # an older Ear's only stand-in is the floating orb, hidden in notch mode
             minutes = prefs.get("unload_after_minutes")

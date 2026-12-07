@@ -661,6 +661,7 @@ class Lite:
                 "log": self._background(lambda: self.open_log()),
                 "report": self._background(lambda: self.report_problem()),
                 "pause": safe(self.toggle_pause),
+                "mic_on": safe(self.mic_on),
                 "settings": safe(lambda: file_ops.open_settings("general")),
                 "quit": safe(self.quit_app)}
 
@@ -684,7 +685,7 @@ class Lite:
             from mint.ui import menubar
             self.menubar = menubar.MenuBarItem(self.menu_hooks(), bar=self.bar, paused=self.paused,
                                             recording=self.recording_seconds, usage=self.usage_line,
-                                            check=self.check_mint)
+                                            check=self.check_mint, mic=self.mic_enabled, hidden=self.stay_hidden)
             self.publish_owns()                    # the full Mint must know the icon is Lite's BEFORE it can be seen
             try:
                 self.menubar.show()
@@ -702,6 +703,24 @@ class Lite:
         elif self.menubar is not None:
             self.menubar.refresh()                 # (the face / glyph pref may have changed)
         self.publish_owns()
+
+    @staticmethod
+    def mic_enabled() -> bool:
+        from mint.core import prefs
+        return prefs.get("mic") is not False
+
+    @staticmethod
+    def stay_hidden() -> bool:
+        from mint.core import prefs
+        return bool(prefs.get("stay_hidden"))
+
+    def mic_on(self) -> None:
+        """"Turn microphone on": the same setting as Settings' (pref "mic"). The full Mint, when up, follows it by itself
+        (set_paused); with only the Ear running its settings.json watch restarts the listener."""
+        from mint.core import prefs
+        prefs.set("mic", True)
+        if self.menubar is not None:
+            self.menubar.refresh()
 
     @staticmethod
     def pause_flag():
@@ -728,6 +747,8 @@ class Lite:
             path.unlink(missing_ok=True)
         if loaded:                                 # the full Mint also stops running jobs; its follow_flag settles any race
             _file_ops()._post_open("pause" if on else "resume")
+        if self.menubar is not None:
+            self.menubar.refresh()                 # the icon dims (or not) at once
 
     @staticmethod
     def post_note(name: str, what=None) -> None:
@@ -849,7 +870,7 @@ class Lite:
             self.menubar.set_state("sleeping", False)
 
     def _prefs_changed(self, key: str, value) -> None:
-        if key in ("menubar_icon", "menubar_face"):
+        if key in ("menubar_icon", "menubar_face", "mic", "stay_hidden"):
             from PyObjCTools import AppHelper
             AppHelper.callAfter(safe(self.sync_menubar))
         if key in ("shortcuts", "file_actions_on"):

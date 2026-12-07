@@ -718,8 +718,10 @@ def test_view_model_tabs_and_content(world):
     m.select("minutes-2026-12-05")
     assert m.tab == "notes" and "remind me about pricing" in m.markdown()
     assert [t[2] for t in m.tabs()] == [True, False, False]
+    assert m.tabs_visible() is False                  # no dead Transcript / Action items tabs on a day's minutes
     assert m.buttons() == {"editor": True, "audio": False, "review": False, "delete": False}
     m.select("2026-12-04 15.30 Acme demo")
+    assert m.tabs_visible() is True
     assert m.buttons()["audio"] is False and m.buttons()["review"] is False
     m.set_tab("items")
     assert m.markdown() == "No action items were found for this meeting."
@@ -847,3 +849,33 @@ def test_reset_clears_loading_after_a_failed_delivery():
     g.request()
     g.reset()
     assert g.request() is True
+
+
+def test_outcomes_are_cut_at_a_word_with_an_ellipsis_not_mid_word():
+    text = "What exactly are you hoping to find in the pricing sheet before Friday's call with Acme about the renewal terms"
+    got = minutes.cut(text, 60)
+    assert got.endswith("…") and len(got) <= 60 and not got[:-1].endswith("are y") and text.startswith(got[:-1].rstrip())
+    assert got == minutes.cut(got, 60) or len(minutes.cut(got, 60)) <= 60
+    assert minutes.cut("short one", 60) == "short one"
+    assert minutes.cut("x" * 500, 40) == "x" * 39 + "…"            # no space to cut at: a hard cut, still marked
+    assert minutes.OUTCOME_MAX > 110 and minutes.REQUEST_MAX > 200
+
+
+def test_outcome_stopped_by_the_user_and_questions_are_not_recorded_as_results():
+    mint = lambda text: {"role": "mint", "text": text}  # noqa: E731
+    assert minutes._outcome([mint("Stopped.")]) == "stopped by you"
+    assert minutes._outcome([mint("Stopped")]) == "stopped by you"
+    assert minutes._outcome([mint("What exactly are you hoping to send?")]) == "asked a question"
+    assert minutes._outcome([mint("Sent it to Alex.")]) == "Sent it to Alex."
+    assert minutes._outcome([mint("FAILED: no mail account is connected")]) == "failed: no mail account is connected"
+    long = "I opened the pricing sheet and compared every plan with last quarter and wrote the summary " * 4
+    out = minutes._outcome([mint(long)])
+    assert out.endswith("…") and len(out) <= minutes.OUTCOME_MAX
+
+
+def test_a_long_request_is_kept_whole_up_to_the_new_limit(world):
+    long = "remind me to " + "call the people at Acme about the renewal terms and the pricing " * 3
+    write_history(world, [("2026-12-05 09:10", "user", long.strip()), ("2026-12-05 09:10", "mint", "Done, noted.")])
+    got = minutes.requests_of(dt.date(2026, 12, 5))
+    assert got[0]["text"] == " ".join(long.split()) or got[0]["text"].endswith("…")
+    assert len(got[0]["text"]) > 200

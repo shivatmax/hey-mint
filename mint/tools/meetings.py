@@ -206,16 +206,11 @@ def meetings_root() -> Path:
 
 
 def recorder_path() -> Path | None:
-    """MintRecorder: $MINT_RECORDER, inside the running Mint.app, the dev build, the installed app."""
-    places = [os.environ.get("MINT_RECORDER", "")]
-    if os.environ.get("MINT_APP_PATH"):
-        places.append(os.path.join(os.environ["MINT_APP_PATH"], "Contents", "MacOS", "MintRecorder"))
-    places += [str(config.PROJECT_ROOT / "build" / "MintRecorder"),
-               str(Path.home() / "Applications" / "Mint.app" / "Contents" / "MacOS" / "MintRecorder")]
-    for place in places:
-        if place and os.path.isfile(place) and os.access(place, os.X_OK):
-            return Path(place)
-    return None
+    """MintRecorder: $MINT_RECORDER, the dev build, then inside the app (config.app_bundles: also for Lite)."""
+    explicit = os.environ.get("MINT_RECORDER", "")
+    if explicit and os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+        return Path(explicit)
+    return config.bundled_binary("MintRecorder", config.PROJECT_ROOT / "build" / "MintRecorder")
 
 
 def _safe_name(title: str) -> str:

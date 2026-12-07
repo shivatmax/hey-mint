@@ -688,7 +688,7 @@ def test_the_service_drives_the_status_item_from_the_meeting_state(monkeypatch):
 
 # --- audit round 4 -----------------------------------------------------------------------------------------------------------
 
-def test_a_failed_start_shows_its_reason_in_the_pill_for_a_few_seconds(monkeypatch):
+def test_a_failed_start_stays_in_the_pill_until_clicked_or_the_call_ends(monkeypatch):
     class Refused(Rec):
         def __init__(self):
             super().__init__()
@@ -714,8 +714,46 @@ def test_a_failed_start_shows_its_reason_in_the_pill_for_a_few_seconds(monkeypat
     state = service.state()
     assert state["mode"] == "problem" and "microphone permission" in state["text"]
     assert meeting_pill.layout(state)[1][1].startswith("Could not record")
+    assert [b[1:] for b in meeting_pill.layout(state) if b[0] == "button"] == [("Try again", "retry"), ("Dismiss", "close")]
     monkeypatch.setattr(lite_meetings.time, "time", lambda: time.time_ns() / 1e9 + lite_meetings.PROBLEM_SHOW + 1)
-    assert service.state()["mode"] == "offer", "the reason goes after a few seconds; the call is still offered"
+    assert service.state()["mode"] == "problem", "a failed auto-record no longer flashes by in 4 s"
+    service.close_done()                                             # Dismiss
+    assert service.state()["mode"] == "offer"
+    service.run_start()
+    rec.on_call = lambda: None                                       # the call ended
+    assert service.state() is None
+
+
+def test_try_again_starts_the_recording_again_and_clears_the_notice(monkeypatch):
+    rec = Rec()
+    service = lite_meetings.Service(meetings=rec, prefs_get=lambda k: True)
+    started = []
+    monkeypatch.setattr(service, "record", lambda: started.append(1))
+    monkeypatch.setattr(service, "refresh", lambda: None)
+    service.problem = ("Could not record", time.time(), None, True)
+    assert service.actions()["retry"] == service.retry
+    service.retry()
+    assert service.problem is None and started == [1]
+
+
+def test_a_notice_without_a_call_goes_after_ten_minutes_and_a_minor_one_after_four_seconds():
+    rec = Rec()
+    now = time.time()
+    assert lite_meetings.problem_shown(rec, now + 60, ("x", now, None, True))
+    assert not lite_meetings.problem_shown(rec, now + lite_meetings.PROBLEM_STICKY_MAX + 1, ("x", now, None, True))
+    assert lite_meetings.problem_shown(rec, now + 1, ("x", now))
+    assert not lite_meetings.problem_shown(rec, now + lite_meetings.PROBLEM_SHOW + 1, ("x", now))
+
+
+def test_lite_checks_for_the_recorder_at_start_and_says_so_once(caplog):
+    rec = Rec()
+    rec.recorder_path = lambda: None
+    service = lite_meetings.Service(meetings=rec, prefs_get=lambda k: True)
+    with caplog.at_level("WARNING"):
+        assert service.check_recorder() is False
+    assert "MintRecorder" in caplog.text
+    rec.recorder_path = lambda: "/x/MintRecorder"
+    assert service.check_recorder() is True
 
 
 def test_dismiss_survives_a_call_that_already_ended():
@@ -789,3 +827,13 @@ def test_only_the_holding_thread_may_re_enter_the_notes_lock(tmp_path):
     assert results == {"got": False}, "another thread of the same process does not get it"
     with meetings.notes_lock(folder) as free:
         assert free is True, "and it is free once the holder is done"
+
+
+def test_a_later_successful_start_clears_an_old_did_not_start_notice():
+    rec = Rec()
+    rec.start = lambda title="", video=False, mic=True: "Recording."
+    rec.is_recording = lambda: True
+    service = lite_meetings.Service(meetings=rec, prefs_get=lambda k: True)
+    service.problem = ("Could not record", time.time(), None, True)
+    service.run_start()
+    assert service.problem is None

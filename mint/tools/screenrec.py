@@ -55,15 +55,10 @@ _last: dict = {}           # the last finished recording: file, seconds, why
 
 def helper_path() -> Path | None:
     """MintScreen: $MINT_SCREEN, inside the running Mint.app, the dev build, the installed app."""
-    places = [os.environ.get("MINT_SCREEN", "")]
-    if os.environ.get("MINT_APP_PATH"):
-        places.append(os.path.join(os.environ["MINT_APP_PATH"], "Contents", "MacOS", "MintScreen"))
-    places += [str(config.PROJECT_ROOT / "build" / "MintScreen"),
-               str(Path.home() / "Applications" / "Mint.app" / "Contents" / "MacOS" / "MintScreen")]
-    for place in places:
-        if place and os.path.isfile(place) and os.access(place, os.X_OK):
-            return Path(place)
-    return None
+    explicit = os.environ.get("MINT_SCREEN", "")
+    if explicit and os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+        return Path(explicit)
+    return config.bundled_binary("MintScreen", config.PROJECT_ROOT / "build" / "MintScreen")
 
 
 def _helper_json(*args: str, timeout: float = 8):

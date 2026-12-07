@@ -57,6 +57,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var automationTried: (due: Double, at: Date)?
     let watchdog = Watchdog()
     let lite = LiteSupervisor()       // Mint Lite (dictation, clipboard): always running, whether or not Mint is loaded
+    var unloadedBefore = false        // the Mint that ran last unloaded itself (idle): the next start is a reload, not news
     var restartAsked = false          // the user asked (menu, ⌃⌥⌘M): start Mint again whatever its exit
     var hangStopped = false           // the watchdog stopped a hung Mint: start it again (with the crash cap)
 
@@ -65,7 +66,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         ui.onOpen = { [weak self] what in self?.launch(reason: what) }
         ui.onQuit = { [weak self] in self?.quitAll() }
         watchdog.onRestart = { [weak self] reason in self?.askRestart(reason: reason) }
-        watchdog.onQuit = { [weak self] in self?.quitAll() }
+        watchdog.onQuit = { [weak self] in self?.quitAll("the watchdog's menu") }
         watchdog.onHung = { [weak self] _ in self?.stopHung() }
         watchdog.registerHotKey()
         // `mint --say "…"` posts this. Unloaded (or still starting), Mint cannot
@@ -248,6 +249,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         environment["MINT_EAR_REASON"] = reason
         environment["MINT_APP_PATH"] = Bundle.main.bundlePath      // for "start at login"
         environment["MINT_HEARTBEAT"] = Watchdog.path              // mint/app/ear.py beats here (Watchdog.swift)
+        if unloadedBefore { environment["MINT_EAR_RELOAD"] = "unload" }   // mint.log: a quiet "reloaded" line, not a "started" banner
+        unloadedBefore = false
         environment["MINT_EAR_NOTCH"] = "1"        // this Ear stands in for the notch too: Mint may unload in notch mode
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
@@ -309,6 +312,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         let unloading = ((Settings.read()["unload_after_minutes"] as? NSNumber)?.doubleValue ?? 0) > 0
         if status == unloadedCode {
+            unloadedBefore = true
             Log.write("[ear] Mint unloaded; listening for the wake word (Mint Ear)")
         } else if !unloading {
             // Staying loaded is the setting: bring Mint straight back, as the user
@@ -329,7 +333,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         listen()
     }
 
-    func quitAll() {
+    /// `why` is written to mint.log first, so a stop on purpose (the menu, an install's SIGTERM, a logout) can be told from a crash.
+    func quitAll(_ why: String = "asked from the menu") {
+        if !quitting { Log.write("[ear] quitting: \(why)") }
         quitting = true
         lite.stop()
         stopListener()
@@ -544,7 +550,8 @@ var sources: [DispatchSourceSignal] = []
 for number in [SIGTERM, SIGINT, SIGHUP] {
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-    source.setEventHandler { controller.quitAll() }
+    let label = number == SIGTERM ? "SIGTERM (an install or update restart, logout, or kill)" : number == SIGINT ? "SIGINT" : "SIGHUP"
+    source.setEventHandler { controller.quitAll(label) }
     source.resume()
     sources.append(source)
 }

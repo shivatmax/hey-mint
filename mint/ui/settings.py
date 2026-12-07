@@ -3170,9 +3170,32 @@ class SettingsWindow:
         return settings_models.facts()
 
     def _facts_plans(self) -> dict:
-        """AI models & agents ▸ Subscriptions, Thinking brain and Cody: each plan's sign-in (asks each CLI)."""
+        """AI models & agents ▸ Subscriptions, Thinking brain and Cody: each plan's sign-in. Answered at once from what the plan modules have cached (no command runs: `agy usage` alone took 8-25 s and
+        the whole page waited for it); what is not known yet shows "Checking…" and a second read, in the background,
+        fills it in - the page rebuilds when that arrives."""
         from mint.ui import settings_models
-        return settings_models.plan_facts()
+        quick = settings_models.plan_facts(quick=True)
+        if quick.get("checking") and not self.__dict__.get("_plans_full_running"):
+            self._plans_full_running = True
+
+            def full() -> None:
+                try:
+                    facts = settings_models.plan_facts()
+                except Exception:
+                    log.exception("settings: the full plans read failed")
+                    facts = None
+                finally:
+                    self._plans_full_running = False
+                if facts is not None:
+                    AppHelper.callAfter(self._plans_arrived, facts)
+            threading.Thread(target=full, daemon=True, name="settings-read-plans-full").start()
+        return quick
+
+    def _plans_arrived(self, facts: dict) -> None:
+        """The full read of the plans came in behind the quick one: remember it, and rebuild the page if it shows."""
+        self._put_facts("plans", facts)
+        if self.window is not None and "plans" in self._shown_parts:
+            self._refresh_when_free()
 
     def _facts_speech(self) -> dict:
         from mint.ui import settings_speech

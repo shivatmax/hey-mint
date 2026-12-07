@@ -15,6 +15,9 @@ final class EarUI: NSObject {
     private var orbHit: NSPanel?                   // the clickable spot on the orb (the picture lets clicks through)
     private var notch: NSPanel?                    // notch mode: a plain black notch, click to bring Mint back
     private var notchWanted = false
+    private var notchView: OrbView?
+    private var notchDot: CALayer?
+    private var notchMicOff = false
     private var screenObserver: NSObjectProtocol?
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
@@ -29,10 +32,12 @@ final class EarUI: NSObject {
     func show(name: String, paused: Bool, shortcut: String, notchMode: Bool = false) {
         // The menu bar icon is Mint Lite's (mint/ui/menubar.py), loaded or not; the Ear's own (syncItem) exists only while
         // Lite does not own one. The orb, the notch and the shortcut below are the Ear's while Mint is resting.
-        _ = (name, paused)
+        _ = name
         if notchMode {
             hideOrb()
+            notchMicOff = paused
             showNotch()
+            styleNotch()
         } else {
             notchWanted = false
             hideNotch()
@@ -176,7 +181,8 @@ final class EarUI: NSObject {
     // --- notch mode ------------------------------------------------------------------
 
     /// Notch mode, unloaded: no orb (Mint lives in the notch). Over a real camera notch, a black shape exactly its
-    /// size - invisible - that brings Mint (and its notch) back on a click. A screen without a notch gets nothing:
+    /// size, with a small dot that says Mint is there (a soft mint glow while resting, a dim grey ring while the microphone
+    /// is off; a still picture: no timer, no animation, so Reduce Motion needs nothing), that brings Mint (and its notch) back on a click. A screen without a notch gets nothing:
     /// a panel there would sit on the menu bar and take its clicks; the wake word, the menu-bar glyph and the
     /// shortcut bring Mint back as with the orb. No timer: Core Animation draws it once; it is placed again when
     /// the displays change.
@@ -211,16 +217,46 @@ final class EarUI: NSObject {
         view.layer?.backgroundColor = NSColor.black.cgColor
         view.layer?.cornerRadius = min(10, height / 2)
         view.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]     // rounded at the bottom
-        view.toolTip = "Mint is resting - click to bring it back, or say the wake word"
         view.onClick = { [weak self] in self?.onOpen?("notch") }
+        let dot = CALayer()
+        let size: CGFloat = 6
+        dot.frame = NSRect(x: (rect.width - size) / 2, y: 5, width: size, height: size)
+        dot.cornerRadius = size / 2
+        view.layer?.addSublayer(dot)
+        notchView = view
+        notchDot = dot
         panel.contentView = view
         panel.orderFrontRegardless()
         notch = panel
+        styleNotch()
+    }
+
+    /// The look of the resting notch: a glowing mint dot, or (microphone off) a dim grey ring, and the tooltip to match.
+    private func styleNotch() {
+        guard let view = notchView, let dot = notchDot else { return }
+        if notchMicOff {
+            dot.backgroundColor = NSColor.clear.cgColor
+            dot.borderWidth = 1.2
+            dot.borderColor = NSColor(white: 0.6, alpha: 0.75).cgColor
+            dot.shadowOpacity = 0
+            view.toolTip = "Microphone off - Hey Mint can't hear you. Click to bring Mint back"
+        } else {
+            let mint = NSColor(srgbRed: 0.24, green: 0.86, blue: 0.62, alpha: 1)
+            dot.backgroundColor = mint.withAlphaComponent(0.85).cgColor
+            dot.borderWidth = 0
+            dot.shadowColor = mint.cgColor
+            dot.shadowOpacity = 0.9
+            dot.shadowRadius = 4
+            dot.shadowOffset = .zero
+            view.toolTip = "Mint is resting - click to bring it back, or say 'Hey Mint'"
+        }
     }
 
     private func hideNotch() {
         notch?.orderOut(nil)
         notch = nil
+        notchView = nil
+        notchDot = nil
     }
 
     // --- ⌘J ------------------------------------------------------------------------

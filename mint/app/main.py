@@ -278,7 +278,13 @@ def _log_to_file() -> Path:
     path = LOG_DIR / "mint.log"
     stream = _open_log(path)
     sys.stdout = sys.stderr = stream
-    print(f"\n==== Mint started {time.strftime('%Y-%m-%d %H:%M:%S')} ====", flush=True)
+    stamp = time.strftime('%Y-%m-%d %H:%M:%S')
+    if os.environ.get("MINT_EAR_RELOAD") == "unload":
+        # The Ear loads Mint again after it unloaded itself to free memory: not a restart, so no "started" banner
+        # (twenty-five of them in a day read as crashes).
+        print(f"[reloaded {stamp} - Mint had unloaded itself while idle]", flush=True)
+    else:
+        print(f"\n==== Mint started {stamp} ====", flush=True)
     return path
 
 

@@ -33,8 +33,18 @@ else
 fi
 # Restart: exact process matches only. A broad "-m mint" pattern would also kill other shells and
 # mint.chrome_bridge (it holds the browser connection the user allowed).
+# SIGTERM, then wait up to 5 s for them to stop by themselves (the Ear stops Lite and Mint and logs "stopping"), so an
+# install is told apart from a crash in the logs. Nothing is hard-killed: one that is still there after 5 s is left.
 pids="$(pgrep -f 'Hey Mint.app/Contents/MacOS/Mint$' || true) $(pgrep -f 'Hey Mint/.venv/bin/python -m mint --hands-free$' || true) $(pgrep -f 'Hey Mint/.venv/bin/python -m mint.app.lite$' || true)"
-[[ -n "${pids// /}" ]] && kill $pids 2>/dev/null || true
-sleep 1
+if [[ -n "${pids// /}" ]]; then
+  kill -TERM $pids 2>/dev/null || true
+  for _ in $(seq 1 50); do                   # 50 x 0.1 s
+    alive=0
+    for p in $pids; do kill -0 "$p" 2>/dev/null && alive=1; done
+    [[ $alive == 0 ]] && break
+    sleep 0.1
+  done
+  [[ $alive == 0 ]] || echo "Some of Hey Mint was still stopping after 5 s; starting it anyway." >&2
+fi
 open -g "/Applications/Hey Mint.app" 2>/dev/null || open -g -a "Hey Mint"
 echo "Restarted Hey Mint."
