@@ -105,6 +105,7 @@ class CardStack:
         self.actions: dict[int, tuple[int, str]] = {}
         self.target = None
         self.on_dismiss = None
+        self.closed: set[int] = set()            # gone for good: a late update must not bring a card back
         self._tag = 0
 
     # -- any thread
@@ -121,6 +122,8 @@ class CardStack:
         try:
             if self.target is None:
                 self.target = CopilotTarget.alloc().initWithStack_(self)
+            if card["id"] in self.closed:
+                return
             fresh = card["id"] not in self.cards
             self.cards[card["id"]] = card
             panel = self.panels.get(card["id"]) or self._make()
@@ -129,7 +132,7 @@ class CardStack:
             self._place()
             panel.orderFrontRegardless()
             if fresh:
-                AppHelper.callLater(SHOW_FOR, self._close, card["id"])
+                AppHelper.callLater(SHOW_FOR, self._expire, card["id"])
         except Exception:
             log.info("copilot card", exc_info=True)
 
@@ -221,7 +224,15 @@ class CardStack:
             panel.setFrameOrigin_(AppKit.NSMakePoint(area.origin.x + area.size.width - W - 12, top))
             top -= GAP
 
+    def _expire(self, card_id: int) -> None:
+        """Nobody touched it for SHOW_FOR seconds: it goes, and Copilot is told so a late lookup cannot revive it."""
+        if card_id in self.cards:
+            self._close(card_id)
+            if self.on_dismiss is not None:
+                self.on_dismiss(card_id)
+
     def _close(self, card_id: int) -> None:
+        self.closed.add(card_id)
         panel = self.panels.pop(card_id, None)
         self.cards.pop(card_id, None)
         for tag in [t for t, (cid, _a) in self.actions.items() if cid == card_id]:

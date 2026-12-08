@@ -410,7 +410,7 @@ You, plus any nicknames in `copilot_names`) or ask "you" something clearly aimed
   answering; small talk and "can you hear me?" are ignored.
 - **Privacy.** Audio is transcribed on this Mac when a local speech model is installed (Settings > Speech), else by
   Gemini within a small per-minute budget. Without a recording Mint listens through a private scratch recording that is
-  deleted when Copilot ends. Only the models, apps and web search Mint already uses see text.
+  deleted when Copilot ends. Only the models, apps and web search Mint already uses see text. A web lookup sends a short search query that the model wrote from the question (it can contain words from the call) to web search; turn lookups off with `copilot_lookups` to prevent that. Copilot follows your recording rule for the call's app: if it is "never record", Copilot does not listen and tells you why; what it decided goes in the recording log. If Mint is force-quit, a small watchdog stops the scratch recording and deletes it within a few seconds (Mint also sweeps leftovers when it starts).
 - **Off by default** (Settings > Meetings > Copilot on calls); saying "turn on copilot" turns the setting on. "Turn off
   copilot", the call ending, or switching the setting off stops it, and nothing runs while it is off.
 

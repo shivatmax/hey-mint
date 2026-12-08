@@ -244,6 +244,25 @@ def _copilot_keys(copilot) -> dict:
     return {} if copilot is None else {"copilot_button": True, "copilot": bool(copilot)}
 
 
+def sweep_copilot() -> bool:
+    """At Lite's start: if a Copilot worker left a scratch recording behind (it was killed), stop and delete it - in a
+    one-shot process, so Lite imports nothing for it (and does nothing when there is nothing to find)."""
+    try:
+        import os
+        import subprocess
+        import sys
+        folder = os.environ.get("TMPDIR") or "/tmp"
+        if not any(name.startswith("mint-copilot-") for name in os.listdir(folder)):
+            return False
+        subprocess.Popen([sys.executable, "-m", "mint.tools.copilot_scratch"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p)))
+        return True
+    except Exception:
+        log.debug("copilot sweep", exc_info=True)
+        return False
+
+
 class Service:
     """Mint Lite's meetings: the detector thread, the pill, and the answers for lite.sock."""
 
@@ -270,6 +289,7 @@ class Service:
     # --- life ---------------------------------------------------------------------------------------------------------------
 
     def start(self) -> None:
+        sweep_copilot()                                        # a killed Copilot worker may have left a recorder
         self.m.LITE = True
         self.m.on_change(self.refresh)
         self.check_recorder()
@@ -383,8 +403,7 @@ class Service:
                 print(f"  [copilot] {copilot.toggle()}", flush=True)
             except Exception:
                 log.warning("copilot toggle", exc_info=True)
-            time.sleep(1.0)                                    # the worker takes its lock a moment after it starts
-            self.refresh()
+            self.refresh()                                     # (start() returns once the worker holds its lock)
         threading.Thread(target=go, daemon=True, name="copilot-toggle").start()
 
     def offer_on(self) -> bool:

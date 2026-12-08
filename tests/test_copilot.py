@@ -7,12 +7,13 @@ import os
 import pytest
 
 from mint.tools import copilot as cp
+from mint.tools import copilot_scratch as sc
 
 NAMES = cp.user_names("Alex Rivera", ["Lex"])
 
 
 def test_names_first_full_and_nicknames():
-    assert NAMES == ["alex", "alex rivera", "lex"]
+    assert NAMES == ["alex", "alex rivera", "rivera", "lex"]
     assert cp.user_names("", "") == []
     assert cp.user_names("Sam", "Sammy, S") == ["sam", "sammy"]
 
@@ -35,12 +36,43 @@ def test_is_question(text, yes):
 
 
 def test_addressed_by_name_and_by_you():
-    assert cp.addressed("Alex, what is the status?", "Alex, what is the status?", NAMES) == "name"
-    assert cp.addressed("Thanks Sam. Alex? Where are we on the budget?", "Where are we on the budget?", NAMES) == "name"
-    assert cp.addressed("What do you think about the deadline?", "What do you think about the deadline?", NAMES) == "you"
-    assert cp.addressed("What is the status?", "What is the status?", NAMES) == ""
-    assert cp.mentions_name("Alex's team shipped it", NAMES)
-    assert not cp.mentions_name("Alexander said hi", cp.user_names("Alex"))
+    assert cp.addressed("Alex, what is the status?", NAMES) == "name"
+    assert cp.addressed("Where are we on the budget?", NAMES, prev="Alex?") == "name"
+    assert cp.addressed("What do you think about the deadline?", NAMES) == "you"
+    assert cp.addressed("What is the status?", NAMES) == ""
+    assert cp.addressed("What did Alex say about the budget?", NAMES) == ""       # about Alex, not to Alex
+    assert cp.addressed("Okay, Alex, what is the plan?", NAMES) == "name"
+    assert cp.addressed("What is the plan, Alex?", NAMES) == "name"
+    assert cp.addressed("Alex can you take the budget?", NAMES) == "name"
+
+
+def test_neighbour_sentence_must_be_a_bare_vocative():
+    # Alex is only mentioned in the sentence before: the question is for Sam
+    assert cp.addressed("Sam, what is the status?", NAMES, prev="Alex is out today.") == ""
+    assert cp.addressed("What is the status?", NAMES, prev="Alex is out today.") == ""
+
+
+def test_common_word_names_need_a_comma():
+    will = cp.user_names("Will Parker")
+    assert cp.addressed("Will, what is the status?", will) == "name"
+    assert cp.addressed("Will the build be ready by Friday?", will) == ""
+    assert cp.addressed("What will you do about the status?", will) == "you"
+
+
+def test_fuzzy_names_are_only_you_strength():
+    daniel = cp.user_names("Daniel")
+    assert cp.addressed("Daniela, what is the status?", daniel) == ""             # another person
+    assert cp.addressed("Danial, what is the status?", daniel) == "you"           # one letter off: the model decides
+    assert cp.addressed("Daniel, what is the status?", daniel) == "name"
+
+
+def test_names_drop_honorifics_and_fold_case():
+    assert cp.user_names("Dr. Maria Rao")[:2] == ["maria", "maria rao"]
+    assert "dr" not in cp.user_names("Dr Alex Rivera")
+    names = cp.user_names("\u0130pek")                                              # Turkish dotted capital I
+    assert cp.addressed("\u0130pek, what is the status?", names) == "name"
+    assert cp.addressed("ipek, what is the status?", cp.user_names("IPEK")) == "name"
+    assert cp._display_name("Dr Alex Rivera") == "Alex"
 
 
 def test_find_candidates_waits_for_finished_sentence():
@@ -60,6 +92,7 @@ def test_dedupe_and_rate_limits():
     d = cp.Dedupe()
     d.add("Alex, what is the status of the login fix?", 0)
     assert d.seen("what's the status of the login fix", 30)
+    assert d.seen("Alex, what is the status of the login fix?", 30)
     assert not d.seen("Can you share the Q3 budget numbers?", 30)
     assert not d.seen("Alex, what is the status of the login fix?", cp.DEDUPE_FOR + 1)
     lim = cp.Limiter(gap=10, cap=2, lookups=2)
@@ -71,12 +104,33 @@ def test_dedupe_and_rate_limits():
     assert lim.lookup_ok(0) and lim.lookup_ok(1) and not lim.lookup_ok(2) and lim.lookup_ok(700)
 
 
+@pytest.mark.parametrize("a,b", [
+    ("What is the Q3 budget?", "What is the Q4 budget?"),
+    ("What is the status of the login fix?", "What is the status of the billing fix?"),
+    ("Did we deploy to staging?", "Did we deploy to production?"),
+    ("Can you take ticket 123?", "Can you take ticket 124?"),
+])
+def test_different_questions_are_not_merged(a, b):
+    assert not cp.similar(a, b)
+
+
+def test_same_question_with_small_words_changed_is_merged():
+    assert cp.similar("What is the status of the login fix?", "what's the status of login fix")
+    assert cp.similar("Can you share the budget numbers?", "Can you share the budget number?")
+
+
 def test_card_text_and_parts():
     assert cp.card_text("Alex Rivera", "Sam", "What is the status of the login fix", "It is in review.") == (
         "Alex, Sam asked: What is the status of the login fix? Suggested answer: It is in review.")
     assert cp.card_text("Alex", "Them", "Who owns it?", "") == "Alex, someone asked: Who owns it?"
     assert cp.card_text("", "", "Ready?", "Yes.").startswith("Heads up, someone asked:")
     assert "*" not in cp.card_parts("Alex", "", "**Bold** question", "`code` answer")["question"]
+
+
+def test_clean_line_keeps_real_characters():
+    text = "Ticket #123 login_fix in C# revenue > $5M, 5*3 and __init__"
+    assert cp._clean_line(text, 200) == text
+    assert cp._clean_line("# Heading\n> quoted\n**bold** and *it* and `code`", 200) == "Heading quoted bold and it and code"
 
 
 def test_parse_draft_and_refine():
@@ -147,9 +201,8 @@ def test_flow_not_aimed_or_model_down():
         raise RuntimeError("offline")
     c, ui = make(boom)
     c.hear("Them", "What do you think about the deadline?", 0.0)      # a guess without the model: no card
+    c.hear("Them", "Alex, what is the status of the login fix?", 1.0)  # named, but still no model reply: no card
     assert ui.shown == []
-    c.hear("Them", "Alex, what is the status of the login fix?", 1.0)  # named: the question still shows
-    assert len(ui.shown) == 1 and ui.shown[0]["answer"] == ""
 
 
 def test_flow_user_already_answering_and_rate_limit():
@@ -161,6 +214,88 @@ def test_flow_user_already_answering_and_rate_limit():
     c.hear("Them", "Alex, what is the status of the login fix?", 0.0)
     c.hear("Them", "Alex, can you share the budget numbers for next quarter?", 3.0)
     assert len(ui.shown) == 1                                         # inside MIN_GAP: second dropped, not queued
+
+
+def test_dropped_question_can_be_asked_again():
+    t = [0.0]
+    c, ui = make(lambda p: draft(), now=lambda: t[0])
+    c.limit.card_done(0.0)                                              # a card was just shown: this one is rate limited
+    t[0] = 1.0
+    c.hear("Them", "Alex, what is the status of the login fix?", 1.0)
+    assert ui.shown == []
+    t[0] = 40.0
+    c.hear("Them", "Alex, what is the status of the login fix?", 40.0)  # asked again later: it gets its card
+    assert len(ui.shown) == 1
+
+
+def test_model_failure_does_not_suppress_a_re_ask():
+    n = [0]
+
+    def think(p):
+        n[0] += 1
+        if n[0] == 1:
+            raise RuntimeError("offline")
+        return draft()
+    c, ui = make(think)
+    c.hear("Them", "Alex, what is the status of the login fix?", 0.0)
+    c.hear("Them", "Alex, what is the status of the login fix?", 5.0)
+    assert len(ui.shown) == 1
+
+
+def test_not_for_you_is_remembered():
+    n = [0]
+
+    def think(p):
+        n[0] += 1
+        return draft(aimed_at_user=False)
+    c, ui = make(think)
+    c.hear("Them", "Alex, what is the status of the login fix?", 0.0)
+    c.hear("Them", "Alex, what is the status of the login fix?", 5.0)
+    assert n[0] == 1 and ui.shown == []
+
+
+def test_same_words_in_one_slice_are_one_job():
+    n = [0]
+
+    def think(p):
+        n[0] += 1
+        return draft()
+    c, ui = make(think)
+    c.hear("Them", "Alex, what is the status of the login fix? Alex, what is the status of the login fix?", 0.0)
+    assert n[0] == 1 and len(ui.shown) == 1
+
+
+def test_lookup_runs_off_the_answer_thread_and_dismissed_card_stays_dead():
+    import threading
+    release = threading.Event()
+    started = threading.Event()
+
+    def lookup(kind, q):
+        started.set()
+        release.wait(5)
+        return "LIN-42 In Review"
+
+    def think(p):
+        if "Facts just found" in p:
+            return {"answer": "In review.", "source": "Linear"}
+        return draft(lookup="apps", answer="Let me check.")
+    ui = FakeUI()
+    c = cp.Copilot("Alex", NAMES, think, lookup, ui, sync=False)
+    c.hear("Them", "Alex, what is the status of the login fix?")
+    assert started.wait(5)
+    # the answer thread is free while the lookup is waiting: a second, different question is drafted at once
+    c.limit.last = -1e9
+    c.hear("Them", "Alex, can you share the budget numbers for next quarter?")
+    for _ in range(100):
+        if len(ui.shown) == 2:
+            break
+        threading.Event().wait(0.05)
+    assert len(ui.shown) == 2
+    c.dismiss(ui.shown[0]["id"])                                       # expired on screen before the lookup came back
+    release.set()
+    threading.Event().wait(0.3)
+    assert all(u["id"] != ui.shown[0]["id"] for u in ui.updated)
+    c.stop()
 
 
 def test_flow_lookup_refines_card():
@@ -285,7 +420,7 @@ def test_audio_uses_scratch_and_cleans_up(tmp_path):
 
 
 def test_sweep_scratch(tmp_path, monkeypatch):
-    monkeypatch.setattr(cp.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(sc.tempfile, "gettempdir", lambda: str(tmp_path))
     (tmp_path / (cp.SCRATCH_PREFIX + "abc")).mkdir()
     (tmp_path / "other").mkdir()
     assert cp.sweep_scratch(now=1e12) == 1
@@ -301,28 +436,84 @@ def test_toggle_via_lock(tmp_path, monkeypatch):
     assert cp.start() == "Copilot is already on."
     killed = []
     monkeypatch.setattr(cp.os, "kill", lambda pid, sig: killed.append((pid, sig)))
-    assert cp.stop() == "Copilot is off." and killed[0][0] == os.getpid()
+    monkeypatch.setattr(cp, "STOP_WAIT", 0.2)
+    assert cp.stop() == "Copilot is stopping." and killed[0][0] == os.getpid()      # (the fake kill ends nothing)
     lock.release()
     assert not cp.is_on() and cp.stop() == "Copilot is already off."
 
 
-def test_start_turns_the_setting_on_and_spawns(tmp_path, monkeypatch):
+def test_start_waits_for_the_worker_lock_and_spawns_once(tmp_path, monkeypatch):
     from mint.core import prefs
     monkeypatch.setattr(cp, "STATE_DIR", tmp_path)
-    spawned, saved = [], {}
-    monkeypatch.setattr(cp.subprocess, "Popen", lambda *a, **k: spawned.append(a[0]))
+    spawned, saved, held = [], {}, []
+
+    def popen(cmd, **kw):
+        spawned.append(cmd)
+        lock = cp._Lock()                                # the worker taking its lock
+        assert lock.take()
+        held.append(lock)
+    monkeypatch.setattr(cp.subprocess, "Popen", popen)
     monkeypatch.setattr(prefs, "get", lambda k: saved.get(k, False))
     monkeypatch.setattr(prefs, "set", lambda k, v: saved.__setitem__(k, v))
-    out = cp.start()
-    assert out.startswith("Copilot is on") and saved["copilot"] is True
-    assert spawned and spawned[0][1:3] == ["-m", "mint.tools.copilot"]
+    assert cp.start().startswith("Copilot is on") and saved["copilot"] is True
+    assert spawned[0][1:3] == ["-m", "mint.tools.copilot"]
+    assert cp.start() == "Copilot is already on." and len(spawned) == 1       # a second press: no second worker
+    held[0].release()
+
+
+def test_start_reports_failure_when_the_worker_never_holds_the_lock(tmp_path, monkeypatch):
+    from mint.core import prefs
+    monkeypatch.setattr(cp, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(cp, "START_WAIT", 0.3)
+    monkeypatch.setattr(cp.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(prefs, "get", lambda k: True)
+    assert "could not start" in cp.start()
+    assert cp.tool({"action": "on"}).startswith("NOT DONE")
+
+
+def test_concurrent_starts_spawn_one_worker(tmp_path, monkeypatch):
+    import threading
+    from mint.core import prefs
+    monkeypatch.setattr(cp, "STATE_DIR", tmp_path)
+    spawned, held = [], []
+
+    def popen(cmd, **kw):
+        spawned.append(cmd)
+        threading.Event().wait(0.3)                      # the worker is slow to take its lock
+        lock = cp._Lock()
+        lock.take()
+        held.append(lock)
+    monkeypatch.setattr(cp.subprocess, "Popen", popen)
+    monkeypatch.setattr(prefs, "get", lambda k: True)
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(cp.start())) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(spawned) == 1 and all(o.startswith("Copilot is") for o in out)
+    held[0].release()
 
 
 def test_tool_actions(monkeypatch):
-    monkeypatch.setattr(cp, "start", lambda: "Copilot is on: x")
-    monkeypatch.setattr(cp, "stop", lambda: "Copilot is off.")
+    state = {"on": False}
+    monkeypatch.setattr(cp, "is_on", lambda: state["on"])
+
+    def start():
+        state["on"] = True
+        return "Copilot is on: x"
+
+    def stop():
+        state["on"] = False
+        return "Copilot is off."
+    monkeypatch.setattr(cp, "start", start)
+    monkeypatch.setattr(cp, "stop", stop)
     assert cp.tool({"action": "on"}).startswith("DONE: Copilot is on")
     assert cp.tool({"action": "off"}) == "DONE: Copilot is off."
+    state["on"] = True
+    monkeypatch.setattr(cp, "start", lambda: "Copilot is already on.")
+    assert cp.tool({"action": "on"}) == "DONE: Copilot is already on."          # already on is a success
+    state["on"] = False
     monkeypatch.setattr(cp, "start", lambda: "Copilot could not start: x")
     assert cp.tool({"action": "on"}).startswith("NOT DONE")
 
@@ -357,3 +548,98 @@ def test_pill_state_copilot_flag():
     s = lm.pill_state(M(), 0, offer_on=True, copilot=False)
     assert s["copilot_button"] and s["copilot"] is False
     assert lm.pill_state(M(), 0, offer_on=True, copilot=True)["copilot"] is True
+
+
+class _P:
+    def __init__(self, pid=0):
+        self.pid = pid
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        pass
+
+    def wait(self, timeout=None):
+        pass
+
+
+def test_audio_does_not_restart_after_close(tmp_path):
+    spawned = []
+    a = cp.Audio(tmp_path / "none", recorder=lambda: "/bin/rec", spawn=lambda b, out, s: spawned.append(out) or _P(),
+                 watch=lambda *x: None)
+    a.sync()
+    a.close()
+    a.sync()
+    assert len(spawned) == 1 and a.scratch is None and a.read() == (b"", b"")
+
+
+def test_audio_writes_pids_and_starts_a_watchdog(tmp_path):
+    seen = []
+    a = cp.Audio(tmp_path / "none", recorder=lambda: "/bin/rec", spawn=lambda b, out, s: _P(4242),
+                 watch=lambda worker, rec, folder: seen.append((worker, rec, folder)))
+    a.sync()
+    folder = a.scratch
+    assert seen == [(os.getpid(), 4242, folder)]
+    assert (folder / "recorder.pid").read_text() == "4242" and (folder / "worker.pid").read_text() == str(os.getpid())
+    a.close()
+
+
+def test_audio_honours_a_never_record_rule(tmp_path):
+    spawned = []
+    a = cp.Audio(tmp_path / "none", recorder=lambda: "/bin/rec", spawn=lambda *x: spawned.append(x),
+                 permit=lambda: "Copilot is not listening to Zoom: your rule for it is never record.")
+    a.sync()
+    assert spawned == [] and "never record" in a.failed
+
+
+def test_permit_for_follows_the_rule_and_logs():
+    log = []
+
+    def audit(*a):
+        log.append(a)
+    assert "never record" in cp.permit_for("Zoom", mode_fn=lambda app: "never", audit=audit)
+    assert log[-1][0] == "copilot_skipped" and log[-1][2] == "Zoom"
+    assert cp.permit_for("Zoom", mode_fn=lambda app: "ask", audit=audit) == ""
+    assert log[-1][0] == "copilot_started"
+    assert cp.permit_for("Zoom", mode_fn=lambda app: 1 / 0, audit=audit).startswith("Copilot could not check")
+
+
+def test_sweep_kills_a_leftover_recorder_and_keeps_a_live_workers_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc.tempfile, "gettempdir", lambda: str(tmp_path))
+    dead = tmp_path / (cp.SCRATCH_PREFIX + "dead")
+    live = tmp_path / (cp.SCRATCH_PREFIX + "live")
+    for d, worker in ((dead, 999999), (live, os.getpid())):
+        d.mkdir()
+        (d / "worker.pid").write_text(str(worker))
+        (d / "recorder.pid").write_text("5555")
+    killed = []
+    monkeypatch.setattr(sc, "_alive", lambda pid: pid in (5555, os.getpid()))
+    monkeypatch.setattr(sc, "_is_recorder", lambda pid: True)
+    monkeypatch.setattr(sc.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    assert cp.sweep_scratch() == 1
+    assert not dead.exists() and live.exists() and killed == [(5555, cp.signal.SIGTERM)]
+    monkeypatch.setattr(sc, "_is_recorder", lambda pid: False)           # a reused pid is never killed
+    (live / "worker.pid").write_text("999999")
+    killed.clear()
+    assert cp.sweep_scratch() == 1 and killed == []
+
+
+def test_watchdog_script_stops_recorder_and_deletes_folder(tmp_path, monkeypatch):
+    cmds = []
+    monkeypatch.setattr(cp.subprocess, "Popen", lambda cmd, **kw: cmds.append(cmd))
+    cp._watchdog(11, 22, tmp_path / "a b")
+    script = cmds[0][2]
+    assert "kill -0 11" in script and "kill 22" in script and "rm -rf" in script and "'" in script
+
+
+def test_lite_sweeps_only_when_a_scratch_folder_exists(tmp_path, monkeypatch):
+    import subprocess
+
+    from mint.app import lite_meetings as lm
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    calls = []
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    assert lm.sweep_copilot() is False and calls == []                  # nothing to find: no process
+    (tmp_path / (sc.SCRATCH_PREFIX + "x")).mkdir()
+    assert lm.sweep_copilot() is True and calls[0][1:] == ["-m", "mint.tools.copilot_scratch"]

@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import difflib
 import fcntl
 import json
 import logging
@@ -42,13 +41,17 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import deque
 from pathlib import Path
 
 log = logging.getLogger("mint.tools.copilot")
 
+from mint.tools.copilot_scratch import SCRATCH_PREFIX, SCRATCH_STALE, _alive, _is_recorder, _read_pid, sweep_scratch  # noqa: E402,F401
+
 STATE_DIR = Path.home() / "Library" / "Application Support" / "Mint"
 LOCK_NAME = "copilot.lock"
+START_NAME = "copilot.starting"
 
 POLL = 4.0                      # seconds between looks at the new audio (a silent look costs a few file reads)
 WINDOW_SECONDS = 360.0          # the transcript kept for context
@@ -65,30 +68,46 @@ LOOKUPS_PER_10_MIN = 6
 LOOKUP_DEADLINE = 25.0
 GEMINI_PER_MINUTE = 10
 MAX_RECORDING = 4 * 3600        # scratch recorder length cap (seconds)
+START_WAIT = 6.0                # start() waits this long for the worker to take its lock
+STOP_WAIT = 3.0
 WAITING_FOR_CALL = 600.0        # the worker waits this long for a call to start, then quits
 CALL_GONE_AFTER = 45.0          # no call app on the microphone this long = the call is over
-SCRATCH_PREFIX = "mint-copilot-"
-SCRATCH_STALE = 6 * 3600.0
 QUESTION_MAX = 240
 ANSWER_MAX = 420
 
 
 # --- names -------------------------------------------------------------------------------------------------------
 
+HONORIFICS = {"dr", "mr", "ms", "mrs", "mx", "prof", "professor", "sir", "madam"}
+COMMON_WORDS = {"will", "mark", "bill", "grace", "hope", "art", "rob", "sue", "pat", "dawn", "joy", "faith", "rose",
+                "may", "june", "april", "summer", "jack", "bob", "max", "ray", "rich", "frank", "guy", "gene", "chase",
+                "major", "miles", "case", "page", "wade", "sandy", "penny", "ruby", "amber", "angel", "sky", "can"}
+
+
+def fold(text) -> str:
+    """How both the names and the transcript are compared: accents and combining marks off (Turkish dotted I, e-acute),
+    NFC, case folded."""
+    plain = "".join(c for c in unicodedata.normalize("NFD", str(text or "")) if unicodedata.category(c) != "Mn")
+    return unicodedata.normalize("NFC", plain).casefold()
+
+
 def user_names(user_name: str, extra=()) -> list[str]:
-    """The words that mean "you" on a call, lower case: the first name, the full name and the nicknames the user listed
-    (a list or a comma separated string). Letters only, at least two long, no duplicates."""
+    """The words that mean "you" on a call, folded: every word of the name without honorifics ("Dr", "Ms"...), the full
+    name, and the nicknames the user listed (a list or a comma separated string). At least two letters, no duplicates."""
     found: list[str] = []
 
     def add(word: str) -> None:
-        word = re.sub(r"[^\w' -]", "", str(word or "")).strip().lower()
+        word = re.sub(r"[^\w' -]", "", fold(word)).strip()
         if len(word) >= 2 and word not in found:
             found.append(word)
 
-    full = " ".join(str(user_name or "").split())
-    if full:
-        add(full.split()[0])
-        add(full)
+    words = [w for w in " ".join(str(user_name or "").split()).split(" ") if w.strip(".").casefold() not in HONORIFICS]
+    if words:
+        add(words[0])
+        if len(words) > 1:
+            add(" ".join(words))
+            for w in words[1:]:
+                add(w)
     if isinstance(extra, str):
         extra = re.split(r"[,;\n]", extra)
     for nick in extra or ():
@@ -96,25 +115,61 @@ def user_names(user_name: str, extra=()) -> list[str]:
     return found
 
 
-def _name_pattern(names: list[str]):
-    if not names:
-        return None
-    parts = sorted({re.escape(n) for n in names}, key=len, reverse=True)
-    return re.compile(r"(?<![\w])(?:" + "|".join(parts) + r")(?:'s)?(?![\w])", re.IGNORECASE)
+_FILLER = r"(?:(?:so|okay|ok|and|hey|hi|well|um|uh|alright|now|then|but|right|thanks|thank you)[, ]+)*"
+_AUX = (r"(?:can|could|would|will|do|did|does|have|has|are|is|what|what's|how|when|where|why|who|which|any|you|should|"
+        r"may|might|shall|tell|walk|let|give|share|show|update|please)")
+
+
+def _word_hits(word: str, names: list[str], fuzzy: bool = True) -> str:
+    """"exact" when `word` is one of the user's names, "fuzzy" for a one-letter misspelling of a long name (same length:
+    a speech engine's slip, not "Daniela" for "Daniel"), else ""."""
+    w = fold(word)
+    if not w:
+        return ""
+    if w in names:
+        return "exact"
+    if fuzzy:
+        for name in names:
+            if len(name) >= 5 and " " not in name and len(w) == len(name) and \
+                    sum(1 for x, y in zip(w, name) if x != y) == 1:
+                return "fuzzy"
+    return ""
+
+
+def vocative(sentence: str, names: list[str]) -> str:
+    """Is the user being spoken TO in this sentence - their name first ("Alex, can you...", "Okay Alex what...") or last
+    after a comma ("..., Alex?")? "exact" / "fuzzy" / "". A name that is also a common word ("Will") counts only with a
+    comma. Mentions in the middle ("what did Alex say") are about someone else and do not count."""
+    s = fold(" ".join(str(sentence or "").split()))
+    if not s or not names:
+        return ""
+    best = ""
+    start = re.match(_FILLER + r"([^\W\d_][\w'-]*)(\s*[,:?!]|\s+(?=" + _AUX + r"\b))?", s)
+    if start:
+        word, punct = start.group(1), start.group(2)
+        hit = _word_hits(word, names)
+        if hit and punct is not None and (punct.strip() or word not in COMMON_WORDS):
+            best = hit
+    end = re.search(r",\s*([^\W\d_][\w'-]*)\s*[?.!]*$", s)
+    if end and not best:
+        best = _word_hits(end.group(1), names)
+        if best == "fuzzy" and end.group(1) in COMMON_WORDS:
+            best = ""
+    if not best and s.rstrip("?.! ") in names:
+        best = "exact"                                    # the bare name, alone
+    return best
+
+
+def bare_vocative(sentence: str, names: list[str]) -> bool:
+    """The sentence is just the user's name ("Alex?", "Alex.") - the speaker turning to them before the question."""
+    s = fold(" ".join(str(sentence or "").split())).strip(" ?.!,")
+    return bool(s) and s in names and s not in COMMON_WORDS
 
 
 def mentions_name(text: str, names: list[str]) -> bool:
-    """Is one of the user's names in this text (a whole word; a speech engine's near miss of a long name counts)?"""
-    pattern = _name_pattern(names)
-    if pattern is not None and pattern.search(text or ""):
-        return True
-    words = re.findall(r"[A-Za-z]{4,}", text or "")
-    for name in names:
-        if len(name) >= 5 and " " not in name:
-            for word in words:
-                if word.lower() != name and difflib.SequenceMatcher(None, word.lower(), name).ratio() >= 0.84:
-                    return True
-    return False
+    """Is one of the user's names anywhere in this text, as a whole word? (Used where position does not matter.)"""
+    s = fold(text)
+    return any(re.search(r"(?<!\w)" + re.escape(n) + r"(?:'s)?(?!\w)", s) for n in names)
 
 
 # --- questions ---------------------------------------------------------------------------------------------------
@@ -163,14 +218,14 @@ def is_question(sentence: str) -> bool:
 _YOU = re.compile(r"\b(?:you|your|you're|you've|you'll|yours)\b", re.IGNORECASE)
 
 
-def addressed(context: str, question: str, names: list[str]) -> str:
-    """How clearly is `question` aimed at the user? "name" - one of the user's names is in the question or in the
-    sentence before / after it (the vocative: "Alex, ..." / "..., Alex?"); "you" - it says "you" and no name decides
-    (the model decides from the context); "" - not aimed at anyone in particular. `context` is the question with its
-    neighbouring sentences."""
-    if mentions_name(question, names) or mentions_name(context, names):
+def addressed(question: str, names: list[str], prev: str = "", nxt: str = "") -> str:
+    """How clearly is `question` aimed at the user? "name" - their name is said TO them: first or last in the question,
+    or alone in the sentence just before / after it ("Alex?" ... "Where are we on the budget?"); "you" - it says "you"
+    (or a near-miss of their name opens it) and nothing decides, so the model must; "" - not aimed at them."""
+    hit = vocative(question, names)
+    if hit == "exact" or bare_vocative(prev, names) or bare_vocative(nxt, names):
         return "name"
-    if _YOU.search(question):
+    if hit == "fuzzy" or _YOU.search(question):
         return "you"
     return ""
 
@@ -178,7 +233,7 @@ def addressed(context: str, question: str, names: list[str]) -> str:
 class Candidate:
     """One question heard on the call: the sentence, its neighbours and how clearly it is aimed at the user."""
 
-    def __init__(self, question: str, context: str, kind: str, at: float, text_at: str = "") -> None:
+    def __init__(self, question: str, context: str, kind: str, at: float) -> None:
         self.question = question
         self.context = context
         self.kind = kind
@@ -188,39 +243,64 @@ class Candidate:
         return f"Candidate({self.kind!r}, {self.question!r})"
 
 
-def find_candidates(text: str, names: list[str], at: float = 0.0, complete: bool = True) -> list[Candidate]:
+def find_candidates(text: str, names: list[str], at: float = 0.0, complete: bool = True,
+                    skip: int = 0) -> list[Candidate]:
     """The questions in `text` (the others' latest words) that are aimed at the user. The last sentence is only looked at
-    when it is finished: it ends with a mark, or `complete` says the speaker stopped (no more words came)."""
+    when it is finished: it ends with a mark, or `complete` says the speaker stopped. The first `skip` sentences were
+    looked at before and only give context."""
     sentences = split_sentences(text)
     found: list[Candidate] = []
     for i, sentence in enumerate(sentences):
         last = i == len(sentences) - 1
-        if last and not complete and not re.search(r"[.?!]$", sentence):
+        if i < skip or (last and not complete and not re.search(r"[.?!]$", sentence)):
             continue
         if not is_question(sentence):
             continue
-        around = " ".join(sentences[max(0, i - 1):i + 2])
-        kind = addressed(around, sentence, names)
+        prev = sentences[i - 1] if i else ""
+        nxt = sentences[i + 1] if not last else ""
+        kind = addressed(sentence, names, prev, nxt)
         if kind:
-            found.append(Candidate(sentence, around, kind, at))
+            found.append(Candidate(sentence, " ".join(sentences[max(0, i - 1):i + 2]), kind, at))
     return found
 
 
 # --- dedupe and rate limits --------------------------------------------------------------------------------------
 
+_STOP = set("a an the is are was were be s re ll ve m d of to in on at for and or so we you i it that this there "
+            "what whats how do does did can could would will your our us me my just also about okay ok then".split())
+
+
 def _norm(text: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+    text = re.sub(r"^\s*[^\W\d_][\w'-]*\s*,\s*", "", fold(text))        # a leading "Alex, ..." is not part of the question
+    return " ".join(re.findall(r"[^\W_]+", text))
 
 
 def similar(a: str, b: str) -> bool:
-    """The same question again (spoken twice, or heard in two slices): equal, or nearly so, or one has the other's words."""
+    """The same question again (spoken twice, or heard in two slices): the same words, apart from small words and a
+    spelling slip. A different number ("Q3" / "Q4") or a different content word ("login fix" / "billing fix") is a
+    different question."""
     a, b = _norm(a), _norm(b)
     if not a or not b:
         return False
-    if a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.72:
+    if a == b:
         return True
-    sa, sb = set(a.split()), set(b.split())
-    return len(sa & sb) / max(1, min(len(sa), len(sb))) >= 0.8 and len(sa & sb) >= 3
+    import difflib                                   # (lazy: Mint Lite imports this module for the sweep)
+    ta, tb = a.split(), b.split()
+    if {t for t in ta if any(c.isdigit() for c in t)} != {t for t in tb if any(c.isdigit() for c in t)}:
+        return False
+    only_a = [t for t in ta if t not in tb and t not in _STOP]
+    only_b = [t for t in tb if t not in ta and t not in _STOP]
+    if not only_a and not only_b:
+        return True
+    if len(only_a) != len(only_b):
+        return False
+    left = list(only_b)
+    for t in only_a:
+        match = next((u for u in left if difflib.SequenceMatcher(None, t, u).ratio() >= 0.8), None)
+        if match is None:
+            return False
+        left.remove(match)
+    return True
 
 
 class Dedupe:
@@ -270,7 +350,12 @@ class Limiter:
 # --- the card ----------------------------------------------------------------------------------------------------
 
 def _clean_line(text, limit: int) -> str:
-    text = re.sub(r"[*_`#>]+", "", str(text or ""))
+    text = str(text or "")
+    text = re.sub(r"```+|`", "", text)                                             # code fences
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)                              # line-start headers
+    text = re.sub(r"(?m)^\s{0,3}>\s?", "", text)                                   # line-start quotes
+    text = re.sub(r"(?<![\w*])(\*{1,3})(?=\S)(.+?)(?<=\S)\1(?![\w*])", r"\2", text)   # **bold**, *italic*
+    text = re.sub(r"(?<!\w)__(?=\S)([^_\n]*?\s[^_\n]*?)(?<=\S)__(?!\w)", r"\1", text)   # __bold words__ (not __init__)
     text = " ".join(text.split())
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
@@ -284,8 +369,8 @@ def asker_label(asker: str) -> str:
 
 
 def _display_name(user_name: str) -> str:
-    first = " ".join(str(user_name or "").split()).split(" ")[0] if str(user_name or "").strip() else ""
-    return first or "Heads up"
+    words = [w for w in str(user_name or "").split() if w.strip(".").casefold() not in HONORIFICS]
+    return words[0] if words else "Heads up"
 
 
 def card_parts(user_name: str, asker: str, question: str, answer: str) -> dict:
@@ -412,6 +497,7 @@ class Engine:
         self.names = names
         self.window: deque = deque()        # (at, who, text)
         self.them = ""
+        self.skip = 0                       # sentences at the start of `them` already looked at (context only)
         self.you_words: deque = deque()     # (at, number of words)
 
     def add(self, who: str, text: str, at: float) -> None:
@@ -427,10 +513,22 @@ class Engine:
             while self.you_words and at - self.you_words[0][0] > 120:
                 self.you_words.popleft()
         else:
-            self.them = (self.them + " " + text).strip()[-THEM_BUFFER:]
+            self.them = (self.them + " " + text).strip()
+            if len(self.them) > THEM_BUFFER * 2:
+                self.them, self.skip = self.them[-THEM_BUFFER:], 0
 
     def candidates(self, at: float, complete: bool) -> list[Candidate]:
-        return find_candidates(self.them, self.names, at, complete)
+        """The new questions aimed at the user. What was looked at is not looked at again (a question that was dropped
+        is gone; the same words asked again later are new words), except the last sentence, kept as context."""
+        found = find_candidates(self.them, self.names, at, complete, self.skip)
+        sentences = split_sentences(self.them)
+        if sentences:
+            open_tail = not complete and not re.search(r"[.?!]$", sentences[-1])
+            done = sentences[:-1] if open_tail else sentences
+            keep = done[-1:]
+            self.them = " ".join(keep + (sentences[-1:] if open_tail else []))
+            self.skip = len(keep)
+        return found
 
     def transcript(self) -> str:
         return "\n".join(f"{who}: {text}" for _a, who, text in self.window)
@@ -460,8 +558,10 @@ class Copilot:
         self.next_id = 1
         self.lock = threading.RLock()
         self.queue: deque = deque()
+        self.inflight: list[str] = []            # questions being worked on (the same words twice in one go)
         self.working = False
         self.stopped = False
+        self.pool = None
         self.counts = {"heard": 0, "carded": 0, "dropped": 0}
 
     # -- text in
@@ -478,15 +578,11 @@ class Copilot:
 
     def scan(self, at: float, complete: bool) -> None:
         with self.lock:
-            found = self.engine.candidates(at, complete)
-            fresh = []
-            for c in found:
-                if self.dedupe.seen(c.question, at):
+            for c in self.engine.candidates(at, complete):
+                if self.dedupe.seen(c.question, at) or any(similar(c.question, q) for q in self.inflight):
                     continue
-                self.dedupe.add(c.question, at)         # remembered at once: the same words in the next slice are not new
-                fresh.append(c)
-            self.counts["heard"] += len(fresh)
-            for c in fresh:
+                self.inflight.append(c.question)
+                self.counts["heard"] += 1
                 self.queue.append(c)
         self.pump()
 
@@ -494,7 +590,7 @@ class Copilot:
     def pump(self) -> None:
         if self.sync:
             while self.queue and not self.stopped:
-                self._job(self.queue.popleft())
+                self._run(self.queue.popleft())
             return
         with self.lock:
             if self.working or not self.queue or self.stopped:
@@ -509,15 +605,22 @@ class Copilot:
                     if not self.queue:
                         return
                     c = self.queue.popleft()
-                try:
-                    self._job(c)
-                except Exception:
-                    log.info("copilot job failed", exc_info=True)
+                self._run(c)
         finally:
             with self.lock:
                 self.working = False
             if self.queue and not self.stopped:
                 self.pump()
+
+    def _run(self, c: Candidate) -> None:
+        try:
+            self._job(c)
+        except Exception:
+            log.info("copilot job failed", exc_info=True)
+        finally:
+            with self.lock:
+                if c.question in self.inflight:
+                    self.inflight.remove(c.question)
 
     def _job(self, c: Candidate) -> None:
         now = self.clock()
@@ -539,11 +642,10 @@ class Copilot:
             log.info("copilot draft failed", exc_info=True)
             draft = None
         if draft is None:
-            if c.kind != "name":
-                return                          # "you" is only a guess: without the model there is no card
-            draft = {"aimed_at_user": True, "asker": "", "question": c.question, "answer": "", "lookup": "none",
-                     "lookup_query": "", "confidence": 0.0}
+            return                              # no model reply, no card (and the question may be asked again)
         if not draft["aimed_at_user"]:
+            with self.lock:
+                self.dedupe.add(c.question, self.clock())    # a deliberate "not for you"
             return
         question = draft["question"] or c.question
         now = self.clock()
@@ -554,6 +656,8 @@ class Copilot:
                 self.counts["dropped"] += 1
                 return
             self.limit.card_done(now)
+            self.dedupe.add(c.question, now)
+            self.dedupe.add(question, now)
             lookup_needed = self.lookups_on and draft["lookup"] != "none" and self.lookup is not None
             card = {"id": self.next_id, "asker": draft["asker"], "question": question, "answer": draft["answer"],
                     "status": "looking" if lookup_needed else "ready", "source": "", "at": now,
@@ -565,7 +669,23 @@ class Copilot:
                 self._remove(old)
         self._show(card)
         if lookup_needed:
+            if self.sync:
+                self._refine(card, draft, window)
+            else:
+                self._lookup_pool().submit(self._refine_safe, card, draft, window)   # off the drain thread
+
+    def _lookup_pool(self):
+        with self.lock:
+            if self.pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="copilot-lookup")
+            return self.pool
+
+    def _refine_safe(self, card: dict, draft: dict, window: str) -> None:
+        try:
             self._refine(card, draft, window)
+        except Exception:
+            log.info("copilot refine job failed", exc_info=True)
 
     def _refine(self, card: dict, draft: dict, window: str) -> None:
         query = draft["lookup_query"] or card["question"]
@@ -587,14 +707,15 @@ class Copilot:
                 log.info("copilot refine failed", exc_info=True)
         with self.lock:
             if card["id"] not in self.cards or self.stopped:
-                return                          # dismissed meanwhile
+                return                          # dismissed (or expired) meanwhile: never bring it back
             card["status"] = "ready"
             if better:
                 card["answer"] = better["answer"]
                 card["source"] = better["source"] or ("the web" if draft["lookup"] == "web" else "your apps")
             elif not card["answer"]:
                 card["answer"] = "I couldn't find that quickly."
-        self._update(card)
+            snapshot = dict(card)
+        self._update(snapshot)
 
     # -- ui
     def _show(self, card: dict) -> None:
@@ -620,6 +741,7 @@ class Copilot:
                 log.info("copilot card remove", exc_info=True)
 
     def dismiss(self, card_id: int) -> None:
+        """The card went (Dismiss, or it timed out on screen): a late lookup must not bring it back."""
         with self.lock:
             self.cards.pop(card_id, None)
 
@@ -630,6 +752,8 @@ class Copilot:
 
     def stop(self) -> None:
         self.stopped = True
+        if self.pool is not None:
+            self.pool.shutdown(wait=False, cancel_futures=True)
 
 
 # --- the real model, lookups and transcription -------------------------------------------------------------------
@@ -730,38 +854,34 @@ def _meta(folder: Path) -> dict:
         return {}
 
 
-def sweep_scratch(now: float | None = None) -> int:
-    """Delete scratch folders an earlier worker left behind (it was killed). -> how many."""
-    now = time.time() if now is None else now
-    n = 0
-    base = Path(tempfile.gettempdir())
-    try:
-        entries = list(base.iterdir())
-    except OSError:
-        return 0
-    for d in entries:
-        try:
-            if d.name.startswith(SCRATCH_PREFIX) and d.is_dir() and now - d.stat().st_mtime > SCRATCH_STALE:
-                shutil.rmtree(d, ignore_errors=True)
-                n += 1
-        except OSError:
-            continue
-    return n
+def _watchdog(worker_pid: int, recorder_pid: int, folder: Path) -> None:
+    """A tiny detached shell: when the worker is gone for any reason (even SIGKILL) it stops the recorder and deletes the
+    scratch folder, so the recording never outlives Copilot."""
+    import shlex
+    script = (f"while kill -0 {int(worker_pid)} 2>/dev/null; do sleep 2; done; kill {int(recorder_pid)} 2>/dev/null; "
+              f"sleep 1; rm -rf {shlex.quote(str(folder))}")
+    subprocess.Popen(["/bin/sh", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 class Audio:
     """Where the call's audio comes from: the meeting recorder's files while a recording runs, else a recorder of our
-    own into a scratch folder (deleted on close). Tail objects remember how far they have read."""
+    own into a scratch folder (deleted on close, and by a watchdog if the worker dies). `permit()` -> "" or the reason
+    this call must not be listened to (the user's "never record" rule). Tail objects remember how far they have read."""
 
-    def __init__(self, root: Path | None, recorder=None, spawn=None) -> None:
+    def __init__(self, root: Path | None, recorder=None, spawn=None, permit=None, watch=None) -> None:
         self.root = root
         self.recorder = recorder
         self.spawn = spawn or self._spawn
+        self.permit = permit
+        self.watch = watch or _watchdog
         self.folder: Path | None = None
         self.scratch: Path | None = None
         self.proc = None
         self.you = self.them = None
         self.failed = ""
+        self.closed = False
+        self.lock = threading.RLock()
 
     @staticmethod
     def _spawn(binary, out: Path, seconds: int):
@@ -774,38 +894,56 @@ class Audio:
         self.folder = folder
         self.you = meeting_live.Tail(folder / "you.wav")
         self.them = meeting_live.Tail(folder / "others.wav")
-        self.you.skip_to_end() if (folder / "you.wav").exists() else None
-        self.them.skip_to_end() if (folder / "others.wav").exists() else None
+        if (folder / "you.wav").exists():
+            self.you.skip_to_end()
+        if (folder / "others.wav").exists():
+            self.them.skip_to_end()
 
     def sync(self) -> None:
-        """Pick the source: a recording that started takes over from the scratch recorder; with neither, start scratch."""
-        recorded = recording_folder(self.root)
-        if recorded is not None:
-            if self.folder != recorded:
-                self._stop_scratch()
-                self._attach(recorded)
-            return
-        if self.folder is not None and self.scratch is None:
-            self.folder = None                       # the recording ended while the call goes on
-        if self.scratch is None and not self.failed:
-            self._start_scratch()
-        elif self.proc is not None and self.proc.poll() is not None:
-            self._stop_scratch()                     # the recorder died: start a new one next look
-            self.folder = None
+        """Pick the source: a recording that started takes over from the scratch recorder; with neither, start scratch.
+        Nothing happens once the audio is closed."""
+        with self.lock:
+            if self.closed:
+                return
+            recorded = recording_folder(self.root)
+            if recorded is not None:
+                if self.folder != recorded:
+                    self._stop_scratch()
+                    self._attach(recorded)
+                return
+            if self.folder is not None and self.scratch is None:
+                self.folder = None                   # the recording ended while the call goes on
+            if self.scratch is None and not self.failed:
+                self._start_scratch()
+            elif self.proc is not None and self.proc.poll() is not None:
+                self._stop_scratch()                 # the recorder died: start a new one next look
+                self.folder = None
 
     def _start_scratch(self) -> None:
+        reason = self.permit() if self.permit is not None else ""
+        if reason:
+            self.failed = reason
+            return
         binary = self.recorder() if callable(self.recorder) else self.recorder
         if binary is None:
             self.failed = "The meeting recorder (MintRecorder) is not installed, so Copilot has nothing to listen to."
             return
         folder = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
         os.chmod(folder, 0o700)
+        (folder / "worker.pid").write_text(str(os.getpid()))
         try:
             self.proc = self.spawn(binary, folder, MAX_RECORDING)
         except OSError as error:
             shutil.rmtree(folder, ignore_errors=True)
             self.failed = f"Copilot could not start the recorder: {error}"
             return
+        pid = getattr(self.proc, "pid", 0) or 0
+        if pid:
+            (folder / "recorder.pid").write_text(str(pid))
+            try:
+                self.watch(os.getpid(), pid, folder)
+            except Exception:
+                log.info("copilot watchdog did not start", exc_info=True)
         self.scratch = folder
         self.folder = folder
         from mint.tools import meeting_live
@@ -827,12 +965,14 @@ class Audio:
 
     def read(self) -> tuple[bytes, bytes]:
         """New audio since the last read: (yours, the others')."""
-        if self.you is None or self.them is None:
+        if self.closed or self.you is None or self.them is None:
             return b"", b""
         return self.you.read_new(), self.them.read_new()
 
     def close(self) -> None:
-        self._stop_scratch()
+        with self.lock:
+            self.closed = True
+            self._stop_scratch()
 
 
 # --- the worker --------------------------------------------------------------------------------------------------
@@ -947,27 +1087,72 @@ def _enabled_hint() -> str:
     return "Copilot is on: when someone asks you a question on the call, a private card suggests an answer."
 
 
+class _Guard:
+    """Only one start() at a time (a double click or two callers): an exclusive flock while it spawns and waits."""
+
+    def __init__(self) -> None:
+        self.fd: int | None = None
+
+    def take(self) -> bool:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        fd = os.open(STATE_DIR / START_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self.fd = fd
+        return True
+
+    def release(self) -> None:
+        if self.fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(self.fd)
+            self.fd = None
+
+
+def _wait_until(test, seconds: float) -> bool:
+    end = time.monotonic() + seconds
+    while True:
+        if test():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+
+
 def start() -> str:
-    """Turn Copilot on for this call. Starts the worker (one at a time)."""
+    """Turn Copilot on for this call: start the worker and wait until it holds its lock (so "on" is true), one starter at
+    a time."""
     from mint.core import prefs
     if is_on():
         return "Copilot is already on."
-    if not prefs.get("copilot"):
-        prefs.set("copilot", True)                  # asked for by the user, by voice or the button: on until they turn it off
+    guard = _Guard()
+    if not guard.take():                             # somebody else is starting it: wait for them
+        return "Copilot is already on." if _wait_until(is_on, START_WAIT) else "Copilot could not start."
     try:
-        from mint.core import config
-        from mint.tools import meetings
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
-        out = meetings.logs.open_capped(meetings.worker_log())
+        if is_on():
+            return "Copilot is already on."
+        if not prefs.get("copilot"):
+            prefs.set("copilot", True)               # asked for by the user, by voice or the button
         try:
-            subprocess.Popen([sys.executable, "-m", "mint.tools.copilot"], stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=out, env=env, cwd=str(config.PROJECT_ROOT), start_new_session=True)
-        finally:
-            out.close()
-    except Exception as error:
-        log.warning("copilot did not start", exc_info=True)
-        return f"Copilot could not start: {error}"
-    return _enabled_hint()
+            from mint.core import config
+            from mint.tools import meetings
+            env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+            out = meetings.logs.open_capped(meetings.worker_log())
+            try:
+                subprocess.Popen([sys.executable, "-m", "mint.tools.copilot"], stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=out, env=env, cwd=str(config.PROJECT_ROOT), start_new_session=True)
+            finally:
+                out.close()
+        except Exception as error:
+            log.warning("copilot did not start", exc_info=True)
+            return f"Copilot could not start: {error}"
+        if not _wait_until(is_on, START_WAIT):
+            return "Copilot could not start (the meeting worker log says why)."
+        return _enabled_hint()
+    finally:
+        guard.release()
 
 
 def stop() -> str:
@@ -976,7 +1161,7 @@ def stop() -> str:
         return "Copilot is already off."
     with contextlib.suppress(OSError):
         os.kill(pid, signal.SIGTERM)
-    return "Copilot is off."
+    return "Copilot is off." if _wait_until(lambda: not is_on(), STOP_WAIT) else "Copilot is stopping."
 
 
 def toggle() -> str:
@@ -1012,18 +1197,51 @@ class _Lock:
             self.fd = None
 
 
-def call_active() -> bool:
-    """Is a call app holding the microphone right now? (The same check Mint Lite's detector uses.)"""
+def call_info() -> dict | None:
+    """The call app holding the microphone right now ({"key", "name", "user"}), or None (the same check Mint Lite uses)."""
     from mint.tools import meetings
     from mint.voice import devices
     users = devices.mic_users()
     if not users:
-        return False
+        return None
     try:
         outputs = devices.output_bundles()
     except Exception:
         outputs = set()
-    return meetings.meeting_caller(users, outputs=outputs) is not None
+    return meetings.meeting_caller(users, outputs=outputs)
+
+
+def call_active() -> bool:
+    return call_info() is not None
+
+
+def permit_for(app: str, mode_fn=None, audit=None) -> str:
+    """"" when Copilot may listen to this call, else the reason. The user's record rule for the call's app or site applies
+    to Copilot too ("never" = nothing is captured, not even for text), and what was decided goes in the recording log."""
+    try:
+        if mode_fn is None:
+            from mint.tools import meeting_hooks
+            mode_fn = lambda a: meeting_hooks.record_mode(a, audit=False)  # noqa: E731
+        if audit is None:
+            from mint.tools import meeting_rules
+            audit = meeting_rules.audit
+        mode = mode_fn(app)
+    except Exception:
+        log.info("copilot rule check failed", exc_info=True)
+        return "Copilot could not check your recording rule for this call, so it is not listening."
+    key = ""
+    try:
+        from mint.tools import meeting_rules
+        key = meeting_rules.key_for(app, None)
+    except Exception:
+        pass
+    if mode == "never":
+        with contextlib.suppress(Exception):
+            audit("copilot_skipped", key, app, mode)
+        return f"Copilot is not listening to {app or 'this call'}: your rule for it is never record."
+    with contextlib.suppress(Exception):
+        audit("copilot_started", key, app, mode)
+    return ""
 
 
 def run_worker() -> int:
@@ -1054,8 +1272,16 @@ def run_worker() -> int:
     copilot = Copilot(user, names, real_think, real_lookup, ui, about=str(prefs.get("about_me") or "")[:400],
                       lookups_on=prefs.get("copilot_lookups") is not False)
     ui.on_dismiss = copilot.dismiss
-    audio = Audio(_root(), meetings.recorder_path)
-    loop = Loop(copilot, audio, call_active=call_active)
+    seen = {"app": ""}
+
+    def active() -> bool:
+        info = call_info()
+        if info:
+            seen["app"] = str(info.get("name") or "")
+        return info is not None
+
+    audio = Audio(_root(), meetings.recorder_path, permit=lambda: permit_for(seen["app"]))
+    loop = Loop(copilot, audio, call_active=active)
     done = threading.Event()
 
     def finish() -> None:
@@ -1069,27 +1295,42 @@ def run_worker() -> int:
             done.set()
             if loop.reason:
                 print(f"  {time.strftime('%H:%M:%S')} [copilot] {loop.reason}", flush=True)
+                if audio.failed:
+                    _tell(loop.reason)                   # not listening: the user is told why
             AppHelper.callAfter(AppHelper.stopEventLoop)
 
+    ticks = [0]
+
     def stay_on() -> None:
-        # Settings turned Copilot off, or this call is not wanted any more: quit (checked every 5 s, one pref read).
-        if prefs.get("copilot") is False and not done.is_set():
-            finish()
+        # Every second: a SIGTERM that arrived (Python runs its handler when this timer calls in, so stopping is
+        # prompt), and every fifth second whether Settings turned Copilot off.
+        ticks[0] += 1
+        if loop.stop_event.is_set() or (ticks[0] % 5 == 0 and prefs.get("copilot") is False):
+            if not done.is_set():
+                finish()
             return
-        AppHelper.callLater(5.0, stay_on)
+        AppHelper.callLater(1.0, stay_on)
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(ValueError, OSError):
             signal.signal(sig, lambda *_: finish())
-    threading.Thread(target=listen, name="copilot-listen", daemon=True).start()
-    AppHelper.callLater(5.0, stay_on)
+    listener = threading.Thread(target=listen, name="copilot-listen", daemon=True)
+    listener.start()
+    AppHelper.callLater(1.0, stay_on)
     try:
         AppHelper.runEventLoop(installInterrupt=False)
     finally:
         loop.stop_event.set()
+        listener.join(timeout=6.0)                       # the listener may be in sync(): close only after it is done
         audio.close()
         lock.release()
     return 0
+
+
+def _tell(text: str) -> None:
+    with contextlib.suppress(Exception):
+        from mint.tools import everyday
+        everyday.notify("Mint Copilot", text)
 
 
 def _root() -> Path | None:
@@ -1117,9 +1358,10 @@ def tool(args: dict) -> str:
     action = str(args.get("action") or "status").lower()
     if action == "on":
         text = start()
-        return ("DONE: " if text.startswith("Copilot is on") else "NOT DONE: ") + text
+        return ("DONE: " if is_on() else "NOT DONE: ") + text
     if action == "off":
-        return "DONE: " + stop()
+        text = stop()
+        return ("NOT DONE: " if is_on() else "DONE: ") + text
     return status()
 
 

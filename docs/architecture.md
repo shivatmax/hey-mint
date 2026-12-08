@@ -59,7 +59,7 @@ call pill's button. It reads the call's audio from the meeting recorder's files 
 recording, from a private scratch recorder (deleted when it ends); transcribes on the Mac when a speech model is
 installed; finds questions aimed at the user (name, nicknames, "you"); drafts a card with `llm.think`, then refines it
 with read-only connector (`connector_agent.ask`) and web (`web_answer`) lookups. Cards are text only and excluded from
-screen sharing. Pure parts (questions, dedupe, limits, card text) are tested without audio or a screen.
+screen sharing. The scratch recorder is stopped and deleted by a small watchdog shell if the worker dies, and `copilot_scratch` sweeps leftovers (at worker start and, in a one-shot process, at Lite start). The call app's "never record" rule stops Copilot listening too. Pure parts (questions, dedupe, limits, card text) are tested without audio or a screen.
 
 ## How a request flows
 
