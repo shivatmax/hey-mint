@@ -751,7 +751,8 @@ def _watch_call(rec: dict) -> None:
             active = _call_active(proc.pid, state)
         now = time.time()
         over = rec.get("call_over_at")          # the call app let go of the mic (call_ended)
-        seen = seen or bool(rec.get("in_call"))  # (a call noticed after the recording began belongs to it too)
+        if rec.get("in_call") and not seen:      # a call noticed after the recording began belongs to it too: it
+            seen, quiet_since = True, now        # is quiet from now, not from when the watcher started
         if active:
             seen, quiet_since = True, now
             rec.pop("call_over_at", None)

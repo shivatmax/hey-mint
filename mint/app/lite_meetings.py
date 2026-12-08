@@ -101,7 +101,7 @@ class Detector:
         now = self.clock()
         if not self.prefs_get("share_mic"):
             self.users_seen, self.holding = False, False          # (with call sharing off nothing new is offered, but a call being tracked
-            self.watch(None, now)             # still ends: its offer must not stay up, nor its recording run on)
+            self.watch(None, now, app_gone_known=False)     # still ends: its offer must not stay up)
             return POLL_AWAY
         try:
             users = self.users()
@@ -136,7 +136,7 @@ class Detector:
         """Somebody holds the microphone, or a call is being tracked: the 3 s look; else Lite may sleep on mic events."""
         return self.users_seen or bool(self.state["key"])
 
-    def watch(self, meeting: dict | None, now: float) -> str:
+    def watch(self, meeting: dict | None, now: float, app_gone_known: bool = True) -> str:
         """-> the app to offer once a meeting has held the mic for MEETING_DEBOUNCE seconds (once per call), else ""."""
         state = self.state
         if meeting is None:
@@ -151,7 +151,7 @@ class Detector:
                             self.m.call_ended(app_gone=False)
                         return ""
                     state.update(key="", since=0.0, offered=False, gone=0.0, family="", hidden=False)
-                    self.m.call_ended(app_gone=True)
+                    self.m.call_ended(app_gone=app_gone_known)   # (call sharing off: the app may still be on)
             return ""
         state["gone"] = 0.0
         if state["key"] != meeting["key"]:

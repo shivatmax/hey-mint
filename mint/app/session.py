@@ -922,6 +922,9 @@ class Mint:
             if not prefs.get("share_mic"):
                 if self._mic_lent_to or self._in_call:
                     self._call_over(app_gone=False)      # (sharing off says nothing about the app: it may still hold the mic)
+                from mint.tools import meetings
+                if not meetings.lite_owns():         # a call being tracked still ends: its offer must not go stale
+                    self._meeting_watch_step(None, time.monotonic(), False, app_gone_known=False)
                 continue
             try:
                 users = await asyncio.to_thread(audio_devices.mic_users)
@@ -1000,7 +1003,8 @@ class Mint:
             threading.Thread(target=look, daemon=True, name="meeting-check").start()
         return meetings.answer_for(getattr(self, "_meet_found", None), getattr(self, "_meet_set", None), users)
 
-    def _meeting_watch_step(self, meeting: dict | None, now: float, holding: bool = False) -> str:
+    def _meeting_watch_step(self, meeting: dict | None, now: float, holding: bool = False,
+                            app_gone_known: bool = True) -> str:
         """One poll of the meeting detector -> the app name to offer when a meeting has held the mic for
         MEETING_DEBOUNCE seconds (once per call), else ""."""
         from mint.tools import meetings
@@ -1019,7 +1023,7 @@ class Mint:
                             meetings.call_ended(app_gone=False)
                         return ""
                     state.update(key="", since=0.0, offered=False, gone=0.0, family="", hidden=False)
-                    meetings.call_ended(app_gone=True)
+                    meetings.call_ended(app_gone=app_gone_known)
             return ""
         state["gone"] = 0.0
         if state["key"] != meeting["key"]:

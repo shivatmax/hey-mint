@@ -1089,3 +1089,51 @@ def test_the_full_mints_call_over_paths_say_whether_the_app_let_go(monkeypatch):
     mint._in_call = "Slack"
     mint._call_over()                       # the call app stopped capturing
     assert calls == [False, True]
+
+
+# --- audit round 3 ---------------------------------------------------------------------------------------------------------
+
+def test_a_call_noticed_mid_recording_is_quiet_from_then_not_from_the_watchers_start(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 45)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5 if self.n else 600       # a 10 minute in-person recording first
+            self.n += 1
+            if self.n == 2:
+                meetings.call_started("Slack")
+            return self.n > 4                        # 15 s after the call was noticed: well inside the 45 s grace
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == [], "an in-person recording stopped seconds after a call was noticed"
+
+
+def test_lite_with_call_sharing_off_ends_the_offer_but_does_not_mark_the_recording_over(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    run(det, clock, 40)
+    assert meetings.on_call()
+    det.prefs_get = {"share_mic": False}.get
+    run(det, clock, 30)
+    assert meetings.on_call() == {}, "the offer must not stay up"
+    assert not rec.get("call_over_at"), "sharing off says nothing about the app: no stop mark"
+
+
+def test_the_full_mint_ends_a_stale_offer_when_call_sharing_goes_off(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    slack = {"key": "com.tinyspeck.slackmacgap", "name": "Slack",
+             "user": {"bundle": "com.tinyspeck.slackmacgap", "name": "Slack", "pid": 9}}
+    mint._meeting_watch_step(slack, 100.0)
+    mint._meeting_watch_step(None, 200.0, False, app_gone_known=False)
+    mint._meeting_watch_step(None, 220.0, False, app_gone_known=False)
+    assert calls == [False]
