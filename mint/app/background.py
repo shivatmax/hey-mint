@@ -665,8 +665,12 @@ _NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALR
 
 def _content(value) -> tuple:
     """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count)."""
-    text = unicodedata.normalize("NFC", str(value)).casefold()
-    return tuple(w for w in re.findall(r"\w+", text) if w not in _FILLER)
+    text = " ".join(unicodedata.normalize("NFC", str(value)).casefold().split())
+    if not text.isascii():
+        # Other alphabets and accents: marks and letters cannot be told apart safely by a regex (Devanagari vowel
+        # signs, Thai tones...), so only the very same words are the same question.
+        return (text,)
+    return tuple(w for w in re.findall(r"[a-z0-9]+", text) if w not in _FILLER)
 
 
 def similar(name: str, a: dict, b: dict) -> bool:

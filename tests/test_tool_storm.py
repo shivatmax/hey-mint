@@ -417,3 +417,17 @@ def test_a_dropped_permission_note_resets_the_turn_flags(mint):
     m._turn_open = m._nudge_turn = True
     m._drop_held_notes()
     assert m.__dict__.get("_held_notes") == [] and not m._turn_open and not m._nudge_turn
+
+
+@pytest.mark.parametrize("a,b", [
+    ("कोटा मौसम", "काटा मौसम"),
+    ("weather कि", "weather की"),
+    ("मौसम दिल्ली", "मौसम दिल्लो"),
+    ("हिंदी", "हुंदा"),
+])
+def test_combining_marks_make_a_different_question(a, b):
+    assert not background.similar("web_answer", {"question": a}, {"question": b})
+
+
+def test_the_same_hindi_question_is_the_same():
+    assert background.similar("web_answer", {"question": "दिल्ली का मौसम"}, {"question": "  दिल्ली  का मौसम "})
