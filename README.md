@@ -67,6 +67,7 @@ as a card - and every card has a × to close it.
 | “remember my manager is Meera”, “save how to do that as a skill” | Long-term memory and self-learned skills, both editable |
 | “watch this video: what's the aesthetic?”, “what did he say at 3:20?” | Understands a video (link, file or the one on screen) in seconds from its transcript and a few keyframes, with timestamps |
 | “every weekday at 9, brief me on my calendar and mail”, “when a PDF lands in Downloads, file it” | Automations: schedules, folder and app triggers, reminders before meetings |
+| *(on a call)* “turn on copilot” | Copilot: when someone asks you a question, a private text card suggests an answer (never spoken into the call) |
 | *(on a call, press ● on the orb)* “what did we decide in the Acme call?” | Meeting notes with no bot: the orb turns into a recorder (mic and video switches), then a transcript, decisions and action items; “what's been said so far?” mid-call |
 | *hold fn ⌃ and talk* | Talk to Mint without the wake word: let go and it works on what you said |
 | *hold fn and talk* | Dictation, Wispr-Flow style: let go and clean text is typed where your cursor is (fillers dropped, corrections applied, Hindi or English) |

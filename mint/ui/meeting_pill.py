@@ -3,7 +3,7 @@
 """The meeting pill of Mint Lite: a small dark capsule at the top of the screen, plain AppKit (no island, no notch).
 
     On a call:      "On a call?"  [● Record] [Not this call]
-    Recording:      ● title  12:34  [–] [×] [■]       – minimise to a dot and a clock, × hide (the recording goes on), ■ stop
+    Recording:      ● title  12:34  [Copilot] [–] [×] [■]       – minimise to a dot and a clock, × hide (the recording goes on), ■ stop
     Writing notes:  "Writing notes…"
     Notes ready:    "Notes ready · title"  [Open] [×]
 
@@ -37,6 +37,7 @@ DONE_SHOW = 12.0                   # seconds "Notes ready" stays
 ORANGE = (1.0, 0.65, 0.3)
 WORDS = {"stop": "Stop and save notes", "hide": "Hide the recorder (keeps recording)", "minimise": "Make it small",
          "expand": "Show the recorder", "record": "Record this meeting", "dismiss": "Not a meeting",
+         "copilot": "Copilot: suggests answers when someone asks you something (text only)",
          "open": "Open the notes", "close": "Close", "retry": "Try recording again"}          # tooltips and accessibility labels: real words
 
 
@@ -51,10 +52,11 @@ def layout(state: dict) -> list[tuple]:
     - pure, so it can be checked without a window."""
     mode = state.get("mode")
     title = str(state.get("title") or "")
+    pilot = [("button", "Copilot ●" if state.get("copilot") else "Copilot", "copilot")] if state.get("copilot_button") else []
     if mode == "recording" and state.get("view") == "mini":
         return [("dot", RED), ("clock",), ("button", "", "expand")]
     if mode == "recording":
-        return [("dot", RED), ("text", title or "Recording", TITLE_W, INK), ("clock",),
+        return [("dot", RED), ("text", title or "Recording", TITLE_W, INK), ("clock",), *pilot,
                 ("button", "–", "minimise"), ("button", "×", "hide"), ("button", "■", "stop")]
     if mode == "starting":
         return [("dot", DIM), ("text", "Starting…", None, INK)]
@@ -71,7 +73,7 @@ def layout(state: dict) -> list[tuple]:
             return [("dot", ORANGE), words, ("button", "Try again", "retry"), ("button", "Dismiss", "close")]
         return [("dot", ORANGE), words, ("button", "×", "close")]
     if mode == "offer":
-        return [("dot", RED), ("text", "On a call?", None, INK), ("button", "● Record", "record"),
+        return [("dot", RED), ("text", "On a call?", None, INK), ("button", "● Record", "record"), *pilot,
                 ("button", "Not this call", "dismiss")]
     return []
 
@@ -149,7 +151,8 @@ class Pill:
             self._hide()
             return
         items = layout(state)
-        signature = (state.get("mode"), state.get("view"), str(state.get("title") or ""))
+        signature = (state.get("mode"), state.get("view"), str(state.get("title") or ""), bool(state.get("copilot")),
+                     bool(state.get("copilot_button")))
         if signature != self.signature or self.panel is None:
             self._build(items)
             self.signature = signature

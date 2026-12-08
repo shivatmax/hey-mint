@@ -53,6 +53,14 @@ to two 16 kHz WAV files on one clock. `mint.tools.meetings` starts it when you c
 meeting, stops it, and transcribes both tracks in parallel. On-Mac speech detection sets the
 times, and Gemini writes the notes.
 
+**Mint Copilot** (`mint.tools.copilot`, cards in `mint.ui.copilot_card`) runs only while it is on, as one worker
+process (`python -m mint.tools.copilot`, a flock on `copilot.lock` says whether it lives), started by the voice tool or the
+call pill's button. It reads the call's audio from the meeting recorder's files (`meeting_live.Tail`) or, without a
+recording, from a private scratch recorder (deleted when it ends); transcribes on the Mac when a speech model is
+installed; finds questions aimed at the user (name, nicknames, "you"); drafts a card with `llm.think`, then refines it
+with read-only connector (`connector_agent.ask`) and web (`web_answer`) lookups. Cards are text only and excluded from
+screen sharing. Pure parts (questions, dedupe, limits, card text) are tested without audio or a screen.
+
 ## How a request flows
 
 1. **Wake.** `mint.voice.wake` scores 80 ms frames on device. With a trained voice,

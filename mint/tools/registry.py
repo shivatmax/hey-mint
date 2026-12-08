@@ -790,9 +790,10 @@ def _power_modules():
     from mint.tools import meeting_templates
     from mint.tools import meeting_window
     from mint.tools import meeting_voices
+    from mint.tools import copilot
     return (rewrite, sheets, tidy, teach, tutor, meetings, briefing, apple_shortcuts, screenshots, translate,
             mailtriage, macctl, screenrec, trackers, cards, dictation, video_edit, video_download, convert, notifications, undo, updater, agentapps, calc, merge, imagegen, shortcut_maker, apple_apps, connector_maker, hub, connector_agent, app_map, music, handoff, notch_agents, meet_call, file_ops, screen_operator,
-            meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer)
+            meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer, copilot)
 
 
 def tools() -> list[types.Tool]:  # noqa: F811
@@ -816,7 +817,7 @@ _SYNC.update({name: _power(name) for name in ("edit_selection", "make_spreadshee
                                                   "dictation", "edit_video", "video_info", "download_video", "ocr_copy",
                                                   "data_to_sheet", "convert_document", "transform_file", "operate",
                                                   "meeting_rules", "meeting_review", "meeting_search", "meeting_live",
-                                                  "note_templates", "meeting_notes", "meeting_voices")})
+                                                  "note_templates", "meeting_notes", "meeting_voices", "copilot")})
 
 
 # --- Tasks that last: sub-steps, replanning, resuming (tasks.py; run by the session) --

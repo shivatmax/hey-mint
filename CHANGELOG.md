@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mint Copilot:** on a call (recorded or not), say "turn on copilot" or press **Copilot** on the call pill. When someone
+  asks you a question, a private text card (not in screen shares, never spoken) suggests an answer, first from the call
+  so far, then refined with facts from your connected apps or the web. Same question once, rate limited, **Copy** and
+  **Dismiss**. Off by default (Settings > Meetings); no process runs while it is off.
+
 ## 0.9.9 (2026-12-08)
 
 - **The meeting action-items panel can be closed:** it has a **Close** button (Esc could not reach it, because the

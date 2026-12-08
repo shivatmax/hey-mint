@@ -3438,6 +3438,10 @@ class SettingsWindow:
         self._row_switch(page, "meeting_live", "Suggest actions during the call",
                          "When someone says \"create a ticket for this\", Mint suggests it - say \"OK, do it\". "
                          "Pauses in Low Power Mode.")
+        self._row_switch(page, "copilot", "Copilot on calls",
+                         "A Copilot button on the call pill, or say \"turn on copilot\". When someone asks you a "
+                         "question, a private card (not in screen shares) suggests an answer. Text only: Mint never "
+                         "speaks in the call.")
         self._row_switch(page, "meeting_review_panel", "Review action items after a call",
                          "A small panel: tick, edit or skip each item, and Mint does them. Nothing is sent before "
                          "you approve it.")

@@ -169,11 +169,11 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("tidy", "merge")},
     "meetings and Google Meet calls": {
         "label": "meetings",
-        "tools": ("meeting", "google_meet", "meeting_rules", "meeting_voices"),
+        "tools": ("meeting", "google_meet", "meeting_rules", "meeting_voices", "copilot"),
         "words": "meeting call record notes transcript zoom teams huddle facetime google meet join share screen "
                  "action items standup auto record always never rule rules recording log consent whatsapp slack "
-                 "speaker voice voices",
-        "prompts": ("meetings", "meet_call", "meeting_rules", "meeting_voices")},
+                 "speaker voice voices copilot co-pilot suggest answer question asked",
+        "prompts": ("meetings", "meet_call", "meeting_rules", "meeting_voices", "copilot")},
     "meeting notes, minutes, action items and past meetings": {
         "label": "meeting notes and action items",
         "tools": ("meeting_review", "meeting_live", "meeting_notes", "meeting_search", "note_templates"),
@@ -570,6 +570,7 @@ def _sources() -> dict:
     from mint.tools import meeting_templates
     from mint.tools import meeting_window
     from mint.tools import meeting_voices
+    from mint.tools import copilot
     from mint.agents import orchestrator
     found = dict(locals())
     return {name: module for name, module in found.items() if not name.startswith("_")}
