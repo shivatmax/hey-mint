@@ -20,6 +20,7 @@ Light on imports (Mint Lite): Foundation / Quartz only when called.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -98,10 +99,36 @@ def problems(key: str, usage="read", hotkeys="read") -> tuple[bool, bool]:
     return needs_fix(key, usage), shortcut_conflict(key, hotkeys)
 
 
-def _offer() -> dict:
+PENDING_FRESH = 180.0      # s: a "pending" answer (dialog open, fix running) counts only this long
+
+
+def _raw_offer() -> dict:
     from mint.core import prefs
     value = prefs.get(OFFER_KEY)
     return value if isinstance(value, dict) else {}
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _offer(now=None) -> dict:
+    """The remembered answer. A "pending" one (a dialog is open or the fix is running) counts only while it is fresh and
+    the process that wrote it is still alive; otherwise it is dropped and the record from before it is the answer."""
+    value = _raw_offer()
+    if str(value.get("answer") or "") != "pending":
+        return value
+    age = (time.time() if now is None else now) - float(value.get("at") or 0)
+    if 0 <= age < PENDING_FRESH and _alive(value.get("pid")):
+        return value
+    prev = value.get("prev")
+    return prev if isinstance(prev, dict) else {}
 
 
 def should_offer(key: str, reason: str = "auto", now=None, usage="read", hotkeys="read") -> bool:
@@ -110,10 +137,12 @@ def should_offer(key: str, reason: str = "auto", now=None, usage="read", hotkeys
     (at most once a day) and after an earlier fix that was undone. A "Not now" is otherwise respected: no nagging."""
     if not any(problems(key, usage, hotkeys)):
         return False
-    state = _offer()
+    state = _offer(now)
     answer = str(state.get("answer") or "")
     if not answer:
         return True
+    if answer == "pending":
+        return False                  # (fresh, by _offer: another dialog or fix is in progress)
     if reason != "happened":
         return False
     if state.get("boot") and str(state["boot"]) == str(boot_time()):
@@ -138,7 +167,19 @@ def record(answer: str, now=None, relogin: bool = False) -> None:
     value = {"answer": answer, "at": time.time() if now is None else now}
     if relogin:
         value["boot"] = boot_time()
+    if answer == "pending":
+        value["pid"] = os.getpid()
+        value["prev"] = _offer()          # kept whole (at, boot...): what comes back if this attempt dies or is cancelled
     prefs.set(OFFER_KEY, value)
+
+
+def clear_pending() -> None:
+    """The attempt failed before an answer (the dialog raised): put the earlier record back."""
+    from mint.core import prefs
+    raw = _raw_offer()
+    if str(raw.get("answer") or "") == "pending" and raw.get("pid") == os.getpid():
+        prev = raw.get("prev")
+        prefs.set(OFFER_KEY, prev if isinstance(prev, dict) else {})
 
 
 OFFER_HOOK = None      # set by the process that owns dictation (Lite, the full Mint): hook(reason) asks, on the main thread

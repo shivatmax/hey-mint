@@ -318,7 +318,7 @@ def test_dictation_shortcut_conflict_only_when_enabled_and_on_fn():
 
 
 def _state(monkeypatch, value):
-    monkeypatch.setattr(fn_key, "_offer", lambda: value)
+    monkeypatch.setattr(fn_key, "_offer", lambda now=None: value)
 
 
 def test_offer_is_made_once_then_a_not_now_is_respected(monkeypatch):
@@ -437,7 +437,7 @@ def test_shortcut_off_keeps_every_parameter_and_the_type(monkeypatch):
 def test_a_second_trigger_while_the_fix_runs_does_not_ask_again(monkeypatch):
     from mint.ui import fn_offer
     store, asked, pending_fix = {}, [], []
-    monkeypatch.setattr(fn_key, "_offer", lambda: store)
+    monkeypatch.setattr(fn_key, "_offer", lambda now=None: store)
     monkeypatch.setattr(fn_key, "problems", lambda key, *a: (True, False))
     monkeypatch.setattr(fn_key, "needs_fix", lambda key, usage="read": True)
     monkeypatch.setattr(fn_key, "shortcut_conflict", lambda key="fn", hotkeys="read": False)
@@ -471,3 +471,47 @@ def test_lite_checks_cheaply_and_only_when_it_owns_the_dictation_key(monkeypatch
     assert helper._offer_due("auto")
     monkeypatch.setattr(fn_key, "should_offer", lambda key, reason="auto", **k: False)
     assert not helper._offer_due("auto")                             # answered: fn_offer / AppKit are never imported
+
+
+def _raw(monkeypatch, value):
+    monkeypatch.setattr(fn_key, "_raw_offer", lambda now=None: value)
+
+
+def test_a_stale_pending_answer_does_not_suppress_the_offer(monkeypatch):
+    import os
+    kw = dict(usage=2, hotkeys={})
+    prev = {"answer": "declined", "at": 1000.0}
+    now = 200000.0
+    fresh = {"answer": "pending", "at": now - 30, "pid": os.getpid(), "prev": prev}
+    _raw(monkeypatch, fresh)
+    assert not fn_key.should_offer("fn", "auto", now=now, **kw)                # a dialog / fix is really in progress
+    assert not fn_key.should_offer("fn", "happened", now=now, **kw)
+    _raw(monkeypatch, {**fresh, "at": now - 400})                              # too old: the process died mid-way
+    assert fn_key._offer(now) == prev
+    assert fn_key.should_offer("fn", "happened", now=now, **kw)                # declined > a day ago: may ask again
+    assert not fn_key.should_offer("fn", "auto", now=now, **kw)                # (back to "declined": respected)
+    _raw(monkeypatch, {"answer": "pending", "at": now - 30, "pid": 2 ** 22 + 12345, "prev": {}})
+    monkeypatch.setattr(fn_key, "_alive", lambda pid: False)                   # its process is gone
+    assert fn_key._offer(now) == {}
+    assert fn_key.should_offer("fn", "auto", now=now, **kw)                    # nothing answered: ask
+
+
+def test_pending_keeps_the_earlier_record_and_an_exception_puts_it_back(monkeypatch):
+    from mint.core import prefs
+    from mint.ui import fn_offer
+    store = {"fn_offer": {"answer": "done", "at": 1000.0, "boot": "111"}}
+    monkeypatch.setattr(prefs, "get", lambda k, *a: store.get(k) if k != "shortcuts" else {"dictate": "fn"})
+    monkeypatch.setattr(prefs, "set", lambda k, v: store.__setitem__(k, v))
+    monkeypatch.setattr(fn_key, "boot_time", lambda: "222")
+    monkeypatch.setattr(fn_key, "problems", lambda key, *a: (True, False))
+    monkeypatch.setattr(fn_key, "should_offer", lambda key, reason="auto", **k: True)
+
+    def boom(title, text):
+        assert store["fn_offer"]["answer"] == "pending" and store["fn_offer"]["prev"]["boot"] == "111"
+        raise RuntimeError("no window server")
+    try:
+        fn_offer.offer("happened", key="fn", ask=boom)
+    except RuntimeError:
+        pass
+    assert store["fn_offer"] == {"answer": "done", "at": 1000.0, "boot": "111"}
+    assert fn_offer._showing == [False]

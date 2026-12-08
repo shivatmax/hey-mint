@@ -46,6 +46,9 @@ def offer(reason: str = "auto", key=None, ask=None, fix=None) -> bool:
     _showing[0] = True
     try:
         answer = (ask or _ask)(TITLE, wording(globe, shortcut))
+    except Exception:
+        fn_key.clear_pending()               # (no answer was given: the question may come back)
+        raise
     finally:
         _showing[0] = False
     if not answer:
