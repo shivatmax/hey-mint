@@ -443,6 +443,7 @@ _PLACES = {"desktop": HOME / "Desktop", "documents": HOME / "Documents", "downlo
            }
 _ROOTS = (HOME, Path("/tmp"), Path("/private/tmp"), Path("/Volumes"))
 from mint.core.safe_paths import _SECRET_DIRS, _SECRET_NAMES, _blocked, _password_field  # noqa: E402,F401 (one list for Mint and Lite)
+from mint.core import recent  # noqa: E402  (what was just listed or opened: short-term working context)
 
 
 def _short(path: Path) -> str:
@@ -1069,8 +1070,53 @@ def _preview(path: Path, chars: int = 90) -> str:
     return f'  "{head[:chars]}{"…" if len(head) > chars else ""}"' if head else ""
 
 
+_MEDIA = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mp3", ".m4a", ".wav", ".aiff", ".flac", ".aac"}
+_YEAR = re.compile(r"[\s.(\[_-]((?:19|20)\d\d)(?=[\s.)\]_-]|$)")
+_QUALITY = re.compile(r"\b(2160p|1080p|720p|480p|4k)\b", re.I)
+
+
+def _media_title(path: Path) -> str:
+    """'Hot Fuzz (2007) Dual Audio 720p.mkv' -> 'Hot Fuzz, 2007, 720p': the title, year and quality a release name
+    holds (instant: no file is opened). '' when the name has no year to anchor on."""
+    stem = recent.strip_release_prefix(path.stem)
+    stem = re.sub(r"[._]+", " ", stem) if stem.count(".") > 2 or "_" in stem else stem
+    found, title = None, ""
+    for match in _YEAR.finditer(" " + stem):           # a year at the start is the title ('1917 (2019)')
+        title = " ".join(re.sub(r"[(\[{]", " ", (" " + stem)[:match.start()]).split())
+        if title:
+            found = match
+            break
+    if found is None:
+        return ""
+    quality = _QUALITY.search(stem)
+    return f"{title}, {found.group(1)}" + (f", {quality.group(1).lower()}" if quality else "")
+
+
+def _durations(paths: list[Path]) -> dict[str, str]:
+    """Play time of audio and video files from Spotlight, one mdls call for all (about 0.1 s, capped at 2 s).
+    {} for files Spotlight has not read (it knows none of the .mkv files on some Macs)."""
+    media = [p for p in paths if p.suffix.lower() in _MEDIA][:40]
+    if not media:
+        return {}
+    try:
+        out = subprocess.run(["mdls", "-raw", "-name", "kMDItemDurationSeconds", *map(str, media)],
+                             capture_output=True, text=True, timeout=2, check=False).stdout.split("\0")
+    except Exception:
+        return {}
+    found = {}
+    for path, value in zip(media, out):
+        try:
+            seconds = int(float(value))
+        except ValueError:
+            continue
+        found[str(path)] = f"{seconds // 3600}h{seconds % 3600 // 60:02d}" if seconds >= 3600 else f"{seconds // 60} min"
+    return found
+
+
 def _listing(paths: list[Path], limit: int, preview: bool = False) -> str:
     rows = []
+    paths = [p for p in paths if not p.name.startswith(".")]
+    play = _durations(paths[:limit])
     for p in paths[:limit]:
         try:
             stat = p.stat()
@@ -1079,7 +1125,8 @@ def _listing(paths: list[Path], limit: int, preview: bool = False) -> str:
         if p.is_dir() and p.suffix != ".app":
             rows.append(f"- {_short(p)}/  (folder, modified {_when(stat.st_mtime)})")
         else:
-            rows.append(f"- {_short(p)}  ({_size(stat.st_size)}, modified {_when(stat.st_mtime)})"
+            extra = [x for x in (_media_title(p) if p.suffix.lower() in _MEDIA else "", play.get(str(p), "")) if x]
+            rows.append(f"- {_short(p)}  ({', '.join([_size(stat.st_size)] + extra)}, modified {_when(stat.st_mtime)})"
                         + (_preview(p) if preview else ""))
     return "\n".join(rows)
 
@@ -1231,6 +1278,7 @@ def find_files(args: dict) -> str:
         chosen = [p for p in entries if _kind_ok(p, kind)]
         chosen.sort(key=_mtime, reverse=True)
         _remember(chosen, "", folder.name or _short(folder))
+        recent.note_listing(_short(folder), [_listed(p) for p in chosen], folder.name, len(chosen), _folder_kind(chosen))
         more = f"\n({len(chosen) - limit} more not shown)" if len(chosen) > limit else ""
         if chosen:
             return f"{_short(folder)}: {len(chosen)} items, newest first:\n" + _listing(chosen, limit) + more
@@ -1250,9 +1298,34 @@ def find_files(args: dict) -> str:
             (". Try a shorter part of the name, a word from the folder it is in ('chrome build'), or folder=" 
              "a place to look in. Don't stop here: search again another way, or list the likely folder.")
     _remember(found, query, f"{len(found)} {'file' if len(found) == 1 else 'files'} for “{query}”")
+    recent.note_listing(f"search for '{query}'", [f"{_short(p)}" for p in found[:25]], query, len(found),
+                        _folder_kind(found))
     many = (f"\n({len(found) - limit} more. If none of these is it, add a word from the path the user mentioned - "
             f"e.g. '{query} chrome' - or pass folder=.)" if len(found) > limit else "")
     return f"{len(found)} found for '{query}' (exact names first, then newest):\n" + _listing(found, limit) + many
+
+
+def _folder_kind(paths: list[Path]) -> str:
+    """What most of a listing is: video, audio, image or doc ('' when mixed). recent.TOPICS names the words for it."""
+    counts: dict[str, int] = {}
+    paths = [p for p in paths if not p.name.startswith(".")]
+    for p in paths:
+        suffix = p.suffix.lower()
+        for kind, group in (("video", _KINDS["video"]), ("audio", _KINDS["audio"]), ("image", _KINDS["image"]),
+                            ("doc", _KINDS["doc"] | _KINDS["pdf"])):
+            if suffix in group:
+                counts[kind] = counts.get(kind, 0) + 1
+                break
+    if not counts:
+        return ""
+    kind, number = max(counts.items(), key=lambda item: item[1])
+    return kind if number * 2 > len(paths) else ""
+
+
+def _listed(path: Path) -> str:
+    """A file as the recent-context note names it: the title when the release name has one, else the name."""
+    title = _media_title(path) if path.suffix.lower() in _MEDIA else ""
+    return title or path.name + ("/" if path.is_dir() else "")
 
 
 def _others(entries: list[Path]) -> str:
@@ -1468,6 +1541,7 @@ def file_action(args: dict) -> str:
             done = subprocess.run(["open", "-a", app_path, str(path)], capture_output=True, text=True, check=False)
             if done.returncode:
                 return f"FAILED: {resolved} could not open {_short(path)} ({done.stderr.strip()[:120]})."
+            recent.note_opened(_short(path))
             return f"Opened {_short(path)} in {resolved}."
         ok = workspace.openURL_(NSURL.fileURLWithPath_(str(path)))
         if not ok:
@@ -1475,6 +1549,7 @@ def file_action(args: dict) -> str:
         hint = (" To change words in it, write_file mode=replace (find = the old words) edits the file itself, "
                 "keeping its formatting; a TextEdit window on it is reloaded to show the change, with nothing to "
                 "save." if path.suffix.lower() in RICH_EDIT and "unsaved changes" not in stale else "")
+        recent.note_opened(_short(path))
         return f"Opened {_short(path)}.{stale}{hint}"
     if action == "reveal":
         workspace.activateFileViewerSelectingURLs_([NSURL.fileURLWithPath_(str(path))])

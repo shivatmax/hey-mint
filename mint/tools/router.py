@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 
+from mint.core import recent
+
 log = logging.getLogger("mint.tools.router")
 
 MAX_GROUPS = 3
@@ -146,11 +148,10 @@ def _live_suggestion() -> bool:
         return False
 
 
-def by_words(request: str, limit: int = MAX_GROUPS) -> list[str]:
-    """Groups whose words, label, tools and how-to share words with the request (idf-weighted)."""
+def _rank(request: str) -> list[tuple[str, float, float]]:
+    """(group, score, share of the score that comes from the group's own words), best first. Idf-weighted: a word
+    only one group has counts more than one every group has."""
     from mint.tools import diet as tool_diet
-    if _LIVE_YES.fullmatch(" ".join(str(request or "").lower().split()).strip(" .!")) and _live_suggestion():
-        return [LIVE_FAMILY]                       # "OK, do it" right after an in-call suggestion (meeting_live.py)
     wanted = set(tool_diet._words(request)) - _CHAT
     if not wanted:
         return []
@@ -160,22 +161,43 @@ def by_words(request: str, limit: int = MAX_GROUPS) -> list[str]:
                                             f"{' '.join(info['tools'])}")),
                         set(tool_diet._words(tool_diet.guide(family))))
     total = len(docs)
-    scores = {}
+    ranked = []
     for family, (strong, weak) in docs.items():
-        score = 0.0
+        score = own = 0.0
         for word in wanted:
             have = sum(1 for s, w in docs.values() if word in s or word in w)
             if not have:
                 continue
             idf = math.log(1 + total / have)
             score += idf * (1.0 if word in strong else 0.25 if word in weak else 0.0)
+            own += idf if word in strong else 0.0
         if score > 0:
-            scores[family] = score
-    best = sorted(scores, key=lambda f: -scores[f])
-    if not best:
+            ranked.append((family, score, own))
+    return sorted(ranked, key=lambda r: -r[1])
+
+
+def by_words(request: str, limit: int = MAX_GROUPS) -> list[str]:
+    """Groups whose words, label, tools and how-to share words with the request (idf-weighted)."""
+    from mint.tools import diet as tool_diet
+    if _LIVE_YES.fullmatch(" ".join(str(request or "").lower().split()).strip(" .!")) and _live_suggestion():
+        return [LIVE_FAMILY]                       # "OK, do it" right after an in-call suggestion (meeting_live.py)
+    ranked = _rank(request)
+    if not ranked:
         return []
-    floor = max(scores[best[0]] * 0.5, 1.2)              # a lone common word ("open", "my") is no match
-    return [f for f in best if scores[f] >= floor][:limit]
+    floor = max(ranked[0][1] * 0.5, 1.2)              # a lone common word ("open", "my") is no match
+    return [f for f, score, _ in ranked if score >= floor][:limit]
+
+
+CLEAR_OWN = 2.0            # the best group's own words must weigh this much...
+CLEAR_LEAD = 1.8           # ...and the best must score this many times the runner-up, for the words to decide alone
+
+
+def clear_winner(request: str) -> bool:
+    """The words alone place the request: one group clearly ahead, on words that are its own."""
+    ranked = _rank(request)
+    if not ranked or ranked[0][2] < CLEAR_OWN:
+        return False
+    return len(ranked) == 1 or ranked[0][1] >= CLEAR_LEAD * ranked[1][1]
 
 
 # --- route -----------------------------------------------------------------------------------------------------
@@ -184,8 +206,52 @@ def _key(request: str) -> str:
     return " ".join(str(request or "").lower().split())[:300]
 
 
+MODEL_WAIT = 1.0           # seconds the model may take, and only when the words did not clearly decide
+
+
+def _family_of_label(label: str) -> str | None:
+    return next((f for f, info in _families().items() if info.get("label") == label), None)
+
+
+def _with_context(groups: list[str], request: str) -> tuple[list[str], str]:
+    """The recent context only ever ADDS: a follow-up also gets the files group (and, with nothing else to go
+    on, the previous request's groups). A group the words or the model chose is never taken away."""
+    if not recent.is_followup(request):
+        return groups, ""
+    source = ""
+    files = _family_of_label("files")
+    if not groups:
+        groups, source = recent.groups()[:MAX_GROUPS], "context"
+    if recent.listing() is not None and files and files not in groups:
+        groups = groups + [files]              # one more than MAX_GROUPS rather than push a chosen group out
+        source = source or "context"
+    return groups, source
+
+
+def decide_locally(request: str) -> Route | None:
+    """The groups for `request` without a model (a few ms), or None when only a model can tell:
+      1. words that clearly place it (one group far ahead on its own words) decide it;
+      2. a follow-up that names nothing new ("open it", "give me three in order") keeps the previous groups;
+      3. a short request without a job's words ("how are you") needs none.
+    The recent context is added on top (files, for a follow-up); nothing the words chose is removed."""
+    started = time.monotonic()
+    words = by_words(request)
+    if words and clear_winner(request):
+        groups, source = _with_context(words, request)
+        return Route(groups, source or "words", time.monotonic() - started)
+    if not words:
+        groups, source = _with_context([], request)
+        if groups:
+            return Route(groups, source or "words", time.monotonic() - started)
+        if len([w for w in str(request).split() if w.lower() not in _CHAT]) <= 3:
+            return Route([], "words", time.monotonic() - started)
+    return None
+
+
 def route(request: str, timeout: float = TIMEOUT) -> Route:
-    """The groups `request` needs (cached). The model gets `timeout` seconds; then the word match decides."""
+    """The groups `request` needs. Words that clearly place it decide at once (decide_locally, milliseconds, no
+    network); otherwise a model gets min(timeout, MODEL_WAIT) seconds and the word match (plus the recent context)
+    is the fallback. Model answers are cached per request; anything the recent context shaped is not."""
     key = _key(request)
     if not key:
         return Route()
@@ -194,26 +260,34 @@ def route(request: str, timeout: float = TIMEOUT) -> Route:
             _cache.move_to_end(key)
             return _cache[key]
     started = time.monotonic()
-    how = mode()
-    groups, source, late = None, "words", None
-    if how in ("jev", "gemini"):
-        job = _pool.submit(_by_jev if how == "jev" else _by_gemini, request)
-        try:
-            groups = job.result(timeout=timeout)
-            source = how if groups is not None else "words"
-        except FutureTimeout:
-            log.info("router: %s took over %.1f s", how, timeout)
-            late = job                      # its answer is cached when it comes, for the next look-up
-        except Exception:
-            log.exception("router %s failed", how)
-    if groups is None:
-        groups = by_words(request)
-    found = Route(groups, source, time.monotonic() - started)
-    print(f"  [router: {found.source}, {found.took:.2f} s -> {[_families()[g].get('label', g) for g in groups]}]",
-          flush=True)
+    contextual = recent.is_followup(request) or recent.listing() is not None
+    found = decide_locally(request)
+    late, how = None, mode()
+    if found is None:
+        groups, source = None, "words"
+        if how in ("jev", "gemini"):
+            wait = min(timeout, MODEL_WAIT)
+            job = _pool.submit(_by_jev if how == "jev" else _by_gemini, request)
+            try:
+                groups = job.result(timeout=wait)
+                source = how if groups is not None else "words"
+            except FutureTimeout:
+                log.info("router: %s took over %.1f s", how, wait)
+                late = job                  # its answer is cached when it comes, for the next look-up
+            except Exception:
+                log.exception("router %s failed", how)
+        if groups is None:
+            groups = by_words(request)
+        groups, added = _with_context(groups, request)
+        found = Route(groups, added if added and source == "words" else source, time.monotonic() - started)
+    else:
+        found.took = time.monotonic() - started
+    recent.note_groups(found.groups)
+    print(f"  [router: {found.source}, {found.took * 1000:.0f} ms -> "
+          f"{[_families()[g].get('label', g) for g in found.groups]}]", flush=True)
     if late is not None:
         late.add_done_callback(lambda job: _remember(key, job, how, started))
-    else:
+    elif not contextual and found.source in ("jev", "gemini"):
         _store(key, found)
     return found
 

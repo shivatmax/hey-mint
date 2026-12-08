@@ -25,6 +25,13 @@
   web question in other words) joins it instead of starting new work, at most two background reads of one tool run at
   once (a third waits its turn), and the answer of a read that went to the background is told to you once, in full. Different requests still
   run side by side, each under its own task number.
+- **Follow-ups understand what you were just looking at, and answer faster.** Mint now remembers the folder it just
+  listed or opened (`mint.core.recent`): "open it", "recommend from my local movies", "give me three, in order" mean
+  that folder, and the model is told so (and not to search the web or start a sub-agent for it); the context only
+  ever adds the files group and never removes a group the request needs. Folder listings show
+  the title, year and quality of movie files (and play time when Spotlight knows it). The tool router decides
+  from the request's words in a few milliseconds when one group is clearly ahead; any other request waits for a model
+  for at most one second (it used to wait 2 to 4 seconds), with the word match as the fallback.
 
 ## 1.0.2 (2026-12-08)
 

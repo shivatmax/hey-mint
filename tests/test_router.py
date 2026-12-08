@@ -12,13 +12,16 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Mint's tools import macOS frameworks")
 
 try:
-    from mint.core import guides
+    from mint.core import guides, recent
     from mint.tools import diet as tool_diet
     from mint.tools import extra as extra_tools
     from mint.tools import registry as tools
     from mint.tools import router
 except ImportError:
     from mint import extra_tools, guides, router, tool_diet, tools
+
+
+VAGUE = "do the blorp with the zorb please"      # no word of it names a group: only a model can place it
 
 
 def _family(label: str) -> str:
@@ -31,6 +34,7 @@ def _fresh(monkeypatch):
     tool_diet._on = True
     tool_diet.live_tools(tools.tools())
     router.reset()
+    recent.reset()
     monkeypatch.setattr(router, "mode", lambda: "words")
     yield
     router.reset()
@@ -66,10 +70,10 @@ def test_jev_ids_are_checked_against_the_real_list(monkeypatch):
     except ImportError:
         from mint import jev
     monkeypatch.setattr(jev, "rank", rank)
-    found = router.route("open my files")
+    found = router.route(VAGUE)
     names = list(tool_diet.FAMILIES)
     assert found.source == "jev" and found.groups == [names[1]]       # g999 does not exist; g0 is below the floor
-    assert router.route("open my files") is found and len(calls) == 1     # cached
+    assert router.route(VAGUE) is found and len(calls) == 1     # cached
     assert all(text.startswith(tuple(tool_diet.FAMILIES)) for text in calls[0].values())
 
 
@@ -82,11 +86,11 @@ def test_gemini_answer_is_parsed_and_checked(monkeypatch):
 
     class Models:
         def generate_content(self, model, contents, config):
-            assert "Request: play some jazz" in contents and config.max_output_tokens <= 100
+            assert "Request: do the blorp with the zorb please" in contents and config.max_output_tokens <= 100
             return pytypes.SimpleNamespace(text=json.dumps({"ids": ["g5", "bogus", "g5", "g2"]}))
     monkeypatch.setattr(llm, "client", lambda: pytypes.SimpleNamespace(models=Models()))
     monkeypatch.setattr(llm, "_busy", {})
-    found = router.route("play some jazz")
+    found = router.route(VAGUE)
     names = list(tool_diet.FAMILIES)
     assert found.source == "gemini" and found.groups == [names[5], names[2]]
 
@@ -100,10 +104,10 @@ def test_a_slow_model_falls_back_to_words_and_its_answer_is_kept(monkeypatch):
         time.sleep(0.4)
         return [names[files]]
     monkeypatch.setattr(router, "_by_jev", slow)
-    first = router.route("find the PDF I downloaded yesterday", timeout=0.05)
-    assert first.source == "words" and first.groups[0] == _family("files")
+    first = router.route(VAGUE, timeout=0.05)
+    assert first.source == "words" and first.groups == []
     time.sleep(0.6)
-    later = router.route("find the PDF I downloaded yesterday")
+    later = router.route(VAGUE)
     assert later.source == "jev" and later.groups == [names[files]]
 
 
