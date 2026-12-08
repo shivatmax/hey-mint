@@ -837,3 +837,120 @@ def test_a_later_successful_start_clears_an_old_did_not_start_notice():
     service.problem = ("Could not record", time.time(), None, True)
     service.run_start()
     assert service.problem is None
+
+
+# --- the call ends: whatever was going on, it stops (fix/meeting-stop-on-call-end) -------------------------------------------
+
+class FakeProc:
+    def __init__(self):
+        self.stdin = types.SimpleNamespace(write=lambda t: None, flush=lambda: None)
+        self.pid = 4242
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def live_recording(monkeypatch, in_call):
+    rec = {"proc": FakeProc(), "folder": Path("/nonexistent"), "title": "Weekly sync", "started": time.time(),
+           "eof": threading.Event(), "in_call": in_call}
+    monkeypatch.setattr(meetings, "_rec", rec)
+    stops = []
+    monkeypatch.setattr(meetings, "_finish_recording", lambda r, reason="": stops.append(reason))
+    monkeypatch.setattr(meetings, "_notify", lambda text: None)
+    return rec, stops
+
+
+def wait_for(cond, seconds=3.0):
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.02)
+    return bool(cond())
+
+
+def test_call_end_stops_a_recording_that_belongs_to_the_call(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    meetings.call_started("zoom.us")
+    meetings.call_ended()
+    assert wait_for(lambda: stops), "the recording kept running after the call ended"
+    assert stops == ["the call ended"] and rec.get("stopping")
+    assert meetings.on_call() == {}, "the offer must be gone too"
+
+
+def test_call_end_stops_a_recording_started_by_hand_before_the_call_was_noticed(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    meetings.call_started("Google Meet")          # the call is noticed while the recording runs: it belongs to it
+    assert rec["in_call"] is True
+    meetings.call_ended()
+    assert wait_for(lambda: stops)
+
+
+def test_call_end_leaves_an_in_person_recording_alone(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    meetings.call_ended()
+    time.sleep(0.2)
+    assert stops == [] and not rec.get("stopping")
+
+
+def test_detector_ends_the_call_and_its_recording_after_a_short_gap(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    answers = {"users": [{"pid": 7, "bundle": "us.zoom.xos"}], "meeting": ZOOM}
+    clock = [1000.0]
+    det = lite_meetings.Detector(users=lambda: answers["users"], caller=lambda u: answers["meeting"],
+                                 prefs_get={"share_mic": True, "meeting_offer": True}.get, clock=lambda: clock[0],
+                                 away=lambda: False, meetings=meetings, start=lambda: None)
+    monkeypatch.setattr(det, "offer", lambda app, now: meetings.call_started(app))
+    run(det, clock, 40)
+    assert meetings.on_call()
+    answers["users"], answers["meeting"] = [], None
+    run(det, clock, lite_meetings.GONE_AFTER + 6)
+    assert wait_for(lambda: stops), "still recording after the call left the microphone"
+    assert meetings.on_call() == {}
+    assert lite_meetings.GONE_AFTER <= 15
+
+
+def test_share_mic_off_still_ends_a_tracked_call():
+    det, fake, answers, clock, _ = detector()
+    run(det, clock, 40)
+    det.prefs_get = {"share_mic": False}.get
+    run(det, clock, 30)
+    assert ("call_ended",) in fake.calls, "the offer would stay up for ever"
+
+
+def test_a_muted_browser_call_is_not_an_ended_call():
+    def tabs(name):
+        return ("Google Meet", "Meet - Weekly sync")
+    key = "com.google.Chrome:Google Meet"
+    found = meetings.meeting_caller([], tabs=tabs, running={"com.google.Chrome"},
+                                    outputs={"com.google.chrome.helper"}, keep=key)
+    assert found and found["key"] == key and found["muted"]
+
+    def left(name):
+        return ("Google Meet", "You left the meeting - Meet")
+    assert meetings.meeting_caller([], tabs=left, running={"com.google.Chrome"},
+                                   outputs={"com.google.chrome.helper"}, keep=key) is None
+    assert meetings.meeting_caller([], tabs=tabs, running={"com.google.Chrome"}, outputs=set(), keep=key) is None
+
+
+def test_the_recorder_side_watch_counts_a_recording_started_inside_a_call_as_seen(monkeypatch):
+    seen = []
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    monkeypatch.setattr(meetings, "_stop", lambda rec, reason="": seen.append(reason) or "Stopped 'x'")
+    monkeypatch.setattr(meetings, "_notify", lambda text: None)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            return self.n > 6
+    rec = {"proc": FakeProc(), "eof": Eof(), "title": "x", "in_call": True}
+    monkeypatch.setattr(meetings, "_rec", rec)
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"]

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A recording now stops when the call ends, in every case:** Mint Lite only hid the offer when the call left the
+  microphone and left a recording running until the slower recorder-side check agreed (and never if that check had not
+  seen the call). The end of the call (15 seconds off the microphone, was 30) now stops any recording that belongs to
+  it - started automatically, from the offer, by voice or from the menu - writes its notes as usual and removes the
+  offer. A muted browser call is not taken for an ended one, a stopped recording is not offered again for the same
+  call, and turning call sharing off no longer leaves an offer up.
+
 ## 0.9.9 (2026-12-08)
 
 - **The meeting action-items panel can be closed:** it has a **Close** button (Esc could not reach it, because the

@@ -1007,7 +1007,7 @@ class Mint:
         if meeting is None:
             if state["key"]:
                 state["gone"] = state["gone"] or now
-                if now - state["gone"] >= 30.0:          # one call, not a flickering mic
+                if now - state["gone"] >= 15.0:          # one call, not a flickering mic
                     state.update(key="", since=0.0, offered=False, gone=0.0)
                     meetings.call_ended()
             return ""

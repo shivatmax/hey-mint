@@ -22,7 +22,8 @@ log = logging.getLogger("mint.lite.meetings")
 
 POLL = 3.0
 POLL_AWAY = 15.0
-GONE_AFTER = 30.0              # a call that left the mic this long is over (a flickering mic is one call)
+GONE_AFTER = 15.0              # a call off the mic this long is over (a flickering mic is one call): the offer
+                               # goes and a recording of the call stops
 OFFER_EVERY = 1800.0           # the spoken/typed offer is not repeated within this
 DONE_SHOW = 12.0
 RESUME_EVERY = 6 * 3600.0       # unfinished meetings are looked at this often (and at start and on wake)
@@ -69,7 +70,7 @@ class Detector:
             outputs = audio_devices.output_bundles()
         except Exception:
             outputs = set()
-        return self.m.meeting_caller(users, outputs=outputs)
+        return self.m.meeting_caller(users, outputs=outputs, keep=self.state["key"])
 
     @staticmethod
     def _prefs(key: str):
@@ -98,14 +99,16 @@ class Detector:
         """Look once. -> seconds until the next look."""
         now = self.clock()
         if not self.prefs_get("share_mic"):
-            return POLL_AWAY                  # (as the full Mint: with call sharing off the meeting check is off too)
+            self.users_seen = False           # (with call sharing off nothing new is offered, but a call being tracked
+            self.watch(None, now)             # still ends: its offer must not stay up, nor its recording run on)
+            return POLL_AWAY
         try:
             users = self.users()
         except Exception:
             return POLL
         self.users_seen = bool(users)
         meeting = None
-        if users:
+        if users or ":" in self.state["key"]:       # (a muted browser call: the mic is let go, its tab and sound are not)
             try:
                 meeting = self.caller(users)
             except Exception:
@@ -428,6 +431,7 @@ class Service:
             self.refresh()
 
     def stop_recording(self) -> None:
+        self.dismissed_call = (self.m.on_call() or {}).get("since")     # stopped by hand: the same call is not offered again
         threading.Thread(target=lambda: print(f"  [meeting stop] {self.m.stop()}", flush=True), daemon=True,
                          name="meeting-stop").start()
 
