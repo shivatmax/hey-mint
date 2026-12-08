@@ -5,6 +5,10 @@
 - **The meeting action-items panel can be closed:** it has a **Close** button (Esc could not reach it, because the
   panel never takes focus from the call, so it stayed on screen and on every Space), and it closes by itself a few
   seconds after every item is done or skipped. A failed item keeps it open.
+- **Mint no longer crashes when the microphone comes back on:** rebuilding the audio engine (after a pause, a device
+  change or a switch to echo cancellation) freed the old engine while the new one was being built, and macOS could
+  still deliver a queued notification to it (a crash in Apple's audio unit). The old engine is now kept for a few
+  seconds and released afterwards, and echo cancellation is switched on only once the new engine has settled.
 
 ## 0.9.8 (2026-12-07)
 

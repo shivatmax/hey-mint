@@ -59,6 +59,15 @@ _DUCK_MIN = 10                # AVAudioVoiceProcessingOtherAudioDuckingLevelMin
 MIN_GAP = 2.0                 # seconds between two rebuilds of the engine
 OUT_IDLE = 4.0                # the speaker side (plain-mic mode) pauses after this long with nothing to say
 
+# Use-after-free in AVFAudio (8 Dec 2026, SIGSEGV in AVAudioIOUnit::IOUnitPropertyListener on its dispatch queue):
+# waking from rest rebuilt the engine; the old engine was freed the moment `self.engine` was replaced, and the new
+# engine's plain IO unit was destroyed by setVoiceProcessingEnabled while the binding changes from connecting the
+# player were still queued - a property-listener block then ran against a freed unit. So a replaced engine (and its
+# nodes) is kept for RETIRE_FOR and released later, never during a build; and a voice-processing build lets the new
+# graph's queued notifications run (VP_SETTLE) before its plain unit is swapped for the voice-processing one.
+RETIRE_FOR = 10.0             # seconds a replaced engine is kept alive after a rebuild
+VP_SETTLE = 0.2               # seconds between connecting the player and enabling voice processing
+
 # Quiet bypass (Dec 2026, battery). With the voice lock on (and no plain-mic voiceprint) voice processing has to run
 # while Mint waits for "Hey Mint": the voiceprint was recorded through it. Running, its DSP cost ~25% of a core
 # (measured: plain mic 0.8%, voice processing 25%, voice processing bypassed 4.3%), mostly for silence. Bypassing it
@@ -101,6 +110,12 @@ def _audio_unit(node):
             pass
         return node.audioUnit()
 
+
+def _notification_center():
+    from Foundation import NSNotificationCenter
+    return NSNotificationCenter.defaultCenter()
+
+
 class VoiceAudio:
     # Quiet bypass state (QUIET_FOR); class defaults too, for engines made without __init__ (tests).
     idle_ok = False
@@ -123,6 +138,7 @@ class VoiceAudio:
     _retry_after = 0.0
     degraded = False
     on_degraded = None                         # callback(audio), once per run of failures
+    _retired: list | None = None               # [(token, (engine, out_engine, player, mic))] (RETIRE_FOR)
 
     def __init__(self, echo: str = "auto", input_uid: str = "", output_uid: str = "", defer: bool = False,
                  quiet_asleep: bool = True) -> None:
@@ -233,12 +249,15 @@ class VoiceAudio:
         # a single engine without voice processing cannot use different
         # devices for input and output (in testing the mic went silent, or
         # Mint's voice went to the chosen mic's device).
+        self._retire()                         # the old engine outlives this build (RETIRE_FOR)
         self.engine = A.AVAudioEngine.alloc().init()
         self.mic = self.engine.inputNode()
         self.out_engine = self.engine if want_vp else A.AVAudioEngine.alloc().init()
         self.player = A.AVAudioPlayerNode.alloc().init()
         self.out_engine.attachNode_(self.player)
         self.out_engine.connect_to_format_(self.player, self.out_engine.mainMixerNode(), self.play_format)
+        if want_vp:
+            time.sleep(VP_SETTLE)              # queued binding changes run before the plain unit is replaced
 
         self.echo_cancelled = False
         self.bypassed = False                  # a new unit processes; the room is learnt again (another mic?)
@@ -261,14 +280,36 @@ class VoiceAudio:
         self.in_format = self.mic.outputFormatForBus_(0)
         self.in_rate = float(self.in_format.sampleRate())
         # The engine stops itself when the audio setup changes; rebuild then.
-        from Foundation import NSNotificationCenter
-        center = NSNotificationCenter.defaultCenter()
+        center = _notification_center()
         self._observers = [center.addObserverForName_object_queue_usingBlock_(
             A.AVAudioEngineConfigurationChangeNotification, engine, None,
             lambda note: self._schedule_restart("the audio setup changed", device_change=True))
             for engine in {id(self.engine): self.engine, id(self.out_engine): self.out_engine}.values()]
         self.status = self._describe(in_id, out_id)
         log.info("audio: %s", self.status)
+
+    def _retire(self) -> None:
+        """Keep the engine being replaced (already stopped by _teardown) alive for RETIRE_FOR: AVFAudio can still
+        have property-listener blocks queued for its IO unit, and freeing it while the next engine binds to the
+        same devices crashed Mint (8 Dec). Released by _release_retired, under the build lock - never mid-build."""
+        old = tuple(o for o in (getattr(self, name, None) for name in ("engine", "out_engine", "player", "mic"))
+                    if o is not None)
+        if not old:
+            return
+        if self._retired is None:
+            self._retired = []
+        token = object()                       # the timer holds this, not the engine (freed under the lock)
+        self._retired.append((token, old))
+        timer = threading.Timer(RETIRE_FOR, self._release_retired, args=(token,))
+        timer.daemon = True
+        timer.start()
+
+    def _release_retired(self, token) -> None:
+        """Timer, RETIRE_FOR after _retire: drop that one entry. Dropping the last references frees the old engine
+        here, while no build can run."""
+        with self._build_lock:
+            if self._retired:
+                self._retired[:] = [entry for entry in self._retired if entry[0] is not token]
 
     def _wants_echo_cancel(self) -> bool:
         """Voice processing for this build: speakers (or forced on), and only in a conversation - asleep it would
@@ -380,9 +421,10 @@ class VoiceAudio:
                 self.out_engine.stop()
         except Exception:
             pass
-        from Foundation import NSNotificationCenter
-        for observer in self._observers:
-            NSNotificationCenter.defaultCenter().removeObserver_(observer)
+        if self._observers:
+            center = _notification_center()
+            for observer in self._observers:
+                center.removeObserver_(observer)
         self._observers = []
         self._started = False
         with self._lock:
