@@ -18,7 +18,7 @@ on:
 permissions: {contents: write}
 jobs:
   app:
-    runs-on: macos-latest
+    runs-on: macos-15
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
