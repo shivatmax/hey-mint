@@ -740,7 +740,7 @@ def test_real_questions_that_contain_logistics_words_are_questions(text):
 
 @pytest.mark.parametrize("text", [
     "Can you hear me?", "Alex, can you see my screen?", "Okay, does that make sense?", "Any questions?",
-    "Are you still there?", "Anything else?", "Can you share your screen?", "How are you?", "Is that okay with you?",
+    "Are you still there?", "Do you have any questions?", "Does that sound good?", "Do you have questions for me?", "Anything else?", "Can you share your screen?", "How are you?", "Is that okay with you?",
 ])
 def test_whole_sentence_logistics_are_not_questions(text):
     assert not cp.is_question(text)
@@ -771,7 +771,7 @@ def test_a_real_speech_slip_in_a_long_word_still_merges():
 
 def test_a_hung_lookup_marks_the_card_and_does_not_block_the_next(monkeypatch):
     import threading
-    monkeypatch.setattr(cp, "REFINE_TIMEOUT", 0.3)
+    monkeypatch.setattr(cp, "LOOKUP_TIMEOUT", 0.3)
     gate = threading.Event()
 
     def lookup(kind, q):
@@ -792,3 +792,42 @@ def test_a_hung_lookup_marks_the_card_and_does_not_block_the_next(monkeypatch):
     assert ("note", "Couldn't look it up") in copilot_card.layout(ui.updated[-1])
     gate.set()
     c.stop()
+
+
+def test_a_slow_but_successful_lookup_still_gets_its_rewrite_and_its_facts_show(monkeypatch):
+    import time
+
+    def lookup(kind, q):
+        time.sleep(0.4)                                   # most of the lookup's limit
+        return "LIN-42 is in review"
+
+    def think(p):
+        if "Facts just found" in p:
+            time.sleep(0.2)
+            return {"answer": "LIN-42 is in review.", "source": "Linear"}
+        return draft(lookup="apps", answer="Let me check.")
+    monkeypatch.setattr(cp, "LOOKUP_TIMEOUT", 0.6)
+    monkeypatch.setattr(cp, "REWRITE_TIMEOUT", 0.5)
+    c, ui = make(think, lookup)
+    c.hear("Them", "Alex, what is the status of the login fix?", 0.0)
+    assert ui.updated[-1]["status"] == "ready" and ui.updated[-1]["answer"] == "LIN-42 is in review."
+
+
+def test_when_the_rewrite_times_out_the_found_facts_are_shown(monkeypatch):
+    import time
+
+    def think(p):
+        if "Facts just found" in p:
+            time.sleep(1.0)
+            return {"answer": "late", "source": "x"}
+        return draft(lookup="apps", answer="Let me check.")
+    monkeypatch.setattr(cp, "REWRITE_TIMEOUT", 0.2)
+    c, ui = make(think, lambda k, q: "LIN-42 is in review")
+    c.hear("Them", "Alex, what is the status of the login fix?", 0.0)
+    last = ui.updated[-1]
+    assert last["status"] == "ready" and "LIN-42" in last["answer"] and last["source"] == "your apps"
+
+
+def test_bounded_does_not_start_without_time():
+    ran = []
+    assert cp._bounded(lambda: ran.append(1), 0) == (False, None) and ran == []

@@ -66,7 +66,8 @@ USER_ANSWERED_WORDS = 14        # you said this many words right after the quest
 USER_ANSWER_WINDOW = 15.0
 LOOKUPS_PER_10_MIN = 6
 LOOKUP_DEADLINE = 25.0
-REFINE_TIMEOUT = 20.0           # a card's lookup and rewrite together: after this it says it could not look it up
+LOOKUP_TIMEOUT = LOOKUP_DEADLINE + 3.0   # the lookup gets its own deadline (and a little grace), then gives up
+REWRITE_TIMEOUT = 15.0          # the model's rewrite with the facts has its own, separate limit
 GEMINI_PER_MINUTE = 10
 MAX_RECORDING = 4 * 3600        # scratch recorder length cap (seconds)
 START_WAIT = 6.0                # start() waits this long for the worker to take its lock
@@ -189,11 +190,11 @@ _LOGISTICS = [re.compile(p, re.IGNORECASE) for p in (
     r"(?:are|is) (?:you|we|everyone|everybody) (?:still )?(?:there|here|on|muted|frozen|good|ready|set|with me)",
     r"(?:am i|can i be|i am|i'm) (?:audible|muted|frozen|heard|breaking up)",
     r"(?:am i|are we) (?:on mute|sharing|recording)",
-    r"(?:does|do|did) (?:that|this|it|everything|all of that) (?:make sense|sound good|sound ok|sound okay|work|look ok|"
+    r"(?:does|do|did) (?:that|this|it|everything|all of that) (?:make sense|sound good|sounds good|sound ok|sound okay|work|look ok|"
     r"look okay|look good)(?: to (?:you|everyone|everybody|all))?",
     r"(?:is|are) (?:that|this|we|everything) (?:ok|okay|fine|right|correct|good|clear|alright)"
     r"(?: (?:with|for|to) (?:you|everyone|everybody|all))?",
-    r"(?:are there |do you have |any |got any )(?:more |other |further )?questions(?: so far| for me)?",
+    r"(?:are there |do you have (?:any )?|have you got |any |got any )(?:more |other |further )?questions(?: so far| for me)?",
     r"anything else(?: from (?:you|anyone|anybody))?",
     r"(?:are we|are you|is everyone|is everybody|shall we|should we|can we|could we|may we) (?:ready )?(?:to )?"
     r"(?:start|begin|get started|kick off|go|ready|starting|beginning)(?: now| yet)?",
@@ -201,7 +202,7 @@ _LOGISTICS = [re.compile(p, re.IGNORECASE) for p in (
     r"(?:can|could|would|will) you (?:please )?(?:unmute|mute|speak up|turn (?:on|off) your (?:camera|video|mic|microphone))",
     r"how(?: are you(?: doing)?| is it going|'s it going| was your (?:weekend|day|morning|holiday|trip|flight))"
     r"(?: today| doing| going)?",
-    r"(?:you know|right|okay|ok)",
+    r"(?:sounds good|sounds great|sounds fine|you know|right|okay|ok)",
 )]
 _TAGS = re.compile(r"^(?:right|ok|okay|yeah|yes|no|sure|huh|really|correct|true|cool|nice|good|mhm|hm+)\??$",
                    re.IGNORECASE)
@@ -753,13 +754,12 @@ class Copilot:
 
     def _refine(self, card: dict, draft: dict, window: str) -> None:
         query = draft["lookup_query"] or card["question"]
-        end = time.monotonic() + REFINE_TIMEOUT
         with self.lock:
             allowed = self.limit.lookup_ok(self.clock())
         facts, timed_out = "", False
         if allowed:
             try:
-                ok, value = _bounded(lambda: self.lookup(draft["lookup"], query), end - time.monotonic())
+                ok, value = _bounded(lambda: self.lookup(draft["lookup"], query), LOOKUP_TIMEOUT)
                 timed_out = not ok
                 facts = clean_facts(value) if ok else ""
             except Exception:
@@ -769,8 +769,7 @@ class Copilot:
             prompt = REFINE.format(user=self.user or "the user", question=card["question"], answer=card["answer"],
                                    source=draft["lookup"], facts=facts, window=window[-2500:])
             try:
-                ok, value = _bounded(lambda: self.think(prompt), end - time.monotonic())
-                timed_out = timed_out or not ok
+                ok, value = _bounded(lambda: self.think(prompt), REWRITE_TIMEOUT)
                 better = parse_refine(value) if ok else None
             except Exception:
                 log.info("copilot refine failed", exc_info=True)
@@ -781,6 +780,9 @@ class Copilot:
             if better:
                 card["answer"] = better["answer"]
                 card["source"] = better["source"] or ("the web" if draft["lookup"] == "web" else "your apps")
+            elif facts:                                      # found, but the rewrite failed or was slow: show what was found
+                card["answer"] = _clean_line(facts, ANSWER_MAX)
+                card["source"] = "the web" if draft["lookup"] == "web" else "your apps"
             else:
                 if timed_out:
                     card["status"] = "unavailable"          # "Couldn't look it up": the quick answer stays
@@ -831,6 +833,8 @@ class Copilot:
 def _bounded(fn, seconds: float):
     """Run fn() for at most `seconds`: (True, its result), or (False, None) when it is still running (it is left to finish
     on its own daemon thread and its answer ignored). A failure inside it is raised."""
+    if seconds <= 0:
+        return False, None                       # no time left: do not even start
     box: dict = {}
 
     def run() -> None:
