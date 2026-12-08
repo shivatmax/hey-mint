@@ -1274,7 +1274,7 @@ def find_files(args: dict) -> str:
         chosen = [p for p in entries if _kind_ok(p, kind)]
         chosen.sort(key=_mtime, reverse=True)
         _remember(chosen, "", folder.name or _short(folder))
-        recent.note_listing(_short(folder), [_listed(p) for p in chosen], folder.name, len(chosen))
+        recent.note_listing(_short(folder), [_listed(p) for p in chosen], folder.name, len(chosen), _folder_kind(chosen))
         more = f"\n({len(chosen) - limit} more not shown)" if len(chosen) > limit else ""
         if chosen:
             return f"{_short(folder)}: {len(chosen)} items, newest first:\n" + _listing(chosen, limit) + more
@@ -1294,10 +1294,27 @@ def find_files(args: dict) -> str:
             (". Try a shorter part of the name, a word from the folder it is in ('chrome build'), or folder=" 
              "a place to look in. Don't stop here: search again another way, or list the likely folder.")
     _remember(found, query, f"{len(found)} {'file' if len(found) == 1 else 'files'} for “{query}”")
-    recent.note_listing(f"search for '{query}'", [f"{_short(p)}" for p in found[:25]], query, len(found))
+    recent.note_listing(f"search for '{query}'", [f"{_short(p)}" for p in found[:25]], query, len(found),
+                        _folder_kind(found))
     many = (f"\n({len(found) - limit} more. If none of these is it, add a word from the path the user mentioned - "
             f"e.g. '{query} chrome' - or pass folder=.)" if len(found) > limit else "")
     return f"{len(found)} found for '{query}' (exact names first, then newest):\n" + _listing(found, limit) + many
+
+
+def _folder_kind(paths: list[Path]) -> str:
+    """What most of a listing is: video, audio, image or doc ('' when mixed). recent.TOPICS names the words for it."""
+    counts: dict[str, int] = {}
+    for p in paths:
+        suffix = p.suffix.lower()
+        for kind, group in (("video", _KINDS["video"]), ("audio", _KINDS["audio"]), ("image", _KINDS["image"]),
+                            ("doc", _KINDS["doc"] | _KINDS["pdf"])):
+            if suffix in group:
+                counts[kind] = counts.get(kind, 0) + 1
+                break
+    if not counts:
+        return ""
+    kind, number = max(counts.items(), key=lambda item: item[1])
+    return kind if number * 2 > len(paths) else ""
 
 
 def _listed(path: Path) -> str:

@@ -63,7 +63,8 @@ FAMILIES: dict[str, dict] = {
         "label": "chat apps",
         "tools": (),
         "words": "chat message messages telegram whatsapp slack discord signal bot botfather dm channel group "
-                 "conversation contact send reply text texts texting imessage post dm",
+                 "conversation contact send reply text texts texting imessage post dm mom mum dad wife husband "
+                 "friend boss sister brother",
         "prompts": ("guides.CHAT_APPS",)},
     "the web: searching, reading pages, browser tabs, tasks on websites, Chrome accounts": {
         "label": "web, browser and websites",

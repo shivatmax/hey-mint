@@ -55,6 +55,7 @@ def _listed():
 ])
 def test_followups_decide_without_a_model_and_stay_on_files(text):
     _listed()
+    router.by_words("warm the guide texts")      # the first call reads them from disk
     started = time.monotonic()
     found = router.route(text)                       # a model call would raise
     assert time.monotonic() - started < 0.3
@@ -186,3 +187,48 @@ def test_snapshot_only_reaches_a_context_pack_for_a_followup_or_the_files_group(
     assert "Recent context" in extra._gather_context("open the first one", False)[0]
     web = tool_diet.find_for_request("browser", request="go to the website and read the top story")
     assert "Recent context" not in web
+
+
+# --- the user's own phrasings, right after opening the movies folder --------------------------------------------
+
+def _movies_folder():
+    recent.note_listing("~/Downloads/Media/Movies", MOVIES, "Movies", 14, kind="video")
+    recent.note_groups([next(f for f, i in tool_diet.FAMILIES.items() if i.get("label") == "files")])
+
+
+@pytest.mark.parametrize("text", [
+    "Tell me brief about which movie I can watch, I want a fun comedy action movie",
+    "Recommend a fun comedy action movie I can watch",
+    "which film should I put on tonight",
+    "any good videos in there for a rainy evening that is long enough to fill the whole afternoon please",
+])
+def test_a_request_about_what_the_folder_holds_is_about_the_listing(monkeypatch, text):
+    _words_only(monkeypatch)
+    _movies_folder()
+    assert recent.is_followup(text)
+    assert "files" in _label(router.route(text))
+    from mint.tools import extra
+    assert "Hot Fuzz" in extra._gather_context(text, False)[0]
+
+
+@pytest.mark.parametrize("kind,word", [("audio", "Play me a song"), ("image", "show the best photo"),
+                                       ("video", "pick a film")])
+def test_folder_kind_and_plural_stems_match(kind, word):
+    recent.note_listing("~/x", ["a"], "Stuff", 3, kind=kind)
+    assert recent.is_followup(word)
+
+
+def test_plural_titles_match_singular_requests():
+    recent.note_listing("~/Music", ["a"], "Songs", 3)
+    assert recent.is_followup("which song is the shortest")
+
+
+def test_a_timer_is_still_not_about_the_movies():
+    _movies_folder()
+    assert not recent.is_followup("set a timer for five minutes")
+    assert not recent.is_followup("remind me to call the dentist tomorrow morning and then book a table for two")
+
+
+def test_text_my_mom_falls_back_to_chat_apps_alone(monkeypatch):
+    _words_only(monkeypatch)
+    assert _label(router.route("text my mom that I am coming")) == ["chat apps"]

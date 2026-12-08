@@ -31,11 +31,12 @@ def _fresh(entry, max_age: float = MAX_AGE):
     return entry if entry and time.monotonic() - entry["at"] <= max_age else None
 
 
-def note_listing(where: str, names: list[str], title: str = "", total: int | None = None) -> None:
+def note_listing(where: str, names: list[str], title: str = "", total: int | None = None, kind: str = "") -> None:
     """A folder was listed (or files found): `where` is the folder as the user sees it (~/Downloads/Movies)."""
     with _lock:
         _state["listing"] = {"where": where, "names": list(names)[:NAMES], "title": title,
-                             "total": total if total is not None else len(names), "at": time.monotonic()}
+                             "total": total if total is not None else len(names), "kind": kind,
+                             "at": time.monotonic()}
 
 
 def note_opened(path: str) -> None:
@@ -81,23 +82,45 @@ _ONLINE = re.compile(r"\b(web|online|internet|google|search the|look up|latest|n
 FOLLOWUP_WORDS = 14
 
 
+# What a folder of one kind is called: "movies", "films" and "videos" are the same folder.
+TOPICS = {"video": {"movie", "film", "video", "show", "series", "episode", "watch", "cinema", "clip"},
+          "audio": {"song", "music", "track", "album", "playlist", "listen", "audio", "podcast"},
+          "image": {"photo", "picture", "image", "pic", "screenshot", "wallpaper"},
+          "doc": {"document", "doc", "pdf", "file", "paper", "report", "note"}}
+TOPIC_WORDS = 25           # a topic match with the open folder counts in a request this long
+
+
+def _stem(word: str) -> str:
+    for end in ("ies", "es", "s"):
+        if len(word) > len(end) + 2 and word.endswith(end):
+            return word[:-len(end)] + ("y" if end == "ies" else "")
+    return word
+
+
 def _mentions_listing(text: str) -> bool:
-    """The request names something in the listing (its title word, "movies", or a file's title)."""
+    """The request is about what was listed: it names a word of the folder or a file title (movie ~ Movies), or
+    the kind of thing the folder holds (a folder of video files = movies, films, videos, "watch")."""
     lst = listing()
     if not lst:
         return False
-    named = set(re.findall(r"[a-z]{4,}", f"{lst['title']} {' '.join(lst['names'])}".lower()))
-    return any(w in named or w.rstrip("s") in named for w in re.findall(r"[a-z]{4,}", text))
+    named = {_stem(w) for w in re.findall(r"[a-z]{3,}", f"{lst['title']} {' '.join(lst['names'])}".lower())}
+    asked = {_stem(w) for w in re.findall(r"[a-z]{3,}", text)}
+    if asked & {w for w in named if len(w) >= 4}:
+        return True
+    return bool(asked & TOPICS.get(lst.get("kind") or "", set()))
 
 
 def is_followup(request: str) -> bool:
     """The request leans on the step before it: short, and it refers to the last result ("open it", "from those",
-    "the first one", "from my local movies") or names something in the listing. "Set a timer for five minutes"
-    does not, whatever was listed before."""
+    "the first one") - or, up to TOPIC_WORDS words, it is about what the folder holds ("recommend a fun comedy I can
+    watch" right after a folder of movies). "Set a timer for five minutes" is neither, whatever was listed."""
     text = " ".join(str(request or "").lower().split())
-    if not text or not (listing() or groups()) or len(text.split()) > FOLLOWUP_WORDS:
+    if not text or not (listing() or groups()):
         return False
-    return bool(_REFERENCE.search(text)) or _mentions_listing(text)
+    count = len(text.split())
+    if count <= FOLLOWUP_WORDS and _REFERENCE.search(text):
+        return True
+    return count <= TOPIC_WORDS and _mentions_listing(text)
 
 
 def wants_online(request: str) -> bool:
