@@ -663,18 +663,33 @@ _NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALR
                   "REFUSED", "PERMISSION", "UNVERIFIED", "Not confirmed")
 
 
+_MEANING_SYMBOLS = set("%\u2030\u2031\u00b0+\u00d7\u00f7=<>\u00b1\u2212")    # % per-mille ° + × ÷ = < > ± minus
+_DROPPED_FORMAT = set("\ufe00\ufe01\ufe02\ufe03\ufe04\ufe05\ufe06\ufe07\ufe08\ufe09\ufe0a\ufe0b\ufe0c\ufe0d\ufe0e"
+                      "\ufe0f\u20e3")
+
+
 def _content(value) -> tuple:
     """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count).
-    Punctuation, quotes, dashes and emoji are not words. Text with combining marks (Devanagari, Thai, Arabic...)
+    Quotes, dashes, punctuation and emoji are not words; currency signs, %, degrees and operators are (each is its
+    own token: dollars are not euros, % is not per-mille). Text with combining marks (Devanagari, Thai, Arabic...)
     cannot be split into words safely: there only the very same text is the same question."""
     text = unicodedata.normalize("NFKC", str(value)).casefold()
-    text = "".join(" " if (unicodedata.category(c)[0] in "PS" and c not in "+#") else c
-                   for c in text
-                   if unicodedata.category(c) != "Cf" and c not in "\ufe00\ufe01\ufe02\ufe03\ufe04\ufe05\ufe06"
-                   "\ufe07\ufe08\ufe09\ufe0a\ufe0b\ufe0c\ufe0d\ufe0e\ufe0f\u20e3")
+    text = re.sub(r"(?<=\d)-|-(?=\d)", "\u2212", text)          # a minus or range between numbers
+    out = []
+    for c in text:
+        kind = unicodedata.category(c)
+        if kind == "Cf" or c in _DROPPED_FORMAT:
+            continue
+        if kind == "Sc" or c in _MEANING_SYMBOLS:
+            out.append(f" {c} ")
+        elif kind[0] in "PS":
+            out.append(" ")
+        else:
+            out.append(c)
+    text = "".join(out)
     if any(unicodedata.category(c)[0] == "M" for c in text):
         return (" ".join(text.split()),)
-    return tuple(w for w in re.findall(r"[\w+#]+", text) if w not in _FILLER)
+    return tuple(w for w in text.split() if w not in _FILLER)
 
 
 def similar(name: str, a: dict, b: dict) -> bool:

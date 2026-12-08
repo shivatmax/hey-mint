@@ -444,3 +444,16 @@ def test_the_same_hindi_question_is_the_same():
 def test_punctuation_quotes_dashes_and_emoji_do_not_make_a_new_question(a, b):
     assert background.similar("web_answer", {"question": a}, {"question": b})
     assert background.similar("web_answer", {"question": b}, {"question": a})
+
+
+@pytest.mark.parametrize("a,b", [
+    ("iPhone price in $", "iPhone price in \u20ac"),
+    ("100$ to INR", "100\u20ac to INR"),
+    ("5% of 80", "5\u2030 of 80"),
+    ("temperature 20\u00b0 outside", "temperature 20 outside"),
+    ("what is 5+3", "what is 5-3"),
+    ("is 5 < 3", "is 5 > 3"),
+])
+def test_currency_percent_and_operators_are_part_of_the_question(a, b):
+    assert not background.similar("web_answer", {"question": a}, {"question": b})
+    assert not background.similar("web_answer", {"question": b}, {"question": a})
