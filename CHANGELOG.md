@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.2 (2026-12-08)
+
 - **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**
   by default (and recommended for the notch): hovering the notch is answered at once, for about 250-330 MB of memory.
   Everybody's saved choice is reset to Never once, on the first start of this version; a time picked in Settings
