@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Follow-ups understand what you were just looking at, and answer faster.** Mint now remembers the folder it just
+  listed or opened (`mint.core.recent`): "open it", "recommend from my local movies", "give me three, in order" mean
+  that folder, and the model is told so (and not to search the web or start a sub-agent for it). Folder listings show
+  the title, year and quality of movie files (and play time when Spotlight knows it). The tool router decides from
+  the request's words and that context in a few milliseconds, with no model call; only a request it cannot place waits
+  for a model, for at most one second (it used to wait 2 to 4 seconds, then fall back to the same word match).
+
 ## 1.0.2 (2026-12-08)
 
 - **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**

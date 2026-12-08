@@ -31,6 +31,8 @@ from pathlib import Path
 
 from google.genai import types
 
+from mint.core import recent
+
 log = logging.getLogger("mint.tools.diet")
 
 # Declared in every voice session (9 Oct: ~3k tokens with the instruction). Only what a turn needs at once: opening,
@@ -232,7 +234,7 @@ FAMILIES: dict[str, dict] = {
     "delegating to sub-agents (Astra, Luna, Sage, Cody)": {
         "label": "sub-agents",
         "tools": ("delegate_task",),
-        "words": "agent agents astra luna sage cody codex claude delegate ask give hand research build write "
+        "words": "agent agents astra luna sage cody codex claude delegate research build write "
                  "sub-agent team",
         "prompts": ("orchestrator.prompt_text", "orchestrator")},    # the roster (live) and the rules
     "orb expressions (smile, dance, wave)": {
@@ -1018,6 +1020,8 @@ def find_for_request(query: str, request: str | None = None) -> str:
     if not groups:
         return find(query)
     answer = pack(groups[:4], f"{query} {request}", again=True)
+    if answer and (note := recent.snapshot()):
+        answer += "\n\n" + note
     if answer and request:
         _kits.add(_request_key(request))
     return answer or find(query)

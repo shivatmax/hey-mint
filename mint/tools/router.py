@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 
+from mint.core import recent
+
 log = logging.getLogger("mint.tools.router")
 
 MAX_GROUPS = 3
@@ -184,8 +186,52 @@ def _key(request: str) -> str:
     return " ".join(str(request or "").lower().split())[:300]
 
 
+_OFFLINE_DROP = ("sub-agents", "web, browser and websites", "chat apps", "coding agents", "ChatGPT and Claude apps")
+MODEL_WAIT = 1.0           # seconds the model may take, and only when the words and the recent context decided nothing
+
+
+def _family_of_label(label: str) -> str | None:
+    return next((f for f, info in _families().items() if info.get("label") == label), None)
+
+
+def decide_locally(request: str) -> Route | None:
+    """The groups for `request` from its words and the recent context alone (no network, a few ms), or None when
+    only a model can tell. Order of reasons:
+      1. a follow-up that names nothing new ("open it", "give me three") keeps the previous groups;
+      2. words that clearly match a group decide it;
+      3. a short request without a job's words ("how are you") needs none.
+    A request about the user's own files drops the web, chat and agent groups unless it asks for them."""
+    started = time.monotonic()
+    followup = recent.is_followup(request)
+    groups = by_words(request)
+    source = "words"
+    if followup:
+        kept = [g for g in recent.groups() if g not in groups]
+        if not groups or recent.local_scope(request):
+            groups, source = groups + kept, "context"
+    if recent.listing() is not None and not recent.wants_online(request) and (
+            recent.local_scope(request) or _family_of_label("files") in groups):
+        files = _family_of_label("files")
+        dropped = {_family_of_label(label) for label in _OFFLINE_DROP}
+        groups = [g for g in groups if g not in dropped]
+        if files and files not in groups and (followup or recent.local_scope(request)):
+            groups.insert(0, files)
+    elif _family_of_label("files") in groups and not recent.wants_online(request):
+        dropped = {_family_of_label(label) for label in _OFFLINE_DROP}
+        if any(w in str(request).lower().split() for w in ("my", "local", "locally", "downloaded", "folder", "stored")):
+            groups = [g for g in groups if g not in dropped]
+    groups = groups[:MAX_GROUPS]
+    if groups:
+        return Route(groups, source, time.monotonic() - started)
+    if len([w for w in str(request).split() if w.lower() not in _CHAT]) <= 3:
+        return Route([], "words", time.monotonic() - started)
+    return None
+
+
 def route(request: str, timeout: float = TIMEOUT) -> Route:
-    """The groups `request` needs (cached). The model gets `timeout` seconds; then the word match decides."""
+    """The groups `request` needs. Words and the recent context decide at once (decide_locally); only a request
+    they cannot place waits for a model, for at most min(timeout, MODEL_WAIT) seconds. Plain-text answers are
+    cached; anything the recent context shaped is not (the same words mean something else a minute later)."""
     key = _key(request)
     if not key:
         return Route()
@@ -194,26 +240,31 @@ def route(request: str, timeout: float = TIMEOUT) -> Route:
             _cache.move_to_end(key)
             return _cache[key]
     started = time.monotonic()
-    how = mode()
-    groups, source, late = None, "words", None
-    if how in ("jev", "gemini"):
-        job = _pool.submit(_by_jev if how == "jev" else _by_gemini, request)
-        try:
-            groups = job.result(timeout=timeout)
-            source = how if groups is not None else "words"
-        except FutureTimeout:
-            log.info("router: %s took over %.1f s", how, timeout)
-            late = job                      # its answer is cached when it comes, for the next look-up
-        except Exception:
-            log.exception("router %s failed", how)
-    if groups is None:
-        groups = by_words(request)
-    found = Route(groups, source, time.monotonic() - started)
-    print(f"  [router: {found.source}, {found.took:.2f} s -> {[_families()[g].get('label', g) for g in groups]}]",
-          flush=True)
+    contextual = recent.is_followup(request) or recent.listing() is not None
+    found = decide_locally(request)
+    late, how = None, mode()
+    if found is None:
+        groups, source = None, "words"
+        if how in ("jev", "gemini"):
+            wait = min(timeout, MODEL_WAIT)
+            job = _pool.submit(_by_jev if how == "jev" else _by_gemini, request)
+            try:
+                groups = job.result(timeout=wait)
+                source = how if groups is not None else "words"
+            except FutureTimeout:
+                log.info("router: %s took over %.1f s", how, wait)
+                late = job                  # its answer is cached when it comes, for the next look-up
+            except Exception:
+                log.exception("router %s failed", how)
+        found = Route(groups or [], source, time.monotonic() - started)
+    else:
+        found.took = time.monotonic() - started
+    recent.note_groups(found.groups)
+    print(f"  [router: {found.source}, {found.took * 1000:.0f} ms -> "
+          f"{[_families()[g].get('label', g) for g in found.groups]}]", flush=True)
     if late is not None:
         late.add_done_callback(lambda job: _remember(key, job, how, started))
-    else:
+    elif not contextual:
         _store(key, found)
     return found
 
