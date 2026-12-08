@@ -55,6 +55,7 @@ def _listed():
 ])
 def test_followups_decide_without_a_model_and_stay_on_files(text):
     _listed()
+    recent.is_followup("recommend from my local movies")      # the step before: bare ranking asks continue it
     router.by_words("warm the guide texts")      # the first call reads them from disk
     started = time.monotonic()
     found = router.route(text)                       # a model call would raise
@@ -427,9 +428,37 @@ def _real_folder():
     "Tell me. The name. And order also. Like give me three recommendation in the order. And why?",
     "give me three recommendations", "rank them for me", "top 3 please", "give me the top five and why",
 ])
-def test_ranking_asks_after_a_listing_are_followups(text):
+def test_ranking_asks_after_a_followup_are_followups(text):
     _real_folder()
+    assert recent.is_followup("I just want to recommend from my local movies")      # the step before
     assert recent.is_followup(text)
+
+
+@pytest.mark.parametrize("text", [
+    "rank the cities by population", "give me three ideas for dinner", "top 5 songs this week",
+    "give me 3 reasons to learn python", "what are the top five restaurants near me", "give me two options for a gift",
+    "in order to fix this, restart the router", "give me three recommendations for a laptop",
+    "rank the best pizza places", "give me 5 names for my dog", "put the meeting in order", "top 3 stocks today",
+    "give me the top 3 headlines", "the biggest city in Europe",
+])
+def test_bare_ranking_phrases_are_not_followups_without_continuity(text):
+    _real_folder()
+    assert not recent.is_followup(text)
+
+
+def test_the_users_two_step_sequence_and_the_same_ask_later():
+    _real_folder()
+    storm = "Tell me. The name. And order also. Like give me three recommendation in the order. And why?"
+    assert not recent.is_followup(storm)
+    assert recent.is_followup("I just want to recommend from my local movies")
+    assert recent.is_followup(storm)
+    recent._state["followup_at"] -= 300                     # five minutes later
+    assert not recent.is_followup(storm)
+
+
+def test_ranking_that_names_the_listing_needs_no_continuity():
+    _real_folder()
+    assert recent.is_followup("rank those by year") and recent.is_followup("which of those is the shortest")
 
 
 @pytest.mark.parametrize("text", ["play kick ass", "play Kick-Ass", "play scott pilgrim", "play 21 jump street",

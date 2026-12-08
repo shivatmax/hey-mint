@@ -19,12 +19,12 @@ import time
 MAX_AGE = 900.0            # seconds a note stays "recent"
 NAMES = 25                 # file names kept from a listing
 _lock = threading.Lock()
-_state: dict = {"listing": None, "opened": None, "result": None, "groups": None}
+_state: dict = {"listing": None, "opened": None, "result": None, "groups": None, "followup_at": None}
 
 
 def reset() -> None:
     with _lock:
-        _state.update(listing=None, opened=None, result=None, groups=None)
+        _state.update(listing=None, opened=None, result=None, groups=None, followup_at=None)
 
 
 def _fresh(entry, max_age: float = MAX_AGE):
@@ -76,8 +76,7 @@ def listing() -> dict | None:
 
 _REFERENCE = re.compile(r"\b(those|these|that one|this one|the first|the second|the third|the last|"
                         r"the other|first one|second one|third one|last one|the folder|the list|the ones?|"
-                        r"from (?:my|the) (?:local |downloaded )?(?:list|folder|files?)|in order|ranked?|shortest|longest|biggest|"
-                        r"smallest|newest|oldest)\b")
+                        r"from (?:my|the) (?:local |downloaded )?(?:list|folder|files?))\b")
 # "it" and "them" refer back only as the object of an action ("open it", "tell me about them"), not in "what time is it".
 _OBJECT = re.compile(r"\b(?:open|play|read|show|send|share|attach|move|copy|delete|rename|reveal|summari[sz]e|watch|"
                      r"find|list|check|start|run|put|take|pick|choose|about|from|of|with) (?:me )?(?:it|them)\b")
@@ -108,8 +107,9 @@ CHOOSE_WORDS = 10
 _UNITS = r"(?! (?:minutes?|mins?|seconds?|hours?|days?|weeks?|months?|more|times?|percent|dollars?|bucks))"
 _RANKING = re.compile(r"\b(?:give me (?:the )?(?:top )?(?:two|three|four|five|\d+)\b" + _UNITS + r"|"
                       r"(?:two|three|four|five|\d+) (?:recommendations?|suggestions?|picks?|options?|choices)|"
-                      r"top (?:two|three|four|five|\d+)\b" + _UNITS + r"|in (?:the )?order|"
-                      r"rank(?:ed|ing)?\b|order also)")
+                      r"top (?:two|three|four|five|\d+)\b" + _UNITS + r"|in (?:the )?order(?! to\b)|"
+                      r"rank(?:ed|ing)?\b|order also|shortest|longest|biggest|smallest|newest|oldest)")
+CONTINUITY = 180.0         # seconds after a follow-up in which a bare ranking ask continues it
 RANKING_WORDS = 25
 _WEAK = ("the list", "the folder", "the ones", "the one")      # references that prove little on their own
 
@@ -257,7 +257,7 @@ def _another_group_is_clear(text: str) -> bool:
         return False
 
 
-def is_followup(request: str) -> bool:
+def _followup(request: str) -> bool:
     """The request leans on the step before it. Either it is short and refers to the last result ("open it", "from
     those", "the first one"), or - up to TOPIC_WORDS words - it names what the folder holds AND asks something of
     it ("recommend a fun comedy I can watch" after a folder of movies; not "set a timer for the movie"). Neither
@@ -274,10 +274,28 @@ def is_followup(request: str) -> bool:
     if count <= TOPIC_WORDS and _ASKS.search(text) and _mentions_listing(text):
         return not wants_online(text)
     if listing() is not None and count <= RANKING_WORDS and _RANKING.search(text):
-        return not wants_online(text) and not _another_group_is_clear(text)
+        # "rank the cities by population" is not about the listing: it must name it (these, the list, a title, a
+        # kind noun) or continue a follow-up from the last few minutes ("recommend from my movies" -> "three, in order").
+        about = bool(_REFERENCE.search(text) or _OBJECT.search(text) or _mentions_listing(text)) or _continuing()
+        return about and not wants_online(text) and not _another_group_is_clear(text)
     if listing() is not None and count <= CHOOSE_WORDS and _CHOOSE.search(text):
         return not wants_online(text) and not _another_group_is_clear(text)
     return False
+
+
+def _continuing() -> bool:
+    with _lock:
+        at = _state.get("followup_at")
+    return at is not None and time.monotonic() - at <= CONTINUITY
+
+
+def is_followup(request: str) -> bool:
+    """See _followup. A True answer is remembered for CONTINUITY seconds (conversation continuity)."""
+    found = _followup(request)
+    if found:
+        with _lock:
+            _state["followup_at"] = time.monotonic()
+    return found
 
 
 def wants_online(request: str) -> bool:
