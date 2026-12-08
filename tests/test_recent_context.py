@@ -405,3 +405,56 @@ def test_numeric_titles_are_followups(text):
     recent.note_listing("~/Stuff", names, "Stuff", 4)
     assert recent.is_followup(text)
     assert not recent.is_followup("play yts mx")
+
+
+# --- round 8: the user's real folder ----------------------------------------------------------------------------------
+
+REAL = ["Hot Fuzz (2007) Dual Audio {Hindi-English} 720p (10bit) Bluray ESub [BollyFlix].mkv",
+        "21.Jump.Street.2012.720p.BluRay.x264.(English With Subtitles).Vegamovies.NL.mkv",
+        "Kick-Ass (2010) English 720p BluRay 1GB ESub [BollYFlix].mkv",
+        "Scott Pilgrim Vs The World (2010) Dual Audio {Hindi-English} 720p BluRay ESubs [BollyFlix].mkv",
+        ".DS_Store", "video.mp4"]
+
+
+def _real_folder():
+    paths = [Path(n) for n in REAL]
+    recent.note_listing("~/Downloads/Media/Movies", [harness._listed(p) for p in paths], "Movies", len(paths),
+                        harness._folder_kind(paths))
+    recent.note_groups([next(f for f, i in tool_diet.FAMILIES.items() if i.get("label") == "files")])
+
+
+@pytest.mark.parametrize("text", [
+    "Tell me. The name. And order also. Like give me three recommendation in the order. And why?",
+    "give me three recommendations", "rank them for me", "top 3 please", "give me the top five and why",
+])
+def test_ranking_asks_after_a_listing_are_followups(text):
+    _real_folder()
+    assert recent.is_followup(text)
+
+
+@pytest.mark.parametrize("text", ["play kick ass", "play Kick-Ass", "play scott pilgrim", "play 21 jump street",
+                                  "open hot fuzz"])
+def test_hyphens_and_title_prefixes_match(text):
+    _real_folder()
+    assert recent.is_followup(text)
+
+
+def test_dotfiles_are_not_listed_or_titles():
+    _real_folder()
+    assert "ds store" not in " ".join(recent.listing()["names"]).lower()
+    assert recent.listing()["kind"] == "video"
+    assert harness._folder_kind([Path(".DS_Store"), Path(".a.txt"), Path("x.mkv")]) == "video"
+    assert not recent.is_followup("play ds store")
+
+
+def test_dotfiles_are_left_out_of_a_listing(tmp_path):
+    (tmp_path / ".DS_Store").write_bytes(b"x")
+    (tmp_path / "Heat (1995).mkv").write_bytes(b"x")
+    assert ".DS_Store" not in harness._listing([tmp_path / ".DS_Store", tmp_path / "Heat (1995).mkv"], 10)
+
+
+@pytest.mark.parametrize("text", ["what time is it", "show me the weather", "set a timer for five minutes",
+                                  "text mom the list", "give me three minutes", "play the dark ages"])
+def test_real_folder_negatives(text):
+    _real_folder()
+    assert not recent.is_followup(text)

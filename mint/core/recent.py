@@ -33,6 +33,7 @@ def _fresh(entry, max_age: float = MAX_AGE):
 
 def note_listing(where: str, names: list[str], title: str = "", total: int | None = None, kind: str = "") -> None:
     """A folder was listed (or files found): `where` is the folder as the user sees it (~/Downloads/Movies)."""
+    names = [n for n in names if not str(n).startswith(".")]
     with _lock:
         _state["listing"] = {"where": where, "names": list(names)[:NAMES], "title": title,
                              "total": total if total is not None else len(names), "kind": kind,
@@ -104,6 +105,12 @@ _CHOOSE = re.compile(r"\b(?:(?:which|best|pick|choose|favou?rite|top) (?:the )?o
                      r"what (?:should|can) (?:i|we) (?:watch|play|listen|read|see)|"
                      r"(?:something|anything|stuff|what|which)\b.*\bto (?:watch|play|listen|read))\b")
 CHOOSE_WORDS = 10
+_UNITS = r"(?! (?:minutes?|mins?|seconds?|hours?|days?|weeks?|months?|more|times?|percent|dollars?|bucks))"
+_RANKING = re.compile(r"\b(?:give me (?:the )?(?:top )?(?:two|three|four|five|\d+)\b" + _UNITS + r"|"
+                      r"(?:two|three|four|five|\d+) (?:recommendations?|suggestions?|picks?|options?|choices)|"
+                      r"top (?:two|three|four|five|\d+)\b" + _UNITS + r"|in (?:the )?order|"
+                      r"rank(?:ed|ing)?\b|order also)")
+RANKING_WORDS = 25
 _WEAK = ("the list", "the folder", "the ones", "the one")      # references that prove little on their own
 
 
@@ -186,10 +193,17 @@ def strip_release_prefix(name: str) -> str:
 def _title(name: str) -> str:
     """'The Dark Knight.mkv' -> 'the dark knight'; 'Hot Fuzz Dual Audio 720p [x].mkv' and 'Hot Fuzz, 2007, 720p' ->
     'hot fuzz': the words before the extension, the year, the quality and release tags."""
+    if str(name).startswith("."):
+        return ""
     text = strip_release_prefix(str(name)).lower().split(",")[0].strip().rstrip("/")
     text = re.sub(r"\.[a-z0-9]{2,4}$", "", text)
     text = re.sub(r"[._]+", " ", text)
     return " ".join(_head(text).split()).strip(" -")
+
+
+def _flat(text: str) -> str:
+    """Lower case, punctuation as spaces ('Kick-Ass' == 'kick ass'), apostrophes dropped."""
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", re.sub(r"['\u2019]", "", str(text).lower())).split())
 
 
 def _mentions_listing(text: str) -> bool:
@@ -204,22 +218,30 @@ def _mentions_listing(text: str) -> bool:
     if asked & (title | TOPICS.get(lst.get("kind") or "", set())):
         return True
     plain = _PHRASAL.sub(" ", text)           # "set up the printer" does not name a movie called Up
+    flat = _flat(plain)
     for name in lst["names"]:
-        found = _title(name)
+        found = _flat(_title(name))
         if len(found) < 2:
             continue
         spelled = re.escape(found)
-        if len(found.split()) >= 2 or len(found) >= 6:
-            if re.search(rf"(?<![a-z0-9]){spelled}(?![a-z0-9])", text):
+        words = found.split()
+        if len(words) >= 2 or len(found) >= 6:
+            if re.search(rf"(?<![a-z0-9]){spelled}(?![a-z0-9])", flat):
                 return True
+            # "play scott pilgrim" for "Scott Pilgrim Vs The World": a leading part of a long title
+            for k in range(len(words) - 1, 1, -1):
+                lead = " ".join(words[:k])
+                if len(words) >= 3 and len(lead.replace(" ", "")) >= 8 and \
+                        re.search(rf"(?<![a-z0-9]){re.escape(lead)}(?![a-z0-9])", flat):
+                    return True
         elif found in _PRONOUN_TITLES:             # "Us", "Me", "It": only with a kind noun ("the movie us")
-            if re.search(rf"\b{_TITLE_VERB} (?:the |a |my )?(?:movie|film|file|song|video) {spelled}\b", text):
+            if re.search(rf"\b{_TITLE_VERB} (?:the |a |my )?(?:movie|film|file|song|video) {spelled}\b", flat):
                 return True
         elif len(found) < 3:                       # "Up": it must end the request ("play up", "watch up the movie")
             if re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}"
-                         rf"(?: (?:the |a )?(?:movie|film|song|video|file|one))?(?: \(?\d{{4}}\)?)?\s*$", plain):
+                         rf"(?: (?:the |a )?(?:movie|film|song|video|file|one))?(?: \(?\d{{4}}\)?)?\s*$", flat):
                 return True
-        elif re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}\b", plain):
+        elif re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}\b", flat):
             return True
     return False
 
@@ -251,6 +273,8 @@ def is_followup(request: str) -> bool:
             return True
     if count <= TOPIC_WORDS and _ASKS.search(text) and _mentions_listing(text):
         return not wants_online(text)
+    if listing() is not None and count <= RANKING_WORDS and _RANKING.search(text):
+        return not wants_online(text) and not _another_group_is_clear(text)
     if listing() is not None and count <= CHOOSE_WORDS and _CHOOSE.search(text):
         return not wants_online(text) and not _another_group_is_clear(text)
     return False

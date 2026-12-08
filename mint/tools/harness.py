@@ -1115,6 +1115,7 @@ def _durations(paths: list[Path]) -> dict[str, str]:
 
 def _listing(paths: list[Path], limit: int, preview: bool = False) -> str:
     rows = []
+    paths = [p for p in paths if not p.name.startswith(".")]
     play = _durations(paths[:limit])
     for p in paths[:limit]:
         try:
@@ -1307,6 +1308,7 @@ def find_files(args: dict) -> str:
 def _folder_kind(paths: list[Path]) -> str:
     """What most of a listing is: video, audio, image or doc ('' when mixed). recent.TOPICS names the words for it."""
     counts: dict[str, int] = {}
+    paths = [p for p in paths if not p.name.startswith(".")]
     for p in paths:
         suffix = p.suffix.lower()
         for kind, group in (("video", _KINDS["video"]), ("audio", _KINDS["audio"]), ("image", _KINDS["image"]),
