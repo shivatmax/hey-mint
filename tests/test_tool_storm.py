@@ -457,3 +457,11 @@ def test_anything_but_the_same_text_is_a_different_question(a, b):
 def test_case_trailing_marks_quotes_and_politeness_are_the_same_question(a, b):
     assert background.similar("web_answer", {"question": a}, {"question": b})
     assert background.similar("web_answer", {"question": b}, {"question": a})
+
+
+def test_latest_in_a_news_question_does_not_switch_off_the_answered_cache():
+    from mint.app import background
+    assert not background._AGAIN.search("what's the latest news on Acme")
+    assert not background._AGAIN.search("is it up to date")
+    assert background._AGAIN.search("check again please")
+    assert background._AGAIN.search("refresh it")

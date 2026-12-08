@@ -660,7 +660,7 @@ _POLITE_END = ("please", "now")
 _QUOTES = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"',
            "\u201e": '"', "\u201f": '"'}
 _EDGE = " \t\n?!.,;:\"'"
-_AGAIN = re.compile(r"\b(again|re-?check|refresh|re-?run|retry|redo|once more|fresh|latest|up to date)\b", re.I)
+_AGAIN = re.compile(r"\b(again|re-?check|refresh|re-?run|retry|redo|once more|look again|check again)\b", re.I)
 _NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALREADY", "Cancelled", "Failed",
                   "REFUSED", "PERMISSION", "UNVERIFIED", "Not confirmed")
 
