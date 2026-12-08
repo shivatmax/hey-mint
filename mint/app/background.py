@@ -651,27 +651,58 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
 # 9 Dec, 00:52:53: a web_answer went to the background, the model asked the same question again, and again: 14 runs
 # (task-13..26) of one question in 17 seconds. A repeat of a call that is running, or just answered, joins it.
 FUZZY = {"web_answer", "ask_apps"}      # reads: the same question in other words is the same question
-SAME_TOOL_MAX = 2                        # background calls of one tool running at once (a third is refused)
+SAME_TOOL_MAX = 2                        # background reads of one tool at once; a third waits for a slot
 JOIN_DONE_FOR = 120.0                    # seconds an answer to a read stays good for the same question
-_STOP_WORDS = {"the", "a", "an", "of", "and", "to", "for", "in", "on", "with", "my", "me", "is", "are", "i",
-               "what", "which", "about", "from", "that", "this", "it", "or", "be", "can", "some", "any"}
+# Words that carry nothing for "is it the same question". Not "from", "to", "not", "vs", "for"...: they say which way.
+_FILLER = {"the", "a", "an", "of", "and", "in", "on", "my", "me", "is", "are", "i", "what", "which", "about", "that",
+           "this", "it", "or", "be", "can", "some", "any", "please", "why", "how", "now", "just", "tell", "give",
+           "show", "brief", "briefly", "also", "do", "you", "your", "us", "we"}
+_AGAIN = re.compile(r"\b(again|re-?check|refresh|re-?run|retry|redo|once more|fresh|latest|up to date)\b", re.I)
+_NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALREADY", "Cancelled", "Failed",
+                  "REFUSED", "PERMISSION", "UNVERIFIED", "Not confirmed")
 
 
-def _words(args: dict) -> set[str]:
-    text = " ".join(str(v) for k, v in (args or {}).items() if isinstance(v, (str, int, float)))
-    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP_WORDS}
+def _content(value) -> tuple:
+    """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count)."""
+    return tuple(w for w in re.findall(r"[a-z0-9]+", str(value).lower()) if w not in _FILLER)
 
 
 def similar(name: str, a: dict, b: dict) -> bool:
-    """The same call: identical arguments, or (for reads in FUZZY) mostly the same words."""
-    if dict(a or {}) == dict(b or {}):
+    """The same call: identical arguments, or (for reads in FUZZY) the same words in the same order, give or take
+    filler words. A different place, name, number, date or direction is a different question - a wrong 'same' gives a
+    wrong answer, a wrong 'different' only costs one more search."""
+    a, b = dict(a or {}), dict(b or {})
+    if a == b:
         return True
-    if name not in FUZZY:
+    if name not in FUZZY or set(a) != set(b):
         return False
-    wa, wb = _words(a), _words(b)
-    if not wa or not wb:
+    return all(_content(a[k]) == _content(b[k]) and _content(a[k]) for k in a)
+
+
+def cacheable(result: str) -> bool:
+    """An answer that may be given again: not an error, a refusal or a permission prompt."""
+    text = str(result or "").strip()
+    if not text or text.startswith(_NOT_AN_ANSWER):
         return False
-    return len(wa & wb) / len(wa | wb) >= 0.5
+    try:
+        from mint.core import permit
+        return not permit.from_result(text)
+    except Exception:
+        return True
+
+
+def asked_again() -> bool:
+    """The user's own words ask for a fresh look ("check again", "refresh")."""
+    try:
+        from mint.app import live
+        return bool(_AGAIN.search(live.request() or ""))
+    except Exception:
+        return False
+
+
+def answer_text(result: str) -> str:
+    from mint.core import untrusted
+    return untrusted.clip(" ".join(str(result or "").split()), 1500)
 
 
 def duplicate_of(name: str, args: dict) -> str:
@@ -680,24 +711,40 @@ def duplicate_of(name: str, args: dict) -> str:
         from mint.agents.runtime import hub
     except Exception:
         return ""
-    active = []
+    again = None
     for run in list(hub.runs.values()):
         if run.agent.get("runner") != "detached" or getattr(run, "tool", None) != name:
             continue
-        same = similar(name, run.tool_args, args)
+        if not similar(name, run.tool_args, args):
+            continue
         if run.active:
-            active.append(run)
-            if same:
-                return (f"ALREADY RUNNING as {run.id}: this same call is in the background. Do NOT call it again "
-                        "and do not wait: say in a few words that it is still going. Its answer comes to you "
-                        "once, when it ends.")
-        elif same and name in FUZZY and run.status == "done" and time.time() - (run.finished or 0) < JOIN_DONE_FOR:
-            return (f"ALREADY ANSWERED a moment ago ({run.id}), not repeated. Use this answer and say it to the "
-                    f"user now: {' '.join(str(run.result or '').split())[:1500]}")
-    if len(active) >= SAME_TOOL_MAX:
-        return (f"NOT RUN: {len(active)} {name} calls are already running in the background "
-                f"({', '.join(r.id for r in active)}). Wait for their answers instead of starting more.")
+            run.joined = True                  # whoever asked is promised its answer: report() says it loudly
+            return (f"ALREADY RUNNING as {run.id}: this same call is in the background. Do NOT call it again "
+                    "and do not wait: say in a few words that it is still going. Its answer comes to you "
+                    "once, when it ends.")
+        if name in FUZZY and run.status == "done" and time.time() - (run.finished or 0) < JOIN_DONE_FOR \
+                and cacheable(run.result):
+            again = asked_again() if again is None else again
+            if not again:
+                return (f"ALREADY ANSWERED a moment ago ({run.id}), not repeated. Use this answer and say it to "
+                        f"the user now: {answer_text(run.result)}")
     return ""
+
+
+async def wait_for_slot(name: str) -> None:
+    """A read waits here (before it starts) while SAME_TOOL_MAX of the same tool are already running in the
+    background: queued, not refused - it runs when one ends, and goes to the background itself if it waits long."""
+    try:
+        from mint.agents.runtime import hub
+    except Exception:
+        return
+    me = asyncio.current_task()
+    while True:
+        busy = [r for r in hub.runs.values() if r.active and r.agent.get("runner") == "detached"
+                and getattr(r, "tool", None) == name and getattr(r, "task_handle", None) is not me]
+        if len(busy) < SAME_TOOL_MAX:
+            return
+        await asyncio.sleep(0.25)
 
 
 def stop_job(run) -> None:
@@ -765,17 +812,22 @@ def report(run, status: str, result: str) -> str:
     result = " ".join(str(result or "").split())
     title = getattr(run, "title", "") or run.task[:60]
     if run.agent.get("runner") == "detached":
-        if getattr(run, "why", "") == "interrupted":
-            if status == "stopped":
-                return ""
+        joined = bool(getattr(run, "joined", False))      # a repeat of this call was told "it is running"
+        if status == "stopped":
+            if joined:
+                return (f"Background job {run.id} ({run.task[:120]}) was stopped before it answered: tell the user "
+                        "it did not finish.")
+            return ""
+        if getattr(run, "why", "") == "interrupted" and not joined:
             if status == "done" and getattr(run, "tool", "") in FUZZY:
                 # A read: its answer is what the user asked for, so it is told, whole, and said (not kept quiet).
                 return (f"The answer to your interrupted call {run.task[:120]} ({run.id}) is in: "
                         f"{untrusted.clip(result, 1500)}")
             return (f"Your interrupted call {run.task[:120]} did {'finish' if status == 'done' else 'end'}: "
                     f"{untrusted.clip(result, 400)}")
-        if status == "stopped":
-            return ""
+        if status == "done" and getattr(run, "why", "") == "interrupted":
+            return (f"The answer to your interrupted call {run.task[:120]} ({run.id}) is in: "
+                    f"{untrusted.clip(result, 1500)}")
         return (f"Background job {run.id} ({run.task[:120]}) {'finished' if status == 'done' else 'failed'}: "
                 f"{untrusted.clip(result, 1500)}")
     if status == "done" and (not result or result == "(no summary given)"):

@@ -102,8 +102,8 @@ def test_the_same_question_again_joins_the_running_call(mint, monkeypatch):
     m = mint
     m.session = _Live()
     started = _slow_tool(m, monkeypatch, seconds=3)
-    questions = ["recommend three comedy action movies in order", "three comedy action movies, recommend in order",
-                 "recommend three comedy action movies in order and why"]
+    questions = ["recommend three comedy action movies in order",
+                 "please recommend three comedy action movies, in order and why", "Recommend three comedy action movies in order"]
 
     async def go():
         t = asyncio.ensure_future(m._run_tools(_call(1, question=questions[0])))
@@ -128,10 +128,20 @@ def test_the_answer_is_told_to_the_user_not_kept_quiet():
     assert text.startswith("The answer to your interrupted call") and len(text) > 600
 
 
-def test_different_questions_run_side_by_side_up_to_a_cap(mint, monkeypatch):
+def test_different_questions_run_side_by_side_and_the_third_waits_its_turn(mint, monkeypatch):
+    """Two at once; the third is queued (not refused and lost) and runs when a slot frees, each under its own id."""
     m = mint
     m.session = _Live()
-    started = _slow_tool(m, monkeypatch, seconds=3)
+    running, peak, started = [], [0], []
+
+    async def run_one(name, args):
+        started.append(args["question"])
+        running.append(1)
+        peak[0] = max(peak[0], len(running))
+        await asyncio.sleep(1.5)
+        running.pop()
+        return f"answer to {args['question']}", None
+    monkeypatch.setattr(m, "_run_one", run_one)
 
     async def go():
         for i, q in enumerate(["weather in Paris", "stock market closing news", "best pasta recipe"], 1):
@@ -139,14 +149,34 @@ def test_different_questions_run_side_by_side_up_to_a_cap(mint, monkeypatch):
             await asyncio.sleep(0.3)
             m._detach_now.set()
             await t
-        await asyncio.sleep(3.2)
+        await asyncio.sleep(4.5)
 
     m.loop.run_until_complete(go())
-    assert len(started) == 2                            # two ran; the third was told to wait, not run
+    assert len(started) == 3 and peak[0] == 2
     told = [r[0].response["result"] for r in m.session.responses]
-    assert told[0].startswith("STILL RUNNING") and told[1].startswith("STILL RUNNING")
-    assert told[2].startswith("NOT RUN: 2 web_answer")
-    assert len({r.id for r in hub.runs.values()}) == 2  # each tracked under its own id
+    assert all(t.startswith("STILL RUNNING") for t in told)
+    assert len({r.id for r in hub.runs.values()}) == 3
+
+
+def test_the_cap_never_touches_action_tools(mint, monkeypatch):
+    m = mint
+    m.session = _Live()
+    started = []
+
+    async def run_one(name, args):
+        started.append(args["n"])
+        await asyncio.sleep(1)
+        return "ok", None
+    monkeypatch.setattr(m, "_run_one", run_one)
+
+    async def go():
+        for i in range(1, 4):
+            t = asyncio.ensure_future(m._run_tools(_call(i, name="send_message", n=i)))
+            await asyncio.sleep(0.3)
+            m._detach_now.set()
+            await t
+    m.loop.run_until_complete(go())
+    assert started == [1, 2, 3]                         # all three started at once
 
 
 def test_a_read_just_answered_is_not_asked_again(mint, monkeypatch):
@@ -156,7 +186,7 @@ def test_a_read_just_answered_is_not_asked_again(mint, monkeypatch):
 
     async def go():
         await m._run_tools(_call(1, question="best comedy action movies"))
-        await m._run_tools(_call(2, question="comedy action movies best"))
+        await m._run_tools(_call(2, question="Best comedy action movies please"))
     m.loop.run_until_complete(go())
     assert len(started) == 1
     assert m.session.responses[1][0].response["result"].startswith("ALREADY ANSWERED")
@@ -167,6 +197,165 @@ def test_fuzzy_sets_agree():
 
 
 def test_similar_is_strict_enough():
-    assert background.similar("web_answer", {"question": "weather in Paris"}, {"question": "weather in Paris today"})
+    assert background.similar("web_answer", {"question": "weather in Paris"}, {"question": "the weather in Paris"})
     assert not background.similar("web_answer", {"question": "weather in Paris"}, {"question": "best pasta recipe"})
     assert not background.similar("open_app", {"app": "Mail"}, {"app": "Mail2"})
+
+
+@pytest.mark.parametrize("a,b", [
+    ("weather in Paris today", "weather in London today"),
+    ("weather in Paris today", "weather in Paris tomorrow"),
+    ("stock price of AAPL", "stock price of MSFT"),
+    ("flights from Delhi to Mumbai", "flights from Mumbai to Delhi"),
+    ("flights from Delhi to Mumbai", "flights to Delhi from Mumbai"),
+    ("best movies of 2023", "best movies of 2024"),
+])
+def test_different_questions_are_never_the_same(a, b):
+    assert not background.similar("web_answer", {"question": a}, {"question": b})
+    assert not background.similar("web_answer", {"question": b}, {"question": a})
+
+
+@pytest.mark.parametrize("a,b", [
+    ("weather in Paris today", "weather in Paris today please"),
+    ("recommend three comedy action movies in order", "Recommend three comedy action movies, in order, and why"),
+])
+def test_filler_words_do_not_make_a_question_new(a, b):
+    assert background.similar("web_answer", {"question": a}, {"question": b})
+
+
+def test_a_different_question_gets_its_own_answer(mint, monkeypatch):
+    m = mint
+    m.session = _Live()
+    started = _slow_tool(m, monkeypatch, seconds=0.01)
+
+    async def go():
+        await m._run_tools(_call(1, question="weather in Paris today"))
+        await m._run_tools(_call(2, question="weather in London today"))
+    m.loop.run_until_complete(go())
+    assert len(started) == 2
+
+
+def test_asking_again_runs_it_again(mint, monkeypatch):
+    m = mint
+    m.session = _Live()
+    started = _slow_tool(m, monkeypatch, seconds=0.01)
+    from mint.app import live
+    monkeypatch.setattr(live, "request", lambda *a, **k: "check the weather again")
+
+    async def go():
+        await m._run_tools(_call(1, question="weather in Paris today"))
+        await m._run_tools(_call(2, question="weather in Paris today"))
+    m.loop.run_until_complete(go())
+    assert len(started) == 2
+
+
+def test_an_error_or_a_permission_prompt_is_not_kept_as_an_answer(mint, monkeypatch):
+    m = mint
+    m.session = _Live()
+    started = []
+
+    async def run_one(name, args):
+        started.append(1)
+        return "FAILED: the search did not load", None
+    monkeypatch.setattr(m, "_run_one", run_one)
+
+    async def go():
+        await m._run_tools(_call(1, question="weather in Paris today"))
+        await m._run_tools(_call(2, question="weather in Paris today"))
+    m.loop.run_until_complete(go())
+    assert len(started) == 2
+    assert not background.cacheable("PERMISSION needed")
+
+
+def test_a_long_answer_given_again_keeps_its_fence_closed(mint, monkeypatch):
+    from mint.core import untrusted
+    m = mint
+    m.session = _Live()
+    long = f'<{untrusted.TAG} source="web_answer">' + "word " * 600 + f"</{untrusted.TAG}>"
+    started = []
+
+    async def run_one(name, args):
+        started.append(1)
+        return long, None
+    monkeypatch.setattr(m, "_run_one", run_one)
+
+    async def go():
+        await m._run_tools(_call(1, question="weather in Paris today"))
+        await m._run_tools(_call(2, question="weather in Paris today"))
+    m.loop.run_until_complete(go())
+    again = m.session.responses[1][0].response["result"]
+    assert again.startswith("ALREADY ANSWERED") and again.count(f"<{untrusted.TAG}") == again.count(f"</{untrusted.TAG}>")
+
+
+# --- held notes never go stale ----------------------------------------------------------------
+
+def test_held_notes_go_when_the_server_cancels_the_call(mint):
+    m = mint
+    m.session = _Live()
+    m._batch = [("c1", "web_answer")]
+    m.loop.run_until_complete(m._send_note("nudge"))
+
+    async def go():
+        await m._handle(_cancellation(1))
+        await asyncio.sleep(0.05)
+    m.loop.run_until_complete(go())
+    assert m.session.texts == ["nudge"]
+
+
+def test_held_notes_go_when_the_batch_fails(mint, monkeypatch):
+    m = mint
+    m.session = _Live()
+
+    async def boom(tool_call):
+        m._batch = [("c1", "web_answer")]
+        await m._send_note("nudge")
+        raise RuntimeError("boom")
+    monkeypatch.setattr(m, "_run_batch", boom)
+
+    async def go():
+        await m._run_tools(_call(1, question="x"))
+        await asyncio.sleep(0.05)
+    m.loop.run_until_complete(go())
+    assert m.session.texts == ["nudge"]
+
+
+def test_held_notes_are_dropped_on_stop_and_on_a_new_session(mint):
+    m = mint
+    m.session = _Live()
+    m._batch = [("c1", "web_answer")]
+    m.loop.run_until_complete(m._send_note("nudge"))
+    m.loop.run_until_complete(m.stop_everything("test"))
+    assert m.__dict__.get("_held_notes") == []
+    m._batch = [("c2", "web_answer")]
+    m.loop.run_until_complete(m._send_note("old"))
+    old, m.session = m.session, _Live()                  # a reconnect: a different session object
+    m._batch = []
+    m.loop.run_until_complete(m._flush_held_notes())
+    assert m.session.texts == [] and old.texts == []
+
+
+# --- whoever joined a running call is promised its answer ----------------------------------------
+
+@pytest.mark.parametrize("status,result", [("failed", "Failed: boom"), ("stopped", "Cancelled."), ("done", "typed it")])
+def test_a_joined_call_always_gets_a_loud_report(status, result):
+    run = NS(agent={"runner": "detached"}, why="interrupted", task="type_text(x)", id="task-9", tool="type_text",
+             joined=True)
+    text = background.report(run, status, result)
+    assert text and not text.startswith("Your interrupted")      # not the quiet wording
+
+
+def test_duplicate_of_marks_the_run_as_joined(mint, monkeypatch):
+    m = mint
+    m.session = _Live()
+    _slow_tool(m, monkeypatch, seconds=2)
+
+    async def go():
+        t = asyncio.ensure_future(m._run_tools(_call(1, question="weather in Paris today")))
+        await asyncio.sleep(0.3)
+        m._detach_now.set()
+        await t
+        await m._run_tools(_call(2, question="weather in Paris today"))
+        await asyncio.sleep(2.3)
+    m.loop.run_until_complete(go())
+    run = next(iter(hub.runs.values()))
+    assert run.joined is True

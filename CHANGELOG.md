@@ -6,8 +6,8 @@
   was sent to the voice model while the search was still running; the Live server took it as you talking over the
   call and cancelled it, the model asked again, and again (14 runs of one question in 17 seconds). Mint's own notes
   now wait until the running call has answered, a repeat of a call that is running or was just answered (the same
-  web question in other words) joins it instead of starting new work, at most two background calls of one tool run at
-  once, and the answer of a read that went to the background is told to you once, in full. Different requests still
+  web question in other words) joins it instead of starting new work, at most two background reads of one tool run at
+  once (a third waits its turn), and the answer of a read that went to the background is told to you once, in full. Different requests still
   run side by side, each under its own task number.
 
 ## 1.0.2 (2026-12-08)
