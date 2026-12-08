@@ -65,9 +65,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import notch_shelf
 from mint.core import prefs
+from mint.ui import gfx, notch_shelf
 
 log = logging.getLogger("mint.ui.notch_search")
 
@@ -2044,7 +2043,7 @@ class SearchView:
 _views: list = []
 _timer: list = []
 _pace = types.SimpleNamespace(timer=None)   # the ticker: 1 s while a view shows, IDLE_EVERY while none does
-IDLE_EVERY = 5.0
+IDLE_EVERY = 30.0                 # (gfx.STANDBY) - a kick brings it back to full pace when the notch opens
 
 
 def _tick() -> None:

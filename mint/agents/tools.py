@@ -147,7 +147,7 @@ def run(name: str, args: dict, workspace: Path, team_root: Path | None = None, d
         if name == "write_file":
             path = str(args.get("path") or "")
             if os.path.isabs(os.path.expanduser(path)):
-                from mint.core import guard              # writing over an existing file outside the workspace: ask
+                from mint.core import guard  # writing over an existing file outside the workspace: ask
                 refused = guard.check_sync("write_file", {"path": path, "mode": "overwrite"}, _agent_name())
                 if refused:
                     return refused

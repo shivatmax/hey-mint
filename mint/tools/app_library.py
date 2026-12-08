@@ -739,14 +739,13 @@ def check(app_id: str) -> str:
     row = get(app_id, all_rows())
     if row is None:
         return f"✗ Mint doesn't know an app called “{app_id}”."
-    from mint.tools import connector_maker
-    from mint.tools import connectors
+    from mint.tools import connector_maker, connectors
     name = row["name"]
     try:
         custom = _custom_for(BY_ID[row["id"]], connectors.custom_connectors()) if row["id"] in BY_ID else None
         mine = load_mine().get(row["id"])
         if row.get("real") and (real := real_connector(row)) is not None and real.id == row["real"]:
-            from mint.tools import hub                     # the row stands for a real connector: check that connector
+            from mint.tools import hub  # the row stands for a real connector: check that connector
             ok, words = hub.test(real.id)
         elif custom is not None:
             ok, words = connector_maker.test(custom)

@@ -16,9 +16,8 @@ import statistics
 import time
 from pathlib import Path
 
-from mint.tools import cdp
 from mint.core import config
-from mint.tools import webgoal
+from mint.tools import cdp, webgoal
 
 
 def _fixture() -> str:

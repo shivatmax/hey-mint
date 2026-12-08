@@ -19,6 +19,7 @@ from pathlib import Path
 
 from mint.tools import fastinput
 
+
 def _output() -> Path:
     """Where PDFs go: the Documents folder of Mint's storage (Settings > Storage)."""
     from mint.core import config

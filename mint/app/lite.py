@@ -462,8 +462,8 @@ class Lite:
         return timer
 
     def activity_wanted(self) -> bool:
-        from mint.voice import dictation
         from mint.tools import meetings
+        from mint.voice import dictation
         return bool(dictation._rec.on or meetings.is_recording())
 
     def update_activity(self) -> None:
@@ -534,10 +534,9 @@ class Lite:
         """Everything except the run loop (also what --selftest and the tests run)."""
         import AppKit
 
+        from mint.core import hotkeys, prefs
         from mint.tools import clipboard as clip_tools
         from mint.voice import dictation
-        from mint.core import hotkeys
-        from mint.core import prefs
         app = AppKit.NSApplication.sharedApplication()
         app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
         from mint.ui import editmenu
@@ -549,10 +548,12 @@ class Lite:
         dictation.PILL_ALWAYS = True               # no island here: the pill is the feedback
         dictation._rec.on_change = self._marker
         dictation.LEVEL_HOOK = self.touch_marker
-        from mint.ui import clipboard_window
-        from mint.voice import dictation_live
         from mint.tools import file_ops
-        from mint.voice import local_speech      # noqa: F401 - imported now: first use is not slower
+        from mint.ui import clipboard_window
+        from mint.voice import (
+            dictation_live,
+            local_speech,  # noqa: F401 - imported now: first use is not slower
+        )
         if self.hotkeys_on:
             self.hot = hotkeys.HotKeys()
             self.register()
@@ -570,10 +571,9 @@ class Lite:
 
     def start_background(self) -> None:
         """The threads of a running Lite (not in the tests)."""
+        from mint.core import powerstate, prefs
         from mint.tools import clipboard as clip_tools
         from mint.voice import dictation
-        from mint.core import powerstate
-        from mint.core import prefs
         powerstate.start()                         # the display and screen-lock notices: watchers sleep through the night
         self.parent.start()
         self.watch_wake()
@@ -589,10 +589,9 @@ class Lite:
 
     def register(self) -> None:
         """(Re)register the dictation key and the clipboard shortcut from settings.json (main thread)."""
+        from mint.core import hotkeys, prefs
         from mint.ui import clipboard_window
         from mint.voice import dictation
-        from mint.core import hotkeys
-        from mint.core import prefs
         if self.hold is not None:
             self.hold.stop()
             self.hold = None
@@ -635,8 +634,8 @@ class Lite:
 
     def retry_keys(self) -> None:
         """Register again only the shortcuts that were taken (the dictation hold and the keys that work are not touched)."""
-        from mint.ui import clipboard_window
         from mint.core import hotkeys
+        from mint.ui import clipboard_window
         if self.hot is None:
             return
         if not self.clip_key_ok and self.clip_key:
@@ -683,8 +682,8 @@ class Lite:
     def menu_hooks(self) -> dict:
         """What the menu's rows do. Talk and Settings ask the Ear (through the full Mint when it is up) - they load the full
         Mint when it is resting; Clipboard and File actions are Lite's own windows; Quit ends the whole app."""
-        from mint.ui import clipboard_window
         from mint.tools import file_ops
+        from mint.ui import clipboard_window
         return {"talk": safe(lambda: file_ops._post_open("talk")),
                 "clipboard": safe(clipboard_window.show),
                 "files": safe(file_ops.hotkey),
@@ -952,10 +951,10 @@ class Lite:
         return meetings.phase()
 
     def _status(self, request: dict) -> dict:
+        from mint.core import prefs
         from mint.tools import clipboard as clip_tools
         from mint.ui import clipboard_window
         from mint.voice import dictation
-        from mint.core import prefs
         mode = str(dictation._state.get("mode", "idle"))
         return {"ok": True, "pid": self.pid, "uptime": round(time.time() - self.started, 1),
                 "dictating": bool(dictation.capturing() or mode in ("recording", "writing")), "mode": mode,

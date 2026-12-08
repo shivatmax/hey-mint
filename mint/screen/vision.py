@@ -10,9 +10,9 @@ tree, which is cheaper and more precise for acting on controls.
 from __future__ import annotations
 
 import base64
+import io
 import logging
 import os
-import io
 import re
 
 # mss and PIL load on the first look at the screen (~11 MB, not needed until then), not at start-up.
@@ -247,8 +247,8 @@ def drag(from_target: str = "", to_target: str = "", from_x=None, from_y=None, t
     import time
 
     from mint.app import control
-    from mint.tools import fastinput
     from mint.screen import ground
+    from mint.tools import fastinput
     from mint.ui.effects import fx
 
     if not fastinput.has_accessibility():
@@ -288,8 +288,7 @@ def _box_in_front_window(target: str):
     window alone (ground.box_by_vision), snapped to the words read inside it. -> a screen point or None."""
     import AppKit
 
-    from mint.screen import ground
-    from mint.screen import ocr
+    from mint.screen import ground, ocr
     try:
         front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         window = ocr._front_window()
@@ -338,8 +337,7 @@ def find_target(target: str, pointed: tuple | None = None):
     screenshot and window, so the same description clicks the same place. -> choose.Located or None."""
     import AppKit
 
-    from mint.screen import choose
-    from mint.screen import ground
+    from mint.screen import choose, ground
     pid = None
     try:
         pid = ground.owner_at(*pointed) if pointed else None
@@ -457,9 +455,7 @@ def click_at(x: float | None = None, y: float | None = None, button: str = "left
 
     # An accessibility press on the control at the point first: no cursor, and the app may stay in
     # the background. The real pointer for everything else (canvases, Chromium, double clicks).
-    from mint.screen import axkit
-    from mint.screen import effect
-    from mint.screen import ground
+    from mint.screen import axkit, effect, ground
     windows_before = effect.window_snapshot()
     owner = ground.owner_at(px, py)
     pressed, evidence = None, []

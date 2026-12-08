@@ -44,8 +44,8 @@ import warnings
 import AVFoundation as A
 import numpy as np
 
-from mint.voice import devices as audio_devices
 from mint.core import config
+from mint.voice import devices as audio_devices
 
 log = logging.getLogger("mint.voice.audio")
 

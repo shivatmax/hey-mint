@@ -21,9 +21,9 @@ import logging
 import re
 import time
 
-from mint.tools import fastinput
 from mint.core import jev
 from mint.screen import ocr
+from mint.tools import fastinput
 
 log = logging.getLogger("mint.screen.pointer")
 
@@ -153,8 +153,8 @@ def _bring(app_name: str) -> str:
     """Bring the named app forward; '' if done, else why not."""
     import AppKit
 
-    from mint.tools import appfinder
     from mint.screen import axkit
+    from mint.tools import appfinder
     name, why = appfinder.resolve(app_name)
     if name is None:
         return f"FAILED: no app called '{app_name}' ({why}); nothing was marked."

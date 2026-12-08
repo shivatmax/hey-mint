@@ -119,6 +119,7 @@ def _language(name: str) -> str:
 
 def translate_screen(target: str = "English", show: bool = True) -> str:
     from google.genai import types
+
     from mint.core import llm
     try:
         image, (x0, y0, w, h) = _capture()

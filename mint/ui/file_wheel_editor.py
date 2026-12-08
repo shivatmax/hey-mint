@@ -32,9 +32,7 @@ import AppKit
 import objc
 
 from mint.tools import file_ops
-from mint.ui import file_style
-from mint.ui import file_wheel
-from mint.ui import look
+from mint.ui import file_style, file_wheel, look
 
 log = logging.getLogger("mint.ui.file_wheel_editor")
 

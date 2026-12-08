@@ -38,8 +38,10 @@ def _calendar() -> str:
 def _reminders() -> str:
     """Incomplete reminders due by the end of today (and overdue ones)."""
     import threading
+
     import EventKit
     from Foundation import NSDate
+
     from mint.tools import everyday as skills
     store, problem = skills._event_store(EventKit.EKEntityTypeReminder)
     if problem:
@@ -74,7 +76,7 @@ def _tasks() -> str:
 
 def _meetings() -> str:
     try:
-        from mint.tools import meeting_context            # today's calendar meetings: recorded or not, open action items
+        from mint.tools import meeting_context  # today's calendar meetings: recorded or not, open action items
         lines = meeting_context.today()
         if lines:
             return "; ".join(lines)
@@ -217,8 +219,7 @@ def card(parts: dict) -> dict:
 
 
 def brief(focus: str = "", news_topic: str = "") -> str:
-    from mint.core import llm
-    from mint.core import prefs
+    from mint.core import llm, prefs
     parts = gather(news_topic)
     try:
         from mint.ui.island import island

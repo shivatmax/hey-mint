@@ -32,9 +32,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.ui import gfx, kinetics
 
 log = logging.getLogger("mint.ui.notch_fx")
 

@@ -237,7 +237,7 @@ def test_the_music_driver_slows_down_with_no_player_on_screen(monkeypatch):
     try:
         assert abs(driver.timer.timeInterval() - 0.5) < 1e-6
         driver.tick()
-        assert abs(driver.timer.timeInterval() - 5.0) < 1e-6   # was twice a second, all day
+        assert abs(driver.timer.timeInterval() - gfx.STANDBY) < 1e-6   # was twice a second, then every 5 s
         gfx.kick()                                             # a song started
         assert abs(driver.timer.timeInterval() - 0.5) < 1e-6
     finally:

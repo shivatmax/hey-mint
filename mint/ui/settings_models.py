@@ -22,18 +22,17 @@ the saved settings, the agents) is read by `facts` on Settings' reader thread, n
 
 from __future__ import annotations
 
+import logging
 import os
 import re
-import logging
 import threading
 
 import AppKit
 import objc
 from PyObjCTools import AppHelper
 
+from mint.agents import catalog, registry
 from mint.ui import settings_art
-from mint.agents import catalog
-from mint.agents import registry
 
 KEYED = ("openai", "anthropic", "openrouter", "groq", "xai")
 ESSENTIAL = ("openai",)                  # shown in the basic view even without a key
@@ -225,8 +224,8 @@ def claude_test() -> str:
     the plain problem."""
     import time
 
-    from mint.core import llm
     from mint.agents import claude_plan
+    from mint.core import llm
     started = time.monotonic()
     try:
         claude_plan.clear_limit()                # a real try: a limit still there benches it again at once
@@ -300,8 +299,7 @@ def page(win, page, facts: dict) -> None:
 def _hero(win, page, facts: dict) -> None:
     """The top of the page: no Gemini key -> the one thing to do; else what thinks (and its model), who codes, and
     how many keys. Reads prefs, the environment and the plans' facts already cached (nothing slow)."""
-    from mint.core import gemini_keys
-    from mint.core import prefs
+    from mint.core import gemini_keys, prefs
     from mint.ui import settings as sw
     tint = sw.PAGE_TINTS["models"]
     if not gemini_keys.keys():
@@ -969,9 +967,8 @@ def _brain_section(win, page, facts: dict) -> None:
 def _brain_changed(win) -> None:
     """The brain pop-up moved: one brain only, so the switch the older Claude row had follows it, the other brain's
     warm sessions close, and the page is rebuilt for the new one."""
+    from mint.agents import claude_plan, codex_plan
     from mint.core import prefs
-    from mint.agents import claude_plan
-    from mint.agents import codex_plan
     brain = prefs.get("brain")
     prefs.set("claude_brain", brain == "claude")
     if brain != "claude":
@@ -1106,8 +1103,8 @@ def chatgpt_test() -> str:
     problem."""
     import time
 
-    from mint.core import llm
     from mint.agents import codex_plan
+    from mint.core import llm
     started = time.monotonic()
     try:
         problem = codex_plan.problem()
@@ -1338,8 +1335,7 @@ def _ask_key(win, env: str, title: str, required: bool = False) -> None:
         _confirm("That key was not saved.", str(error), only_ok=True)
         return
     if env.startswith("GEMINI_API_KEY"):
-        from mint.core import gemini_keys
-        from mint.core import llm
+        from mint.core import gemini_keys, llm
         gemini_keys._bench.clear()
         llm._client_cache = None
     win.refresh()

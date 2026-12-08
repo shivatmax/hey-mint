@@ -17,8 +17,7 @@ from pathlib import Path
 
 import AppKit
 
-from mint.core import custom
-from mint.core import jev
+from mint.core import custom, jev
 
 _FOLDERS = [Path("/Applications"), Path("/Applications/Utilities"), Path.home() / "Applications",
             Path("/System/Applications"), Path("/System/Applications/Utilities")]

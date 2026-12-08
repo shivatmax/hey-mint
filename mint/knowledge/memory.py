@@ -37,8 +37,7 @@ import threading
 import time
 from pathlib import Path
 
-from mint.core import config
-from mint.core import untrusted
+from mint.core import config, untrusted
 from mint.knowledge.skills import has_secret
 
 log = logging.getLogger("mint.knowledge.memory")

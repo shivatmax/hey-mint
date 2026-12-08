@@ -293,7 +293,7 @@ def _webkit():
     try:
         return objc.lookUpClass("WKWebView"), objc.lookUpClass("WKWebViewConfiguration")
     except objc.nosuchclass_error:
-        from Foundation import NSBundle             # NSBundle, not objc's bundle loader (it wraps every class)
+        from Foundation import NSBundle  # NSBundle, not objc's bundle loader (it wraps every class)
         NSBundle.bundleWithPath_("/System/Library/Frameworks/WebKit.framework").load()
         return objc.lookUpClass("WKWebView"), objc.lookUpClass("WKWebViewConfiguration")
 
@@ -335,9 +335,17 @@ def _delegate():
 def _present(view: dict) -> None:
     """Main thread."""
     global _panel, _web
-    from AppKit import (NSApp, NSBackingStoreBuffered, NSPanel, NSScreen, NSWindowStyleMaskClosable,
-                        NSWindowStyleMaskFullSizeContentView, NSWindowStyleMaskMiniaturizable,
-                        NSWindowStyleMaskResizable, NSWindowStyleMaskTitled)
+    from AppKit import (
+        NSApp,
+        NSBackingStoreBuffered,
+        NSPanel,
+        NSScreen,
+        NSWindowStyleMaskClosable,
+        NSWindowStyleMaskFullSizeContentView,
+        NSWindowStyleMaskMiniaturizable,
+        NSWindowStyleMaskResizable,
+        NSWindowStyleMaskTitled,
+    )
     from Foundation import NSMakeRect
     WKWebView, WKWebViewConfiguration = _webkit()
     if _panel is None:

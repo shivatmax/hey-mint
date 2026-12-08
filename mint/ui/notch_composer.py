@@ -25,8 +25,7 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import kinetics
+from mint.ui import gfx, kinetics
 from mint.ui.notch_fx import CARD, HAIRLINE, RADIUS, MintFxAct, MintFxButton, Scene, _cgw, _sfx, _white, label
 
 log = logging.getLogger("mint.ui.notch_composer")

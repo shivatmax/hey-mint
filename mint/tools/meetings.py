@@ -42,7 +42,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from mint.core import config, logs, pools
+from mint.core import config, logs, nudge, pools
 
 log = logging.getLogger("mint.tools.meetings")
 
@@ -90,7 +90,7 @@ _lock = threading.RLock()
 LITE = False               # set by Mint Lite, which does the meetings (detection, recorder, notes) when it is running
 WORKER = False             # set in the one-shot notes worker (`python -m ... meetings process <folder>`)
 _rec: dict = {}            # the recording in progress (see "Recording"): proc, folder, title, started, levels...
-_processing: dict[str, str] = {}   # folder -> what is happening ("transcribing 3/10")
+_processing: dict[str, str] = nudge.NudgeDict()   # folder -> what is happening ("transcribing 3/10")
 
 
 # --- Mint Lite does the meetings: the full Mint asks it ----------------------------------------------------------
@@ -107,6 +107,7 @@ def on_change(listener) -> None:
 
 
 def changed() -> None:
+    nudge.poke()                         # the island / notch rest between events: this is one
     for listener in list(_listeners):
         try:
             listener()
@@ -618,6 +619,7 @@ def _drop(rec: dict) -> None:
     with _lock:
         if _rec is rec:
             _rec = {}
+            nudge.poke()
     mark_recording_here(False)
     changed()
 
@@ -665,6 +667,7 @@ def _reader(rec: dict, started: threading.Event) -> None:
         if _rec is not rec or rec.get("stopping"):
             return
         rec["stopping"] = True          # this thread finishes it
+        nudge.poke()
         answered = rec.get("answered")
         folder = rec["folder"]
         if rec.get("why") == "time limit":
@@ -833,6 +836,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         # Taken now: guessing the title can take a while, and a second start must not launch a second recorder.
         rec = {"starting": True, "title": (title or "").strip() or "Meeting", "started": time.time()}
         _rec = rec
+        nudge.poke()
         _view["mode"] = "full"
     changed()
     try:
@@ -890,6 +894,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         mine = failed and _rec is rec and not rec.get("stopping")
         if mine:
             rec["stopping"] = True
+            nudge.poke()
     if failed:
         if mine:
             _drop(rec)
@@ -931,6 +936,7 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
     with _lock:
         if _rec is rec:
             _rec = {}
+            nudge.poke()
             _view["mode"] = "full"
         _processing[str(folder)] = "queued"      # busy() from the recording straight into the notes
     mark_recording_here(False)
@@ -1016,6 +1022,7 @@ def _stop(rec: dict | None, reason: str = "") -> str:
         if proc is None or proc.poll() is not None or _rec is not rec:
             return "No meeting is being recorded."
         rec["stopping"] = True
+        nudge.poke()
         title, seconds = rec["title"], time.time() - rec["started"]
     changed()
     try:
@@ -1465,8 +1472,8 @@ def _place(rows: list[dict], segments: list[tuple[float, float]], length: float)
 def local_transcriber() -> bool:
     """Meetings transcribed on this Mac (local_speech.py): setting meeting_transcriber "local", or "auto" (default)
     once a speech model is downloaded. Gemini otherwise."""
-    from mint.voice import local_speech
     from mint.core import prefs
+    from mint.voice import local_speech
     choice = str(prefs.get("meeting_transcriber") or "auto")
     if choice == "local":
         return True                     # chosen: the call audio never goes to Gemini
@@ -1504,9 +1511,8 @@ def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None) -> list[di
     """One track on this Mac -> rows {"s", "who", "text", "piece"}: its speech, in stretches up to WINDOW seconds,
     through the chosen model and Handy's tidy-up; the call track's voices told apart by Sortformer when that helper
     is downloaded ("Speaker 1"...; the same labels through the whole meeting)."""
-    from mint.voice import local_speech
     from mint.core import prefs
-    from mint.voice import speech_text
+    from mint.voice import local_speech, speech_text
     samples = _samples(wav)
     words = speech_text.words_from(prefs.get("dictation_words"))
     language = str(prefs.get("speech_language") or "auto")
@@ -1545,6 +1551,7 @@ def _transcribe_track(wav: Path, prompt: str, on_piece=None) -> list[dict]:
     """One track -> rows {"s", "who", "text", "piece"}, in 2-minute pieces, silent ones skipped."""
     import numpy as np
     from google.genai import types
+
     from mint.core.llm import generate, parse_json
     from mint.tools.video import CHUNK_SECONDS, TRANSCRIBE_MODELS, _chunks
     pieces = _chunks(wav)
@@ -1608,7 +1615,7 @@ def _name_speakers(you: list[dict], others: list[dict]) -> None:
 
 
 def _similar(a: str, b: str) -> float:
-    import difflib                              # (only the echo filter needs it; Lite at rest does not load it)
+    import difflib  # (only the echo filter needs it; Lite at rest does not load it)
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
@@ -1659,6 +1666,7 @@ def _as_wav(path: Path, scratch: Path) -> Path:
 def _beyond_limit(wav: Path) -> float:
     """Seconds of `wav` past the transcriber's limit (video.MAX_SECONDS), which are left out."""
     import wave
+
     from mint.tools.video import MAX_SECONDS
     try:
         with wave.open(str(wav)) as w:

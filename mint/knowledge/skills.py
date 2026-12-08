@@ -55,10 +55,8 @@ import threading
 import time
 from pathlib import Path
 
-from mint.core import config
-from mint.core import jev
+from mint.core import config, jev, untrusted
 from mint.knowledge import skill_ledger
-from mint.core import untrusted
 
 log = logging.getLogger("mint.knowledge.skills")
 

@@ -227,6 +227,7 @@ def chrome_window_titles() -> list[str]:
     """The titles of the user's Chrome windows, as macOS shows them (they carry the profile name)."""
     try:
         from AppKit import NSRunningApplication
+
         from mint.screen import axkit
         apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.google.Chrome")
         titles = []

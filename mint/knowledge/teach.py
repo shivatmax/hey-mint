@@ -51,6 +51,8 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.knowledge.teach")
 
 MAX_SECONDS = 10 * 60          # recordings stop by themselves after this
@@ -69,7 +71,7 @@ IGNORE_PIDS: set[int] = set()
 
 _lock = threading.RLock()
 _rec: "_Recording | None" = None
-_saving: dict = {}        # while stop() turns the recording into a skill: {"since", "goal"}
+_saving: dict = nudge.NudgeDict()        # while stop() turns the recording into a skill: {"since", "goal"}
 _saved: dict = {}         # the last skill saved: {"title", "at"} (the island shows it for a moment)
 _listeners: list = []
 _last_result = ""
@@ -349,7 +351,8 @@ def describe_element(element, x: float | None = None, y: float | None = None) ->
         label = _text(_attr(node, "AXValue"), 60)
     if not label and x is not None:
         try:                              # Chromium's hit test can stop at a big unnamed group
-            from mint.tools.harness import _deepest_at, _label as ht_label
+            from mint.tools.harness import _deepest_at
+            from mint.tools.harness import _label as ht_label
             deeper = _deepest_at(element, x, y, seconds=0.6)
             if deeper is not None:
                 node, role = deeper, _attr(deeper, "AXRole") or role
@@ -919,6 +922,7 @@ class _Recording:
         if bundle in _BROWSERS and time.time() - self.last_url_check > 1.5:
             self.last_url_check = time.time()
             import AppKit
+
             from mint.tools.harness import _tab_info
             running = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
             url, page = _tab_info(running) if running is not None else ("", "")
@@ -1391,6 +1395,7 @@ def start(goal: str = "", ask: bool = True) -> str:
         if _rec is not None and not _rec.stopping.is_set() and (_rec.starting or _rec.capturing):
             return f"Already watching ({int(_rec.t())} s so far). Say done when you've finished."
         rec = _rec = _Recording(goal)
+        nudge.poke()
         tap_thread = threading.Thread(target=rec._tap_thread, name="teach-tap", daemon=True)
         rec.threads.append(tap_thread)
         tap_thread.start()
@@ -1404,6 +1409,7 @@ def start(goal: str = "", ask: bool = True) -> str:
         if failed:
             rec.stopping.set()
             _rec = None
+            nudge.poke()
         else:
             for target, name in ((rec._worker, "teach-worker"), (rec._watch_front, "teach-front")):
                 thread = threading.Thread(target=target, name=name, daemon=True)
@@ -1450,6 +1456,7 @@ def cancel() -> str:
     global _rec
     with _lock:
         rec, _rec = _rec, None
+        nudge.poke()
     if rec is None:
         return "I wasn't watching anything."
     _halt(rec)
@@ -1464,6 +1471,7 @@ def stop(title: str = "", narration=None) -> str:
     global _rec
     with _lock:
         rec, _rec = _rec, None
+        nudge.poke()
         if rec is not None:
             _saving.update(since=time.time(), goal=rec.goal)     # the island shows "Saving" without a gap
     if rec is None:
@@ -1474,6 +1482,7 @@ def stop(title: str = "", narration=None) -> str:
         return _stop_and_save(rec, title, narration)
     finally:
         _saving.clear()
+        nudge.poke()
 
 
 def _stop_and_save(rec: "_Recording", title: str, narration) -> str:
@@ -1516,6 +1525,7 @@ def finish(actions: list[dict], narration: list[str], shots: list[dict], goal: s
         return message
     _emit("saved", skill["title"])
     _saved.update(title=skill["title"], at=time.time())
+    nudge.poke()
     return (f"{message} ({skill['category']}/{skill['name']}), from {len(actions)} recorded actions. "
             f"When: {skill['meta'].get('when', '')}\n{skill['body']}\n"
             "Read the steps back briefly and ask if anything should change (update_skill).")

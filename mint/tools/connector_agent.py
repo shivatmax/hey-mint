@@ -264,10 +264,8 @@ def _trim_items(small, limit: int) -> str:
 
 
 def _run(table: dict, call: dict) -> str:
-    from mint.tools import hub
-    from mint.tools import mcp_client
-    from mint.core import untrusted
-    from mint.core import vault
+    from mint.core import untrusted, vault
+    from mint.tools import hub, mcp_client
     target = table.get(call.get("name") or "")
     if target is None:
         return f"ERROR: there is no tool called {call.get('name')!r} here (reads only)."
@@ -312,8 +310,8 @@ def _app_of(table: dict, call: dict) -> str:
 
 
 def _guides(services: list) -> str:
-    from mint.tools import connector_guide
     from mint.core import untrusted
+    from mint.tools import connector_guide
     parts = []
     for s in services:
         try:
@@ -426,11 +424,10 @@ def _say_and_body(text: str) -> tuple[str, str, str]:
 
 def ask(question: str, apps: str = "", show: bool = True, deadline: float = DEADLINE) -> str:
     """The deep answer (blocking; usually 10-30 s)."""
-    from mint.ui import data_view
-    from mint.core import untrusted
-    from mint.agents import providers
-    from mint.agents import team
+    from mint.agents import providers, team
     from mint.agents.runtime import _continuation
+    from mint.core import untrusted
+    from mint.ui import data_view
     question = " ".join(str(question or "").split())[:1500]
     if not question:
         return "FAILED: ask_apps needs the question."

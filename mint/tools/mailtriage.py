@@ -134,10 +134,9 @@ def _message(number: int) -> dict:
 
 
 def draft_reply(number: int, instruction: str = "") -> str:
-    from mint.core import llm
-    from mint.core import prefs
-    from mint.tools import everyday as skills
+    from mint.core import llm, prefs
     from mint.knowledge.skills import has_secret
+    from mint.tools import everyday as skills
     try:
         msg = _message(number)
     except RuntimeError as error:

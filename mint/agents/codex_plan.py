@@ -823,8 +823,7 @@ def chat(which: str, system: str, messages: list[dict], tools: list[dict], effor
     """providers.chat for provider "chatgpt": -> {"text", "tool_calls", "served_by"}. Each step is one text-only run
     that gets the instructions, Mint's tools as text and the whole job so far, and answers with the final text or
     <tool_call> lines that Mint's loop runs - so every guard and fence applies, the model itself has no tools."""
-    from mint.agents import claude_plan
-    from mint.agents import providers
+    from mint.agents import claude_plan, providers
     if not binary():
         raise providers.KeyProblem("Install the ChatGPT app or the Codex CLI so Mint can use your ChatGPT plan.")
     asked = {c.get("id"): c.get("args") for m in messages if m.get("role") == "assistant"

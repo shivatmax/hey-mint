@@ -58,11 +58,9 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.tools import agent_watch
-from mint.ui import critters
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.tools import agent_watch
+from mint.ui import critters, gfx, kinetics
 
 log = logging.getLogger("mint.ui.notch_agents")
 
@@ -2484,7 +2482,7 @@ class AgentPane:
 
     def _tick(self) -> None:
         if not self._visible():
-            gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM, common=True)    # hidden: once a second
+            gfx.pace(self, "_timer", self.ticker, "tick:", gfx.rest_pace(), common=True)    # hidden: at rest
             self.orb.park(True)                 # and its face still (an endless swirl nobody sees)
             return
         self.orb.park(False)

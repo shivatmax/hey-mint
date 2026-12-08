@@ -143,7 +143,7 @@ class FaceView:
             return
         import Quartz
 
-        from mint.ui import kinetics                      # (only a state with a dot needs them: Lite at rest loads neither)
+        from mint.ui import kinetics  # (only a state with a dot needs them: Lite at rest loads neither)
         if self._dot is None:
             self._dot = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, DOT, DOT))
             self._dot.setWantsLayer_(True)

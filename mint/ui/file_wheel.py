@@ -34,8 +34,7 @@ import Quartz
 from PyObjCTools import AppHelper
 
 from mint.tools import file_ops
-from mint.ui import file_style
-from mint.ui import look
+from mint.ui import file_style, look
 
 log = logging.getLogger("mint.ui.file_wheel")
 

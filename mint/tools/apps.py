@@ -19,9 +19,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from mint.core import custom
+from mint.core import custom, jev
 from mint.tools import fastinput
-from mint.core import jev
 
 CHROME_STATE = Path.home() / "Library/Application Support/Google/Chrome/Local State"
 SLACK_STATE = Path.home() / "Library/Application Support/Slack/storage/root-state.json"

@@ -44,6 +44,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.convert")
 
 # Flash Lite first: in testing it read tables and translated a 6,000-character piece in 3-6 s, while the Flash
@@ -79,7 +81,7 @@ SCRIPTS = {
     "lao": ("lo", "Lao Sangam MN", False)}
 LATIN_FONT = "Helvetica Neue"
 
-_jobs: dict[str, dict] = {}   # what each running (or just finished) job is doing, for status and the island
+_jobs: dict[str, dict] = nudge.NudgeDict()   # what each running (or just finished) job is doing, for status and the island
 _jobs_lock = threading.Lock()
 
 
@@ -803,8 +805,8 @@ def _write_book(path: Path, tables: list[dict]) -> None:
 
 def data_to_sheet(source: str = "window", path: str = "", what: str = "", name: str = "",
                   open_after: bool = True, job: dict | None = None, save_to: str = "", data: str = "") -> str:
-    from mint.core import config
     from mint.app import live
+    from mint.core import config
     want_total = bool(re.search(r"\btotal\b", (live.request() or "").lower()))
     started = time.monotonic()
     label = note = ""
@@ -1346,7 +1348,8 @@ def _auth_error(error) -> bool:
 
 def _language(name: str) -> tuple[str, str, str, bool]:
     """(language name, code, font, right to left) for what the user said ("hindi", "hi", "Hindi")."""
-    from mint.tools.translate import LANGUAGES, _language as full_name
+    from mint.tools.translate import LANGUAGES
+    from mint.tools.translate import _language as full_name
     label = full_name(name) if name.strip().lower() in LANGUAGES else name.strip().title()
     code, font, rtl = SCRIPTS.get(label.lower(), (next((k for k, v in LANGUAGES.items() if v == label), ""),
                                                   "", False))

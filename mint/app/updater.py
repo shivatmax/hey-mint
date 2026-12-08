@@ -85,6 +85,13 @@ _failures = 0                   # failed tries in a row (the backoff)
 _next_try = 0.0                 # no new try before this time
 _installing = False
 _started = False
+_can_install = None             # the session's "not mid-conversation" check, given to start()
+_held_since = 0.0               # when an idle unload was first put off for an update (0: not put off)
+_held_last = 0.0                # the last time the unload watch asked (a gap = Mint was busy: the hold starts over)
+_install_failed_until = 0.0     # an install from the unload watch failed: no new try (and no hold) before this time
+_install_failed_for = ""        # the version that failed (the same one found again by a check keeps the back-off)
+INSTALL_RETRY = 3600.0
+UNLOAD_HOLD = 2 * 3600          # an update that cannot install (macOS says no, never idle) holds an unload this long
 
 
 class UpdateError(Exception):
@@ -320,6 +327,8 @@ def check(now: bool = False, background: bool = True) -> str:
         return _state["detail"]
     with _lock:
         _offer = offer
+    if offer["version"] != _install_failed_for:
+        _retry_install_now()                      # a different update than the one that failed: try again
     ok, why = packaged(app)
     if not ok:
         _set("available", f"Hey Mint {offer['version']} is out (this is {current}). Download it, then drag it "
@@ -991,10 +1000,8 @@ def _idle_seconds() -> float:
 def _busy() -> bool:
     """Recording a meeting or the screen, or tracking something: not the moment to restart."""
     try:
-        from mint.tools import meetings
-        from mint.tools import screenrec
         from mint.knowledge import teach
-        from mint.tools import trackers
+        from mint.tools import meetings, screenrec, trackers
         return meetings.busy() or meetings.remote_busy() or screenrec.busy() or teach.recording() or trackers.busy()
     except Exception:
         return False
@@ -1023,15 +1030,78 @@ def _welcome_back() -> None:
                seconds=15)
 
 
+def pending() -> bool:
+    """An update is downloading, downloaded and waiting, or being installed: Mint should stay loaded to finish it
+    (an unloaded Mint has no updater; the Ear reloads it only for a wake word, a hover or a click)."""
+    with _lock:
+        working = _worker is not None and _worker.is_alive()
+        return bool(_installing or _staged is not None or working)
+
+
+def unload_gate() -> str:
+    """Asked by the idle unload (session._unload_watch) before it unloads Mint. "" = go ahead; "hold" = an update is
+    downloading or waiting for a quiet moment: stay loaded; "install" = it is downloaded and Mint is idle right now:
+    install it (the new app replaces this one, so nothing is unloaded). No new timer: the unload watch already
+    looks every 15 s. A hold ends after UNLOAD_HOLD, so an update that never installs cannot pin the memory."""
+    global _held_since, _held_last
+    now = time.monotonic()
+    if now - _held_last > 4 * 15.0:              # not asked for a while: Mint was busy, the hold is counted afresh
+        _held_since = 0.0
+    _held_last = now
+    if not pending() or now < _install_failed_until:
+        _held_since = 0.0
+        return ""
+    _held_since = _held_since or now
+    if now - _held_since > UNLOAD_HOLD:
+        return ""
+    with _lock:
+        staged, installing = _staged, _installing
+    if staged is not None and not installing and _can_install is not None and idle_enough() and bool(_can_install()):
+        return "install"
+    return "hold"
+
+
+def _retry_install_now() -> None:
+    global _install_failed_until, _install_failed_for
+    _install_failed_until, _install_failed_for = 0.0, ""
+
+
+def install_failed() -> None:
+    """The unload watch's install failed (macOS said no, the check failed): not tried again, and Mint not held for
+    it, for INSTALL_RETRY seconds - or until the next check finds an update."""
+    global _install_failed_until, _install_failed_for
+    _install_failed_until = time.monotonic() + INSTALL_RETRY
+    with _lock:
+        _install_failed_for = str((_offer or {}).get("version") or "")
+
+
+def _recover_staged() -> None:
+    """At start (Mint was unloaded and reloaded, or restarted): an update found and downloaded by the Mint before
+    is still in the cache. Pick it up again without asking GitHub (the last check may be minutes old, and a check
+    is not due for hours), so the idle install can finish it."""
+    global _offer
+    saved = _load()
+    version = str(saved.get("latest") or "")
+    if not version or not newer(version, current_version()) or not (CACHE / version / APP_NAME).is_dir():
+        return
+    with _lock:
+        if _offer is None:
+            _offer = {"version": version, "url": saved.get("latest_url") or "", "page": saved.get("latest_page") or "",
+                      "notes": "", "size": 0, "min_macos": ""}
+    log.info("update: %s is downloaded; carrying on", version)
+    _prepare_async()                               # checks the download again, then the idle loop installs it
+
+
 def start(can_install=None) -> None:
     """Once, when Mint starts: the "Updated" card, then checks at launch and every 12 hours.
     A downloaded update installs itself once nobody has touched the Mac for 10 minutes, nothing is
     being recorded or tracked, and `can_install()` (the session: not mid-conversation) agrees.
     One the user asked for doesn't wait for the Mac: it installs as soon as Mint is idle (request())."""
-    global _started
+    global _started, _can_install
     if _started:
         return
     _started = True
+    _can_install = can_install
 
     def ready() -> bool:
         return idle_enough() and (can_install is None or bool(can_install()))
@@ -1044,9 +1114,18 @@ def start(can_install=None) -> None:
         except Exception as error:
             log.info("update card: %s", error)
         try:
-            sweep_stale()                            # what we just installed, and old downloads that never finished
+            # what we just installed, and old downloads that never finished (not the one found last time: it
+            # waits for a quiet moment, however long ago it landed)
+            latest = str(_load().get("latest") or "")
+            staged_there = bool(latest) and (CACHE / latest / APP_NAME).is_dir()     # a dead partial download ages out
+            sweep_stale(keep=latest if staged_there and newer(latest, current_version()) else "")
         except Exception as error:
             log.info("update cleanup: %s", error)
+        try:
+            if auto():
+                _recover_staged()                    # downloaded before an unload / restart: carry on
+        except Exception as error:
+            log.info("update recover: %s", error)
         try:
             _resume_request()                        # asked for before a reload: carry on now
         except Exception as error:

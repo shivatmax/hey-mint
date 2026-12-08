@@ -141,6 +141,7 @@ def question(app: dict) -> dict | None:
     """The app's open question, if any: {title, texts, buttons, default (title), press (the default button)}.
     A dialog window, a sheet on a window, or a save panel."""
     import ApplicationServices as AX
+
     from mint.screen.axkit import attr
     pid = _pid(app)
     if pid is None:
@@ -191,8 +192,8 @@ def _answer(app: dict, job: str, wait: float = 6.0) -> tuple[str, bool]:
     button = asked["default"].lower()
     fits = bool(job) and (any(v in said for v in _JOBS.get(job, ())) or any(v in button for v in _JOBS.get(job, ())))
     if fits and button in _PRESSABLE and asked.get("keys"):
-        from mint.tools.fastinput import press_key
         from mint.screen.ground import bring_forward
+        from mint.tools.fastinput import press_key
         bring_forward(app["name"], wait=2.0)
         time.sleep(0.4)
         press_key("return")                      # the panel's default button
@@ -297,6 +298,7 @@ def _on_main(fn, timeout: float = 3.0):
 def _tile_point(path: str):
     """Where the notch shows this file (Quartz points, top-left origin), or None."""
     import AppKit
+
     from mint.ui import notch_search
 
     def find():
@@ -357,6 +359,7 @@ def drag(paths: list[str], app: dict) -> str:
     if start is None:
         return "the notch didn't show the file to pick up"
     import Quartz
+
     from mint.ui.effects import fx
     home = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
     home = (float(home.x), float(home.y))

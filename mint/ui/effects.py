@@ -17,16 +17,14 @@ from __future__ import annotations
 
 import math
 import os
-
 import time
 
 import AppKit
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
 from mint.core import prefs
-
+from mint.ui import gfx
 
 # MINT_CAPTURE=1 lets screenshots see the HUD and effects - for demos and
 # visual tests only; normally they must stay out of what Mint reads.

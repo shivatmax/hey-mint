@@ -37,9 +37,11 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 
+from mint.core import (
+    jev,
+    llm,  # noqa: F401 - imported here, never first inside a worker thread (import race)
+)
 from mint.tools import cdp
-from mint.core import jev
-from mint.core import llm  # noqa: F401 - imported here, never first inside a worker thread (import race)
 
 log = logging.getLogger("mint.tools.webgoal")
 
@@ -778,8 +780,7 @@ class Task:
         self._invalid = 0
         self._tries: dict[str, dict] = {}
         try:
-            from mint.app import background
-            from mint.app import control
+            from mint.app import background, control
             self.job = background.current()
             self._generation = control.generation()
         except Exception:
@@ -1258,8 +1259,9 @@ def _after_speech(limit: float = 15.0) -> None:
     """Wait (at most `limit`) until Mint has said what the user is about to see and gone quiet."""
     try:
         import asyncio
-        from mint.app import background
+
         from mint.agents.runtime import hub
+        from mint.app import background
         if hub.loop is None or not hub.loop.is_running() or hub.mint is None:
             return
         time.sleep(1.5)                                     # its answer starts after the tool result
@@ -1273,6 +1275,7 @@ def _say(text: str, limit: float = 30.0) -> None:
     user then sees in Chrome was announced first."""
     try:
         import asyncio
+
         from mint.agents.runtime import hub
         if hub.loop is not None and hub.loop.is_running():
             asyncio.run_coroutine_threadsafe(hub.tell_mint(text, wake=True), hub.loop).result(limit)
@@ -1288,8 +1291,9 @@ def _hand_off(work, task: Task, args: dict) -> str:
     try:
         import asyncio
         import concurrent.futures
-        from mint.app import background
+
         from mint.agents.runtime import hub
+        from mint.app import background
     except Exception:
         return ""
     loop = hub.loop

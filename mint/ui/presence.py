@@ -18,11 +18,10 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
+from mint.core import hotkeys, prefs
 from mint.ui import effects
-from mint.core import hotkeys
-from mint.core import prefs
 from mint.ui.hud import HUD
-from mint.ui.menubar import DOT, DOT_AT, FACE, FACES, GLYPHS, LABELS, FaceView, face_image   # noqa: F401 - the face moved to menubar.py
+from mint.ui.menubar import DOT, DOT_AT, FACE, FACES, GLYPHS, LABELS, FaceView, face_image  # noqa: F401 - the face moved to menubar.py
 
 log = logging.getLogger("mint.ui.presence")
 
@@ -78,6 +77,9 @@ class _Handler(AppKit.NSObject):
             pass
 
 
+POLL_EVERY = 6.0
+
+
 class Presence:
     """Menu bar item, HUD and effects. Safe to call from any thread."""
 
@@ -118,9 +120,10 @@ class Presence:
             self.hud.build()
         effects.fx.build()
         self.register_shortcuts()
-        # Hand edits to settings.json apply within two seconds.
+        # Hand edits to settings.json, Lite's pause flag and Lite coming or going apply within POLL_EVERY seconds
+        # (it was 2: a wake-up and three file looks, all day).
         AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            2.0, self._handler, "poll:", None, True).setTolerance_(1.0)
+            POLL_EVERY, self._handler, "poll:", None, True).setTolerance_(POLL_EVERY / 2)
 
     # --- the menu bar item: Mint Lite's when it runs (menubar.py), this one only as the fallback ------------------------
 
@@ -187,8 +190,8 @@ class Presence:
             return
         self._usage_at = now
         try:
-            from mint.tools import agent_checks
             from mint.app import lite_client
+            from mint.tools import agent_checks
             lite_client.write_usage(agent_checks.limits_line(live=False, fetch_account=False))
         except Exception:
             log.debug("usage line", exc_info=True)
@@ -227,8 +230,8 @@ class Presence:
                   flush=True)
         self._register_talk_hold(keys)
         if keys.get("clipboard") and "clipboard_key" not in self._lite_owned:
-            from mint.ui import clipboard_window
             from mint.app import lite_client
+            from mint.ui import clipboard_window
 
             def toggle_clipboard():
                 if not lite_client.owns("clipboard_key"):     # (Lite came back since: its window answers this key)
@@ -238,8 +241,8 @@ class Presence:
         if keys.get("hide") and self.hud is not None and self._hotkeys.register(keys["hide"], self.hud.toggle_hidden):
             print(f"  [shortcut: {hotkeys.display(keys['hide'])} hides or shows {prefs.name()}]", flush=True)
         if "files" not in self._lite_owned and prefs.get("file_actions_on") is not False:
-            from mint.tools import file_ops
             from mint.app import lite_client
+            from mint.tools import file_ops
 
             def gated(call):
                 def run():
@@ -283,16 +286,16 @@ class Presence:
 
     def _register_dictation(self, keys: dict) -> None:
         """Dictation (dictation.py): hold the key to dictate at the cursor, tap it twice for hands-free."""
-        from mint.voice import dictation
         from mint.app import lite_client
+        from mint.voice import dictation
         if getattr(self, "_dictation_hold", None) is not None:
             self._dictation_hold.stop()
             self._dictation_hold = None
         if "dictation" in self._lite_owned:
             print("  [dictation: Mint Lite owns the key]", flush=True)
             return
-        from mint.voice import fn_key
         from mint.ui import fn_offer
+        from mint.voice import fn_key
         fn_key.OFFER_HOOK = fn_offer.hook           # the picker opened after an fn tap: offer the one-click fix
         self._dictation_hold = dictation.register(keys, self._hotkeys,
                                                   guard=lambda: not lite_client.owns_dictation())
@@ -428,7 +431,7 @@ class Presence:
         elif kind == "position":
             prefs.set("position", value)
         elif kind == "meeting" and value == "folder":
-            from mint.ui import meeting_notes_window          # the Notes window: meetings and minutes by day
+            from mint.ui import meeting_notes_window  # the Notes window: meetings and minutes by day
             meeting_notes_window.open_notes()
         elif kind == "meeting":
             self.fire(f"meeting_{value}")
@@ -445,7 +448,7 @@ class Presence:
             else:
                 onboarding.onboarding.show()
         elif kind == "halt":
-            from mint.tools import automations       # stops running jobs: off the main thread
+            from mint.tools import automations  # stops running jobs: off the main thread
             threading.Thread(target=automations.halt, args=(value == "on", "menu"), daemon=True).start()
         elif kind == "brain":
             from mint.ui import brain as brain_window

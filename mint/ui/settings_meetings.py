@@ -14,11 +14,11 @@ called from the Meetings section of settings_window.py:
 from __future__ import annotations
 
 try:
-    from mint.tools import meeting_rules
     from mint.core import prefs
+    from mint.tools import meeting_rules
 except ImportError:  # pragma: no cover
-    from mint.tools import meeting_rules
     from mint.core import prefs
+    from mint.tools import meeting_rules
 
 MODE_OPTIONS = [("auto", "Always record"), ("ask", "Ask me"), ("never", "Never")]
 MODE_TITLES = dict(MODE_OPTIONS)
@@ -95,8 +95,8 @@ def build_rules_rows(win, page, refresh=None) -> None:
     page after a row is added or removed (default: win.refresh(keep_scroll=True))."""
     import AppKit
 
-    from mint.ui import settings_art
     from mint.ui import settings as sw
+    from mint.ui import settings_art
 
     def redraw():
         (refresh or (lambda: win.refresh(keep_scroll=True)))()

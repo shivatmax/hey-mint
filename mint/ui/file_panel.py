@@ -39,8 +39,7 @@ import objc
 from PyObjCTools import AppHelper
 
 from mint.tools import file_ops
-from mint.ui import file_style
-from mint.ui import look
+from mint.ui import file_style, look
 
 log = logging.getLogger("mint.ui.file_panel")
 
@@ -731,8 +730,7 @@ def _example(paths: list[Path]) -> str:
 
 def _shortcut_text() -> str:
     try:
-        from mint.core import hotkeys
-        from mint.core import prefs
+        from mint.core import hotkeys, prefs
         keys = prefs.get("shortcuts") or {}
         return hotkeys.display(keys.get("files_all") or keys.get("files") or "") or "the File Actions shortcut"
     except Exception:

@@ -784,6 +784,7 @@ def _this_path() -> tuple[str, str]:
             return url, f"the address of '{title or url}'"
     if front is not None:
         import ApplicationServices as AX
+
         from mint.screen.axkit import attr
         app = AX.AXUIElementCreateApplication(front.processIdentifier())
         window = attr(app, "AXFocusedWindow") or attr(app, "AXMainWindow")
@@ -1552,6 +1553,7 @@ def _save_folder() -> Path:
 
 def _as_png(path: Path) -> bytes:
     from io import BytesIO
+
     from PIL import Image
     with Image.open(path) as image:
         out = BytesIO()
@@ -1569,6 +1571,7 @@ def _front_window_info(app_name: str = ""):
     name = ""
     if app_name:
         import AppKit
+
         from mint.tools.appfinder import resolve
         resolved, _ = resolve(app_name)
         for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
@@ -1590,6 +1593,7 @@ def _front_window_info(app_name: str = ""):
     # The window the app calls focused (its AX frame and title), not a bubble or popup listed first.
     try:
         import ApplicationServices as AX
+
         from mint.screen.axkit import attr, frame
         app = AX.AXUIElementCreateApplication(pid)
         window = attr(app, "AXFocusedWindow") or attr(app, "AXMainWindow")
@@ -1857,6 +1861,7 @@ def _pick_window(target: str, title: str = "") -> dict:
         """The app's own idea of its main window (its focused one), else the front-most, biggest."""
         try:
             import ApplicationServices as AX
+
             from mint.screen.axkit import attr
             element = AX.AXUIElementCreateApplication(app_windows[0]["pid"])
             focused = attr(element, "AXFocusedWindow") or attr(element, "AXMainWindow")
@@ -2046,8 +2051,9 @@ def _visit_and_capture(window: dict, path: Path, fmt: str) -> tuple[bool, str, b
         return False, "the app quit", False
     try:
         import ApplicationServices as AX
-        from mint.tools.agentapps import _window as ax_window
+
         from mint.screen.axkit import attr
+        from mint.tools.agentapps import _window as ax_window
         AX.AXUIElementSetAttributeValue(AX.AXUIElementCreateApplication(window["pid"]), "AXFrontmost", True)
         element = ax_window(window["pid"], window["title"]) if window["title"] else None
         if element is not None:

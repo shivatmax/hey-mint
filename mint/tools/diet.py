@@ -517,61 +517,60 @@ def clip(text: str, limit: int, more: str = "") -> str:
 
 def _sources() -> dict:
     """The modules whose prompt sections the families carry (imported here so the export can move them)."""
-    from mint.tools import agentapps
-    from mint.tools import app_map
-    from mint.tools import apple_apps
-    from mint.tools import shortcuts as apple_shortcuts
-    from mint.tools import automations
-    from mint.tools import briefing
-    from mint.tools import calc
-    from mint.tools import cards
-    from mint.tools import clipboard as clip_tools
-    from mint.tools import connector_agent
-    from mint.tools import connector_maker
-    from mint.tools import convert
-    from mint.tools import file_ops
-    from mint.screen import operator as screen_operator
-    from mint.tools import hub
-    from mint.voice import dictation
-    from mint.tools import extra as extra_tools
-    from mint.core import guides
-    from mint.tools import handoff
-    from mint.tools import harness as harness_tools
-    from mint.tools import imagegen
-    from mint.knowledge import journal
-    from mint.tools import mac as macctl
-    from mint.tools import mailtriage
-    from mint.app import meet_call
-    from mint.tools import meetings
-    from mint.tools import merge
-    from mint.tools import music
-    from mint.ui import notch_agents
-    from mint.tools import notifications
-    from mint.tools import rewrite
-    from mint.tools import screenrec
-    from mint.tools import screenshots
-    from mint.tools import setup_guide
-    from mint.tools import sheets
-    from mint.tools import shortcut_maker
-    from mint.app import tasks
-    from mint.knowledge import teach
-    from mint.tools import tidy
-    from mint.tools import trackers
-    from mint.tools import translate
-    from mint.ui import tutor
-    from mint.tools import undo
-    from mint.tools import video
-    from mint.tools import video_download
-    from mint.tools import video_edit
-    from mint.tools import meeting_rules
-    from mint.tools import meeting_review
-    from mint.tools import meeting_context
-    from mint.tools import meeting_live
-    from mint.tools import meeting_templates
-    from mint.tools import meeting_window
-    from mint.tools import meeting_voices
-    from mint.tools import copilot
     from mint.agents import orchestrator
+    from mint.app import meet_call, tasks
+    from mint.core import guides
+    from mint.knowledge import journal, teach
+    from mint.screen import operator as screen_operator
+    from mint.tools import (
+        agentapps,
+        app_map,
+        apple_apps,
+        automations,
+        briefing,
+        calc,
+        cards,
+        connector_agent,
+        connector_maker,
+        convert,
+        copilot,
+        file_ops,
+        handoff,
+        hub,
+        imagegen,
+        mailtriage,
+        meeting_context,
+        meeting_live,
+        meeting_review,
+        meeting_rules,
+        meeting_templates,
+        meeting_voices,
+        meeting_window,
+        meetings,
+        merge,
+        music,
+        notifications,
+        rewrite,
+        screenrec,
+        screenshots,
+        setup_guide,
+        sheets,
+        shortcut_maker,
+        tidy,
+        trackers,
+        translate,
+        undo,
+        video,
+        video_download,
+        video_edit,
+    )
+    from mint.tools import clipboard as clip_tools
+    from mint.tools import extra as extra_tools
+    from mint.tools import harness as harness_tools
+    from mint.tools import mac as macctl
+    from mint.tools import shortcuts as apple_shortcuts
+    from mint.ui import notch_agents, tutor
+    from mint.voice import dictation
     found = dict(locals())
     return {name: module for name, module in found.items() if not name.startswith("_")}
 

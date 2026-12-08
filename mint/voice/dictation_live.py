@@ -343,8 +343,7 @@ class _View:
 
     def _key_name(self) -> str:
         try:
-            from mint.core import hotkeys
-            from mint.core import prefs
+            from mint.core import hotkeys, prefs
             key = str((prefs.get("shortcuts") or {}).get("dictate") or "fn")
             return "fn" if key == "fn" else str(hotkeys.display(key) or "the key")
         except Exception:

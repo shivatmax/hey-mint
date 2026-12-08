@@ -47,6 +47,8 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.video")
 
 HOME = Path.home()
@@ -80,7 +82,7 @@ TRANSCRIBE_MODELS = [m for m in (os.environ.get("MINT_TRANSCRIBE_MODEL"), "gemin
 DIGEST_MODELS = [m for m in (os.environ.get("MINT_VIDEO_MODEL"), "gemini-3.5-flash-lite", "gemini-3.7-flash",
                              "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-flash-lite-latest") if m]
 
-_jobs: dict[str, tuple[dict, threading.Thread]] = {}
+_jobs: dict[str, tuple[dict, threading.Thread]] = nudge.NudgeDict()
 _lock = threading.Lock()
 
 
@@ -670,6 +672,7 @@ def _watch_on_gemini(url: str, folder: Path, meta: dict, question: str) -> str:
     """YouTube only: Gemini watches the video from its address, at low resolution and
     one frame every five seconds - used when the video could not be fetched here."""
     from google.genai import types
+
     from mint.core.llm import client
     prompt = _DIGEST.format(words=400, question_part=_question_part(question)) + (
         "\n\nAfter the digest, add a section **Transcript** with the speech as lines '[m:ss] words', "

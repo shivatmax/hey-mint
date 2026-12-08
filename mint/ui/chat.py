@@ -22,10 +22,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import effects
-from mint.ui import gfx
-from mint.ui import look
 from mint.core import prefs
+from mint.ui import effects, gfx, look
 
 W, H = 360, 470
 HEADER = 54
@@ -529,9 +527,10 @@ class ChatPanel:
     def clear(self) -> None:
         """Clear chat: the window only. Long-term memory is kept; a marker in the
         history keeps the cleared lines from coming back after a restart."""
-        from mint.knowledge.conversation import HISTORY
         import os
         import time as _time
+
+        from mint.knowledge.conversation import HISTORY
         try:
             with open(HISTORY, "a") as f:
                 f.write(json.dumps({"t": _time.strftime("%Y-%m-%d %H:%M"), "role": "marker",

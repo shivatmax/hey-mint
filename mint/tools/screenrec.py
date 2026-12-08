@@ -36,7 +36,7 @@ import threading
 import time
 from pathlib import Path
 
-from mint.core import config
+from mint.core import config, nudge
 
 log = logging.getLogger("mint.tools.screenrec")
 
@@ -389,6 +389,7 @@ def _finish(rec: dict) -> dict:
              "why": rec.get("why") or rec.get("error") or "", "what": rec.get("what", ""), "ended": time.time()}
     if _rec is rec:
         _rec = {}
+        nudge.poke()
     return _last
 
 
@@ -405,16 +406,19 @@ def _record(what: str, target_args: list[str], audio: bool = False, mic: bool = 
             return f"Already recording {_rec['what']} ({_duration(elapsed())} so far). Say 'stop recording' first."
         rec = {"starting": True, "what": what, "started": time.time()}
         _rec = rec
+        nudge.poke()
     binary = helper_path()
     if binary is None:
         with _lock:
             _rec = {}
+            nudge.poke()
         return "The screen recorder (MintScreen) is not installed. Run install.sh to rebuild Mint."
     permission = check()
     if permission and permission.get("screen_recording") is False:
         _helper_json("check", "--request")        # puts Mint in the list and shows the system prompt
         with _lock:
             _rec = {}
+            nudge.poke()
         return ("Mint needs the Screen Recording permission to record the screen: System Settings > Privacy & "
                 "Security > Screen & System Audio Recording > turn on Mint, then ask again.")
     path = out or _new_file()
@@ -430,6 +434,7 @@ def _record(what: str, target_args: list[str], audio: bool = False, mic: bool = 
     except OSError as error:
         with _lock:
             _rec = {}
+            nudge.poke()
         return f"Could not start the screen recorder: {error}"
     started = threading.Event()
     with _lock:
@@ -558,6 +563,7 @@ def start(target: str = "screen", app: str = "", region: str = "", audio: bool =
     if target == "screen":
         with _lock:
             _pending = {}
+            nudge.poke()
         return _record("the whole screen", [], audio, mic)
 
     window, rect, what = None, None, ""
@@ -600,9 +606,11 @@ def start(target: str = "screen", app: str = "", region: str = "", audio: bool =
     if not confirm:
         with _lock:
             _pending = {}
+            nudge.poke()
         return _record(what, args, audio, mic)
     with _lock:
         _pending = plan
+        nudge.poke()
     _show(rect, "Record this window?" if window is not None else "Record this area?")
     x, y, w, h = (int(v) for v in rect)
     return (f"Showing {what} with a box on the screen ({w}x{h} points at {x},{y}) - NOT recording yet. Ask the "

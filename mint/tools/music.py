@@ -78,6 +78,10 @@ _VERSIONS = ("remix", "live", "karaoke", "instrumental", "cover", "tribute", "sp
 def _running_apps() -> set[str]:
     """Which players run now - asks the system (pgrep, ~5 ms), never the apps: asking would launch them.
     (NSRunningApplication's list only refreshes on the main run loop, so the watcher thread can't use it.)"""
+    from mint.core import procs
+    found = procs.names()                       # the kernel, in this process: no pgrep to start
+    if found is not None:
+        return {name for name in BUNDLES if name in found}
     try:
         done = subprocess.run(["pgrep", "-lx", "|".join(BUNDLES)], capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired):
@@ -421,7 +425,7 @@ def _interval() -> float:
     """How often the watcher looks - at the process list only (pgrep), never at the players."""
     with _lock:
         app = _now.get("app")
-    return 5.0 if app else 10.0
+    return 5.0 if app else 120.0       # no player shown: nothing to see quit; a player's own news wakes the loop
 
 
 def _loop() -> None:
@@ -943,6 +947,7 @@ def _press_play_button(words: list[str] | None = None) -> bool:
     try:
         import AppKit
         import ApplicationServices as AX
+
         from mint.screen import axkit
         if not AX.AXIsProcessTrusted():
             return False

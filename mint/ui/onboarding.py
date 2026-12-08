@@ -43,10 +43,9 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.core import config
-from mint.ui import gfx
-from mint.core import prefs
+from mint.core import config, prefs
 from mint.core.permissions import PERMISSIONS
+from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.onboarding")
 
@@ -306,8 +305,8 @@ def _verify_jev_key(key: str) -> tuple[str, str]:
 
 def _save_jev_key(key: str) -> None:
     """Into .env (mode 600) and this process; Jev's cached key is dropped so it's used at once."""
-    from mint.core import jev
     from mint.agents import catalog
+    from mint.core import jev
     catalog.write_key(JEV_ENV, key)
     jev._key = None
 
@@ -393,9 +392,7 @@ SUBSCRIPTIONS = (
 
 def sub_plan(name: str):
     """The module that runs this plan (the same one Settings uses)."""
-    from mint.agents import agy_plan
-    from mint.agents import claude_plan
-    from mint.agents import codex_plan
+    from mint.agents import agy_plan, claude_plan, codex_plan
     return {"google": agy_plan, "claude": claude_plan, "chatgpt": codex_plan}[name]
 
 
@@ -1327,8 +1324,7 @@ class Onboarding:
                 try:
                     from mint.agents import catalog
                     catalog.write_key(config.API_KEY_ENV, key)
-                    from mint.core import gemini_keys
-                    from mint.core import llm
+                    from mint.core import gemini_keys, llm
                     gemini_keys._bench.clear()
                     llm._client_cache = None
                 except Exception as error:
@@ -1474,7 +1470,7 @@ class Onboarding:
         field = self.fields.get("google_code")
         if field is not None:
             try:                                             # a code (or its page's address) already copied: prefilled,
-                from mint.agents import agy_plan                  # never sent until the user presses Done
+                from mint.agents import agy_plan  # never sent until the user presses Done
                 text = AppKit.NSPasteboard.generalPasteboard().stringForType_(AppKit.NSPasteboardTypeString) or ""
                 if agy_plan.looks_like_code(str(text)):
                     field.setStringValue_(str(text).strip())
@@ -1525,8 +1521,8 @@ class Onboarding:
     def _page_voice(self, page) -> list:
         items = self._heading(page, "Voice", "Pick my voice.",
                               "Tap a voice to hear it. You can change it any time in Settings ▸ Voice.")
-        from mint.voice.voices import GENDER
         from mint.tools.extra import VOICES as TONES
+        from mint.voice.voices import GENDER
         self.voice = str(prefs.get("voice_name") or config.VOICE)
         self.voice_cards = {}
         for i, name in enumerate(VOICES):
@@ -1666,8 +1662,8 @@ class Onboarding:
         AppHelper.callAfter(paint)
 
     def _hear_listen(self) -> None:
-        from mint.voice import mictest
         from mint.agents.runtime import hub
+        from mint.voice import mictest
         session = getattr(hub, "mint", None)
         if getattr(self, "mic_test", None) is not None:
             return

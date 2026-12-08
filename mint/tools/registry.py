@@ -15,17 +15,10 @@ import time
 
 from google.genai import types
 
-from mint.tools import apps
-from mint.core import config
-from mint.core import custom
-from mint.tools import documents
-from mint.tools import fastinput
-from mint.core import jev
-from mint.tools import macos
-from mint.screen import ocr
+from mint.core import config, custom, jev
+from mint.screen import ocr, vision
+from mint.tools import apps, documents, fastinput, macos, workspace
 from mint.tools import everyday as skills
-from mint.screen import vision
-from mint.tools import workspace
 from mint.tools.desktop import bridge
 
 log = logging.getLogger("mint.tools.registry")
@@ -390,6 +383,7 @@ def _calendar_tool(args: dict) -> str:
     try:
         if int(days or 1) <= 1:
             import datetime as _dt
+
             from mint.ui.island import island
             island.show_schedule({"day": f"{_dt.datetime.now():%A}", "date": f"{_dt.datetime.now():%-d %B}",
                                   "events": skills.calendar_rows(), "reminders": [], "news": [], "weather": None})
@@ -531,6 +525,7 @@ def _ui_act(args: dict) -> str:
     from mint.screen import ground
     if args.get("app"):
         import AppKit
+
         from mint.screen import axkit
         wanted = str(args["app"]).lower()
         app = ground.running_app(str(args["app"]))      # "Visual Studio Code" runs as "Code"
@@ -744,53 +739,53 @@ _tools_before_power = tools
 
 
 def _power_modules():
-    from mint.tools import app_map
-    from mint.tools import apple_apps
-    from mint.tools import shortcuts as apple_shortcuts
-    from mint.tools import briefing
-    from mint.tools import web_answer
-    from mint.tools import calc
-    from mint.tools import cards
-    from mint.tools import connector_agent
-    from mint.tools import connector_maker
-    from mint.tools import hub
-    from mint.tools import imagegen
-    from mint.tools import merge
-    from mint.tools import music
-    from mint.tools import shortcut_maker
-    from mint.tools import convert
-    from mint.voice import dictation
-    from mint.tools import mac as macctl
-    from mint.tools import mailtriage
-    from mint.tools import meetings
-    from mint.tools import rewrite
-    from mint.tools import notifications
-    from mint.tools import screenrec
-    from mint.tools import screenshots
-    from mint.tools import sheets
+    from mint.app import meet_call, updater
     from mint.knowledge import teach
-    from mint.tools import tidy
-    from mint.tools import trackers
-    from mint.tools import translate
-    from mint.ui import tutor
-    from mint.tools import undo
-    from mint.app import updater
-    from mint.tools import video_edit
-    from mint.tools import video_download
-    from mint.tools import agentapps
-    from mint.tools import handoff
-    from mint.ui import notch_agents
-    from mint.app import meet_call
-    from mint.tools import file_ops
     from mint.screen import operator as screen_operator
-    from mint.tools import meeting_rules
-    from mint.tools import meeting_review
-    from mint.tools import meeting_context
-    from mint.tools import meeting_live
-    from mint.tools import meeting_templates
-    from mint.tools import meeting_window
-    from mint.tools import meeting_voices
-    from mint.tools import copilot
+    from mint.tools import (
+        agentapps,
+        app_map,
+        apple_apps,
+        briefing,
+        calc,
+        cards,
+        connector_agent,
+        connector_maker,
+        convert,
+        copilot,
+        file_ops,
+        handoff,
+        hub,
+        imagegen,
+        mailtriage,
+        meeting_context,
+        meeting_live,
+        meeting_review,
+        meeting_rules,
+        meeting_templates,
+        meeting_voices,
+        meeting_window,
+        meetings,
+        merge,
+        music,
+        notifications,
+        rewrite,
+        screenrec,
+        screenshots,
+        sheets,
+        shortcut_maker,
+        tidy,
+        trackers,
+        translate,
+        undo,
+        video_download,
+        video_edit,
+        web_answer,
+    )
+    from mint.tools import mac as macctl
+    from mint.tools import shortcuts as apple_shortcuts
+    from mint.ui import notch_agents, tutor
+    from mint.voice import dictation
     return (rewrite, sheets, tidy, teach, tutor, meetings, briefing, apple_shortcuts, screenshots, translate,
             mailtriage, macctl, screenrec, trackers, cards, dictation, video_edit, video_download, convert, notifications, undo, updater, agentapps, calc, merge, imagegen, shortcut_maker, apple_apps, connector_maker, hub, connector_agent, app_map, music, handoff, notch_agents, meet_call, file_ops, screen_operator,
             meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer, copilot)

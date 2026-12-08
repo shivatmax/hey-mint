@@ -4,7 +4,7 @@
 
 Mint.app's main executable (launcher/main.swift) is Mint Ear. It starts this
 app as a child, and when this app has been asleep and idle for a while
-(Settings: unload_after_minutes, default 20) this app unloads itself: it takes a
+(Settings: unload_after_minutes, default 0 = never; 5-60 to choose) this app unloads itself: it takes a
 picture of the orb for the Ear to show, folds the conversation into memory and
 exits with UNLOADED. Idle, only the Ear runs (~30 MB against ~260 MB): it
 listens for "Hey Mint" with the same detector and keeps the menu-bar glyph, the

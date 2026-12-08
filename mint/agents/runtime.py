@@ -29,10 +29,7 @@ import logging
 import time
 from pathlib import Path
 
-from mint.agents import deliver
-from mint.agents import providers
-from mint.agents import registry
-from mint.agents import team
+from mint.agents import deliver, providers, registry, team
 from mint.agents import tools as agent_tools
 
 log = logging.getLogger("mint.agents")
@@ -201,6 +198,9 @@ class Hub:
         except Exception:
             log.debug("could not wait for a quiet moment", exc_info=True)
         self._outbox.append(text)
+        stir = getattr(mint, "stir", None)
+        if stir is not None:
+            stir()                    # a resting connection is made now, not at the session's next look
         await self.flush()
 
     async def flush(self) -> None:
@@ -455,8 +455,7 @@ class Hub:
 
     async def _run_codex(self, run: Run, follow_up: bool = False) -> None:
         """Cody's job, on the engine the run started with (a follow-up resumes the same engine's session)."""
-        from mint.agents import claude_code
-        from mint.agents import codex
+        from mint.agents import claude_code, codex
         if run.agent.get("engine") not in registry.ENGINES:
             run.agent = registry.resolve_coder(run.agent)       # (a helper's or older run: decide it now)
         engine = claude_code if registry.engine_of(run.agent) == "claude" else codex
@@ -650,8 +649,8 @@ class Hub:
         if name in team.TEAM_TOOLS:
             return await self._team_tool(run, name, args)
         if run.agent.get("runner") == "mint":
-            from mint.ui import activity
             from mint.app import background
+            from mint.ui import activity
             try:
                 run.doing = activity.phrase(name, args) or name.replace("_", " ")
             except Exception:

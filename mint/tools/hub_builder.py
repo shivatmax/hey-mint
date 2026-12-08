@@ -24,9 +24,7 @@ import threading
 import time
 import urllib.parse
 
-from mint.tools import api_spec
-from mint.tools import hub
-from mint.tools import mcp_client
+from mint.tools import api_spec, hub, mcp_client
 
 log = logging.getLogger("mint.tools.hub_builder")
 

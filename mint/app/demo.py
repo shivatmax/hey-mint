@@ -36,9 +36,10 @@ def _say(presence, method, text, gap=0.05):
 
 
 def run(presence: "ui.Presence", quit_after: bool = True) -> None:
-    from mint.ui.effects import fx
-    from mint.ui.activity import phrase as activity_phrase
     import AppKit
+
+    from mint.ui.activity import phrase as activity_phrase
+    from mint.ui.effects import fx
 
     screen = AppKit.NSScreen.screens()[0].frame().size
     p = presence

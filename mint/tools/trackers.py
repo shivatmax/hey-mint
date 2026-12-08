@@ -42,6 +42,8 @@ import time
 import uuid
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.trackers")
 
 FILE = Path.home() / "Library" / "Application Support" / "Mint" / "trackers.json"
@@ -437,6 +439,7 @@ def _progress_bars(window, budget: float = 1.5) -> list[float]:
 
 def _window_check(t: dict, now: float):
     import AppKit
+
     from mint.tools import work as work_tools
     state = t["state"]
     app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(state["pid"])
@@ -653,6 +656,7 @@ def _announce(t: dict, outcome: str, message: str, keep: bool = False) -> None:
         _recent.append({"id": t["id"], "label": t["label"], "kind": t["kind"], "outcome": outcome,
                         "message": message, "at": time.time(), "open": t.get("open", ""),
                         "app": t["state"].get("app", "")})
+        nudge.poke()
         del _recent[:-5]
 
 
@@ -780,6 +784,7 @@ def add(kind: str, target: str = "", goal: str = "", label: str = "") -> str:
     with _lock:
         _trackers[t["id"]] = t
         _started.append({"id": t["id"], "label": t["label"], "kind": kind, "at": time.time()})
+        nudge.poke()
         del _started[:-3]
     _ensure_thread()
     _save()

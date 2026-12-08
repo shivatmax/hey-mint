@@ -791,8 +791,8 @@ def _telegram_check(c: Connector, deep: bool) -> tuple[str, str]:
 def _shortcuts_check(c: Connector, deep: bool) -> tuple[str, str]:
     if c.app() is None:
         return "missing", "Not installed"
-    from mint.tools import shortcuts as apple_shortcuts
     from mint.tools import shortcut_library
+    from mint.tools import shortcuts as apple_shortcuts
     have = set(apple_shortcuts._cache["names"]) if not deep and apple_shortcuts._cache["at"] else \
         shortcut_library.installed(fresh=False)
     if not have and not deep:
@@ -807,8 +807,8 @@ def _shortcuts_check(c: Connector, deep: bool) -> tuple[str, str]:
 def _playground_check(c: Connector, deep: bool) -> tuple[str, str]:
     if c.app() is None:
         return "missing", "Not on this Mac"
-    from mint.tools import shortcuts as apple_shortcuts
     from mint.tools import shortcut_library
+    from mint.tools import shortcuts as apple_shortcuts
     have = set(apple_shortcuts._cache["names"]) if not deep and apple_shortcuts._cache["at"] else \
         shortcut_library.installed(fresh=False)
     draw = shortcut_library.registry()[0]["name"]
