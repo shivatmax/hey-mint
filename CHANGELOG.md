@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The notch never looks crashed when Mint is hidden:** a Mint set to "Hidden until needed" showed only the plain
+  black notch (and, with the microphone off, nothing at all), so it looked dead, unlike the resting notch of Mint Ear,
+  which has a small dot. The hidden notch now shows the same dot (a dim ring while the microphone is off), and a
+  click on the resting notch brings a hidden Mint out for the moment instead of loading into a blank notch.
+
 ## 0.9.9 (2026-12-08)
 
 - **The meeting action-items panel can be closed:** it has a **Close** button (Esc could not reach it, because the
