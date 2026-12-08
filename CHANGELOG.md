@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Fix: a slow web search no longer starts dozens of copies of itself.** The "Reading the web, about 15 seconds" line
+  was sent to the voice model while the search was still running; the Live server took it as you talking over the
+  call and cancelled it, the model asked again, and again (14 runs of one question in 17 seconds). Mint's own notes
+  now wait until the running call has answered, a repeat of a call that is running or was just answered (the same
+  web question in other words) joins it instead of starting new work, at most two background calls of one tool run at
+  once, and the answer of a read that went to the background is told to you once, in full. Different requests still
+  run side by side, each under its own task number.
+
 ## 1.0.2 (2026-12-08)
 
 - **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**

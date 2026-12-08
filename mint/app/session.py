@@ -276,6 +276,8 @@ def _named(declared: list, name: str) -> list:
     return declared
 
 
+_FUZZY_READS = {"web_answer", "ask_apps"}      # = background.FUZZY (tests/test_tool_storm.py keeps them equal)
+
 # Tools that bring a new window or tab to the front.
 _OPENERS = {"open_app", "open_url", "open_folder", "open_chrome", "open_slack"}
 
@@ -337,7 +339,9 @@ async def _announce_slow(mint, name: str, args: dict, work: asyncio.Future) -> N
         if work.done() or mint.session is None:
             return
         mint._print(f"[{name}: {line}]")
-        await mint.session.send_realtime_input(text=pending_work.slow_note(line))
+        # Not sent to the model: the Live server takes realtime input while a tool call is pending as the user
+        # talking over it and cancels the call (9 Dec: every web_answer was cancelled 0.6 s after this line, the
+        # model asked again, 14 runs). The line is shown; the model's own answer to the call says it is going on.
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -2195,7 +2199,7 @@ class Mint:
         if self.loop is not None and self.session is not None:
             self._turn_open = True
             self._window.handling()
-            self.loop.create_task(self.session.send_realtime_input(text=note))
+            self.loop.create_task(self._send_note(note))
 
     def _check_false_done(self, said: str) -> None:
         """The model said it was done while the screen operator or a background job is still running (7 Dec: "Done,
@@ -2215,7 +2219,7 @@ class Mint:
         if self.loop is not None and self.session is not None:
             self._turn_open = True
             self._window.handling()
-            self.loop.create_task(self.session.send_realtime_input(text=note))
+            self.loop.create_task(self._send_note(note))
 
     def _check_refused_job(self, said: str) -> None:
         """The user asked for a background job and the model said it can't (see background.refused_job):
@@ -2231,7 +2235,7 @@ class Mint:
         if self.loop is not None and self.session is not None:
             self._turn_open = True
             self._window.handling()
-            self.loop.create_task(self.session.send_realtime_input(text=background.REFUSAL_NOTE))
+            self.loop.create_task(self._send_note(background.REFUSAL_NOTE))
 
     async def _answer_watch(self, text: str, sent_at: float, epoch: int, wait: float = 30.0) -> None:
         """A typed request that gets nothing at all back - no words, no tool call - within `wait`
@@ -2277,10 +2281,30 @@ class Mint:
         self._nudge_turn = True
         self._turn_open = True
         try:
-            await self.session.send_realtime_input(text=note)
+            await self._send_note(note)
         except Exception:
             log.debug("carry-on note not sent", exc_info=True)
             self._turn_open = False
+
+    async def _send_note(self, text: str) -> None:
+        """A note of Mint's own to the model (nudges, corrections, carry-on). While a tool call is pending the
+        Live server reads any realtime input as the user talking over it and cancels the call, so the note waits
+        for the call's answer (see _run_batch) instead of cancelling the work."""
+        if getattr(self, "_batch", None):
+            held = self.__dict__.setdefault("_held_notes", [])
+            if text not in held:
+                held.append(text)
+            return
+        if self.session is not None:
+            await self.session.send_realtime_input(text=text)
+
+    async def _flush_held_notes(self) -> None:
+        held, self._held_notes = self.__dict__.get("_held_notes", []), []
+        for text in held:
+            try:
+                await self._send_note(text)
+            except Exception:
+                log.debug("held note not sent", exc_info=True)
 
     async def _send_pending_text(self) -> None:
         await asyncio.sleep(0.5)
@@ -2931,7 +2955,7 @@ class Mint:
         self._turn_open = True
         self._window.handling()
         try:
-            await self.session.send_realtime_input(text=note)
+            await self._send_note(note)
         except Exception:
             log.debug("rescue note not sent", exc_info=True)
             self._turn_open = False
@@ -2994,7 +3018,7 @@ class Mint:
         self._turn_open = True
         self._window.handling()                # still working on the user's request: keep listening
         try:
-            await self.session.send_realtime_input(text=note)
+            await self._send_note(note)
         except Exception:
             log.debug("autopilot note not sent", exc_info=True)
             self._turn_open = False
@@ -3017,7 +3041,7 @@ class Mint:
             self._turn_open = True
             self._window.handling()
             try:
-                await self.session.send_realtime_input(text=note)
+                await self._send_note(note)
             except Exception:
                 log.debug("permission note not sent", exc_info=True)
                 self._turn_open = False
@@ -3503,6 +3527,8 @@ class Mint:
                         result, image = (f"NOT SENT AGAIN: exactly this was already sent "
                                          f"{int(time.monotonic() - sent[0])}s ago ({sent[1][:160]}). Never send a "
                                          "message twice - wait for the reply with wait_until_done."), None
+                    elif dup := self._duplicate_call(name, args):
+                        result, image = dup, None
                     else:
                         if name in _OPENERS:
                             opened = True
@@ -3522,6 +3548,10 @@ class Mint:
                                 track.update(asked=getattr(self, "_asked_at", 0.0), n=0)
                             track["n"] += 1
                         self._recent_calls[key] = (time.monotonic(), result)
+                        if name in _FUZZY_READS and not str(result).startswith(
+                                ("STILL RUNNING", "FAILED", "NOT RUN", "Could not")):
+                            self.__dict__.setdefault("_recent_reads", []).append(
+                                (time.monotonic(), name, dict(args), str(result)))
                         if typed_key and result.startswith(("CONFIRMED", "Typed", "UNVERIFIABLE", "PARTIAL", "STILL RUNNING")):
                             typed_map[typed_key] = time.monotonic()
                         elif name in ("click_text", "click_at", "ui_act") and \
@@ -3568,6 +3598,20 @@ class Mint:
             await self.session.send_realtime_input(
                 video=types.Blob(data=base64.b64decode(image["data"]), mime_type=image["mime_type"]))
         await self.session.send_tool_response(function_responses=responses)
+        if self.__dict__.get("_held_notes"):
+            asyncio.ensure_future(self._flush_held_notes())
+
+    def _duplicate_call(self, name: str, args: dict) -> str:
+        """A call that repeats one running in the background, or a read just answered: its answer, not new work."""
+        from mint.app import background
+        reads = [r for r in self.__dict__.get("_recent_reads", []) if time.monotonic() - r[0] < background.JOIN_DONE_FOR]
+        self._recent_reads = reads
+        if name in background.FUZZY:
+            for _, read_name, read_args, read_result in reads:
+                if read_name == name and background.similar(name, read_args, args):
+                    return ("ALREADY ANSWERED a moment ago, not repeated. Use this answer and say it to the user "
+                            f"now: {' '.join(read_result.split())[:1500]}")
+        return background.duplicate_of(name, args)
 
     async def _run_detachable(self, name: str, args: dict) -> tuple[str, dict | None]:
         """Run one call; if it runs long, or the user talks over it, it goes on in the background

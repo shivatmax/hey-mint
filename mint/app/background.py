@@ -623,6 +623,7 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
     run.status, run.doing = "working", "still running"
     run.task_handle = coroutine_task
     run.why = why
+    run.tool, run.tool_args = name, dict(args or {})       # what duplicate_of() compares a repeated call with
     hub.prune()
     hub.runs[run.id] = run
     hub.emit("start", run, what)
@@ -644,6 +645,59 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
             "in a few words that it is still going, and carry on with what they ask now. You will be told "
             "when it finishes. (If the user's new words replace it, stop it with stop_agent "
             f"'{run.id}'.)")
+
+
+# --- the same call twice is one piece of work ----------------------------------------------
+# 9 Dec, 00:52:53: a web_answer went to the background, the model asked the same question again, and again: 14 runs
+# (task-13..26) of one question in 17 seconds. A repeat of a call that is running, or just answered, joins it.
+FUZZY = {"web_answer", "ask_apps"}      # reads: the same question in other words is the same question
+SAME_TOOL_MAX = 2                        # background calls of one tool running at once (a third is refused)
+JOIN_DONE_FOR = 120.0                    # seconds an answer to a read stays good for the same question
+_STOP_WORDS = {"the", "a", "an", "of", "and", "to", "for", "in", "on", "with", "my", "me", "is", "are", "i",
+               "what", "which", "about", "from", "that", "this", "it", "or", "be", "can", "some", "any"}
+
+
+def _words(args: dict) -> set[str]:
+    text = " ".join(str(v) for k, v in (args or {}).items() if isinstance(v, (str, int, float)))
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in _STOP_WORDS}
+
+
+def similar(name: str, a: dict, b: dict) -> bool:
+    """The same call: identical arguments, or (for reads in FUZZY) mostly the same words."""
+    if dict(a or {}) == dict(b or {}):
+        return True
+    if name not in FUZZY:
+        return False
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / len(wa | wb) >= 0.5
+
+
+def duplicate_of(name: str, args: dict) -> str:
+    """'' when the call is new; else the answer to give the model instead of running it again."""
+    try:
+        from mint.agents.runtime import hub
+    except Exception:
+        return ""
+    active = []
+    for run in list(hub.runs.values()):
+        if run.agent.get("runner") != "detached" or getattr(run, "tool", None) != name:
+            continue
+        same = similar(name, run.tool_args, args)
+        if run.active:
+            active.append(run)
+            if same:
+                return (f"ALREADY RUNNING as {run.id}: this same call is in the background. Do NOT call it again "
+                        "and do not wait: say in a few words that it is still going. Its answer comes to you "
+                        "once, when it ends.")
+        elif same and name in FUZZY and run.status == "done" and time.time() - (run.finished or 0) < JOIN_DONE_FOR:
+            return (f"ALREADY ANSWERED a moment ago ({run.id}), not repeated. Use this answer and say it to the "
+                    f"user now: {' '.join(str(run.result or '').split())[:1500]}")
+    if len(active) >= SAME_TOOL_MAX:
+        return (f"NOT RUN: {len(active)} {name} calls are already running in the background "
+                f"({', '.join(r.id for r in active)}). Wait for their answers instead of starting more.")
+    return ""
 
 
 def stop_job(run) -> None:
@@ -714,6 +768,10 @@ def report(run, status: str, result: str) -> str:
         if getattr(run, "why", "") == "interrupted":
             if status == "stopped":
                 return ""
+            if status == "done" and getattr(run, "tool", "") in FUZZY:
+                # A read: its answer is what the user asked for, so it is told, whole, and said (not kept quiet).
+                return (f"The answer to your interrupted call {run.task[:120]} ({run.id}) is in: "
+                        f"{untrusted.clip(result, 1500)}")
             return (f"Your interrupted call {run.task[:120]} did {'finish' if status == 'done' else 'end'}: "
                     f"{untrusted.clip(result, 400)}")
         if status == "stopped":

@@ -207,6 +207,9 @@ def test_use_tool_goes_through_the_guard_with_the_inner_name(full, monkeypatch):
         _print = staticmethod(lambda *a: None)
         _verdict_pending = staticmethod(lambda: False)
 
+        def _duplicate_call(self, name, args):
+            return ""
+
         async def _run_detachable(self, name, args):
             return await session.Mint._run_one(self, name, args)
 
