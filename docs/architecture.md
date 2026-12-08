@@ -79,10 +79,11 @@ screen sharing. The scratch recorder is stopped and deleted by a small watchdog 
    (`mint.knowledge.journal`) answers questions about any of it by date.
 
 **Follow-ups.** `mint.core.recent` keeps what was just listed, found or opened (15 minutes, in memory). The router
-(`mint.tools.router`) decides tool groups from words and that context locally (`decide_locally`, milliseconds, no
-network): a follow-up keeps the previous groups, and a request about the user's own files drops the web, chat and
-agent groups unless it asks for them. A model is asked only when nothing else decides, for at most `MODEL_WAIT`.
-The snapshot is appended to the first tool result's context and to `find_tools`' answer.
+(`mint.tools.router`) decides tool groups from the words alone (`decide_locally`, milliseconds, no network) when one
+group is clearly ahead on its own words; otherwise a model decides (at most `MODEL_WAIT`, words as the fallback). The
+context only adds: a follow-up (short, and it refers to the last result or names something in the listing) also gets
+the files group, or the previous groups when its words name none; no group the request needs is ever dropped.
+The snapshot (which tells the model to answer a local recommendation from the listing, not the web) is appended to the first tool result's context and to `find_tools`' answer only for a follow-up or when the files group was chosen.
 
 **Running by itself.** `mint.tools.automations` checks its schedules and watchers every 15
 seconds and hands what is due to the session through the agents' hub, as a message Mint acts on.

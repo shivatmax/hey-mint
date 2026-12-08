@@ -1032,7 +1032,8 @@ def _gather_context(request: str, want_skill: bool) -> tuple[str, dict | None]:
         memories = memory_job.result()
         groups = route_job.result().groups if route_job else []
     parts = []
-    if recent_note := recent.snapshot():
+    files = next((f for f, info in tool_diet.FAMILIES.items() if info.get("label") == "files"), None)
+    if (recent.is_followup(request) or files in groups) and (recent_note := recent.snapshot()):
         print("  [context: what was just listed or opened]", flush=True)
         parts.append(recent_note)
     if groups and (kit := tool_diet.pack(groups, request, budget=4000)):

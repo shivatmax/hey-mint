@@ -63,20 +63,20 @@ FAMILIES: dict[str, dict] = {
         "label": "chat apps",
         "tools": (),
         "words": "chat message messages telegram whatsapp slack discord signal bot botfather dm channel group "
-                 "conversation contact send reply",
+                 "conversation contact send reply text texts texting imessage post dm",
         "prompts": ("guides.CHAT_APPS",)},
     "the web: searching, reading pages, browser tabs, tasks on websites, Chrome accounts": {
         "label": "web, browser and websites",
         "tools": ("web_search", "read_url", "browser", "web_goal", "open_chrome"),
         "words": "web search google look up online internet news price weather site website page url link "
                  "browser chrome brave safari tab tabs gmail account profile form book flights find out who what "
-                 "when latest research",
+                 "when latest research browse browsing amazon youtube com org http https www html nytimes",
         "prompts": ("guides.WEB",)},
     "files and folders": {
         "label": "files",
         "tools": ("read_file", "write_file", "find_files", "file_action", "run_applescript"),
         "words": "file files folder document pdf read write save find locate move rename copy trash delete "
-                 "open reveal downloads desktop documents text markdown csv modified yesterday week applescript",
+                 "open reveal downloads desktop documents markdown csv modified yesterday week applescript",
         "prompts": ("guides.FILES", "extra_tools.FILE_CARE")},
     "screenshots and the clipboard": {
         "label": "screenshots and clipboard",
@@ -1020,7 +1020,8 @@ def find_for_request(query: str, request: str | None = None) -> str:
     if not groups:
         return find(query)
     answer = pack(groups[:4], f"{query} {request}", again=True)
-    if answer and (note := recent.snapshot()):
+    if answer and (recent.is_followup(request) or family_of("find_files") in groups) \
+            and (note := recent.snapshot()):
         answer += "\n\n" + note
     if answer and request:
         _kits.add(_request_key(request))

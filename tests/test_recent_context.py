@@ -82,10 +82,9 @@ def test_without_context_a_clear_request_needs_no_model():
     assert router.route("how are you").groups == []
 
 
-def test_my_files_request_drops_web_and_chat_groups():
-    found = router.route("find where my movies are stored")
-    assert _label(found)[0] == "files"
-    assert "chat apps" not in _label(found) and "web, browser and websites" not in _label(found)
+def test_my_files_request_keeps_files_present(monkeypatch):
+    _words_only(monkeypatch)
+    assert "files" in _label(router.route("find where my movies are stored"))
 
 
 def test_context_expires():
@@ -99,7 +98,7 @@ def test_snapshot_names_the_listing_and_forbids_a_web_search():
     recent.note_opened("~/Downloads/Media/Movies")
     text = recent.snapshot()
     assert "Hot Fuzz, 2007" in text and "14 items" in text and "Last opened: ~/Downloads/Media/Movies" in text
-    assert "no web search" in text
+    assert "do not search the web" in text
 
 
 def test_folder_listing_has_real_names_titles_sizes_and_notes_itself(tmp_path, monkeypatch):
@@ -120,3 +119,70 @@ def test_folder_listing_has_real_names_titles_sizes_and_notes_itself(tmp_path, m
 ])
 def test_media_title_from_release_names(name, title):
     assert harness._media_title(Path(name)) == title
+
+
+# --- audit round: context only ever ADDS; words decide alone only when clearly ahead ----------------------------
+
+def _words_only(monkeypatch):
+    """The model is unreachable (raises): whatever comes back is the word match plus the recent context."""
+    def down(*a, **k):
+        raise RuntimeError("offline")
+    monkeypatch.setattr(router, "_by_gemini", down)
+    monkeypatch.setattr(router, "_by_jev", down)
+
+
+JOBS = [
+    ("send it to Sam on WhatsApp", "chat apps"),
+    ("post that on Slack", "chat apps"),
+    ("message my team that I'm late", "chat apps"),
+    ("ask ChatGPT about it", "ChatGPT and Claude apps"),
+    ("send those files to my mom on telegram", "chat apps"),
+    ("find the best laptop on amazon", "web, browser and websites"),
+    ("what is the weather there", "web, browser and websites"),
+    ("upload my resume to the website", "web, browser and websites"),
+    ("open my Chrome", "web, browser and websites"),
+    ("go to my gmail inbox in the browser", "web, browser and websites"),
+    ("text my mom that I am coming", "chat apps"),
+    ("browse to nytimes.com and read the top story", "web, browser and websites"),
+    ("open chrome and go to youtube", "web, browser and websites"),
+]
+
+
+@pytest.mark.parametrize("text,label", JOBS)
+@pytest.mark.parametrize("with_listing", [True, False])
+def test_the_group_that_does_the_job_is_never_dropped(monkeypatch, text, label, with_listing):
+    _words_only(monkeypatch)
+    if with_listing:
+        _listed()
+    assert label in _label(router.route(text))
+
+
+def test_context_only_adds_files_and_keeps_every_other_group():
+    _listed()
+    found = _label(router.route("send it to Sam on WhatsApp"))
+    assert "chat apps" in found and "files" in found
+
+
+def test_an_unclear_request_asks_the_model_and_uses_its_answer(monkeypatch):
+    asked = []
+    web = next(f for f, i in tool_diet.FAMILIES.items() if i.get("label") == "web, browser and websites")
+    monkeypatch.setattr(router, "_by_gemini", lambda request: asked.append(request) or [web])
+    found = router.route("open chrome and go to youtube")
+    assert asked and found.groups == [web] and found.source == "gemini"
+
+
+@pytest.mark.parametrize("text", ["set a timer for five minutes", "remind me in one hour", "set an alarm for seven",
+                                  "turn the volume up more", "send an email to Sam"])
+def test_unrelated_requests_are_not_followups(text):
+    _listed()
+    assert not recent.is_followup(text)
+    assert "files" not in _label(router.route(text))
+
+
+def test_snapshot_only_reaches_a_context_pack_for_a_followup_or_the_files_group():
+    from mint.tools import extra
+    _listed()
+    assert "Recent context" not in extra._gather_context("set a timer for five minutes", False)[0]
+    assert "Recent context" in extra._gather_context("open the first one", False)[0]
+    web = tool_diet.find_for_request("browser", request="go to the website and read the top story")
+    assert "Recent context" not in web

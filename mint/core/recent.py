@@ -72,36 +72,36 @@ def listing() -> dict | None:
 
 # --- follow-ups -------------------------------------------------------------------------------------------------
 
-_PRONOUN = re.compile(r"\b(it|them|those|these|that|this|that one|this one|the first|the second|the third|the last|"
-                      r"the other|first one|second one|third one|last one|another|same|there|the folder|"
-                      r"the list|the ones?)\b")
-_CHOICE = re.compile(r"\b(recommend\w*|suggest\w*|pick|choose|rank\w*|in order|best|top|which|why|shortest|longest|"
-                     r"biggest|smallest|newest|oldest|one|two|three|four|five|more|details?|how many|what about)\b")
-_LOCAL = re.compile(r"\b(my|local|locally|downloaded|already (?:have|downloaded)|on my (?:mac|computer|disk)|"
-                    r"from (?:my|the) (?:folder|list|files?))\b")
+_REFERENCE = re.compile(r"\b(it|them|those|these|that one|this one|the first|the second|the third|the last|"
+                        r"the other|first one|second one|third one|last one|the folder|the list|the ones?|"
+                        r"from (?:my|the) (?:local |downloaded )?(?:list|folder|files?)|in order|ranked?|shortest|longest|biggest|"
+                        r"smallest|newest|oldest)\b")
 _ONLINE = re.compile(r"\b(web|online|internet|google|search the|look up|latest|news|trending|imdb|rotten|"
                      r"reviews?|agents?|delegate|sub-agent|codex|claude|astra|luna|sage|cody)\b")
+FOLLOWUP_WORDS = 14
+
+
+def _mentions_listing(text: str) -> bool:
+    """The request names something in the listing (its title word, "movies", or a file's title)."""
+    lst = listing()
+    if not lst:
+        return False
+    named = set(re.findall(r"[a-z]{4,}", f"{lst['title']} {' '.join(lst['names'])}".lower()))
+    return any(w in named or w.rstrip("s") in named for w in re.findall(r"[a-z]{4,}", text))
 
 
 def is_followup(request: str) -> bool:
-    """The request leans on the step before it ("open it", "from my local movies", "give me three, in order")."""
+    """The request leans on the step before it: short, and it refers to the last result ("open it", "from those",
+    "the first one", "from my local movies") or names something in the listing. "Set a timer for five minutes"
+    does not, whatever was listed before."""
     text = " ".join(str(request or "").lower().split())
-    if not text or not (listing() or groups()):
+    if not text or not (listing() or groups()) or len(text.split()) > FOLLOWUP_WORDS:
         return False
-    if len(text.split()) <= 14 and (_PRONOUN.search(text) or _CHOICE.search(text)):
-        return True
-    return bool(_LOCAL.search(text)) and listing() is not None
+    return bool(_REFERENCE.search(text)) or _mentions_listing(text)
 
 
 def wants_online(request: str) -> bool:
     return bool(_ONLINE.search(str(request or "").lower()))
-
-
-def local_scope(request: str) -> bool:
-    """A request about the user's own files that the web or an agent need not touch."""
-    text = str(request or "").lower()
-    return listing() is not None and bool(_LOCAL.search(text) or _PRONOUN.search(text) or _CHOICE.search(text)) \
-        and not wants_online(text)
 
 
 # --- what the model is told -------------------------------------------------------------------------------------
@@ -123,6 +123,7 @@ def snapshot() -> str:
         return ""
     if lst:
         lines.append('"My movies / these / those / the first one" mean that listing. For recommendations or '
-                     "choices from it, answer straight from the names and your own knowledge: no web search or "
-                     "sub-agent unless the user asks for one, and at most one web_answer if a fact is truly missing.")
+                     "choices from it, answer straight from the names and your own knowledge: do not search the web "
+                     "or start a sub-agent unless the user asks for it, and make at most one web_answer if a fact "
+                     "is truly missing.")
     return "[Recent context]\n" + "\n".join(lines)
