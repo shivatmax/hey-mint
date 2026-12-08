@@ -79,7 +79,7 @@ _REFERENCE = re.compile(r"\b(those|these|that one|this one|the first|the second|
                         r"from (?:my|the) (?:local |downloaded )?(?:list|folder|files?))\b")
 # "it" and "them" refer back only as the object of an action ("open it", "tell me about them"), not in "what time is it".
 _OBJECT = re.compile(r"\b(?:open|play|read|show|send|share|attach|move|copy|delete|rename|reveal|summari[sz]e|watch|"
-                     r"find|list|check|start|run|put|take|pick|choose|rank|rate|sort|order|compare|about|from|of|with) (?:me )?(?:it|them)\b")
+                     r"find|list|check|start|run|put|take|pick|choose|rank|rate|sort|compare|about|from|of|with) (?:me )?(?:it|them)\b")
 _ONLINE = re.compile(r"\b(web|online|internet|google|search the|look up|latest|news|trending|imdb|rotten|"
                      r"reviews?|agents?|delegate|sub-agent|codex|claude|astra|luna|sage|cody)\b")
 FOLLOWUP_WORDS = 14

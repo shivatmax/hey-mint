@@ -520,3 +520,12 @@ def test_continuity_only_asks_never_chain():
     stamp = recent._state["followup_at"]
     assert recent.is_followup("give me three recommendations in the order")
     assert recent._state["followup_at"] == stamp                                       # not re-stamped
+
+
+def test_ordering_something_to_buy_is_not_a_reference_to_the_listing():
+    from mint.core import recent
+    recent.reset()
+    recent.note_listing("~/Movies", ["Hot Fuzz, 2007", "Superbad, 2007"], title="Movies", kind="video")
+    assert not recent.is_followup("order it on amazon")
+    assert not recent.is_followup("order it from uber eats")
+    assert recent.is_followup("rank them for me")
