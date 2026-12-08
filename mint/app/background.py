@@ -654,54 +654,46 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
 FUZZY = {"web_answer", "ask_apps"}      # reads: the same question in other words is the same question
 SAME_TOOL_MAX = 2                        # background reads of one tool at once; a third waits for a slot
 JOIN_DONE_FOR = 120.0                    # seconds an answer to a read stays good for the same question
-# Words that carry nothing for "is it the same question". Not "from", "to", "not", "vs", "for"...: they say which way.
-_FILLER = {"the", "a", "an", "of", "and", "in", "on", "my", "me", "is", "are", "i", "what", "which", "about", "that",
-           "this", "it", "or", "be", "can", "some", "any", "please", "why", "how", "now", "just", "tell", "give",
-           "show", "brief", "briefly", "also", "do", "you", "your", "us", "we"}
+# Only these, as whole words at the start or end of a question, are politeness and not part of it.
+_POLITE_START = ("please", "hey", "ok", "okay", "can you", "could you", "tell me")
+_POLITE_END = ("please", "now")
+_QUOTES = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"',
+           "\u201e": '"', "\u201f": '"'}
+_EDGE = " \t\n?!.,;:\"'"
 _AGAIN = re.compile(r"\b(again|re-?check|refresh|re-?run|retry|redo|once more|fresh|latest|up to date)\b", re.I)
 _NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALREADY", "Cancelled", "Failed",
                   "REFUSED", "PERMISSION", "UNVERIFIED", "Not confirmed")
 
 
-_MEANING_SYMBOLS = set("%\u2030\u2031\u00b0+\u00d7\u00f7=<>\u00b1\u2212")    # % per-mille ° + × ÷ = < > ± minus
-_DROPPED_FORMAT = set("\ufe00\ufe01\ufe02\ufe03\ufe04\ufe05\ufe06\ufe07\ufe08\ufe09\ufe0a\ufe0b\ufe0c\ufe0d\ufe0e"
-                      "\ufe0f\u20e3")
-
-
-def _content(value) -> tuple:
-    """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count).
-    Quotes, dashes, punctuation and emoji are not words; currency signs, %, degrees and operators are (each is its
-    own token: dollars are not euros, % is not per-mille). Text with combining marks (Devanagari, Thai, Arabic...)
-    cannot be split into words safely: there only the very same text is the same question."""
-    text = unicodedata.normalize("NFKC", str(value)).casefold()
-    text = re.sub(r"(?<=\d)-|-(?=\d)", "\u2212", text)          # a minus or range between numbers
-    out = []
-    for c in text:
-        kind = unicodedata.category(c)
-        if kind == "Cf" or c in _DROPPED_FORMAT:
-            continue
-        if kind == "Sc" or c in _MEANING_SYMBOLS:
-            out.append(f" {c} ")
-        elif kind[0] in "PS":
-            out.append(" ")
-        else:
-            out.append(c)
-    text = "".join(out)
-    if any(unicodedata.category(c)[0] == "M" for c in text):
-        return (" ".join(text.split()),)
-    return tuple(w for w in text.split() if w not in _FILLER)
+def _content(value) -> str:
+    """A question as text for comparing: NFC, lower case, straight quotes, one space between words, no ?!., or
+    quotes around it, no 'please' / 'can you' / 'now' at its ends. Nothing else is touched - a different word, order,
+    number, symbol or alphabet is a different question (a wrong 'same' gives a wrong answer; a wrong 'different'
+    costs one more search)."""
+    text = unicodedata.normalize("NFC", str(value)).casefold()
+    text = "".join(_QUOTES.get(c, c) for c in text)
+    text = " ".join(text.split()).strip(_EDGE)
+    changed = True
+    while changed and text:
+        changed = False
+        for phrase in _POLITE_START:
+            if text.startswith(phrase + " "):
+                text, changed = text[len(phrase):].lstrip(" ,").strip(_EDGE), True
+        for phrase in _POLITE_END:
+            if text.endswith(" " + phrase):
+                text, changed = text[:-len(phrase)].rstrip(" ,").strip(_EDGE), True
+    return text
 
 
 def similar(name: str, a: dict, b: dict) -> bool:
-    """The same call: identical arguments, or (for reads in FUZZY) the same words in the same order, give or take
-    filler words. A different place, name, number, date or direction is a different question - a wrong 'same' gives a
-    wrong answer, a wrong 'different' only costs one more search."""
+    """The same call: identical arguments, or (for reads in FUZZY) the same text after the small clean-up in
+    _content. Anything else is a different question."""
     a, b = dict(a or {}), dict(b or {})
     if a == b:
         return True
     if name not in FUZZY or set(a) != set(b):
         return False
-    return all(_content(a[k]) == _content(b[k]) and _content(a[k]) for k in a)
+    return all(_content(a[k]) == _content(b[k]) != "" for k in a)
 
 
 def cacheable(result: str) -> bool:

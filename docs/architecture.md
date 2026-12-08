@@ -132,5 +132,5 @@ user talking over it and cancels the call (`tool_call_cancellation`). `Mint._sen
 notes (nudges, corrections, carry-on) until the call has its answer, and the "reading ..." line is only shown, not
 sent. A cancelled call goes on in the background (`background.detach`). `background.duplicate_of` and
 `Mint._duplicate_call` make a repeated call join the running or just-answered one (reads in `background.FUZZY` match
-on similar words), and `background.SAME_TOOL_MAX` caps background calls of one tool. The answer of an interrupted read
+on the same text after a small clean-up: case, quotes, trailing punctuation, please/now), and `background.SAME_TOOL_MAX` caps background calls of one tool. The answer of an interrupted read
 is reported once by `background.report` and said to the user.
