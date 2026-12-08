@@ -155,6 +155,7 @@ class VoiceAudio:
     _pending = 0
     _switch_deferred = False                   # a mode switch waits for Mint to stop speaking (play() ignores it)
     _notice_armed = False                      # a "setup changed" check is scheduled
+    _speech_gen = 0                            # bumped when playback is dropped: late completions are ignored
     _speech_until = 0.0                        # when the audio scheduled so far should have been played
     _graph_dropped = False                     # the stopped graph was released (a long rest): wake rebuilds
     _rest_token = None
@@ -470,6 +471,15 @@ class VoiceAudio:
             self._pending = 0
         self.playing = False
         self._speech_until = 0.0
+        self._drop_speech()
+
+    def _drop_speech(self) -> None:
+        """What was scheduled is gone (teardown, barge-in, or it never completed): its completion handlers and a
+        pending idle timer must not report "idle" a second time."""
+        self._speech_gen += 1
+        timer = getattr(self, "_idle_timer", None)
+        if timer is not None:
+            timer.cancel()
 
     def _start(self) -> None:
         with self._build_lock:
@@ -601,6 +611,7 @@ class VoiceAudio:
                         SPEAK_GRACE)
             with self._lock:
                 self._pending = 0
+            self._drop_speech()                # late completions must not report idle a second time
             self._maybe_idle()
             return False
         return True
@@ -704,6 +715,7 @@ class VoiceAudio:
                 return
             self.suspended = True
             self._teardown()
+            self._graph_dropped = True         # (observers are gone: a rest that ends later must rebuild)
         log.info("audio suspended: %s", reason)
 
     def resume(self) -> None:
@@ -746,7 +758,7 @@ class VoiceAudio:
         """The stopped graph still fits: same devices, same mode."""
         try:
             return (getattr(self, "engine", None) is not None and not self._deferred
-                    and not self._graph_dropped
+                    and not self._graph_dropped and self._observers
                     and self._built_for == self._devices()
                     and self._rates_now() == self._built_rates
                     and self._wants_echo_cancel() == self.echo_cancelled)
@@ -760,8 +772,9 @@ class VoiceAudio:
             self.resting = False
             if self.suspended:
                 return
+            decided = time.monotonic()
             reuse = self._reusable()
-        if reuse and self._resume_engine("the microphone is on again, or Mint speaks"):
+        if reuse and self._resume_engine("the microphone is on again, or Mint speaks", decided):
             if self.on_reconfigure is not None:
                 try:
                     self.on_reconfigure(self)
@@ -901,9 +914,11 @@ class VoiceAudio:
 
     # --- playback ----------------------------------------------------------------
 
-    def _finished_one(self) -> None:
+    def _finished_one(self, gen: int | None = None) -> None:
         """Completion of one scheduled buffer (audio thread)."""
         with self._lock:
+            if gen is not None and gen != self._speech_gen:
+                return                         # from audio that was dropped (flush, teardown, timeout)
             self._pending = max(0, self._pending - 1)
             idle = self._pending == 0
         if idle:
@@ -1009,7 +1024,8 @@ class VoiceAudio:
             now = time.monotonic()
             self._speech_until = max(self._speech_until, now) + samples.size / config.RECEIVE_SAMPLE_RATE
             player = self.player
-            player.scheduleBuffer_completionHandler_(buffer, lambda: self._finished_one())
+            gen = self._speech_gen
+            player.scheduleBuffer_completionHandler_(buffer, lambda: self._finished_one(gen))
 
     def set_silent(self, on: bool) -> None:
         self.silent = on
@@ -1031,6 +1047,7 @@ class VoiceAudio:
                 self.player.play()
         self.playing = False
         self._speech_until = 0.0
+        self._drop_speech()
         if self._restart_after_play:           # the user cut in: the rebuild that waited for the last word runs now
             reason, self._restart_after_play = self._restart_after_play, ""
             self._schedule_restart(reason)

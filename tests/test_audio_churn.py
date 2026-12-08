@@ -213,3 +213,38 @@ def test_a_short_rest_resumes_in_place_but_a_long_one_lets_the_engine_go(monkeyp
     assert a._graph_dropped and a._observers == []
     a.wake()                                   # a long rest: a new engine, the mic surely free meanwhile
     assert a.restarts == ["the microphone is on again, or Mint speaks"] and len(engines) == 2
+
+
+def test_waking_after_a_call_took_the_mic_during_a_rest_rebuilds(monkeypatch):
+    a, engines, _, _ = _make(monkeypatch)
+    a.rest()
+    a.suspend("call")                          # tears down, observers and all
+    a.resume()                                 # resting: nothing starts yet
+    a.wake()
+    assert a.restarts == ["the microphone is on again, or Mint speaks"] and len(engines) == 2
+    assert a._observers                        # the new engine's "setup changed" notices are watched
+
+
+def test_late_completions_after_the_speaking_timeout_report_idle_once(monkeypatch):
+    a, _, timers, clock = _make(monkeypatch)
+    idles = []
+    a._on_idle, a._loop = object(), type("L", (), {"call_soon_threadsafe": lambda self, fn: idles.append(1)})()
+    a.playing, a._pending, a._speech_until = True, 2, clock.now
+    a._speech_gen = 5
+    clock.now += audio_vp.SPEAK_GRACE + 1
+    assert not a._speaking() and idles == [1]       # gave up: idle reported once
+    a._finished_one(5)                              # the old completions arrive late
+    a._finished_one(5)
+    assert idles == [1] and not [t for t in timers if t.fn == a._maybe_idle]
+
+
+def test_a_rebuild_between_deciding_and_waking_is_not_torn_down(monkeypatch):
+    a, engines, _, clock = _make(monkeypatch)
+    a.rest()
+    starts = []
+    real = a._start
+    a._start = lambda: (starts.append(1), real())[1]
+    real_reusable = a._reusable
+    a._reusable = lambda: (setattr(a, "_restarted_at", clock.now + 1), real_reusable())[1]   # a rebuild in the gap
+    a.wake()
+    assert not starts and not a.restarts
