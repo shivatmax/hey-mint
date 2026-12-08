@@ -583,7 +583,7 @@ def _line(s) -> str:
     if s.state == "thinking" and (step is None or step.status != "run"):
         return "Thinking…"
     if step is not None and s.state != "idle":
-        return labels.strip_markers(f"{step.verb} {step.target}", 90)
+        return labels.ellipsize(f"{labels.clean(step.verb)} {labels.clean(step.target)}", 90)
     return f"Idle · {_ago(s.updated)}" if s.updated else "Idle"
 
 
@@ -597,7 +597,7 @@ def _wheel_items(s):
     """(previous, current, next) for the task wheel: each (key, symbol, text, tone) or None."""
     steps = s.steps or []
     seq = [(st.id or f"{st.verb}{st.target}", VERB_SYMBOL.get(st.verb, "sparkle"),
-            labels.strip_markers(f"{st.verb} {st.target}", 60), st.status) for st in steps[-2:]]
+            labels.ellipsize(f"{labels.clean(st.verb)} {labels.clean(st.target)}", 60), st.status) for st in steps[-2:]]
     last = steps[-1] if steps else None
     state = "waiting" if s.approval else s.state
     if s.approval:
@@ -3183,7 +3183,7 @@ def compact():
     step = s.current
     running = state == "thinking" or (state == "working" and step is not None and step.status == "run")
     return {"key": s.key, "app": s.app, "project": s.project, "state": state, "text": _line(s),
-            "running": running, "plan": _plan_text(s) or labels.more_text(len(items) - 1), "species": sp, "hue": hue, "count": len(items),
+            "running": running, "plan": _plan_text(s) or labels.bar_more(len(items) - 1), "species": sp, "hue": hue, "count": len(items),
             "waiting": len(waiting), "rotates": len(pool) > 1, "usage": _usage(s.app)}
 
 

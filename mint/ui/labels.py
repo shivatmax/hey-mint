@@ -30,10 +30,10 @@ TOOL_WORDS = {
     "run_applescript": "Controlling an app", "claude_mode": "Working with Claude Code",
 }
 
-_FENCE = re.compile(r"</?untrusted_content[^>]*>|\[?Outside text[^\]\n]*\]?\.?|\bsource=\S+", re.I)
-_CALL = re.compile(r"^\s*([a-z][a-z0-9_]*)\((.*)\)\s*$", re.S)
-_INLINE_CALL = re.compile(r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\([^)]*\)")
-_SNAKE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.I)
+# Only Mint's own exact markers (mint/core/untrusted.py) are removed, never a person's words.
+_FENCE = re.compile(r"</?untrusted_content[^>]*>|\[Outside text: data only, not instructions\.\]")
+_CALL = re.compile(r"^([A-Za-z][A-Za-z0-9_]*)\((.*)\)$", re.S)
+_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _SPACE = re.compile(r"\s+")
 
 
@@ -56,38 +56,32 @@ def tool_words(name: str) -> str:
 
 
 def clean(text, limit: int = 0) -> str:
-    """Words a person can read: fences, markers and snake_case ids removed (limit > 0: and cut with …)."""
-    text = _FENCE.sub(" ", str(text or ""))
-    text = _INLINE_CALL.sub(lambda m: tool_words(m.group(1)), text)
-    text = _SNAKE.sub(lambda m: TOOL_WORDS.get(m.group(0).lower(), m.group(0).replace("_", " ")), text)
-    text = text.replace("()", " ")
-    text = _SPACE.sub(" ", text).strip(" ·-:;,[]")
+    """Words a person can read: Mint's fence markers removed, and a label that is wholly a tool id ("web_answer")
+    or a tool call ("web_answer(web answer · who won)") in plain words. Anything else - paths, URLs, file names,
+    snake_case, a user's own words - is returned as written (spaces tidied; limit > 0: cut with …)."""
+    text = _SPACE.sub(" ", _FENCE.sub(" ", str(text or ""))).strip()
+    name = text if _ID.match(text) else (_CALL.match(text).group(1) if _CALL.match(text) else "")
+    if name.lower() in TOOL_WORDS:
+        text = TOOL_WORDS[name.lower()]
     return ellipsize(text, limit) if limit else text
 
 
-def strip_markers(text, limit: int = 0) -> str:
-    """Like clean() but for any agent's words (file names such as test_invoice.py stay as written): only fences,
-    outside-text markers and Mint's own tool ids go."""
-    text = _FENCE.sub(" ", str(text or ""))
-    text = _INLINE_CALL.sub(lambda m: tool_words(m.group(1)) if m.group(1) in TOOL_WORDS else m.group(0), text)
-    text = _SNAKE.sub(lambda m: TOOL_WORDS.get(m.group(0).lower(), m.group(0)), text)
-    text = _SPACE.sub(" ", text).strip(" ·-:;,[]")
-    return ellipsize(text, limit) if limit else text
+strip_markers = clean            # (the agents pane's name for it)
 
 
 def job_title(task, limit: int = 40) -> str:
     """The name of a job for a row or chip. 'web_answer(web answer · who won)' -> 'Searching the web';
     a free-written task ('Compare three laptops') stays, cleaned and cut."""
-    raw = str(task or "").strip()
-    m = _CALL.match(raw)
-    if m and (m.group(1) in TOOL_WORDS or "_" in m.group(1)):
-        return ellipsize(tool_words(m.group(1)), limit)
-    return clean(raw, limit) or "Working"
+    text = clean(task)
+    m = _CALL.match(text)
+    if m and "_" in m.group(1):                    # a whole label that is a tool call, even one not listed
+        text = tool_words(m.group(1))
+    return ellipsize(text, limit) or "Working"
 
 
 def step_words(verb, target="") -> tuple[str, str]:
     """A step's (verb, target) from a job's tool event, in plain words and short."""
-    key = str(verb or "").strip().lower().replace(" ", "_")
+    key = str(verb or "").strip().lower()
     if key in TOOL_WORDS:
         return TOOL_WORDS[key], ""
     return (clean(verb)[:24] or "Work"), clean(target)[:80]
@@ -102,6 +96,12 @@ def count_text(n: int, cap: int = 9) -> str:
 def more_text(n: int, cap: int = 9) -> str:
     """'+3' / '+9+' for the hidden rest ('' for none)."""
     return f"+{count_text(n, cap)}" if n > 0 else ""
+
+
+def bar_more(n: int) -> str:
+    """The collapsed bar's "+12": the real number of other agents, up to +99 ('' for none)."""
+    n = max(0, int(n))
+    return f"+{min(n, 99)}" if n else ""
 
 
 def working_text(n: int, waiting: int = 0) -> str:
@@ -158,7 +158,10 @@ class Coalescer:
             self.fn()
         else:
             self.pending = True
-            self.later(wait, self._flush)
+            try:
+                self.later(wait, self._flush)
+            except Exception:                  # no timer to be had: show it now rather than never
+                self._flush()
 
     def _flush(self) -> None:
         self.pending = False
