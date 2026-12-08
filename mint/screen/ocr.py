@@ -22,8 +22,8 @@ import os
 import re
 import time
 
-from mint.tools import fastinput
 from mint.core import jev
+from mint.tools import fastinput
 
 log = logging.getLogger("mint.screen.ocr")
 
@@ -246,8 +246,7 @@ def read_window(app) -> tuple[list[dict], dict, dict]:
     capture's 1x/2x pixel-frame check, and the boxes map back through the window's own frame.
     -> (items, area, window {x, y, w, h, app, pid, window_id}). Raises LookupError (no window),
     capture.CaptureError (no picture, or a mismatched one) or vision.Blind."""
-    from mint.screen import axkit
-    from mint.screen import capture
+    from mint.screen import axkit, capture
     pid = int(app.processIdentifier())
     name = app.localizedName() or "the app"
     ax_window = axkit.focused_window(pid)
@@ -405,8 +404,7 @@ def click_text(target: str, double: bool = False, app=None) -> str:
     # for native controls that advertise it (effect.press_target_at) - Chromium ignores AXPress, so
     # Slack's "Huddles" still gets the pointer, moved there first: in testing, a press at exactly
     # the right spot did nothing until the pointer had entered it.
-    from mint.screen import axkit
-    from mint.screen import effect
+    from mint.screen import axkit, effect
     windows_before = effect.window_snapshot()
     quiet_key = ((window or {}).get("pid"), _words(item["text"]))
     pressed, evidence = None, []

@@ -2488,6 +2488,7 @@ def _draw_card(kind: str, data: dict) -> bytes | None:
     first (backgrounds, stripes, chips), then the views (text, symbols) on top, at 2x."""
     import AppKit
     import Quartz
+
     from mint.ui import island as isl
     AppKit.NSApplication.sharedApplication()     # already there in Mint; a script needs it for windows
     scene = isl.ScheduleCard(data) if kind == "schedule" else isl.InfoCard(data)
@@ -2566,7 +2567,7 @@ def _secret(text: str) -> bool:
 
 
 def _looks_failed(result: str) -> bool:
-    from mint.app.session import own_result               # not the how-to notes Mint appended (they say "failed")
+    from mint.app.session import own_result  # not the how-to notes Mint appended (they say "failed")
     lowered = own_result(result).lower()
     return lowered.startswith(("not done", "not run", "failed")) or any(
         mark in lowered[:200] for mark in ("could not", "cannot", "failed", "not allowed", "timed out",
@@ -2863,9 +2864,9 @@ def to_pcm(audio: bytes, suffix: str = ".oga") -> bytes:
 def transcribe(audio: bytes, suffix: str = ".oga") -> str:
     """Word for word, through the same fast Gemini models dictation hears with. '' when nothing was said."""
     from google.genai import types
+
+    from mint.core import llm, prefs
     from mint.voice import dictation
-    from mint.core import llm
-    from mint.core import prefs
     pcm = to_pcm(audio, suffix)
     if not dictation._spoken(pcm):
         return ""

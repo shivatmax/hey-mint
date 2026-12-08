@@ -37,8 +37,8 @@ def open_app(name: str) -> str:
             name = real
             done = subprocess.run(["open", "-a", name], capture_output=True, text=True, check=False)
     if done.returncode != 0:
-        from mint.screen import ground
         from mint.knowledge import skills as skillbook
+        from mint.screen import ground
         running = ground.running_app(name)
         if running is not None and running.bundleIdentifier():
             done = subprocess.run(["open", "-b", running.bundleIdentifier()], capture_output=True, text=True,
@@ -72,8 +72,7 @@ def _remap_once(name: str) -> bool:
         return False
     _remapped.add(key)
     try:
-        from mint.tools import app_map
-        from mint.tools import appfinder
+        from mint.tools import app_map, appfinder
         if not app_map.changed():
             return False
         app_map.rebuild(f"couldn't find {name}")

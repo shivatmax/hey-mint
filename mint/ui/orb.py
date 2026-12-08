@@ -31,10 +31,8 @@ import AppKit
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import activity
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.ui import activity, gfx, kinetics
 
 INK = (0.04, 0.06, 0.12)          # the face's colour
 

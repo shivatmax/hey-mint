@@ -66,8 +66,7 @@ def changed() -> bool:
 
 def rebuild(reason: str = "") -> str:
     """Scan again and write the map; plain words about what changed."""
-    from mint.tools import app_library
-    from mint.tools import connectors
+    from mint.tools import app_library, connectors
     with _lock:
         before = {a["bundle_id"]: a["name"] for a in load().get("apps") or []}
         apps = connectors.installed_apps(fresh=True)
@@ -145,8 +144,7 @@ def check_later() -> None:
 
 
 def find(name: str) -> str:
-    from mint.tools import app_library
-    from mint.tools import hub
+    from mint.tools import app_library, hub
     words = []
     s = hub.get(name)
     if s is not None:
@@ -164,8 +162,7 @@ def find(name: str) -> str:
 
 
 def summary() -> str:
-    from mint.tools import app_library
-    from mint.tools import hub
+    from mint.tools import app_library, hub
     g = app_library.groups()
     lines = []
     real = hub.connected()

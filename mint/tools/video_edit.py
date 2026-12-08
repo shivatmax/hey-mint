@@ -41,6 +41,8 @@ import threading
 import time
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.video_edit")
 
 HOME = Path.home()
@@ -57,7 +59,7 @@ RATIOS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "4:5": (4, 5), "5:4":
 AUDIO_FORMATS = {"mp3", "m4a", "wav"}
 
 _lock = threading.Lock()
-_jobs: dict[str, dict] = {}
+_jobs: dict[str, dict] = nudge.NudgeDict()
 _reserved: set[str] = set()
 
 

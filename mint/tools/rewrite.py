@@ -25,6 +25,7 @@ _last: dict = {}          # the last edit: original and new text, app, when
 def _front() -> tuple[str, str]:
     try:
         import AppKit
+
         from mint.screen import axkit
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         window = axkit.focused_window(app.processIdentifier()) if app is not None else None
@@ -36,8 +37,9 @@ def _front() -> tuple[str, str]:
 
 def _paste(text: str) -> None:
     import AppKit
-    from mint.tools import fastinput
+
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
     with skills._Clipboard() as clip:
         clip.board.clearContents()
         clip.board.setString_forType_(text, AppKit.NSPasteboardTypeString)
@@ -47,8 +49,8 @@ def _paste(text: str) -> None:
 
 def edit_selection(instruction: str, replace: bool = True) -> str:
     from mint.core import llm
-    from mint.tools import everyday as skills
     from mint.knowledge.skills import has_secret
+    from mint.tools import everyday as skills
     instruction = " ".join(str(instruction or "").split())
     if not instruction:
         return "FAILED: say how to change the text (e.g. 'more formal', 'fix the grammar')."

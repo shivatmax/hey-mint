@@ -65,9 +65,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import notch_shelf
 from mint.core import prefs
+from mint.ui import gfx, notch_shelf
 
 log = logging.getLogger("mint.ui.notch_search")
 

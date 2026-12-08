@@ -117,8 +117,8 @@ def prompt_addendum() -> str:
     except Exception as error:
         print(f"  [skills/memories unavailable: {error}]", file=sys.stderr, flush=True)
     try:
-        from mint.tools import diet as tool_diet
         from mint.agents import orchestrator
+        from mint.tools import diet as tool_diet
         if not tool_diet.enabled():                  # with the diet on, find_tools serves the roster and rules
             parts += [orchestrator.prompt_text(), orchestrator.PROMPT]
     except Exception:

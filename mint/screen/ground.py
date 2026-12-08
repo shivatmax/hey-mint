@@ -46,8 +46,8 @@ import AppKit
 import ApplicationServices as AX
 import Quartz
 
-from mint.screen import axkit
 from mint.core import config
+from mint.screen import axkit
 
 log = logging.getLogger("mint.screen.ground")
 
@@ -91,6 +91,7 @@ def _on_main(fn, timeout: float = 3.0, run_for: float | None = None):
     can take more than 3 s on the main thread and used to be reported as "the main thread did not answer" although
     it had worked. With run_for set, a still-running fn returns None instead (fire and carry on)."""
     import threading
+
     from PyObjCTools import AppHelper
     if threading.current_thread() is threading.main_thread():
         return fn()
@@ -177,6 +178,7 @@ def is_own(app) -> bool:
 def _client():
     from google import genai
     from google.genai import types
+
     from mint.core import gemini_keys
     return gemini_keys.client(http_options=types.HttpOptions(timeout=12000,
                                                              retry_options=types.HttpRetryOptions(attempts=1)))
@@ -1095,6 +1097,7 @@ def _zoom_check(target: str, chosen: dict, pool: list[dict], image, area, model:
     at most 500 px wide), the boxes inside it listed again, and the model's answer - a box, or a
     point mapped back to screen points - checked against them. -> (element or None, note)."""
     from google.genai import types
+
     from mint.screen import choose
     scale = image.size[0] / max(area[2], 1)
     zoom = choose.plan_zoom(choose.zoom_region(chosen["box"], area), area, scale, image.size)
@@ -1133,6 +1136,7 @@ def choose_by_vision(target: str, pool: list[dict], inv: dict, model: str | None
     """A vision model picks a numbered box; it never invents coordinates. A pick smaller than
     choose.SMALL points, or one the model is unsure of, gets a zoomed second look."""
     from google.genai import types
+
     from mint.screen import choose
 
     image, area = marked(inv, pool)
@@ -1175,6 +1179,7 @@ def point_by_vision(target: str, area, model: str = "gemini-robotics-er-2-previe
     a point on a screenshot of the area - normalised to 0-1000 across the image it was sent, which
     is downscaled here so its size is known - then points again on a zoomed crop around it."""
     from google.genai import types
+
     from mint.screen import choose
 
     image, scale = screenshot(area, window_id)
@@ -1610,8 +1615,7 @@ def mouse_click(x: float, y: float, button: str = "left", double: bool = False, 
     window is not raised); when that can't be used, or the window does not change, with the user's real
     pointer, which then goes back where they had it, unless they moved it meanwhile.
     -> the route used: bg_pointer.BACKGROUND ("background_pointer") or bg_pointer.REAL ("global_input")."""
-    from mint.screen import bg_pointer
-    from mint.screen import effect
+    from mint.screen import bg_pointer, effect
     from mint.ui.effects import fx
 
     if spark:
@@ -1660,9 +1664,8 @@ def mouse_drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.6,
     """Press at (x0, y0), move to (x1, y1) over `seconds`, release. With Mint's own pointer when both ends are
     in one window (bg_pointer.drag), else with the user's pointer, which goes back where they had it
     afterwards (unless they moved it meanwhile). -> the route used, as mouse_click."""
-    from mint.screen import bg_pointer
     from mint.app import control
-    from mint.screen import effect
+    from mint.screen import bg_pointer, effect
     mine = bg_pointer.drag(x0, y0, x1, y1, seconds, pid=pid)
     if mine.landed:
         _debug(f"background pointer drag in {mine.target.app}")
@@ -2452,8 +2455,8 @@ def _act_click(action, chosen, name, why, inv, before, app, own, front, started,
 def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, own, front, started,
               windows_before) -> str:
     from mint.screen import effect
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
     from mint.ui.effects import fx
     wipe = _would_wipe(chosen, text) if replace else ""
     if wipe:

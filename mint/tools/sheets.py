@@ -62,6 +62,7 @@ def _files(source: str, pattern: str = "") -> list[Path]:
 def _content(path: Path):
     """What to show the model for one file: text, or the file itself (scans, photos)."""
     from google.genai import types
+
     from mint.tools import harness as harness_tools
     suffix = path.suffix.lower()
     if suffix in IMAGES and path.stat().st_size < MAX_BYTES:
@@ -442,6 +443,7 @@ def declarations():
 def tool(args: dict) -> str:
     """Up to a handful of files: answered now. More: made in the background, with a message when done."""
     import threading
+
     from mint.tools import saveto
     # Worked out now, while the request is at hand: a big job runs in the background, later.
     save_to = str(args.get("save_to") or "") or saveto.requested(".xlsx")

@@ -513,8 +513,8 @@ def main() -> int:
         stay), the last days' minutes, the search index; the brief before calendar meetings when turned on."""
         time.sleep(60)
         log = logging.getLogger("mint.tools.meetings")
-        from mint.tools import meeting_context
         from mint.core import prefs
+        from mint.tools import meeting_context
         try:
             if prefs.get("meeting_brief"):
                 meeting_context.start_watch()
@@ -522,8 +522,7 @@ def main() -> int:
             log.exception("meeting brief")
         while True:
             try:
-                from mint.tools import meeting_window
-                from mint.tools import minutes
+                from mint.tools import meeting_window, minutes
                 steps = ((meeting_window, "sweep"), (minutes, "update_recent"), (meeting_context, "reindex_all"))
             except Exception:
                 log.exception("meetings upkeep")
@@ -562,11 +561,10 @@ def main() -> int:
 
     # With the menu bar and HUD, Cocoa owns the main thread (it will run nowhere
     # else) and the session runs on a worker thread beside it.
-    from mint.ui import presence as ui
-
     # Started by Mint Ear (Mint.app)? Take the hand-over first: it holds what the
     # microphone heard while this app was not loaded (mint/app/ear.py).
     from mint.app import ear
+    from mint.ui import presence as ui
     ear_link = ear.connect()
     presence = ui.Presence(wake_word=args.wake_word, hands_free=hands_free,
                            show_hud=not args.no_hud,
@@ -700,6 +698,7 @@ def main() -> int:
         voiceprint, recorded through the plain microphone (no echo cancellation) - Mint then waits for "Hey Mint"
         on the plain mic with the voice lock still on (voicelock.plain)."""
         from PyObjCTools import AppHelper
+
         from mint.voice import enroll
 
         if mint.enroller is not None:
@@ -765,7 +764,7 @@ def main() -> int:
             return
         mint.refresh_voice_lock()           # also reloads the wake word: back to the general model
         try:
-            from mint.tools import meeting_voices        # the voices Mint learned from meetings go too
+            from mint.tools import meeting_voices  # the voices Mint learned from meetings go too
             meeting_voices.forget_all()
         except Exception:
             logging.getLogger("mint.tools.meetings").exception("forgetting meeting voices")
@@ -777,6 +776,7 @@ def main() -> int:
     def open_settings(page=None, anchor=""):    # page: a Settings page key ("accounts"...), else the last one;
                                                 # anchor: a part of that page to scroll to ("telegram")
         from PyObjCTools import AppHelper
+
         from mint.ui.settings import SettingsWindow
 
         def show():
@@ -800,7 +800,7 @@ def main() -> int:
         AppHelper.callAfter(show)
 
     presence.on("open_settings", open_settings)
-    from mint.tools import setup_guide               # "connect Telegram": Settings at Telegram (setup_guide.open_setup)
+    from mint.tools import setup_guide  # "connect Telegram": Settings at Telegram (setup_guide.open_setup)
     setup_guide.set_opener(lambda page, anchor="": presence.fire("open_settings", page, anchor))
 
     # Meeting notes from the menu bar: one click starts a silent recording of the call and your mic.

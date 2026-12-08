@@ -68,29 +68,46 @@ def apply(force: bool = False) -> None:
         if key is not None and key == _applied["key"]:
             return
         _applied["key"] = key
-    chat = None
+    chat = _chat_window()
+    for window in AppKit.NSApplication.sharedApplication().windows():
+        _dress(window, want, chat)
+    _indicator(visible() and not _private)
+
+
+def _chat_window():
     try:
         from mint.screen import ground
-        chat = getattr(ground.OWN_CHAT, "window", None)
+        return getattr(ground.OWN_CHAT, "window", None)
+    except Exception:
+        return None
+
+
+def _dress(window, want, chat=None) -> None:
+    """One window: its sharing type, and that an app hide leaves Mint's always-on panels alone."""
+    if str(window.className()).startswith("NSStatusBar"):
+        return                    # the menu bar icon belongs to the menu bar, shared or not
+    # Mint's always-on panels (the orb, the notch, the island, overlays) never go with an app hide
+    # (⌘H, or a hide_ somewhere): hidden, Mint looked crashed. Titled windows and the chat still may.
+    try:
+        titled = window.styleMask() & AppKit.NSWindowStyleMaskTitled
+        if not titled and window is not chat and window.canHide():
+            window.setCanHide_(False)
     except Exception:
         pass
-    for window in AppKit.NSApplication.sharedApplication().windows():
-        if str(window.className()).startswith("NSStatusBar"):
-            continue              # the menu bar icon belongs to the menu bar, shared or not
-        # Mint's always-on panels (the orb, the notch, the island, overlays) never go with an app hide
-        # (⌘H, or a hide_ somewhere): hidden, Mint looked crashed. Titled windows and the chat still may.
-        try:
-            titled = window.styleMask() & AppKit.NSWindowStyleMaskTitled
-            if not titled and window is not chat and window.canHide():
-                window.setCanHide_(False)
-        except Exception:
-            pass
-        try:
-            if window.sharingType() != want:
-                window.setSharingType_(want)
-        except Exception:
-            log.debug("could not set sharing on a window", exc_info=True)
-    _indicator(visible() and not _private)
+    try:
+        if window.sharingType() != want:
+            window.setSharingType_(want)
+    except Exception:
+        log.debug("could not set sharing on a window", exc_info=True)
+
+
+def _window_seen(note) -> None:
+    """Any Mint window, the moment it first updates or comes on screen - Settings, the chat, a card, a panel built
+    anywhere, with or without a sharing type of its own - is dressed before the next look of the keeper (which only
+    runs every few seconds, a safety net). No timer: the window's own notification."""
+    window = note.object()
+    if window is not None:
+        _dress(window, _desired(), _chat_window())
 
 
 def set_visible(on: bool) -> str:
@@ -205,6 +222,7 @@ class _SharingKeeper(AppKit.NSObject):
 
 
 _keeper = None
+_observers: list = []     # the window notifications (kept alive)
 _pace = types.SimpleNamespace(timer=None)      # the keeper's ticker (gfx.pace)
 KEEP_EVERY = 5.0
 
@@ -226,6 +244,9 @@ def install() -> None:
     except Exception:
         log.warning("could not wrap screen capture; Mint may see itself while visible", exc_info=True)
     _keeper = _SharingKeeper.alloc().init()
+    center = AppKit.NSNotificationCenter.defaultCenter()
+    for name in (AppKit.NSWindowDidUpdateNotification, AppKit.NSWindowDidChangeOcclusionStateNotification):
+        _observers.append(center.addObserverForName_object_queue_usingBlock_(name, None, None, _window_seen))
     from mint.ui import gfx
     gfx.pace(_pace, "timer", _keeper, "tick:", 1.0, common=True)      # (a tolerance, so macOS may group the wake-ups)
     def changed(key, value):

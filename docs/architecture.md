@@ -101,7 +101,9 @@ kicked for `gfx.LIVELY` seconds and its hover zone is armed (`gfx.rest_pace`). W
 calls `gfx.kick()` / `kick_soon()`, which runs every resting ticker now at its fastest pace: the pointer reaching
 the hover zone (a tracking area, no polling), words and state changes (`hud._touch`), settings and screen changes
 (`gfx.follow_changes`), agents' news (`agent_watch` `on_change`), the battery, music, menus, and a pressed button near
-the top edge (a global mouse monitor: macOS sends Mint no hover events during another app's drag). A new source of
+the top edge (a global mouse monitor: macOS sends Mint no hover events during another app's drag). A tool whose state
+the island or notch shows calls `mint.core.nudge.poke()` where it changes it (or keeps it in a `nudge.NudgeDict`);
+`gfx` registers `kick_soon` as the listener. A new source of
 change must kick; a new repeating timer must use `gfx.pace` and `rest_pace`. Background loops sleep on events
 (`threading.Event.wait` without a timeout) rather than a clock, and ask which processes run in-process
 (`mint.core.procs`) instead of starting `pgrep`. `tests/test_notch_standby.py` builds a real notch off screen and

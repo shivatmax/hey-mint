@@ -258,6 +258,7 @@ def _next_event(trigger: dict, now: dt.datetime) -> tuple[float, str, str] | Non
     try:
         import EventKit
         from Foundation import NSDate
+
         from mint.tools import everyday as skills
         store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
         if problem:
@@ -287,6 +288,7 @@ def _next_event(trigger: dict, now: dt.datetime) -> tuple[float, str, str] | Non
 def _calendar_problem() -> str:
     try:
         import EventKit
+
         from mint.tools import everyday as skills
         _store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
         return problem or ""
@@ -1151,8 +1153,8 @@ def _pass_on(auto: dict, reply: str, wake: bool) -> str:
 def _job(auto: dict, task: str, context: str) -> tuple[str, str]:
     """Run the automation as one of Mint's background jobs and wait for it (this thread).
     -> (status, reply). A job that makes no progress for INACTIVITY seconds is stopped."""
-    from mint.app import background
     from mint.agents.runtime import hub
+    from mint.app import background
     done = threading.Event()
     box: dict = {}
 
@@ -1195,6 +1197,7 @@ def _alert(title: str, text: str) -> None:
 
 def _tell(text: str, wake: bool) -> None:
     import asyncio
+
     from mint.agents.runtime import hub
     if hub.loop is None:
         raise RuntimeError("Mint's session is not running")

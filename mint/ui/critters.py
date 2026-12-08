@@ -38,8 +38,8 @@ import AppKit
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
 from mint.core import prefs
+from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.critters")
 

@@ -501,8 +501,7 @@ class GeminiLiveBrain:
         from google import genai
         from google.genai import types
 
-        from mint.core import config
-        from mint.core import gemini_keys
+        from mint.core import config, gemini_keys
         _env, key = gemini_keys.live_key(config.MODEL)
         client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
         system = (SYSTEM.replace("Reply with ONE action as a JSON object and nothing else:",
@@ -755,6 +754,7 @@ def _password_focused() -> bool:
 
 def _scroll_at(x: float, y: float, direction: str, amount: int) -> None:
     import Quartz
+
     from mint.screen import ground
     ground._post(Quartz.kCGEventMouseMoved, Quartz.CGPointMake(x, y))
     time.sleep(0.05)
@@ -803,8 +803,8 @@ def real_drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.7, 
     import Quartz
 
     from mint.app import control
-    from mint.tools import fastinput
     from mint.screen import ground
+    from mint.tools import fastinput
     start, end = Quartz.CGPointMake(x0, y0), Quartz.CGPointMake(x1, y1)
 
     def stop() -> bool:
@@ -857,8 +857,8 @@ def act(a: dict, shot: Shot) -> str:
     import Quartz
 
     from mint.app import control
-    from mint.tools import fastinput
     from mint.screen import ground
+    from mint.tools import fastinput
     if control.stopped():
         return "STOPPED by the user."
     kind = str(a.get("action") or "").lower()

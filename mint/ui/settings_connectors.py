@@ -27,8 +27,8 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
-from mint.tools import connectors
 from mint.core import prefs
+from mint.tools import connectors
 from mint.ui import settings_art
 
 ICON = 28
@@ -650,8 +650,7 @@ def page(win, page, facts: dict) -> None:
     def open_picker() -> None:
         """Add a connector…: everything not connected yet, with a search field (kept when the sheet is rebuilt, so
         typing never loses focus), and Find it online for anything else."""
-        from mint.ui import connector_popup
-        from mint.ui import settings_sheets
+        from mint.ui import connector_popup, settings_sheets
         pk = {"q": "", "field": None, "sheet": None}
         state["picker"] = pk
 

@@ -219,7 +219,7 @@ def focus(state: str = "on") -> str:
     done = subprocess.run(["shortcuts", "run", FOCUS_SHORTCUTS[want]], capture_output=True, text=True, timeout=30)
     if done.returncode != 0:
         return f"FAILED: the shortcut '{FOCUS_SHORTCUTS[want]}' did not run: {(done.stderr or '').strip()[:200]}"
-    from mint.tools import undo      # macOS doesn't say what it was before: the way back is the opposite
+    from mint.tools import undo  # macOS doesn't say what it was before: the way back is the opposite
     undo.record("focus", f"Do Not Disturb {want}", {"kind": "focus", "state": "off" if want == "on" else "on"})
     return f"Do Not Disturb is {want}."
 
@@ -233,6 +233,7 @@ def _rectangle() -> bool:
 def _activate(app: str) -> str:
     """Bring `app` to the front. -> its real name, or '' if not running."""
     import AppKit
+
     from mint.tools import appfinder
     name, _ = appfinder.resolve(app) if app else ("", None)
     wanted = (name or app).lower()

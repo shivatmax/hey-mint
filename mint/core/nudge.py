@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+"""Something Mint's screen shows has changed: a tool's state (a recording, a download, a call, a dictation...).
+
+The island and the notch rest while nothing moves (gfx.rest_pace) and learn about a change from an event, not by
+looking. A producer calls `poke()` where it changes its state (any thread, no UI import: Mint Lite and workers have no
+listener, so it costs nothing there); the UI registers `gfx.kick_soon` with `listen()`. `NudgeDict` is a dict that
+pokes whenever it changes, for state kept in a module-level dict."""
+
+from __future__ import annotations
+
+_listeners: list = []
+
+
+def listen(fn) -> None:
+    if fn not in _listeners:
+        _listeners.append(fn)
+
+
+def poke() -> None:
+    for fn in list(_listeners):
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+class NudgeDict(dict):
+    """A dict whose every change pokes (the producers' `_jobs`, `_processing`...)."""
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        poke()
+
+    def __delitem__(self, key):
+        super().__delitem__(key)
+        poke()
+
+    def pop(self, *args):
+        had = bool(args) and args[0] in self
+        out = super().pop(*args)
+        if had:
+            poke()
+        return out
+
+    def update(self, *args, **kwargs):
+        super().update(*args, **kwargs)
+        poke()
+
+    def clear(self):
+        super().clear()
+        poke()
+
+    def setdefault(self, key, default=None):
+        new = key not in self
+        out = super().setdefault(key, default)
+        if new:
+            poke()
+        return out

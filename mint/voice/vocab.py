@@ -16,8 +16,7 @@ from __future__ import annotations
 
 import re
 
-from mint.core import custom
-from mint.core import prefs
+from mint.core import custom, prefs
 
 LIMIT = 100          # the transcription API does best with up to ~100 terms
 _common: set[str] | None = None

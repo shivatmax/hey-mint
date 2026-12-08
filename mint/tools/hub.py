@@ -37,8 +37,8 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
-from mint.tools import mcp_client
 from mint.core import vault
+from mint.tools import mcp_client
 
 log = logging.getLogger("mint.tools.hub")
 

@@ -314,8 +314,8 @@ def _failed(cid: str, generation: int) -> str:
 
 def _build(cid: str, reads: list[dict] | None = None, generation: int | None = None) -> str:
     """(`generation`: the one a background refresh started under - a disconnect since then drops the build.)"""
-    from mint.tools import hub
     from mint.core import untrusted
+    from mint.tools import hub
     if generation is None:
         with _lock:
             generation = _generation.get(cid, 0)
@@ -376,7 +376,7 @@ def _tidy(text: str) -> str:
 
 
 def _models() -> list[str]:
-    from mint.tools import connector_agent                # the same fast-first order as the reader (quota / hangs)
+    from mint.tools import connector_agent  # the same fast-first order as the reader (quota / hangs)
     return [m.split("/", 1)[1] for m in connector_agent.ASK_MODELS if m.startswith("gemini/")]
 
 

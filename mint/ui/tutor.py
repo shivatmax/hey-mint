@@ -66,6 +66,8 @@ import re
 import threading
 import time
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.ui.tutor")
 
 POLL = 0.3                  # completion checks
@@ -986,6 +988,7 @@ def _end(lesson: dict) -> bool:
         if _lesson is not lesson:
             return False
         _lesson = None
+        nudge.poke()
         _gen += 1
     _clear()
     _input.stop()
@@ -1108,9 +1111,10 @@ def start(task: str, app: str = "") -> str:
     with _lock:
         ticket = _gen                    # a stop (or another start) while planning changes it
         _planning = (ticket, task)
+        nudge.poke()
     try:
-        from mint.tools import appfinder
         from mint.screen import axkit
+        from mint.tools import appfinder
         named, note = "", ""
         if app:
             name, _ = appfinder.resolve(app)
@@ -1144,14 +1148,17 @@ def start(task: str, app: str = "") -> str:
             if _gen != ticket:
                 return f"Stopped: the lesson '{task}' was cancelled while it was being planned."
             _planning = None
+            nudge.poke()
             lesson = _lesson = {"task": task, "app": lesson_app, "steps": steps, "index": 0, "rect": None,
                                 "ref": None, "how": "", "shown_at": time.monotonic(), "pid": None, "hints": 0,
                                 "source": made["source"], "started": time.time()}
+            nudge.poke()
             view = _begin(lesson)
     finally:
         with _lock:
             if _planning is not None and _planning[0] == ticket:
                 _planning = None
+                nudge.poke()
     _input.start()
     threading.Thread(target=_watch, args=(lesson,), daemon=True, name="tutor-watch").start()
     said = _show(view, announce=False)
@@ -1180,7 +1187,9 @@ def stop(quiet: bool = False) -> str:
     global _lesson, _gen, _planning
     with _lock:                              # never held during slow work, so this is quick
         lesson, _lesson = _lesson, None
+        nudge.poke()
         planning, _planning = _planning, None
+        nudge.poke()
         _gen += 1                            # queued draws, a finding watcher and a planning start see it
     _input.stop()
     if lesson is None:

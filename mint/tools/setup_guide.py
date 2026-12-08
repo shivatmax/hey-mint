@@ -175,8 +175,7 @@ def _email_control() -> dict:
 
 
 def _claude_code() -> dict:
-    from mint.tools import agent_hooks
-    from mint.tools import agent_watch
+    from mint.tools import agent_hooks, agent_watch
     if not agent_watch.installed().get("claude"):
         return _r(UNAVAILABLE, "Claude Code isn't installed on this Mac")
     if agent_hooks.installed():

@@ -30,9 +30,8 @@ import time
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.ui import gfx, kinetics
 from mint.ui.critters import PINK, _keys, _symbol_layer, _text_layer, confetti, float_up
 
 log = logging.getLogger("mint.ui.flourishes")

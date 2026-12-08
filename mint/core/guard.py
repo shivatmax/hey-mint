@@ -874,8 +874,8 @@ class _GuardCard:
         AppKit = self.AppKit
         frame = self.panel.frame()
         try:
-            from mint.ui import notch
             from mint.core import prefs
+            from mint.ui import notch
             if prefs.get("notch_mode") and getattr(notch.notch, "panel", None) is not None:
                 n = notch.notch
                 self.panel.setFrameOrigin_(AppKit.NSMakePoint(n.cx - frame.size.width / 2,

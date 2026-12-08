@@ -34,8 +34,8 @@ import AppKit
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.ui import kinetics
 
 log = logging.getLogger("mint.ui.motion")
 

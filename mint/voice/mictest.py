@@ -188,8 +188,8 @@ class MicTest:
             self.on_done(findings, facts)
 
     def facts(self) -> dict:
-        from mint.voice import devices as audio_devices
         from mint.core import prefs
+        from mint.voice import devices as audio_devices
         session = self.session
         with self._lock:
             frames, zeros, peak, speech, best = self._frames, self._zero_frames, self._peak, self._speech, self._best

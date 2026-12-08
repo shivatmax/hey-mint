@@ -947,6 +947,7 @@ def _press_play_button(words: list[str] | None = None) -> bool:
     try:
         import AppKit
         import ApplicationServices as AX
+
         from mint.screen import axkit
         if not AX.AXIsProcessTrusted():
             return False

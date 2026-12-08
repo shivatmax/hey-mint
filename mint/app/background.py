@@ -398,8 +398,7 @@ def _about_user() -> str:
     """The user's own settings (name, about, accounts, words, standing instructions) - not the conversation's
     tool instructions."""
     try:
-        from mint.core import custom
-        from mint.core import prefs
+        from mint.core import custom, prefs
         settings = custom.get()
         parts = []
         if name := str(prefs.get("user_name") or "").strip():
@@ -437,9 +436,8 @@ async def call(run, name: str, args: dict, on_wait=None) -> str:
     """One tool call of a background job: the same checks as the conversation's, the screen when needed."""
     token = _job.set(run)
     try:
-        from mint.app import control
+        from mint.app import control, live
         from mint.core import guard
-        from mint.app import live
         from mint.tools import diet as tool_diet
         from mint.tools import registry as tools
         name, args, unusable = tool_diet.unwrap(name, args)     # use_tool: the real tool, before any check
@@ -562,7 +560,7 @@ def start(task: str, context: str = "", title: str = "", on_end=None) -> str:
     instead of to the conversation (an automation passes its result on itself)."""
     global last_started
     last_started = time.monotonic()
-    from mint.agents.runtime import hub, Run
+    from mint.agents.runtime import Run, hub
     from mint.tools import automations
     task = " ".join(str(task or "").split())
     if len(task.split()) < 2:
@@ -612,7 +610,7 @@ async def _queued(hub, run) -> None:
 
 def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str:
     """A foreground tool call that goes on in the background (on Mint's loop). -> the answer for the model."""
-    from mint.agents.runtime import hub, Run
+    from mint.agents.runtime import Run, hub
     agent = dict(worker_agent(), runner="detached")
     try:
         from mint.app.session import _describe
@@ -843,8 +841,8 @@ def notch_event(event: dict) -> None:
     if not run_id:
         return
     try:
-        from mint.tools import agent_watch
         from mint.agents.runtime import hub
+        from mint.tools import agent_watch
     except Exception:
         return
     run = hub.runs.get(run_id)

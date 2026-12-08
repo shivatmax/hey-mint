@@ -227,6 +227,7 @@ Background first, the pointer last:
 differently - never answer it from the earlier failure without a tool call."""
 
 from mint.tools import clipboard as _clip  # noqa: E402  (the screenshot and clipboard guide joins the prompt)
+
 PROMPT += _clip.PROMPT
 
 
@@ -1562,8 +1563,8 @@ def web_search(args: dict) -> str:
 
 
 def read_url(args: dict) -> str:
-    from mint.ui.activity import _site
     from mint.agents import tools as agent_tools
+    from mint.ui.activity import _site
 
     url = str(args.get("url", "")).strip()
     if not url:
@@ -2678,8 +2679,8 @@ def _browser_tabs(app, action: str, target: str) -> str:
         if not target:
             return "FAILED: new_tab needs the address in `target`."
         url = _url(target)
-        from mint.tools import browser_choice
         from mint.app import live
+        from mint.tools import browser_choice
         wants_another = re.search(r"\b(new tab|another|second|duplicate|again)\b", live.request() or "", re.I)
         same = None if wants_another else next((t for t in tabs if browser_choice._same_page(t["url"], url)), None)
         if same is not None:
@@ -3540,6 +3541,7 @@ def _group_tabs(app, name: str, chosen: list, moved: list, browser_name: str, st
                 problems.append("the group's name box did not open, so the group is unnamed")
             else:
                 import AppKit
+
                 from mint.tools import everyday as skills
                 from mint.tools.fastinput import press_key
                 with skills._Clipboard() as clip:        # paste: exact, instant, the user's clipboard put back
@@ -3925,8 +3927,7 @@ def _asks_to_quit_mint(request: str) -> bool:
 
 
 def quit_mint(args: dict) -> str:
-    from mint.app import live
-    from mint.app import power
+    from mint.app import live, power
     request = live.request() or ""
     if not _asks_to_quit_mint(request):
         return ("REFUSED: the user did not ask to quit Mint. For 'sleep' or 'stop listening' use stop_listening; "

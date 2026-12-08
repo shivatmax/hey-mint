@@ -226,6 +226,7 @@ def _b_focus(v, b):
 def _app(name: str) -> dict:
     """{BundleIdentifier, Name, TeamIdentifier} of an installed app, as Open App stores it."""
     import AppKit
+
     from mint.tools import appfinder
     real, _how = appfinder.resolve(name)
     path = appfinder.installed().get(real or "")

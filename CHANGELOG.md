@@ -15,6 +15,11 @@
 - **An update is no longer lost to the idle unload.** With a download under way or waiting for a quiet moment, Mint
   does not unload (it installs the update instead when the Mac is idle, and gives up holding after two hours); after
   a reload a download found before is picked up again without asking GitHub, and the cleanup keeps it however old.
+- The island, which now rests while nothing shows, is told when a tool's state changes (a call or recording, a
+  dictation's "done" pill, a download, a conversion, a video job, a lesson, a tracker, a screen recording): producers
+  call `mint.core.nudge.poke()`. Every Mint window is dressed for screen sharing the moment it first updates or appears,
+  not at the keeper's next look. A report from an agent and the start of a call connect a resting session at once.
+  A failed install from the unload watch is not tried again for an hour, and the two-hour hold only counts real holding.
 - Settings are written atomically (a temporary file renamed over `settings.json`), and two Mint processes migrating
   at the same moment no longer write over each other.
 

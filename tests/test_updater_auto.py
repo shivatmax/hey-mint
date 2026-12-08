@@ -286,3 +286,40 @@ def test_the_cleanup_keeps_a_waiting_download_however_old(up, tmp_path):
     assert updater.sweep_stale(keep="9.9.9") == []
     assert old.is_dir()
     assert updater.sweep_stale() == ["9.9.9"]
+
+
+def test_a_failed_install_from_the_unload_watch_is_not_retried_every_look(up, monkeypatch):
+    monkeypatch.setattr(updater, "_held_since", 0.0)
+    monkeypatch.setattr(updater, "_install_failed_until", 0.0)
+    monkeypatch.setattr(updater, "_can_install", lambda: True)
+    monkeypatch.setattr(updater, "idle_enough", lambda: True)
+    updater._staged = Path("/tmp/x/9.9.9/Hey Mint.app")
+    assert updater.unload_gate() == "install"
+    updater.install_failed()
+    assert updater.unload_gate() == ""                           # no new try, and Mint is not held for it
+    updater._retry_install_now()                                 # (a new check found the update)
+    assert updater.unload_gate() == "install"
+
+
+def test_the_hold_budget_counts_real_holding_not_the_time_mint_was_busy(up, monkeypatch):
+    now = time.monotonic()
+    monkeypatch.setattr(updater, "_can_install", lambda: False)
+    updater._staged = Path("/tmp/x/9.9.9/Hey Mint.app")
+    monkeypatch.setattr(updater, "_held_since", now - updater.UNLOAD_HOLD - 5)
+    monkeypatch.setattr(updater, "_held_last", now - 600)        # not asked for 10 minutes: Mint was in use
+    assert updater.unload_gate() == "hold"                       # counted afresh
+    monkeypatch.setattr(updater, "_held_since", now - updater.UNLOAD_HOLD - 5)
+    monkeypatch.setattr(updater, "_held_last", now - 15)         # asked every 15 s the whole time: really held
+    assert updater.unload_gate() == ""
+
+
+def test_a_dead_partial_download_ages_out_even_when_it_is_the_latest(up):
+    import os
+    folder = updater.CACHE / "9.9.9"
+    folder.mkdir(parents=True)
+    os.utime(folder, (1, 1))
+    updater._save(latest="9.9.9")
+    assert not (folder / updater.APP_NAME).is_dir()
+    latest = updater._load().get("latest")
+    staged_there = (updater.CACHE / latest / updater.APP_NAME).is_dir()
+    assert updater.sweep_stale(keep=latest if staged_there else "") == ["9.9.9"]

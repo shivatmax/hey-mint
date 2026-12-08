@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import logging
+import os
 import threading
 import time
 import wave
 from pathlib import Path
+
+from mint.core import nudge
 
 log = logging.getLogger("mint.voice.dictation")
 
@@ -232,8 +234,8 @@ def _plain_input(audio) -> dict:
     default = audio.get_default_input_device_info()
     want = ""
     try:
-        from mint.voice import devices as audio_devices
         from mint.core import prefs
+        from mint.voice import devices as audio_devices
         uid = str(prefs.get("input_device") or "")
         chosen = audio_devices.device_by_uid(uid) if uid else None
         if chosen is None:
@@ -453,6 +455,7 @@ def start(hands_free: bool = False) -> None:
         _state.clear()
         _state.update(mode="recording", started=time.time(), hands_free=hands_free, app=_front_app(),
                       app_pid=_front_pid(), picker_before=_baseline[0] if time.time() - _baseline[1] < 3.0 else "fresh")
+        nudge.poke()
     if _state.get("picker_before") == "fresh":        # (no key-down just before: look now)
         _picker_baseline()
         _state["picker_before"] = _baseline[0]
@@ -466,6 +469,7 @@ def cancel() -> None:
         recording = _state.get("mode") == "recording"
         if recording:
             _state.update(mode="idle")
+            nudge.poke()
     _rec.end()
     if recording:
         _live_stop()
@@ -479,6 +483,7 @@ def finish() -> None:
         if _state.get("mode") != "recording":
             return
         _state.update(mode="writing", stopped=time.time())
+        nudge.poke()
     _live_stop()                       # previews end the instant the key is let go
     _live_view("working")
     pcm = _rec.end()
@@ -571,6 +576,7 @@ def _end(mode: str, **extra) -> None:
     note = extra.pop("note", "")              # (carried to the pill, not kept in the state)
     with _lock:
         _state.update(mode=mode, ended=time.time(), **extra)
+        nudge.poke()
     if mode == "done":
         _live_view("done", extra.get("text", ""), bool(extra.get("pasted", True)), *((note,) if note else ()))
     elif mode == "failed":
@@ -667,9 +673,8 @@ def _live_stop() -> None:
 
 def _preview_text(pcm: bytes) -> str | None:
     """Words in `pcm` for display: the local model + Handy's tidy-up only (no AI tidy, no Gemini)."""
-    from mint.voice import local_speech
     from mint.core import prefs
-    from mint.voice import speech_text
+    from mint.voice import local_speech, speech_text
     words = speech_text.words_from(prefs.get("dictation_words"))
     language = str(prefs.get("speech_language") or "auto")
     audio = pcm if len(pcm) >= PAD_TO * 2 else pcm + bytes(PAD_TO * 2 - len(pcm))
@@ -909,8 +914,8 @@ def _paste(text: str, app_pid=None, before="state") -> str:
     `before`: the picker snapshot from the start (default: the dictation's; None for a re-paste - no fn tap of ours)."""
     import AppKit
 
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
     if not fastinput.has_accessibility():
         return FAILED
     try:
@@ -962,8 +967,8 @@ def prefs_get(key: str):
 def engine() -> str:
     """Who writes dictation down: "local" (a speech model on this Mac, local_speech.py - Handy's engine) or
     "gemini". Setting dictation_engine: "auto" (default) = local once a model is downloaded, "local", "gemini"."""
-    from mint.voice import local_speech
     from mint.core import prefs
+    from mint.voice import local_speech
     choice = str(prefs.get("dictation_engine") or "auto")
     if choice == "gemini":
         return "gemini"
@@ -980,9 +985,8 @@ PAD_TO = 20000                          # samples: Handy pads clips under ~1 s w
 def transcribe_local(pcm: bytes, app: str = "", model_id: str | None = None) -> tuple[str, dict]:
     """On this Mac: the speech model, then Handy's tidy-up (your words, fillers, stutters) and, if asked for in
     Settings, the same AI clean-up as Gemini dictation. -> (text, {"engine", "model", "raw", "ms", "language"})."""
-    from mint.voice import local_speech
     from mint.core import prefs
-    from mint.voice import speech_text
+    from mint.voice import local_speech, speech_text
     words = speech_text.words_from(prefs.get("dictation_words"))
     audio = pcm if len(pcm) >= PAD_TO * 2 else pcm + bytes(PAD_TO * 2 - len(pcm))
     language = str(prefs.get("speech_language") or "auto")

@@ -358,8 +358,7 @@ def symlink_problem(folder) -> str:
 def default_engine() -> str:
     """Claude Code when it is installed and signed in (in Mint's own config folder), else Codex when it is here,
     else Claude Code (the row then says what to set up)."""
-    from mint.agents import claude_code
-    from mint.agents import codex
+    from mint.agents import claude_code, codex
     for engine, module in (("claude", claude_code), ("codex", codex)):
         try:
             if not module.problem():

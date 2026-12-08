@@ -12,28 +12,27 @@ Microphone routing is the heart of it:
 from __future__ import annotations
 
 import asyncio
-import math
-import re
 import base64
-
-import numpy as np
-import threading
 import datetime as dt
-import logging
 import json
+import logging
+import math
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
+import numpy as np
 from google import genai
 from google.genai import types
 
 from mint.core import config
-from mint.voice import listening
 from mint.tools import everyday as skills
 from mint.tools import registry as tools
+from mint.voice import listening
 from mint.voice.audio import Audio
 from mint.voice.wake import phrase_cut as wake_phrase_cut
 
@@ -78,8 +77,7 @@ def _warm_claude() -> None:
 
 def _claude_note() -> str:
     try:
-        from mint.agents import claude_plan
-        from mint.agents import codex_plan
+        from mint.agents import claude_plan, codex_plan
         return claude_plan.voice_note() or codex_plan.voice_note()     # (one brain at a time: at most one speaks)
     except Exception:
         log.debug("no Claude note", exc_info=True)
@@ -158,8 +156,7 @@ def _carry_on_note(mint) -> str:
     parts = ["(Mint - not the user: the voice model was switched mid-job to stay under the per-minute limit. Carry on "
              "now from where it stopped, without asking.)"]
     try:
-        from mint.app import autopilot
-        from mint.app import tasks
+        from mint.app import autopilot, tasks
         task = getattr(mint, "task", None)
         if task:
             parts.append("The plan:\n" + tasks.outline(task))
@@ -909,8 +906,8 @@ class Mint:
         Mint" in a Google Meet was never heard. With listen_in_calls off it
         steps aside completely, as before. Either way it takes the usual
         microphone back 3 s after the call app stops capturing."""
-        from mint.voice import devices as audio_devices
         from mint.core import prefs
+        from mint.voice import devices as audio_devices
         if not hasattr(self.audio, "suspend"):
             return
         free_since = 0.0
@@ -1077,8 +1074,8 @@ class Mint:
     def _offer_meeting_notes(self, app: str) -> None:
         """A meeting has held the mic for a while: the orb turns into the recorder (island.py) - Settings >
         Storage & Privacy turns the offer off - or, with meeting_auto_record, recording simply starts."""
-        from mint.tools import meetings
         from mint.core import prefs
+        from mint.tools import meetings
         meetings.call_started(app)
         if meetings.is_recording() or meetings.phase():
             return
@@ -1163,9 +1160,8 @@ class Mint:
             # started; our own microphone takes over once that has caught up.
             self._mic_alive = True
             return
-        from mint.voice import dictation
         from mint.app import lite_client
-        from mint.voice import wake_train
+        from mint.voice import dictation, wake_train
         dictation.ring(pcm)                       # the half second before a dictation / hold-to-talk key
         if dictation.talk.on:
             dictation.talk.feed(pcm)              # hold-to-talk: recorded, sent when the keys are let go
@@ -1346,8 +1342,8 @@ class Mint:
     def _move_model(self, why: str, strike: bool = True, at_once: bool = False, kind: str = "stall") -> None:
         """This model is misbehaving (strike) or needs a rest: use the next good one (live_models). `kind` picks
         the policy (live_models.FAILURE_POLICY): the next model, or the same model on the next key."""
-        from mint.voice import live_models
         from mint.core import prefs
+        from mint.voice import live_models
         if self.loop is None or prefs.get("switch_when_slow") is False or getattr(self, "_speed_switching", False):
             return
         if strike:
@@ -1697,6 +1693,7 @@ class Mint:
 
     def _meet_begin(self, call) -> None:
         self.meet = call
+        self.stir()                     # a resting connection is made at once: Mint hears the call from its start
         self._flush_playback()
         if self._gate is not None:
             self._gate.cancel()
@@ -2137,8 +2134,7 @@ class Mint:
         if self.loop is not None:
             self.loop.create_task(self._answer_watch(text, time.monotonic(), self._stop_epoch))
             self._watch_stall(self._asked_at)
-        from mint.app import instant
-        from mint.app import meet_call
+        from mint.app import instant, meet_call
         if meet_call.wants_end(text):
             instant.ran("google_meet", {"action": "end"}, text)
             threading.Thread(target=meet_call.end, name="meet-end", daemon=True).start()
@@ -2208,8 +2204,7 @@ class Mint:
         started, self._started_turn = bool(getattr(self, "_started_turn", False)), False
         if self._suppress_turn or not said:
             return
-        from mint.app import pending_work
-        from mint.app import control
+        from mint.app import control, pending_work
         if control.stopped():
             return
         note = pending_work.correction(said, jobs=started)
@@ -2225,8 +2220,7 @@ class Mint:
     def _check_refused_job(self, said: str) -> None:
         """The user asked for a background job and the model said it can't (see background.refused_job):
         correct it once, so it starts the job instead of repeating the refusal."""
-        from mint.app import background
-        from mint.app import live
+        from mint.app import background, live
         if not background.refused_job(live.request(), said):
             return
         if time.monotonic() - background.last_started < 30 or \
@@ -2531,9 +2525,8 @@ class Mint:
     async def _on_heard(self, chunk: str) -> None:
         """A piece of the transcript of what the microphone heard."""
         from mint.app import control
-        from mint.core import guard
+        from mint.core import guard, prefs
         from mint.voice import hearing
-        from mint.core import prefs
         now = time.monotonic()
         if time.monotonic() - self._last_stop > 2.5:
             self._halted = False      # the user is talking again (not the "stop" itself): tools may run
@@ -2609,8 +2602,7 @@ class Mint:
     async def _compaction_summary(self, source: str) -> str:
         """The sectioned summary of this conversation (history.jsonl since the last new session or
         compaction), updating the previous one; the plan under way goes in as it is."""
-        from mint.app import compaction
-        from mint.app import tasks
+        from mint.app import compaction, tasks
         from mint.knowledge.conversation import HISTORY
         since = max(float(getattr(self, "_fresh_at", 0.0) or 0.0), _STARTED)
         items = await asyncio.to_thread(compaction.entries, HISTORY, since)
@@ -2727,7 +2719,7 @@ class Mint:
         live context (no resumption handle), clear the chat, reconnect fresh -
         or, with `carry`, from a compacted summary."""
         global _carry_over
-        from mint.knowledge.conversation import memory, HISTORY
+        from mint.knowledge.conversation import HISTORY, memory
         self._print(f"[{'compact' if carry else 'new session'} ({source})]")
         self._flush_playback()
         if not carry:                    # a compaction keeps the plan under way (its steps are in the summary)
@@ -2856,8 +2848,8 @@ class Mint:
     def _hand_to_next_model(self, request: str) -> bool:
         """The model stayed silent after its tools and after a nudge: bench it and send the request to the next
         model now (a fresh session, the request sent again). False when there is no other model to go to."""
-        from mint.voice import live_models
         from mint.core import prefs
+        from mint.voice import live_models
         if self.loop is None or self.session is None or getattr(self, "_speed_switching", False) or \
                 prefs.get("switch_when_slow") is False:
             return False
@@ -2888,8 +2880,7 @@ class Mint:
         """The model ran tools for the user's request and then went quiet - no words, no next call: ask it to
         answer (twice at most per request), so a request never just ends in silence. Waits `wait` seconds of
         nothing from the model, the user or a tool first; anything from them in that time means it is going on."""
-        from mint.app import control
-        from mint.app import live
+        from mint.app import control, live
         end = since + wait
         while time.monotonic() < end + 20:
             # Quiet counts from the last tool's end too: the model needs a few seconds after a big result (18:26:23,
@@ -2956,8 +2947,7 @@ class Mint:
 
     async def _autopilot_tick(self, said: str, epoch: int, ended_at: float = 0.0) -> None:
         """After a turn: if the request is only partly done, tell the model to carry on (autopilot.py)."""
-        from mint.app import autopilot
-        from mint.app import control
+        from mint.app import autopilot, control
         # Only after 2 s with nothing from the model: it often goes straight on with its next tool call a
         # moment after a turn ends (in testing notes crossed quick express calls that a 0.25 s poll never
         # saw running). Any model output after this turn ended means it is still going - its own turn end
@@ -3044,8 +3034,7 @@ class Mint:
         self._halted = True
         self._unanswered = ""                 # a stopped request is not sent again after a reconnect
         self._asked_at = 0.0                  # nor waited on: its silence is not the model being slow
-        from mint.app import autopilot
-        from mint.app import control
+        from mint.app import autopilot, control
         from mint.tools import desktop
         autopilot.stop()
         control.stop()                   # no more clicks or keys from any thread
@@ -3636,8 +3625,7 @@ class Mint:
                         "one. Use click_text with words from the look's list of words on screen (it gives each "
                         "word's place), ui_act, or the keyboard (a shortcut, arrows, Tab).", None)
         if name == "background_task":
-            from mint.app import background
-            from mint.app import live
+            from mint.app import background, live
             refused = background.keep_in_front(str(args.get("task", "")), live.request() or "")
             if refused:
                 return refused, None
@@ -3681,8 +3669,8 @@ class Mint:
             if not want:
                 return "Chat window closed.", None
             await asyncio.sleep(0.5)
-            from mint.screen import ground
             from mint.core import prefs
+            from mint.screen import ground
             buttons = [c["label"] for c in await asyncio.to_thread(ground.own_controls)]
             # Mint's own windows are kept out of screenshots, so `look` cannot
             # see them - in testing the model looked, saw nothing, and gave up.
@@ -3970,6 +3958,7 @@ class Mint:
                                          "type_text", "export_doc_pdf"}:
             try:
                 import AppKit
+
                 from mint.tools import workspace
                 front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
                 title = ""
@@ -4022,8 +4011,8 @@ class Mint:
             self._converse(True)            # always listening (no wake word): a conversation from the start
         from mint.agents import runtime as agent_hub
         agent_hub.hub.attach(self)          # sub-agents report to this session
-        from mint.tools import automations
         from mint.knowledge import memory as membank
+        from mint.tools import automations
         automations.start()                 # schedules and triggers (they report through the hub)
         from mint.knowledge import timeline
         timeline.start()                    # the activity timeline (does nothing unless it is on)
@@ -4409,10 +4398,8 @@ class Mint:
             from mint.tools import automations
             if automations.keep_loaded():     # a folder/app watcher, or one due within minutes
                 return False
-            from mint.tools import meetings
-            from mint.tools import screenrec
             from mint.knowledge import teach
-            from mint.tools import trackers
+            from mint.tools import meetings, screenrec, trackers
             from mint.ui import tutor
             if tutor.keep_loaded() or teach.recording() or meetings.busy() or screenrec.busy() or trackers.busy():
                 return False
@@ -4505,6 +4492,7 @@ class Mint:
                     await asyncio.to_thread(updater.install_now, True, 2.0)
                 except Exception:
                     log.warning("update install from the unload watch failed", exc_info=True)
+                    updater.install_failed()
                 continue
             if gate:
                 continue
@@ -4626,8 +4614,8 @@ def _meeting_caller(users: list[dict]):
     """Is a meeting (not just any call app) holding the mic? See meetings.meeting_caller: a native call app, or a
     browser with a meeting tab - never ChatGPT, Claude, Gemini, dictation tools or recorders. Separate from
     _is_call_app / CALL_APPS, which only decide where Mint steps aside. Blocking (reads browser tabs, cached)."""
-    from mint.voice import devices as audio_devices
     from mint.tools import meetings
+    from mint.voice import devices as audio_devices
     try:
         outputs = audio_devices.output_bundles()
     except Exception:

@@ -55,7 +55,9 @@ def _generate(deadline: float, **request):
     """generate_content bounded by OUR deadline: the request itself gets a deadline Gemini accepts, and we stop
     waiting at ours (the late reply is dropped on a daemon thread)."""
     import threading
+
     from google.genai import types
+
     from mint.core import llm
     left = deadline - time.monotonic()
     if left <= 0.5:
@@ -81,6 +83,7 @@ def _generate(deadline: float, **request):
 
 def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
     from google.genai import types
+
     from mint.core import llm
     last: Exception | None = None
     for model in llm.LITE[:MODELS]:
@@ -163,6 +166,7 @@ def _search_and_read(question: str, budget: float = FALLBACK_BUDGET) -> str:
     FALLBACK_BUDGET s the best partial answer comes back (the snippets) - never an empty FAILED for a question the
     web could answer."""
     from concurrent.futures import ThreadPoolExecutor, wait
+
     from mint.agents import tools as agent_tools
     deadline = time.monotonic() + budget
     pool = ThreadPoolExecutor(PAGES + 1)

@@ -58,11 +58,9 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.tools import agent_watch
-from mint.ui import critters
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.tools import agent_watch
+from mint.ui import critters, gfx, kinetics
 
 log = logging.getLogger("mint.ui.notch_agents")
 

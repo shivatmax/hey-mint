@@ -110,7 +110,7 @@ SCRIPT = textwrap.dedent("""
     prefs.PATH.write_text(json.dumps({"notch_mode": True, "mic": False}))
     import AppKit
     from PyObjCTools import AppHelper
-    from mint.ui import gfx, hud as hud_mod, notch
+    from mint.ui import gfx, hud as hud_mod, island, notch
     real_geometry = notch.geometry
     def geometry():                                  # off screen: the user's own notch is not touched
         screen, cx, top, nw, nh, real = real_geometry()
@@ -135,8 +135,21 @@ SCRIPT = textwrap.dedent("""
     result = {}
 
     def settled():
+        # (the Mac's real pointer or a drag near the top of the screen may kick it meanwhile: look again later)
+        if any(v < 5.0 - 1e-6 for v in intervals().values()) and result.get("tries", 0) < 3:
+            result["tries"] = result.get("tries", 0) + 1
+            AppHelper.callLater(11.0, settled)
+            return
         result["asleep"] = intervals()
         result["notch_phase"] = notch.notch.phase
+        from mint.tools import video_download
+        result["island_before"] = bool(island.island.shown)
+        # A tool's state changes with every ticker at rest: the island must show it within a second, unkicked.
+        video_download._jobs["k"] = {"step": "Downloading", "percent": 10, "title": "x", "started": time.time()}
+        AppHelper.callLater(1.0, island_checked)
+
+    def island_checked():
+        result["island_after"] = bool(island.island.shown)
         gfx.kick()                                    # the pointer arrives on the hover zone
         AppHelper.callLater(0.4, hovered)
 
@@ -170,8 +183,63 @@ def test_a_real_notch_asleep_has_no_fast_repeating_timer_and_wakes_at_once_on_a_
     assert resting and all(v >= gfx.STANDBY - 1e-6 for v in resting), asleep
     wakeups = sum(1.0 / v for v in asleep.values())
     assert wakeups <= 1.0, (wakeups, asleep)         # timers on the main run loop: at most one wake-up a second
+    assert result["island_before"] is False and result["island_after"] is True, result
     # A kick (the pointer arriving) runs the notch's tick at once and takes it off STANDBY (a pointer really on the
     # shape keeps it at 30 a second: _stirring); it rests again after the grace period.
     assert result["hover_notch"] <= gfx.CALM + 1e-6, result["hover_notch"]
     assert all(v <= gfx.CALM + 1e-6 for k, v in result["hover"].items() if k.startswith(("MintNotch", "HUD", "Island"))
                ), result["hover"]
+
+
+def test_tool_state_changes_poke_the_ui_so_the_island_need_not_look(monkeypatch):
+    """The island rests at 30 s; a scene appears when the state it provides changes - so every producer pokes."""
+    from mint.core import nudge
+    from mint.knowledge import teach
+    from mint.tools import convert, meetings, screenrec, trackers, video, video_download, video_edit
+    from mint.voice import dictation
+    pokes = []
+    monkeypatch.setattr(nudge, "_listeners", [lambda: pokes.append(1)])
+    for module in (convert, video, video_download, video_edit, meetings):
+        pokes.clear()
+        table = module._processing if module is meetings else module._jobs
+        assert isinstance(table, nudge.NudgeDict), module.__name__
+        table["k"] = "queued" if module is meetings else {}
+        table.pop("k", None)
+        assert len(pokes) == 2, module.__name__
+    pokes.clear()
+    meetings.changed()                                       # a call, a phase, a recording (meetings' own signal)
+    assert pokes == [1]
+    pokes.clear()
+    dictation._end("done", text="hi")                        # the pill: shown for 1.8 s, must not be missed
+    assert pokes
+    assert isinstance(teach._saving, nudge.NudgeDict)
+    assert all("nudge.poke()" in Path(m.__file__).read_text() for m in (screenrec, trackers, teach))
+
+
+def test_every_window_is_dressed_for_screen_sharing_the_moment_it_appears(monkeypatch):
+    """The keeper looks every few seconds; a window built anywhere (no sharing type of its own) must not show in a
+    screen share meanwhile: the window's own notifications dress it, whoever built it."""
+    from mint.ui import sharing
+    monkeypatch.setattr(sharing, "_installed", False)
+    monkeypatch.setattr(sharing, "_observers", [])
+    monkeypatch.setattr(sharing, "_private", 0)
+    monkeypatch.setattr(sharing.prefs, "get", lambda key, default=None: False if key == sharing.PREF else default)
+    monkeypatch.setattr(sharing, "apply", lambda force=False: None)
+    sharing.install()
+    center = AppKit.NSNotificationCenter.defaultCenter()
+    window = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        AppKit.NSMakeRect(-40000, 0, 40, 40), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False)
+    try:
+        window.setSharingType_(AppKit.NSWindowSharingReadOnly)           # what a new window starts as
+        center.postNotificationName_object_(AppKit.NSWindowDidUpdateNotification, window)
+        assert window.sharingType() == AppKit.NSWindowSharingNone
+        window.setSharingType_(AppKit.NSWindowSharingReadOnly)
+        center.postNotificationName_object_(AppKit.NSWindowDidChangeOcclusionStateNotification, window)
+        assert window.sharingType() == AppKit.NSWindowSharingNone
+    finally:
+        for observer in sharing._observers:
+            center.removeObserver_(observer)
+        gfx_timer = sharing._pace.timer
+        if gfx_timer is not None:
+            gfx_timer.invalidate()
+        window.close()

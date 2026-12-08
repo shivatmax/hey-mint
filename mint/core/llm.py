@@ -49,8 +49,8 @@ def _make_client():
     if _client_cache is None:
         from google import genai
         from google.genai import types
-        from mint.core import config
-        from mint.core import gemini_keys
+
+        from mint.core import config, gemini_keys
         # Fails over between the two Gemini keys by itself (gemini_keys.py).
         _client_cache = gemini_keys.client(http_options=types.HttpOptions(timeout=CALL_TIMEOUT * 1000))
     return _client_cache

@@ -28,9 +28,7 @@ import json
 import os
 import sys
 
-from mint.tools import agent_checks
-from mint.tools import agent_history
-from mint.tools import agent_watch
+from mint.tools import agent_checks, agent_history, agent_watch
 
 PROTOCOL = "2025-06-18"
 NAME = "mint"

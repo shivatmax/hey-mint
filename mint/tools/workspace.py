@@ -195,8 +195,8 @@ def new_tab_here(url: str) -> str:
     export exported the wrong document. ⌘T in the working window keeps
     everything together.
     """
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
 
     chrome = _chrome()
     if chrome is None:

@@ -35,8 +35,7 @@ _told = [0.0]
 
 def facts() -> dict:
     """Settings' reader thread: model files, downloads, the engine, the history."""
-    from mint.voice import dictation
-    from mint.voice import local_speech
+    from mint.voice import dictation, local_speech
     return {"models": local_speech.status(), "engine_ok": local_speech.engine_available(),
             "engine_now": dictation.engine(), "history": dictation.history(200),
             "loaded": local_speech._engine.model_id, "handy_words": handy_words(), "local_ready": local_speech.ready()}
@@ -260,8 +259,7 @@ def _more_rows(p, facts: dict, name: str) -> None:
 
 
 def page(win, page, facts: dict) -> None:
-    from mint.voice import local_speech
-    from mint.voice import speech_text
+    from mint.voice import local_speech, speech_text
     name = prefs.name()
 
     if _fn_wanted():

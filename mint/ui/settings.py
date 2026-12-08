@@ -67,14 +67,15 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
-from mint.voice import devices as audio_devices
 from mint.core import prefs
-from mint.ui import feel
-from mint.ui import settings_art
-from mint.voice import voicelock
-from mint.voice import voices
-from mint.ui.brands import BRANDS, ICON, brand as _brand, icon_tile as _icon_tile, rgb as _rgb  # noqa: F401 - used here and by tests
+from mint.ui import feel, settings_art
+from mint.ui.brands import BRANDS, ICON  # noqa: F401 - used here and by tests
+from mint.ui.brands import brand as _brand
 from mint.ui.brands import brand_image as _brand_image
+from mint.ui.brands import icon_tile as _icon_tile
+from mint.ui.brands import rgb as _rgb
+from mint.voice import devices as audio_devices
+from mint.voice import voicelock, voices
 
 log = logging.getLogger("mint.settings")
 
@@ -1038,9 +1039,8 @@ class SettingsWindow:
     def _remove_key(self, env: str, title: str) -> None:
         """Remove a saved key, after a plain yes: from .env and from this run. A Gemini key's place is taken by the
         next one (key 2 becomes key 1)."""
-        from mint.core import config
-        from mint.core import gemini_keys
         from mint.agents import catalog
+        from mint.core import config, gemini_keys
         gemini = env in gemini_keys.ENVS
         last_gemini = gemini and len(gemini_keys.keys()) <= 1
         alert = AppKit.NSAlert.alloc().init()
@@ -1522,8 +1522,10 @@ class SettingsWindow:
 
     def _facts_voice(self) -> dict:
         """The wake word and the voice lock, CoreAudio's devices and who records now, and the engine's state."""
-        from mint.voice import wake
-        from mint.voice import wake_train  # noqa: F401 - imported here, off the main thread
+        from mint.voice import (
+            wake,
+            wake_train,  # noqa: F401 - imported here, off the main thread
+        )
         lock = voicelock.lock
         status = self.actions.get("audio_status")
         return {"active": wake.active_phrases(), "stale": bool(lock.stale), "enrolled": bool(lock.enrolled),
@@ -2001,8 +2003,7 @@ class SettingsWindow:
     def _facts_coding(self) -> dict:
         """AI models & agents ▸ Your coding apps (reader thread): which tools are here and what's
         connected. (Their usage limits are read by the Usage page.)"""
-        from mint.tools import agent_hooks
-        from mint.tools import agent_watch
+        from mint.tools import agent_hooks, agent_watch
         here = dict(agent_watch.installed())
         mcp = {}
         try:
@@ -2365,8 +2366,10 @@ class SettingsWindow:
 
     def _facts_apple_shortcuts(self) -> dict:
         """`shortcuts list` (cached 5 minutes; Refresh asks again) - a command that can take long."""
-        from mint.tools import shortcut_library
-        from mint.tools import shortcut_maker  # noqa: F401 - imported here, off the main thread
+        from mint.tools import (
+            shortcut_library,
+            shortcut_maker,  # noqa: F401 - imported here, off the main thread
+        )
         fresh = bool((self.__dict__.get("_apple_sc") or {}).pop("fresh", False))
         have = shortcut_library.installed(fresh=fresh)
         theirs = shortcut_library.user_shortcuts()
@@ -2376,8 +2379,7 @@ class SettingsWindow:
     def _apple_shortcuts_sections(self, page, facts: dict) -> None:
         """Shortcuts ▸ Apple Shortcuts (not keys): Mint's own, the user's (run / allow), and - advanced - making
         new ones. `facts` from _facts_apple_shortcuts, read off the main thread (_part)."""
-        from mint.tools import shortcut_library
-        from mint.tools import shortcut_maker
+        from mint.tools import shortcut_library, shortcut_maker
         name = prefs.name()
         state = self.__dict__.setdefault("_apple_sc", {"desc": "", "plan": None, "status": "", "lib": "", "ran": "",
                                                        "listening": False, "watching": set()})
@@ -2584,10 +2586,12 @@ class SettingsWindow:
             background(run, "shortcut-create")
 
     def _facts_accounts(self) -> dict:
+        from mint.app import (
+            email_remote,
+            telegram,  # noqa: F401 - imported here, off the main thread
+        )
         from mint.tools import accounts
         from mint.ui import brands
-        from mint.app import email_remote
-        from mint.app import telegram  # noqa: F401 - imported here, off the main thread
         brands.warm()                     # which brands' apps are installed (LaunchServices), for the icon tiles
         facts = {"telegram": telegram.status(), "email": email_remote.status()}
         try:                              # the Google tile's chip: do the calendars sync (EventKit, no subprocess)?
@@ -3133,8 +3137,7 @@ class SettingsWindow:
 
     def _change_key(self, env: str, title: str) -> None:
         """Paste a new key; it goes into .env (mode 600) and the environment."""
-        from mint.core import config
-        from mint.core import llm
+        from mint.core import config, llm
         alert = AppKit.NSAlert.alloc().init()
         alert.setMessageText_(f"{title} API key")
         alert.setInformativeText_("Paste the key. It is saved on this Mac only. Leave it empty and press Save to "
@@ -3166,8 +3169,7 @@ class SettingsWindow:
         return settings_connectors.facts(self)
 
     def _facts_models(self) -> dict:
-        from mint.ui import brands
-        from mint.ui import settings_models
+        from mint.ui import brands, settings_models
         brands.warm()
         return settings_models.facts()
 
@@ -3212,9 +3214,9 @@ class SettingsWindow:
         settings_models.page(self, page, facts)
 
     def _facts_brain(self) -> dict:
-        from mint.ui import brain as brain_window
         from mint.knowledge import memory as membank
         from mint.knowledge import skills as skillbook  # noqa: F401 - imported here, off the main thread
+        from mint.ui import brain as brain_window
         skills = skillbook.all_skills()
         blocks = membank.blocks()
         return {"skills": len(skills), "reliable": sum(1 for s in skills if skillbook.rank(s) == "reliable"),
@@ -3242,9 +3244,9 @@ class SettingsWindow:
                  'Meera”.')
 
     def _facts_storage(self) -> dict:
-        from mint.tools import clipboard as clip_tools
         from mint.core import config
         from mint.knowledge import timeline  # noqa: F401 - imported here, off the main thread
+        from mint.tools import clipboard as clip_tools
         return {"folder": str(config.storage())}
 
     def _page_storage(self, page, facts: dict) -> None:
@@ -3333,8 +3335,8 @@ class SettingsWindow:
             from mint.ui import brands
             brands.warm(list(brands.CALL_APPS))          # which call apps are installed (LaunchServices): not here later
 
-            from mint.ui import meeting_notes_window
             from mint.tools import meetings
+            from mint.ui import meeting_notes_window
             today = datetime.date.today()
             for row in meeting_notes_window.meeting_rows(meetings.list_meetings(3)):
                 day = row.day
@@ -3642,14 +3644,15 @@ class SettingsWindow:
         self._on(periods, chosen)
 
     def _facts_help(self) -> dict:
-        from mint.app import power
-        from mint.app import report
-        from mint.app import updater  # noqa: F401 - imported here, off the main thread
+        from mint.app import (
+            power,
+            report,
+            updater,  # noqa: F401 - imported here, off the main thread
+        )
         return {"info": updater.info(), "can_restart": power.can_restart()}
 
     def _page_help(self, page, facts: dict) -> None:
-        from mint.app import report
-        from mint.app import updater
+        from mint.app import report, updater
         info = facts["info"]
         current, latest = info.get("current") or "?", info.get("latest")
         newer = bool(latest) and updater.newer(latest, current)
@@ -3766,6 +3769,7 @@ class SettingsWindow:
         def work():
             import contextlib
             import io
+
             from mint.app import doctor
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -4502,6 +4506,7 @@ def _open_file(path) -> None:
 def _write_env(name: str, value: str) -> None:
     """Set (or, empty, remove) NAME=value in Mint's .env, keeping every other line; mode 600."""
     from pathlib import Path
+
     from mint.core import config
     path = Path(config.__file__).resolve().parent.parent / ".env"
     lines = path.read_text().splitlines() if path.exists() else []

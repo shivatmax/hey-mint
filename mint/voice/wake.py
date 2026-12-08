@@ -391,10 +391,9 @@ def train_name(name: str, progress=None) -> dict:
     import tempfile
     import wave
 
-    from mint.voice.features import Features
-
     from mint.core import config
     from mint.voice import voicelock
+    from mint.voice.features import Features
 
     word = slug(name)
     phrase = f"Hey {name.strip()}"

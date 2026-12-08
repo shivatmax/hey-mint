@@ -12,8 +12,7 @@ import weakref
 import AppKit
 import objc
 
-from mint.core import powerstate
-from mint.core import prefs
+from mint.core import nudge, powerstate, prefs
 
 log = logging.getLogger("mint.ui.gfx")
 
@@ -125,8 +124,8 @@ def picture(path: str, max_px: int = 96):
 
 def _decode_picture(path: str, max_px: int):
     try:
-        import Quartz
         import Foundation
+        import Quartz
         url = Foundation.NSURL.fileURLWithPath_(path)
         source = Quartz.CGImageSourceCreateWithURL(url, {Quartz.kCGImageSourceShouldCache: False})
         if source is None or Quartz.CGImageSourceGetCount(source) < 1:
@@ -445,6 +444,9 @@ def kick_soon() -> None:
         AppHelper.callAfter(kick)
     except Exception:
         _kick["pending"] = False
+
+
+nudge.listen(kick_soon)       # a tool's state changed (a call, a recording, a download, a dictation): look now
 
 
 class _HotView(AppKit.NSView):

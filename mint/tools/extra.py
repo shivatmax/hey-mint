@@ -25,12 +25,12 @@ import time
 import AppKit
 from google.genai import types
 
-from mint.tools import appfinder
-from mint.screen import axkit
 from mint.app import live
 from mint.knowledge import memory as membank
 from mint.knowledge import notes
 from mint.knowledge import skills as skillbook
+from mint.screen import axkit
+from mint.tools import appfinder
 
 log = logging.getLogger("mint.tools.extra")
 
@@ -382,8 +382,7 @@ def _live_mint():
 
 
 def _set_voice(args: dict) -> str:
-    from mint.core import config
-    from mint.core import prefs
+    from mint.core import config, prefs
     wanted = str(args.get("voice", "") or "").strip()
     style = str(args.get("style", "") or "").strip()
     changed = []
@@ -642,54 +641,52 @@ def prompt_text() -> str:
 
     Runs at every (re)connect, before the voice config is built - which is
     where a saved voice choice takes effect."""
-    from mint.core import config
+    from mint.core import config, prefs
     from mint.ui import emotes
-    from mint.core import prefs
     saved = prefs.get("voice_name")
     if saved in VOICES:
         config.VOICE = saved
     emotes.ensure_attached()
-    from mint.tools import shortcuts as apple_shortcuts
-    from mint.tools import automations
-    from mint.tools import briefing
-    from mint.tools import cards
-    from mint.tools import convert
-    from mint.voice import dictation
-    from mint.tools import harness as harness_tools
-    from mint.knowledge import journal
-    from mint.tools import mac as macctl
-    from mint.tools import apple_apps
-    from mint.tools import app_map
-    from mint.tools import calc
-    from mint.tools import connector_agent
-    from mint.tools import connector_maker
-    from mint.tools import handoff
-    from mint.tools import hub
-    from mint.tools import imagegen
-    from mint.tools import merge
-    from mint.tools import music
-    from mint.tools import notifications
-    from mint.tools import shortcut_maker
-    from mint.tools import undo
-    from mint.tools import agentapps
-    from mint.ui import notch_agents
-    from mint.app import meet_call
-    from mint.tools import mailtriage
-    from mint.tools import meetings
-    from mint.tools import rewrite
-    from mint.tools import screenrec
-    from mint.tools import screenshots
-    from mint.tools import sheets
-    from mint.app import tasks
-    from mint.knowledge import teach
-    from mint.tools import tidy
-    from mint.tools import trackers
-    from mint.tools import translate
-    from mint.ui import tutor
-    from mint.tools import video
-    from mint.tools import video_download
-    from mint.tools import video_edit
+    from mint.app import meet_call, tasks
     from mint.core import guides
+    from mint.knowledge import journal, teach
+    from mint.tools import (
+        agentapps,
+        app_map,
+        apple_apps,
+        automations,
+        briefing,
+        calc,
+        cards,
+        connector_agent,
+        connector_maker,
+        convert,
+        handoff,
+        hub,
+        imagegen,
+        mailtriage,
+        meetings,
+        merge,
+        music,
+        notifications,
+        rewrite,
+        screenrec,
+        screenshots,
+        sheets,
+        shortcut_maker,
+        tidy,
+        trackers,
+        translate,
+        undo,
+        video,
+        video_download,
+        video_edit,
+    )
+    from mint.tools import harness as harness_tools
+    from mint.tools import mac as macctl
+    from mint.tools import shortcuts as apple_shortcuts
+    from mint.ui import notch_agents, tutor
+    from mint.voice import dictation
     parts = [guides.CLICKING, guides.WEB, guides.DAY, guides.FILES, guides.TASKS, guides.JOBS, guides.MEMORY,
              guides.SETTINGS, guides.SKILLS, guides.CHAT_APPS,
              PROMPT, harness_tools.PROMPT, tasks.PROMPT, video.PROMPT, automations.PROMPT, journal.PROMPT,
@@ -1022,8 +1019,8 @@ def _gather_context(request: str, want_skill: bool) -> tuple[str, dict | None]:
     -> (the pack, the skill in it)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from mint.tools import router
     from mint.tools import diet as tool_diet
+    from mint.tools import router
     with ThreadPoolExecutor(3) as pool:
         skill_job = pool.submit(skillbook.find, request) if want_skill and skillbook.all_skills() else None
         memory_job = pool.submit(membank.relevant, request)

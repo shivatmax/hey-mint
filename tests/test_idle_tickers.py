@@ -431,3 +431,23 @@ def test_a_poke_or_a_question_about_agents_looks_past_the_away_slowdown(monkeypa
     w._alive_at, w._last_scan = time.monotonic(), time.monotonic()
     w.poke()
     assert w._alive_at < 0 and w._last_scan == 0.0 and w._wake.is_set()
+
+
+def test_an_agent_report_and_a_call_stir_a_resting_connection_at_once(monkeypatch):
+    """The resting connection looks every 5 s as a fallback; what needs it says so (stir)."""
+    from mint.agents.runtime import Hub
+    from mint.app import background
+    stirred = []
+    mint = types.SimpleNamespace(stir=lambda: stirred.append(1), asleep=False, session=None)
+    hub = Hub.__new__(Hub)
+    hub.mint, hub._outbox = mint, []
+
+    async def quiet(*a, **k):
+        return None
+    monkeypatch.setattr(background, "until_quiet", quiet)
+    from mint.app import telegram
+    monkeypatch.setattr(telegram, "on_event", lambda *a, **k: None)
+    asyncio.run(hub.tell_mint("done"))
+    assert stirred == [1] and hub._outbox == ["done"]
+    body = inspect.getsource(session_mod.Mint._meet_begin)
+    assert "self.stir()" in body.split("self.meet = call")[1].split("\n")[1]       # a call connects the link at once

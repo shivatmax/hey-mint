@@ -21,8 +21,8 @@ All public methods are safe from any thread.
 from __future__ import annotations
 
 import math
-import re
 import os
+import re
 import time
 
 import AppKit
@@ -30,11 +30,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import activity
-from mint.ui import effects
-from mint.ui import gfx
-from mint.ui import look
 from mint.core import prefs
+from mint.ui import activity, effects, gfx, look
 from mint.ui.chat import ChatPanel
 from mint.ui.chat import H as CHAT_H
 from mint.ui.chat import W as CHAT_W

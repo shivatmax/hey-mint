@@ -361,8 +361,8 @@ class MeetingScene(Scene):
         return cached[1]
 
     def current(self, now: float) -> str:
-        from mint.tools import meetings
         from mint.core import prefs
+        from mint.tools import meetings
         phase = meetings.phase()
         if phase:
             return phase
@@ -558,8 +558,7 @@ class ScreenScene(Scene):
     key = "screen"
 
     def provide(self, now):
-        from mint.tools import meetings
-        from mint.tools import screenrec
+        from mint.tools import meetings, screenrec
         snap = screenrec.snapshot()
         if not snap or (snap.get("file") and meetings.has_video()):
             return None                                   # the meeting's own video: the meeting scene shows it

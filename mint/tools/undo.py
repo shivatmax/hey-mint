@@ -289,6 +289,7 @@ def front() -> tuple[str, str]:
     """(app, window title) in front."""
     try:
         import AppKit
+
         from mint.screen import axkit
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         window = axkit.focused_window(app.processIdentifier()) if app is not None else None
@@ -415,6 +416,7 @@ def _window_fullscreen(spec: dict):
 def _app_keys(spec: dict):
     """⌘Z (or ⌘⇧Z to redo) in the app it happened in - only if that window is still the one in front."""
     import AppKit
+
     from mint.tools import fastinput
     app, title = str(spec.get("app") or ""), str(spec.get("title") or "")
     running = next((a for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications()
@@ -457,6 +459,7 @@ def _tidy(spec: dict) -> str:
 @inverse("reminder_delete")
 def _reminder_delete(spec: dict) -> str:
     import EventKit
+
     from mint.tools import everyday as skills
     store, problem = skills._event_store(EventKit.EKEntityTypeReminder)
     if problem:
@@ -471,6 +474,7 @@ def _reminder_delete(spec: dict) -> str:
 @inverse("event_delete")
 def _event_delete(spec: dict) -> str:
     import EventKit
+
     from mint.tools import everyday as skills
     store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
     if problem:

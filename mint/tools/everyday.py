@@ -21,7 +21,6 @@ import AppKit
 
 from mint.tools import fastinput
 
-
 # --- helpers -----------------------------------------------------------------
 
 def _osascript(script: str, timeout: float = 12) -> tuple[bool, str]:
@@ -129,9 +128,7 @@ def type_text(text: str, press_return: bool = False, pid: int | None = None) -> 
             # testing, text meant for a Google Doc was sent to a Gmail tab that
             # had come to the front, where Return would open an email.
             return problem
-    from mint.screen import axkit
-    from mint.screen import effect
-    from mint.screen import ocr
+    from mint.screen import axkit, effect, ocr
     front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     app_pid = pid or (int(front.processIdentifier()) if front is not None else 0)
     focused = None if editor else axkit.focused_element(app_pid)

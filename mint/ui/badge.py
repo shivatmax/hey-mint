@@ -26,9 +26,8 @@ import time
 import AppKit
 import Quartz
 
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.ui import gfx, kinetics
 
 # The state language, shared by the badge, the face tint and anyone who wants to match them.
 COLORS = {

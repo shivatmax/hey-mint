@@ -228,9 +228,8 @@ def train_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray]) ->
     data (12 voices, lookalikes, real speakers). Writes hey_mint_personal.json."""
     import json
 
-    from mint.voice.features import Features
-
     from mint.voice import wake
+    from mint.voice.features import Features
 
     name = _name()
     wake._set_paths(wake.slug(name))          # the personal model is saved under this name

@@ -34,6 +34,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.video_download")
 
 SYNC_WAIT = 25.0                  # seconds the tool waits before the job goes on in the background
@@ -56,7 +58,7 @@ PLAYER_HOSTS = re.compile(r"(youtube(-nocookie)?\.com/embed|youtu\.be|player\.vi
 QUALITIES = {"4k": 2160, "2160": 2160, "1440": 1440, "1080": 1080, "720": 720, "480": 480, "360": 360}
 
 _lock = threading.Lock()
-_jobs: dict[str, dict] = {}
+_jobs: dict[str, dict] = nudge.NudgeDict()
 
 
 class DRMProtected(Exception):
@@ -956,6 +958,7 @@ def capture(url: str, folder: Path, state: dict, browser=None) -> dict:
     to fetch (it's built in the browser). Never for DRM: a page that asks for a key system is refused."""
     import subprocess
     import tempfile
+
     from mint.tools import cdp
     ffmpeg = _ffmpeg()
     if not ffmpeg:

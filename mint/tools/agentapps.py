@@ -855,8 +855,8 @@ def _focus(key: str) -> tuple[Snap, Node | None]:
 def _paste(pid: int, text: str) -> None:
     import AppKit
 
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
     with skills._Clipboard() as clip:
         clip.board.clearContents()
         clip.board.setString_forType_(text, AppKit.NSPasteboardTypeString)
