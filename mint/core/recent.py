@@ -73,21 +73,32 @@ def listing() -> dict | None:
 
 # --- follow-ups -------------------------------------------------------------------------------------------------
 
-_REFERENCE = re.compile(r"\b(it|them|those|these|that one|this one|the first|the second|the third|the last|"
+_REFERENCE = re.compile(r"\b(those|these|that one|this one|the first|the second|the third|the last|"
                         r"the other|first one|second one|third one|last one|the folder|the list|the ones?|"
                         r"from (?:my|the) (?:local |downloaded )?(?:list|folder|files?)|in order|ranked?|shortest|longest|biggest|"
                         r"smallest|newest|oldest)\b")
+# "it" and "them" refer back only as the object of an action ("open it", "tell me about them"), not in "what time is it".
+_OBJECT = re.compile(r"\b(?:open|play|read|show|send|share|attach|move|copy|delete|rename|reveal|summari[sz]e|watch|"
+                     r"find|list|check|start|run|put|take|pick|choose|about|from|of|with) (?:me )?(?:it|them)\b")
 _ONLINE = re.compile(r"\b(web|online|internet|google|search the|look up|latest|news|trending|imdb|rotten|"
                      r"reviews?|agents?|delegate|sub-agent|codex|claude|astra|luna|sage|cody)\b")
 FOLLOWUP_WORDS = 14
 
 
-# What a folder of one kind is called: "movies", "films" and "videos" are the same folder.
-TOPICS = {"video": {"movie", "film", "video", "show", "series", "episode", "watch", "cinema", "clip"},
-          "audio": {"song", "music", "track", "album", "playlist", "listen", "audio", "podcast"},
-          "image": {"photo", "picture", "image", "pic", "screenshot", "wallpaper"},
-          "doc": {"document", "doc", "pdf", "file", "paper", "report", "note"}}
+# What a folder of one kind is called: "movies", "films" and "videos" are the same folder. Only nouns that name the
+# kind of thing: "show", "watch", "note", "report", "file" are everyday words and prove nothing.
+TOPICS = {"video": {"movie", "film", "video", "episode", "cinema"},
+          "audio": {"song", "music", "track", "album", "playlist", "audio", "podcast"},
+          "image": {"photo", "picture", "image", "pic", "wallpaper"},
+          "doc": {"document", "doc", "pdf"}}
 TOPIC_WORDS = 25           # a topic match with the open folder counts in a request this long
+# The request must also ASK something of the listing: choose, recommend, play, open, find, rank, or what to watch.
+_ASKS = re.compile(r"\b(recommend\w*|suggest\w*|pick|choose|which|play|open|find|list|rank\w*|best|top|shortest|"
+                   r"longest|newest|oldest|biggest|smallest|(?:can|could|should|want to|to) (?:i )?(?:watch|see|hear|"
+                   r"listen)|(?:something|anything) to (?:watch|listen))\b")
+_GENERIC_TITLE = {"files", "file", "downloads", "documents", "desktop", "folder", "stuff", "media", "show", "watch",
+                  "note", "notes", "report", "paper", "series", "list", "recent", "items", "untitled"}
+_WEAK = ("the list", "the folder", "the ones", "the one")      # references that prove little on their own
 
 
 def _stem(word: str) -> str:
@@ -98,29 +109,46 @@ def _stem(word: str) -> str:
 
 
 def _mentions_listing(text: str) -> bool:
-    """The request is about what was listed: it names a word of the folder or a file title (movie ~ Movies), or
-    the kind of thing the folder holds (a folder of video files = movies, films, videos, "watch")."""
+    """The request names the listing: a kind noun for what the folder holds (a folder of video files = movie, film,
+    video; "movie" ~ "Movies"), the folder's own title word, or a whole file title ("play hot fuzz")."""
     lst = listing()
     if not lst:
         return False
-    named = {_stem(w) for w in re.findall(r"[a-z]{3,}", f"{lst['title']} {' '.join(lst['names'])}".lower())}
     asked = {_stem(w) for w in re.findall(r"[a-z]{3,}", text)}
-    if asked & {w for w in named if len(w) >= 4}:
+    title = {_stem(w) for w in re.findall(r"[a-z]{4,}", str(lst["title"]).lower())} - _GENERIC_TITLE
+    if asked & (title | TOPICS.get(lst.get("kind") or "", set())):
         return True
-    return bool(asked & TOPICS.get(lst.get("kind") or "", set()))
+    return any(len(n) >= 6 and n in text for n in (str(x).lower().split(",")[0].strip() for x in lst["names"]))
+
+
+def _another_group_is_clear(text: str) -> bool:
+    """The words alone place the request in a group that is not files ("text mom the list")."""
+    try:
+        from mint.tools import router
+        ranked = router._rank(text)
+        return bool(ranked) and router.clear_winner(text) and \
+            router._families()[ranked[0][0]].get("label") != "files"
+    except Exception:
+        return False
 
 
 def is_followup(request: str) -> bool:
-    """The request leans on the step before it: short, and it refers to the last result ("open it", "from those",
-    "the first one") - or, up to TOPIC_WORDS words, it is about what the folder holds ("recommend a fun comedy I can
-    watch" right after a folder of movies). "Set a timer for five minutes" is neither, whatever was listed."""
+    """The request leans on the step before it. Either it is short and refers to the last result ("open it", "from
+    those", "the first one"), or - up to TOPIC_WORDS words - it names what the folder holds AND asks something of
+    it ("recommend a fun comedy I can watch" after a folder of movies; not "set a timer for the movie"). Neither
+    counts when the words clearly belong to another group ("text mom the list", "send it to Sam on WhatsApp"
+    is the exception: a pronoun alone still refers back). The kind noun plus an ask is tight enough on its own."""
     text = " ".join(str(request or "").lower().split())
     if not text or not (listing() or groups()):
         return False
     count = len(text.split())
-    if count <= FOLLOWUP_WORDS and _REFERENCE.search(text):
-        return True
-    return count <= TOPIC_WORDS and _mentions_listing(text)
+    found = (_REFERENCE.search(text) or _OBJECT.search(text)) if count <= FOLLOWUP_WORDS else None
+    if found:
+        if found.group(0) not in _WEAK or not _another_group_is_clear(text):
+            return True
+    if count <= TOPIC_WORDS and _ASKS.search(text) and _mentions_listing(text):
+        return not wants_online(text)
+    return False
 
 
 def wants_online(request: str) -> bool:

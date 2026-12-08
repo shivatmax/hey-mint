@@ -221,11 +221,11 @@ def _with_context(groups: list[str], request: str) -> tuple[list[str], str]:
     source = ""
     files = _family_of_label("files")
     if not groups:
-        groups, source = recent.groups(), "context"
+        groups, source = recent.groups()[:MAX_GROUPS], "context"
     if recent.listing() is not None and files and files not in groups:
-        groups = groups[:MAX_GROUPS - 1] + [files]
+        groups = groups + [files]              # one more than MAX_GROUPS rather than push a chosen group out
         source = source or "context"
-    return groups[:MAX_GROUPS], source
+    return groups, source
 
 
 def decide_locally(request: str) -> Route | None:

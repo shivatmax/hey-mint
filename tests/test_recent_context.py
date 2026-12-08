@@ -200,7 +200,7 @@ def _movies_folder():
     "Tell me brief about which movie I can watch, I want a fun comedy action movie",
     "Recommend a fun comedy action movie I can watch",
     "which film should I put on tonight",
-    "any good videos in there for a rainy evening that is long enough to fill the whole afternoon please",
+    "which videos in there are good for a rainy evening that is long enough to fill the whole afternoon",
 ])
 def test_a_request_about_what_the_folder_holds_is_about_the_listing(monkeypatch, text):
     _words_only(monkeypatch)
@@ -232,3 +232,54 @@ def test_a_timer_is_still_not_about_the_movies():
 def test_text_my_mom_falls_back_to_chat_apps_alone(monkeypatch):
     _words_only(monkeypatch)
     assert _label(router.route("text my mom that I am coming")) == ["chat apps"]
+
+
+# --- round 3: context never displaces a chosen group, and the topic match is tight -----------------------------
+
+NEVER_DISPLACED = [("video", "show me my emails"), ("video", "show me my calendar for today"),
+                   ("video", "show me my reminders"), ("video", "show me what is on my screen"),
+                   ("video", "send an email to Sam about the movie night"),
+                   ("doc", "summarize the meeting"), ("doc", "what meetings do I have today")]
+
+
+@pytest.mark.parametrize("kind,text", NEVER_DISPLACED)
+def test_context_never_displaces_a_chosen_group(monkeypatch, kind, text):
+    _words_only(monkeypatch)
+    plain = set(router.route(text).groups)
+    router.reset()
+    recent.reset()
+    recent.note_listing("~/Downloads/Media/Movies", MOVIES, "Movies", 14, kind=kind)
+    recent.note_groups([next(f for f, i in tool_diet.FAMILIES.items() if i.get("label") == "files")])
+    assert plain <= set(router.route(text).groups)
+
+
+def test_a_model_answer_is_not_displaced_either(monkeypatch):
+    names = list(tool_diet.FAMILIES)
+    chosen = names[:3]
+    monkeypatch.setattr(router, "_by_gemini", lambda request: list(chosen))
+    recent.note_listing("~/x", ["a"], "Movies", 3, kind="video")
+    recent.note_groups([next(f for f, i in tool_diet.FAMILIES.items() if i.get("label") == "files")])
+    found = router.route("do the blorp with the zorb please")
+    assert set(chosen) <= set(found.groups)
+
+
+@pytest.mark.parametrize("text", [
+    "show me the weather", "show me the latest news about Apple", "what time is it",
+    "schedule a meeting with Anna", "tell codex to watch the build", "set a timer for the movie",
+    "text Sam about the movie", "text mom the list", "send Sam the report on the movie night",
+])
+def test_generic_words_do_not_make_a_followup(text):
+    recent.note_listing("~/Documents", ["Meeting notes", "Report 2026", "Paper draft"], "Documents", 5, kind="doc")
+    assert not recent.is_followup(text)
+    recent.reset()
+    _movies_folder()
+    assert not recent.is_followup(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Tell me brief about which movie I can watch, I want a fun comedy action movie",
+    "Recommend a fun comedy action movie I can watch",
+])
+def test_the_users_phrasings_stay_followups(text):
+    _movies_folder()
+    assert recent.is_followup(text)
