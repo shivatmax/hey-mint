@@ -340,3 +340,40 @@ def test_phrasal_up_is_not_the_movie(text):
 def test_media_title_drops_prefixes():
     assert harness._media_title(Path("[YTS.MX] Heat (1995) 1080p.mkv")) == "Heat, 1995, 1080p"
     assert harness._media_title(Path("www.TamilBlasters.cc - Hot Fuzz (2007) 720p.mkv")) == "Hot Fuzz, 2007, 720p"
+
+
+# --- round 6: bracket titles, dotted titles, pronoun-like short titles -----------------------------------------------
+
+@pytest.mark.parametrize("name,title", [
+    ("[REC] (2007).mkv", "rec"), ("[Se7en] (1995).mkv", "se7en"), ("[REC] 2 (2009).mkv", "rec 2"),
+    ("[YTS.MX] Heat (1995) 1080p.mkv", "heat"), ("Mad.Max - Fury.Road.2015.mkv", "mad max - fury road"),
+    ("Star.Wars - A New Hope (1977).mkv", "star wars - a new hope"), ("Mr.Bean - Holiday.mkv", "mr bean - holiday"),
+    ("Spider.Man - Homecoming.mkv", "spider man - homecoming"), ("Dr.No - 1962.mkv", "dr no"),
+    ("www.TamilBlasters.cc - Hot Fuzz (2007) 720p.mkv", "hot fuzz"), ("Site.com - 1917 (2019).mkv", "site com"),
+])
+def test_title_reading_keeps_bracket_and_dotted_titles(name, title):
+    assert recent._title(name) == title
+
+
+def test_media_title_keeps_bracket_and_dotted_titles():
+    assert harness._media_title(Path("[Se7en] (1995).mkv")) == "Se7en, 1995"
+    assert harness._media_title(Path("Mad.Max - Fury.Road.2015.mkv")).startswith("Mad Max - Fury Road, 2015")
+
+
+@pytest.mark.parametrize("text", ["play us a song", "read about us on the website", "watch us", "send me a note",
+                                  "open it", "watch me dance", "play it again"])
+def test_pronoun_like_titles_need_a_kind_noun(text):
+    recent.note_listing("~/Stuff", ["Us (2019).mkv", "Me (2020).mkv", "It (2017).mkv"], "Stuff", 3)
+    assert recent.is_followup(text) == (text in ("open it", "play it again"))   # "it" as an object is a reference
+
+
+@pytest.mark.parametrize("text", ["play the movie us", "watch the film me"])
+def test_pronoun_like_titles_match_with_a_kind_noun(text):
+    recent.note_listing("~/Stuff", ["Us (2019).mkv", "Me (2020).mkv"], "Stuff", 2)
+    assert recent.is_followup(text)
+
+
+def test_two_letter_titles_must_end_the_request():
+    recent.note_listing("~/Stuff", ["Up (2009).mkv"], "Stuff", 1)
+    assert recent.is_followup("play up") and recent.is_followup("watch up the movie")
+    assert not recent.is_followup("play up the volume please")

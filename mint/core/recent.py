@@ -120,17 +120,42 @@ _JUNK = re.compile(r"[\[({]|\b(?:19|20)\d\d\b|\b(?:2160p|1080p|720p|480p|4k|x26[
 _PHRASAL = re.compile(r"\b(?:set|pick|look|give|speak|open|show|wake|make|cheer|hurry|turn|stand|back|clean|shut|line|"
                       r"sign|keep|catch|end|pull|bring|add|sum|dress|fill|heat|warm|power|boot|start|clear|round|"
                       r"hold|pop|come|get|go|grow|mix|screw|take) (?:up|on|in|out|off)\b")
+_PRONOUN_TITLES = {"us", "me", "it", "we", "he", "she", "i", "you", "they", "him", "her", "them", "my", "so", "do"}
 _TITLE_VERB = r"(?:play|open|watch|delete|rename|reveal|start|read|show|how long is|how big is|about)"
 
 
-_PREFIX = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+|^\s*(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,4}\s*[-\u2013\u2014]\s+", re.I)
+_BRACKETS = re.compile(r"^\s*((?:\[[^\]]*\]\s*)+)")
+_TLDS = ("com", "net", "org", "cc", "mx", "to", "io", "me", "tv", "in", "co", "xyz", "info", "biz", "ws", "se",
+         "org.uk", "co.uk", "nl", "ru", "pw", "lol", "app", "club", "pro", "cx", "vip", "wf", "fm", "ag", "is", "la")
+_SITE = re.compile(r"^\s*((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:" + "|".join(t.replace(".", r"\.") for t in _TLDS)
+                   + r")|www\.[a-z0-9.-]+)\s*[-\u2013\u2014]\s+", re.I)
+
+
+def _has_title(text: str) -> bool:
+    """Real title words are left in `text` (not just a year, a number or release tags)."""
+    cut = _JUNK.search(text.lower())
+    head = text.lower()[:cut.start()] if cut else text.lower()
+    return bool(re.search(r"[a-z]{2}", head))
 
 
 def strip_release_prefix(name: str) -> str:
-    """'[YTS.MX] Heat (1995).mkv' and 'www.Site.cc - Heat (1995).mkv' -> 'Heat (1995).mkv' (the name itself when
-    nothing else would be left)."""
-    stripped = _PREFIX.sub("", str(name), count=1)
-    return stripped if stripped.strip() else str(name)
+    """'[YTS.MX] Heat (1995).mkv' and 'www.Site.cc - Heat (1995).mkv' -> 'Heat (1995).mkv'. A leading [group] is
+    dropped only when title words follow it: '[REC] (2007).mkv' and '[REC] 2 (2009).mkv' are the titles 'REC' and
+    'REC 2'. A 'site.tld -' prefix goes only when it ends in a real top-level domain and a title follows
+    ('Mad.Max - Fury.Road' and 'Dr.No - 1962' are not sites)."""
+    text = str(name)
+    found = _BRACKETS.match(text)
+    if found:
+        rest = text[found.end():]
+        if _has_title(rest):
+            text = rest
+        else:
+            groups = re.findall(r"\[([^\]]*)\]", found.group(1))
+            text = f"{groups[-1]} {rest}".strip() if groups else rest
+    site = _SITE.match(text)
+    if site and _has_title(text[site.end():]):
+        text = text[site.end():]
+    return text if text.strip() else str(name)
 
 
 def _title(name: str) -> str:
@@ -140,7 +165,7 @@ def _title(name: str) -> str:
     text = re.sub(r"\.[a-z0-9]{2,4}$", "", text)
     text = re.sub(r"[._]+", " ", text)
     cut = _JUNK.search(text)
-    return " ".join((text[:cut.start()] if cut else text).split())
+    return " ".join((text[:cut.start()] if cut else text).split()).strip(" -")
 
 
 def _mentions_listing(text: str) -> bool:
@@ -162,6 +187,13 @@ def _mentions_listing(text: str) -> bool:
         spelled = re.escape(found)
         if len(found.split()) >= 2 or len(found) >= 6:
             if re.search(rf"(?<![a-z0-9]){spelled}(?![a-z0-9])", text):
+                return True
+        elif found in _PRONOUN_TITLES:             # "Us", "Me", "It": only with a kind noun ("the movie us")
+            if re.search(rf"\b{_TITLE_VERB} (?:the |a |my )?(?:movie|film|file|song|video) {spelled}\b", text):
+                return True
+        elif len(found) < 3:                       # "Up": it must end the request ("play up", "watch up the movie")
+            if re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}"
+                         rf"(?: (?:the |a )?(?:movie|film|song|video|file|one))?(?: \(?\d{{4}}\)?)?\s*$", plain):
                 return True
         elif re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}\b", plain):
             return True
