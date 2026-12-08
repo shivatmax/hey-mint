@@ -332,6 +332,8 @@ class Lite:
         from mint.voice import fn_key
 
         def ask(reason):
+            if not self._offer_due(reason):
+                return
             from mint.ui import fn_offer
             fn_offer.hook(reason)
         fn_key.OFFER_HOOK = ask
@@ -343,7 +345,17 @@ class Lite:
         from mint.core import prefs
         return (prefs.get("shortcuts") or {}).get("dictate") == "fn"
 
+    def _offer_due(self, reason: str) -> bool:
+        """Cheap (fn_key only, no AppKit window code): Lite holds the dictation key (the full Mint asks when it holds it) and
+        fn still has another job and nothing was answered."""
+        from mint.core import prefs
+        from mint.voice import fn_key
+        return (self.hold is not None and self._dictate_is_fn()
+                and fn_key.should_offer((prefs.get("shortcuts") or {}).get("dictate"), reason))
+
     def _offer_now(self) -> None:
+        if not self._offer_due("auto"):
+            return
         from mint.ui import fn_offer
         fn_offer.at_start()
 

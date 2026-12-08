@@ -42,6 +42,7 @@ def offer(reason: str = "auto", key=None, ask=None, fix=None) -> bool:
     if not fn_key.should_offer(key, reason):
         return False
     globe, shortcut = fn_key.problems(key)
+    fn_key.record("pending")                 # at once: a trigger queued behind this one (or the other process) must not ask too
     _showing[0] = True
     try:
         answer = (ask or _ask)(TITLE, wording(globe, shortcut))

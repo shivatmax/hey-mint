@@ -393,11 +393,11 @@ def test_offer_asks_in_plain_words_and_remembers_the_answer(monkeypatch):
     monkeypatch.setattr(fn_key, "record", lambda answer, now=None, relogin=False: records.append(answer))
     assert fn_offer.offer("auto", key="fn", ask=lambda t, x: texts.append(t) or False,
                           fix=lambda *a, **k: fixes.append(k))
-    assert texts == ["Let Mint set the 🌐 key for dictation?"] and records == ["declined"] and fixes == []
+    assert texts == ["Let Mint set the 🌐 key for dictation?"] and records == ["pending", "declined"] and fixes == []
     records.clear()
     assert fn_offer.offer("auto", key="fn", ask=lambda t, x: True,
                           fix=lambda done, **k: (fixes.append(k), done("fixed")))
-    assert fixes == [{"globe": True, "shortcut": False}] and records == ["done"]
+    assert fixes == [{"globe": True, "shortcut": False}] and records == ["pending", "done"]
 
 
 def test_a_done_answer_is_throttled_too_and_a_relogin_fix_waits_for_the_next_boot(monkeypatch):
@@ -432,3 +432,42 @@ def test_shortcut_off_keeps_every_parameter_and_the_type(monkeypatch):
         "enabled": True, "parameters": [65535, 65535, 8388608, 7], "type": "standard"})
     argv = fn_key._shortcut_off_argv()
     assert "(65535, 65535, 8388608, 7)" in argv[6] and "type = standard" in argv[6] and "enabled = 0" in argv[6]
+
+
+def test_a_second_trigger_while_the_fix_runs_does_not_ask_again(monkeypatch):
+    from mint.ui import fn_offer
+    store, asked, pending_fix = {}, [], []
+    monkeypatch.setattr(fn_key, "_offer", lambda: store)
+    monkeypatch.setattr(fn_key, "problems", lambda key, *a: (True, False))
+    monkeypatch.setattr(fn_key, "needs_fix", lambda key, usage="read": True)
+    monkeypatch.setattr(fn_key, "shortcut_conflict", lambda key="fn", hotkeys="read": False)
+
+    def record(answer, now=None, relogin=False):
+        store.clear()
+        store.update(answer=answer, at=time.time())
+    monkeypatch.setattr(fn_key, "record", record)
+
+    def ask(t, x):
+        asked.append(t)
+        return True
+    assert fn_offer.offer("auto", key="fn", ask=ask, fix=lambda done, **k: pending_fix.append(done))
+    assert store["answer"] == "pending"                              # the fix thread has not answered yet
+    assert not fn_offer.offer("auto", key="fn", ask=ask, fix=lambda *a, **k: None)
+    assert not fn_offer.offer("happened", key="fn", ask=ask, fix=lambda *a, **k: None)
+    assert len(asked) == 1
+    pending_fix[0]("fixed")
+    assert store["answer"] == "done"
+
+
+def test_lite_checks_cheaply_and_only_when_it_owns_the_dictation_key(monkeypatch):
+    from mint.app import lite
+    from mint.core import prefs
+    monkeypatch.setattr(prefs, "get", lambda k, *a: {"dictate": "fn"} if k == "shortcuts" else None)
+    monkeypatch.setattr(fn_key, "should_offer", lambda key, reason="auto", **k: True)
+    helper = lite.Lite.__new__(lite.Lite)
+    helper.hold = None                                               # the full Mint holds the key
+    assert not helper._offer_due("auto")
+    helper.hold = object()
+    assert helper._offer_due("auto")
+    monkeypatch.setattr(fn_key, "should_offer", lambda key, reason="auto", **k: False)
+    assert not helper._offer_due("auto")                             # answered: fn_offer / AppKit are never imported
