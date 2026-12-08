@@ -615,11 +615,12 @@ def test_sweep_kills_a_leftover_recorder_and_keeps_a_live_workers_folder(tmp_pat
         (d / "recorder.pid").write_text("5555")
     killed = []
     monkeypatch.setattr(sc, "_alive", lambda pid: pid in (5555, os.getpid()))
-    monkeypatch.setattr(sc, "_is_recorder", lambda pid: True)
+    monkeypatch.setattr(sc, "_is_recorder", lambda pid, folder: str(folder) == str(dead))
+    monkeypatch.setattr(sc, "_is_copilot_worker", lambda pid: True)
     monkeypatch.setattr(sc.os, "kill", lambda pid, sig: killed.append((pid, sig)))
     assert cp.sweep_scratch() == 1
     assert not dead.exists() and live.exists() and killed == [(5555, cp.signal.SIGTERM)]
-    monkeypatch.setattr(sc, "_is_recorder", lambda pid: False)           # a reused pid is never killed
+    monkeypatch.setattr(sc, "_is_recorder", lambda pid, folder: False)   # a reused pid is never killed
     (live / "worker.pid").write_text("999999")
     killed.clear()
     assert cp.sweep_scratch() == 1 and killed == []
@@ -630,7 +631,8 @@ def test_watchdog_script_stops_recorder_and_deletes_folder(tmp_path, monkeypatch
     monkeypatch.setattr(cp.subprocess, "Popen", lambda cmd, **kw: cmds.append(cmd))
     cp._watchdog(11, 22, tmp_path / "a b")
     script = cmds[0][2]
-    assert "kill -0 11" in script and "kill 22" in script and "rm -rf" in script and "'" in script
+    assert "kill -0 11" in script and "rm -rf" in script and "'" in script
+    assert "recorder.pid" in script and 'grep -qF -- "$D"' in script          # no pid baked in; identity checked first
 
 
 def test_lite_sweeps_only_when_a_scratch_folder_exists(tmp_path, monkeypatch):
@@ -643,3 +645,150 @@ def test_lite_sweeps_only_when_a_scratch_folder_exists(tmp_path, monkeypatch):
     assert lm.sweep_copilot() is False and calls == []                  # nothing to find: no process
     (tmp_path / (sc.SCRATCH_PREFIX + "x")).mkdir()
     assert lm.sweep_copilot() is True and calls[0][1:] == ["-m", "mint.tools.copilot_scratch"]
+
+
+def _run_watchdog(folder, worker_pid, tmp_path):
+    """Run the watchdog script's real shell for a dead worker; -> the Popen'd script run to the end."""
+    import subprocess
+    cmds = []
+    orig = cp.subprocess.Popen
+    cp.subprocess.Popen = lambda cmd, **kw: cmds.append(cmd)
+    try:
+        cp._watchdog(worker_pid, 0, folder)
+    finally:
+        cp.subprocess.Popen = orig
+    return subprocess.run(cmds[0], timeout=20)
+
+
+def test_watchdog_never_kills_an_innocent_process_that_reused_the_pid(tmp_path):
+    import subprocess
+    import sys
+    folder = tmp_path / (sc.SCRATCH_PREFIX + "w")
+    folder.mkdir()
+    innocent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (folder / "recorder.pid").write_text(str(innocent.pid))          # the recorder ended; its pid is somebody else's now
+        _run_watchdog(folder, 999999, tmp_path)                           # the worker is long gone
+        assert innocent.poll() is None and not folder.exists()
+    finally:
+        innocent.kill()
+
+
+def test_watchdog_kills_the_recorder_of_its_own_folder(tmp_path):
+    import subprocess
+    import sys
+    folder = tmp_path / (sc.SCRATCH_PREFIX + "r")
+    folder.mkdir()
+    rec = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--out", str(folder)])
+    try:
+        (folder / "recorder.pid").write_text(str(rec.pid))
+        _run_watchdog(folder, 999999, tmp_path)
+        assert rec.wait(10) is not None and not folder.exists()
+    finally:
+        rec.kill()
+
+
+def test_watchdog_ends_quietly_when_the_folder_was_removed(tmp_path):
+    folder = tmp_path / (sc.SCRATCH_PREFIX + "gone")                      # Copilot closed normally: nothing left to do
+    assert _run_watchdog(folder, os.getpid(), tmp_path).returncode == 0
+
+
+def test_sweep_checks_the_folder_and_never_kills_a_live_copilot_workers_recorder(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc.tempfile, "gettempdir", lambda: str(tmp_path))
+    d = tmp_path / (sc.SCRATCH_PREFIX + "old")
+    d.mkdir()
+    (d / "worker.pid").write_text(str(os.getpid()))
+    (d / "recorder.pid").write_text("5555")
+    (d / "others.wav").write_bytes(b"x")
+    old = 1000.0
+    os.utime(d, (old, old))
+    killed = []
+    monkeypatch.setattr(sc.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(sc, "_alive", lambda pid: True)
+    monkeypatch.setattr(sc, "_is_recorder", lambda pid, folder: True)
+    monkeypatch.setattr(sc, "_is_copilot_worker", lambda pid: True)
+    assert sc.sweep_scratch(now=old + 10 * 3600) == 0 and d.exists() and killed == []    # alive Copilot worker: hands off
+    monkeypatch.setattr(sc, "_is_copilot_worker", lambda pid: False)     # the pid now belongs to something else
+    monkeypatch.setattr(sc, "_is_recorder", lambda pid, folder: False)   # ... and so does the recorder's
+    assert sc.sweep_scratch(now=old + 10 * 3600) == 1 and killed == []   # folder removed, nobody killed
+
+
+def test_is_recorder_needs_the_exact_folder(tmp_path, monkeypatch):
+    mine = tmp_path / (sc.SCRATCH_PREFIX + "a")
+    monkeypatch.setattr(sc, "_command_of", lambda pid: f"/x/MintRecorder record --out {mine} --seconds 14400")
+    assert sc._is_recorder(1, mine) and not sc._is_recorder(1, tmp_path / (sc.SCRATCH_PREFIX + "b"))
+    monkeypatch.setattr(sc, "_command_of", lambda pid: "/x/MintRecorder record --out /meetings/y --seconds 7200")
+    assert not sc._is_recorder(1, mine)                                   # the user's real meeting recording
+    monkeypatch.setattr(sc, "_command_of", lambda pid: "python -m mint.tools.copilot")
+    assert sc._is_copilot_worker(1)
+    monkeypatch.setattr(sc, "_command_of", lambda pid: "python -m mint.tools.copilot_scratch")
+    assert not sc._is_copilot_worker(1)
+
+
+@pytest.mark.parametrize("text", [
+    "Alex, do you know where the Q3 report is?",
+    "Does it make sense to move the launch to May?",
+    "Is there anything else blocking the release?",
+    "Did you see this bug in checkout?",
+    "How are you planning to handle the migration?",
+    "How was your estimate for the redesign built?",
+    "Can you share your screen and walk us through the numbers?",
+])
+def test_real_questions_that_contain_logistics_words_are_questions(text):
+    assert cp.is_question(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Can you hear me?", "Alex, can you see my screen?", "Okay, does that make sense?", "Any questions?",
+    "Are you still there?", "Anything else?", "Can you share your screen?", "How are you?", "Is that okay with you?",
+])
+def test_whole_sentence_logistics_are_not_questions(text):
+    assert not cp.is_question(text)
+
+
+def test_split_sentences_keeps_numbers_versions_and_abbreviations():
+    assert cp.split_sentences("We ship v2.3 for $1.5 million. Dr. Rao will join. Is it ready?") == [
+        "We ship v2.3 for $1.5 million.", "Dr. Rao will join.", "Is it ready?"]
+    assert cp.split_sentences("Use e.g. the old API. Then stop vs. wait?") == ["Use e.g. the old API.", "Then stop vs. wait?"]
+    assert cp.split_sentences("No. 5 is next. Done.") == ["No. 5 is next.", "Done."]
+    assert [c.question for c in cp.find_candidates("Alex, did v2.3 ship?", NAMES)] == ["Alex, did v2.3 ship?"]
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Who hired the new designer?", "Who fired the new designer?"),
+    ("How is onboarding going for the team?", "How is offboarding going for the team?"),
+    ("Is the ticket blocked by billing?", "Is the ticket unblocked by billing?"),
+    ("Is the billing service down?", "Is the building service down?"),
+    ("What did Acme say about pricing?", "What did Ace say about pricing?"),
+])
+def test_one_letter_lookalikes_are_different_questions(a, b):
+    assert not cp.similar(a, b)
+
+
+def test_a_real_speech_slip_in_a_long_word_still_merges():
+    assert cp.similar("Can you walk us through the deployment plan?", "Can you walk us through the deploymant plan?")
+
+
+def test_a_hung_lookup_marks_the_card_and_does_not_block_the_next(monkeypatch):
+    import threading
+    monkeypatch.setattr(cp, "REFINE_TIMEOUT", 0.3)
+    gate = threading.Event()
+
+    def lookup(kind, q):
+        gate.wait(10)                                      # hangs
+        return "late"
+
+    def think(p):
+        return draft(lookup="apps", answer="Let me check.")
+    ui = FakeUI()
+    c = cp.Copilot("Alex", NAMES, think, lookup, ui, sync=False)
+    c.hear("Them", "Alex, what is the status of the login fix?")
+    for _ in range(100):
+        if ui.updated:
+            break
+        threading.Event().wait(0.05)
+    assert ui.updated and ui.updated[-1]["status"] == "unavailable" and ui.updated[-1]["answer"] == "Let me check."
+    from mint.ui import copilot_card
+    assert ("note", "Couldn't look it up") in copilot_card.layout(ui.updated[-1])
+    gate.set()
+    c.stop()

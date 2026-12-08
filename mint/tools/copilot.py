@@ -66,6 +66,7 @@ USER_ANSWERED_WORDS = 14        # you said this many words right after the quest
 USER_ANSWER_WINDOW = 15.0
 LOOKUPS_PER_10_MIN = 6
 LOOKUP_DEADLINE = 25.0
+REFINE_TIMEOUT = 20.0           # a card's lookup and rewrite together: after this it says it could not look it up
 GEMINI_PER_MINUTE = 10
 MAX_RECORDING = 4 * 3600        # scratch recorder length cap (seconds)
 START_WAIT = 6.0                # start() waits this long for the worker to take its lock
@@ -182,22 +183,70 @@ _Q_PHRASE = re.compile(
     r"\b(?:tell us|tell me|walk us through|walk me through|any update|updates? on|thoughts on|what do you think|"
     r"do you know|let us know|let me know|your take|your view|your opinion|status of|status on|where are we on|"
     r"where do we stand|how long (?:will|would|until|before)|when (?:can|will|could|would) you)\b", re.IGNORECASE)
-_LOGISTICS = re.compile(
-    r"\b(?:hear me|see my screen|see the screen|see my|see this|can you see|you there|still there|am i audible|"
-    r"am i (?:muted|frozen)|you're muted|you are muted|on mute|unmute|share (?:your|my) screen|"
-    r"make sense|sound good|sounds good|any questions|anything else|is that (?:ok|okay|fine|right|correct)|"
-    r"does that work|you know|are we good|ready to start|shall we start|can we start|let's get started|"
-    r"how are you|how's it going|how is it going|how was your)\b", re.IGNORECASE)
+_LOGISTICS = [re.compile(p, re.IGNORECASE) for p in (
+    r"(?:can|could|do|did|will) you (?:hear|see) (?:me|us|my screen|the screen|my slides?|this|that|it|anything)"
+    r"(?: (?:ok|okay|fine|clearly|properly|alright|now|yet))*",
+    r"(?:are|is) (?:you|we|everyone|everybody) (?:still )?(?:there|here|on|muted|frozen|good|ready|set|with me)",
+    r"(?:am i|can i be|i am|i'm) (?:audible|muted|frozen|heard|breaking up)",
+    r"(?:am i|are we) (?:on mute|sharing|recording)",
+    r"(?:does|do|did) (?:that|this|it|everything|all of that) (?:make sense|sound good|sound ok|sound okay|work|look ok|"
+    r"look okay|look good)(?: to (?:you|everyone|everybody|all))?",
+    r"(?:is|are) (?:that|this|we|everything) (?:ok|okay|fine|right|correct|good|clear|alright)"
+    r"(?: (?:with|for|to) (?:you|everyone|everybody|all))?",
+    r"(?:are there |do you have |any |got any )(?:more |other |further )?questions(?: so far| for me)?",
+    r"anything else(?: from (?:you|anyone|anybody))?",
+    r"(?:are we|are you|is everyone|is everybody|shall we|should we|can we|could we|may we) (?:ready )?(?:to )?"
+    r"(?:start|begin|get started|kick off|go|ready|starting|beginning)(?: now| yet)?",
+    r"(?:can|could|would) you (?:please )?(?:share|present|show) (?:your|the|my) (?:screen|window)",
+    r"(?:can|could|would|will) you (?:please )?(?:unmute|mute|speak up|turn (?:on|off) your (?:camera|video|mic|microphone))",
+    r"how(?: are you(?: doing)?| is it going|'s it going| was your (?:weekend|day|morning|holiday|trip|flight))"
+    r"(?: today| doing| going)?",
+    r"(?:you know|right|okay|ok)",
+)]
 _TAGS = re.compile(r"^(?:right|ok|okay|yeah|yes|no|sure|huh|really|correct|true|cool|nice|good|mhm|hm+)\??$",
                    re.IGNORECASE)
 
 
+_ABBREVIATIONS = {"dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "inc", "ltd", "no", "approx"}
+
+
 def split_sentences(text: str) -> list[str]:
-    """Sentences of a transcript, each keeping its end mark; a last one without a mark is kept as is."""
+    """Sentences of a transcript, each keeping its end mark; a last one without a mark is kept as is. A "." ends a sentence
+    only before a space and a non-digit ("v2.3", "$1.5" and "Dr. Rao" stay whole)."""
     text = " ".join(str(text or "").split())
     if not text:
         return []
-    return [s.strip() for s in re.findall(r"[^.?!]+(?:[.?!]+|$)", text) if s.strip()]
+    out, start = [], 0
+    for m in re.finditer(r"[.?!]+(?=\s|$)", text):
+        end = m.end()
+        if m.group().endswith(".") and set(m.group()) == {"."}:
+            word = re.search(r"([\w.]+)$", text[start:m.start()])
+            if word and word.group(1).lower().rstrip(".") in _ABBREVIATIONS:
+                continue
+            after = text[end:].lstrip()
+            if after[:1].isdigit():
+                continue
+        piece = text[start:end].strip()
+        if piece:
+            out.append(piece)
+        start = end
+    tail = text[start:].strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def _is_logistics(sentence: str) -> bool:
+    """The WHOLE short sentence is call housekeeping ("can you hear me?", "does that make sense?"), once any opening
+    "okay, Alex," is taken off. A real question that merely contains such words ("does it make sense to move the
+    launch?", "do you know where the Q3 report is?") is not."""
+    s = " ".join(str(sentence or "").split()).strip(" ?.!,")
+    s = re.sub(r"^(?:(?:so|and|okay|ok|well|now|alright|right|hey|hi|but|then|also)[, ]+)+", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^[^\W\d_][\w'-]*\s*,\s*", "", s)                       # a vocative: "Alex, ..."
+    s = re.sub(r"\s*,\s*[^\W\d_][\w'-]*$", "", s)                       # ", Alex"
+    if len(s.split()) > 8:
+        return False
+    return any(p.fullmatch(s) for p in _LOGISTICS)
 
 
 def is_question(sentence: str) -> bool:
@@ -206,7 +255,7 @@ def is_question(sentence: str) -> bool:
     logistics ("can you hear me?", "right?") are not questions here."""
     s = " ".join(str(sentence or "").split())
     words = re.findall(r"[\w']+", s)
-    if len(words) < 2 or _TAGS.match(s) or _LOGISTICS.search(s):
+    if len(words) < 2 or _TAGS.match(s) or _is_logistics(s):
         return False
     if s.endswith("?"):
         return True
@@ -275,6 +324,19 @@ def _norm(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text))
 
 
+def _stem(token: str) -> str:
+    return token[:-1] if len(token) > 3 and token.endswith("s") and not token.endswith("ss") else token
+
+
+def _slip(a: str, b: str) -> bool:
+    """A speech engine's one-letter slip: long words (6+) of the same length that differ in exactly one letter that is
+    neither the first nor the last (so hired/fired, billing/building, blocked/unblocked, Acme/Ace are different)."""
+    if len(a) < 6 or len(a) != len(b):
+        return False
+    diff = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    return len(diff) == 1 and 0 < diff[0] < len(a) - 1
+
+
 def similar(a: str, b: str) -> bool:
     """The same question again (spoken twice, or heard in two slices): the same words, apart from small words and a
     spelling slip. A different number ("Q3" / "Q4") or a different content word ("login fix" / "billing fix") is a
@@ -284,19 +346,21 @@ def similar(a: str, b: str) -> bool:
         return False
     if a == b:
         return True
-    import difflib                                   # (lazy: Mint Lite imports this module for the sweep)
     ta, tb = a.split(), b.split()
     if {t for t in ta if any(c.isdigit() for c in t)} != {t for t in tb if any(c.isdigit() for c in t)}:
         return False
     only_a = [t for t in ta if t not in tb and t not in _STOP]
     only_b = [t for t in tb if t not in ta and t not in _STOP]
+    stems_a, stems_b = {_stem(t) for t in only_a}, {_stem(t) for t in only_b}
+    only_a = [t for t in only_a if _stem(t) not in stems_b]                          # "number" / "numbers"
+    only_b = [t for t in only_b if _stem(t) not in stems_a]
     if not only_a and not only_b:
         return True
     if len(only_a) != len(only_b):
         return False
     left = list(only_b)
     for t in only_a:
-        match = next((u for u in left if difflib.SequenceMatcher(None, t, u).ratio() >= 0.8), None)
+        match = next((u for u in left if _slip(t, u)), None)
         if match is None:
             return False
         left.remove(match)
@@ -689,12 +753,15 @@ class Copilot:
 
     def _refine(self, card: dict, draft: dict, window: str) -> None:
         query = draft["lookup_query"] or card["question"]
+        end = time.monotonic() + REFINE_TIMEOUT
         with self.lock:
             allowed = self.limit.lookup_ok(self.clock())
-        facts = ""
+        facts, timed_out = "", False
         if allowed:
             try:
-                facts = clean_facts(self.lookup(draft["lookup"], query))
+                ok, value = _bounded(lambda: self.lookup(draft["lookup"], query), end - time.monotonic())
+                timed_out = not ok
+                facts = clean_facts(value) if ok else ""
             except Exception:
                 log.info("copilot lookup failed", exc_info=True)
         better = None
@@ -702,7 +769,9 @@ class Copilot:
             prompt = REFINE.format(user=self.user or "the user", question=card["question"], answer=card["answer"],
                                    source=draft["lookup"], facts=facts, window=window[-2500:])
             try:
-                better = parse_refine(self.think(prompt))
+                ok, value = _bounded(lambda: self.think(prompt), end - time.monotonic())
+                timed_out = timed_out or not ok
+                better = parse_refine(value) if ok else None
             except Exception:
                 log.info("copilot refine failed", exc_info=True)
         with self.lock:
@@ -712,8 +781,11 @@ class Copilot:
             if better:
                 card["answer"] = better["answer"]
                 card["source"] = better["source"] or ("the web" if draft["lookup"] == "web" else "your apps")
-            elif not card["answer"]:
-                card["answer"] = "I couldn't find that quickly."
+            else:
+                if timed_out:
+                    card["status"] = "unavailable"          # "Couldn't look it up": the quick answer stays
+                if not card["answer"]:
+                    card["answer"] = "I couldn't look that up in time." if timed_out else "I couldn't find that quickly."
             snapshot = dict(card)
         self._update(snapshot)
 
@@ -754,6 +826,26 @@ class Copilot:
         self.stopped = True
         if self.pool is not None:
             self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _bounded(fn, seconds: float):
+    """Run fn() for at most `seconds`: (True, its result), or (False, None) when it is still running (it is left to finish
+    on its own daemon thread and its answer ignored). A failure inside it is raised."""
+    box: dict = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as error:           # noqa: BLE001 - handed to the caller
+            box["error"] = error
+    t = threading.Thread(target=run, name="copilot-bounded", daemon=True)
+    t.start()
+    t.join(max(0.0, seconds))
+    if t.is_alive():
+        return False, None
+    if "error" in box:
+        raise box["error"]
+    return True, box.get("value")
 
 
 # --- the real model, lookups and transcription -------------------------------------------------------------------
@@ -856,10 +948,16 @@ def _meta(folder: Path) -> dict:
 
 def _watchdog(worker_pid: int, recorder_pid: int, folder: Path) -> None:
     """A tiny detached shell: when the worker is gone for any reason (even SIGKILL) it stops the recorder and deletes the
-    scratch folder, so the recording never outlives Copilot."""
+    scratch folder, so the recording never outlives Copilot. It ends by itself when the folder is deleted (Copilot closed
+    it normally). It reads the recorder's pid from the folder's `recorder.pid` when it acts, and kills it only if that
+    process's command line names this exact folder: a recorder that ended on its own and whose pid was reused is left
+    alone."""
     import shlex
-    script = (f"while kill -0 {int(worker_pid)} 2>/dev/null; do sleep 2; done; kill {int(recorder_pid)} 2>/dev/null; "
-              f"sleep 1; rm -rf {shlex.quote(str(folder))}")
+    d = shlex.quote(str(folder))
+    script = (f'D={d}; while kill -0 {int(worker_pid)} 2>/dev/null && [ -d "$D" ]; do sleep 2; done; '
+              f'[ -d "$D" ] || exit 0; R=$(cat "$D/recorder.pid" 2>/dev/null); '
+              f'if [ -n "$R" ] && ps -o command= -p "$R" 2>/dev/null | grep -qF -- "$D"; then kill "$R" 2>/dev/null; fi; '
+              f'sleep 1; rm -rf "$D"')
     subprocess.Popen(["/bin/sh", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 

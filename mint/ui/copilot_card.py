@@ -49,6 +49,8 @@ def layout(card: dict) -> list[tuple]:
         rows.append(("answer", "No suggestion for this one."))
     if card.get("status") == "looking" and parts["answer"]:
         rows.append(("note", "Checking for facts…"))
+    elif card.get("status") == "unavailable":
+        rows.append(("note", "Couldn't look it up"))
     elif card.get("source"):
         rows.append(("note", f"From {card['source']}"))
     rows.append(("buttons", [("Copy", "copy"), ("Dismiss", "dismiss")]))

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -32,13 +33,33 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _is_recorder(pid: int) -> bool:
-    """Is this pid still a MintRecorder (a reused pid must never be killed)?"""
+def _command_of(pid: int) -> str:
     try:
-        out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=3).stdout
+        return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                              timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
-        return False
-    return "recorder" in out.lower()
+        return ""
+
+
+def _is_recorder(pid: int, folder: Path) -> bool:
+    """Is this pid the recorder OF THIS scratch folder (its command line names the folder)? Any other process - a reused
+    pid, the user's own meeting recorder - is never touched."""
+    return str(folder) in _command_of(pid)
+
+
+def _is_copilot_worker(pid: int) -> bool:
+    return re.search(r"mint\.tools\.copilot(?:\s|$)", _command_of(pid)) is not None
+
+
+def _newest(folder: Path) -> float:
+    """The newest modification time in the folder (the recording's files grow; the folder's own time does not)."""
+    newest = 0.0
+    with contextlib.suppress(OSError):
+        newest = folder.stat().st_mtime
+        for f in folder.iterdir():
+            with contextlib.suppress(OSError):
+                newest = max(newest, f.stat().st_mtime)
+    return newest
 
 
 def _read_pid(path: Path) -> int:
@@ -50,8 +71,9 @@ def _read_pid(path: Path) -> int:
 
 def sweep_scratch(now: float | None = None) -> int:
     """Stop and delete the scratch recordings of Copilot workers that are gone (killed, crashed) - their recorder would
-    otherwise go on capturing the call for hours. A folder whose worker still lives is left alone unless it is older than
-    SCRATCH_STALE. -> how many folders were removed."""
+    otherwise go on capturing the call for hours. A folder whose worker is alive AND is a Copilot worker is never
+    touched, whatever its age. The recorder is stopped only when its command line names that folder. -> how many folders
+    were removed."""
     now = time.time() if now is None else now
     n = 0
     base = Path(tempfile.gettempdir())
@@ -63,14 +85,13 @@ def sweep_scratch(now: float | None = None) -> int:
         try:
             if not (d.name.startswith(SCRATCH_PREFIX) and d.is_dir()):
                 continue
-            age = now - d.stat().st_mtime
             worker = _read_pid(d / "worker.pid")
-            if worker and _alive(worker) and age <= SCRATCH_STALE:
+            if worker and _alive(worker) and _is_copilot_worker(worker):
                 continue
-            if not worker and age < 60:
+            if not worker and now - _newest(d) < 60:
                 continue                                   # being created right now
             recorder = _read_pid(d / "recorder.pid")
-            if recorder and _alive(recorder) and _is_recorder(recorder):
+            if recorder and _alive(recorder) and _is_recorder(recorder, d):
                 with contextlib.suppress(OSError):
                     os.kill(recorder, signal.SIGTERM)
             shutil.rmtree(d, ignore_errors=True)
