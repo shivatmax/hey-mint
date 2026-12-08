@@ -53,7 +53,8 @@ class Detector:
         self.clock = clock
         self.away = away or self._away
         self.start = start or self._start_recording
-        self.state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0}
+        self.state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0, "family": "", "hidden": False}
+        self.holding = False                  # the tracked call's app still holds the microphone
         self.last_offer = -1e9
         self.offers: list[str] = []
 
@@ -99,7 +100,7 @@ class Detector:
         """Look once. -> seconds until the next look."""
         now = self.clock()
         if not self.prefs_get("share_mic"):
-            self.users_seen = False           # (with call sharing off nothing new is offered, but a call being tracked
+            self.users_seen, self.holding = False, False          # (with call sharing off nothing new is offered, but a call being tracked
             self.watch(None, now)             # still ends: its offer must not stay up, nor its recording run on)
             return POLL_AWAY
         try:
@@ -107,6 +108,7 @@ class Detector:
         except Exception:
             return POLL
         self.users_seen = bool(users)
+        self.holding = self.holds_mic(users)
         meeting = None
         if users or ":" in self.state["key"]:       # (a muted browser call: the mic is let go, its tab and sound are not)
             try:
@@ -117,6 +119,18 @@ class Detector:
         if app:
             self.offer(app, now)
         return POLL_AWAY if self.away() else POLL
+
+    def family(self, user: dict) -> str:
+        """The app a mic-holding process belongs to: a browser's helpers are the browser."""
+        bundle = str(user.get("bundle") or "")
+        try:
+            return str(self.m.browser_bundle(bundle) or bundle).lower()
+        except Exception:
+            return bundle.lower()
+
+    def holds_mic(self, users) -> bool:
+        family = self.state["family"]
+        return bool(family) and any(self.family(u) == family for u in users or ())
 
     def busy(self) -> bool:
         """Somebody holds the microphone, or a call is being tracked: the 3 s look; else Lite may sleep on mic events."""
@@ -129,15 +143,29 @@ class Detector:
             if state["key"]:
                 state["gone"] = state["gone"] or now
                 if now - state["gone"] >= GONE_AFTER:
-                    state.update(key="", since=0.0, offered=False, gone=0.0)
-                    self.m.call_ended()
+                    if self.holding:
+                        # Still on the mic, just quiet (a Slack huddle nobody speaks in): the offer is put away, the
+                        # call is not over - not ended, not forgotten, so it is not offered or auto-started again.
+                        if not state["hidden"]:
+                            state.update(hidden=True)
+                            self.m.call_ended(app_gone=False)
+                        return ""
+                    state.update(key="", since=0.0, offered=False, gone=0.0, family="", hidden=False)
+                    self.m.call_ended(app_gone=True)
             return ""
         state["gone"] = 0.0
         if state["key"] != meeting["key"]:
-            state.update(key=meeting["key"], since=now, offered=False)
+            state.update(key=meeting["key"], since=now, offered=False, hidden=False)
+        state["family"] = self.family(meeting.get("user") or {})
+        if state["hidden"]:
+            state["hidden"] = False                   # the same call went on: it is on again (no new offer, no auto-start)
+            self.m.call_started(self.label(meeting))
         if state["offered"] or now - state["since"] < self.m.MEETING_DEBOUNCE:
             return ""
         state["offered"] = True
+        return self.label(meeting)
+
+    def label(self, meeting: dict) -> str:
         user = meeting.get("user") or {}
         if self.m.is_native_call_app(str(user.get("bundle") or "")):
             return str(user.get("name") or user.get("bundle") or "Call")

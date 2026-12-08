@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-- **A recording now stops when the call ends, in every case:** Mint Lite only hid the offer when the call left the
-  microphone and left a recording running until the slower recorder-side check agreed (and never if that check had not
-  seen the call). The end of the call (15 seconds off the microphone, was 30) now stops any recording that belongs to
-  it - started automatically, from the offer, by voice or from the menu - writes its notes as usual and removes the
-  offer. A muted browser call is not taken for an ended one, a stopped recording is not offered again for the same
-  call, and turning call sharing off no longer leaves an offer up.
+- **A recording now stops when the call ends, in every case:** a recording that belongs to a call (started
+  automatically, from the offer, by voice or from the menu, before or during the call) stops and gets its notes once
+  the call app has let go of the microphone and the recorder agrees the call is over for the usual wait
+  (`meeting_end_grace`); before, a recording started by hand could run on for ever. The offer goes 15 seconds after
+  the call leaves the microphone (was 30), also with call sharing off. A call app that still holds the microphone
+  (a quiet Slack huddle) or a muted browser call is not taken for an ended call, the same call is not offered or
+  auto-started twice, and a recording stopped by hand is not offered again for that call.
 
 ## 0.9.9 (2026-12-08)
 

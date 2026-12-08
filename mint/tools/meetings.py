@@ -514,6 +514,7 @@ def call_started(app: str) -> None:
         _call.update(app=app, since=time.time(), title="")
         if _rec.get("proc") is not None and not _rec.get("stopping"):
             _rec["in_call"] = True         # recording already, then a call began: the recording belongs to it too
+            _rec.pop("call_over_at", None)
     changed()
 
     def look():
@@ -527,29 +528,18 @@ def call_started(app: str) -> None:
     threading.Thread(target=look, daemon=True, name="meeting-title").start()
 
 
-def call_ended() -> None:
-    """The call is over (off the mic for good, see lite_meetings.GONE_AFTER): the offer goes, and a recording that
-    belongs to the call (started during it, or by it) stops and is written up as usual - whoever started it."""
+def call_ended(app_gone: bool = True) -> None:
+    """The call's offer goes. With `app_gone` (the call app let go of the microphone or quit, see
+    lite_meetings.GONE_AFTER) a recording that belongs to the call (started during it, or by it - whoever started
+    it) is marked "call over": _watch_call stops it once the recorder agrees for end_grace() seconds (or cannot tell
+    for that long). A call app that still holds the microphone (a quiet Slack huddle) is not over: no mark."""
     with _lock:
         was = bool(_call)
         _call.clear()
-        rec = _rec
-        ours = bool(rec.get("in_call")) and rec.get("proc") is not None and not rec.get("stopping")
+        if app_gone and _rec.get("in_call") and _rec.get("proc") is not None and not _rec.get("stopping"):
+            _rec.setdefault("call_over_at", time.time())
     if was:
         changed()
-    if ours:
-        threading.Thread(target=_stop_for_call_end, args=(rec,), daemon=True, name="meeting-call-end").start()
-
-
-def _stop_for_call_end(rec: dict) -> None:
-    try:
-        text = _stop(rec, reason="the call ended")
-        log.info("the call ended: %s", text)
-        if text.startswith("Stopped"):
-            _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}'. Writing the "
-                    "transcript and notes now. (Tell the user briefly.)")
-    except Exception:
-        log.warning("stopping the recording at the end of the call", exc_info=True)
 
 
 def on_call() -> dict:
@@ -760,20 +750,29 @@ def _watch_call(rec: dict) -> None:
         with pools.pool():                  # (this thread has no autorelease pool: CoreAudio / AppKit calls leaked)
             active = _call_active(proc.pid, state)
         now = time.time()
+        over = rec.get("call_over_at")          # the call app let go of the mic (call_ended)
         if active is None:
+            if over and now - over >= end_grace():       # the recorder cannot tell: the call app is gone, so is the call
+                _stop_call_over(rec, now - over)
+                return
             continue
         if active:
             seen, quiet_since = True, now
+            rec.pop("call_over_at", None)
             continue
         grace = end_grace()
         if seen and now - quiet_since >= grace:
-            log.info("no call for %d s: stopping the recording", now - quiet_since)
-            text = _stop(rec, reason="the call ended")
-            if text.startswith("Stopped"):
-                _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}' - nothing has "
-                        f"used the microphone or played call sound for {_duration(grace)}. Writing the "
-                        "transcript and notes now. (Tell the user briefly.)")
+            _stop_call_over(rec, now - quiet_since)
             return
+
+
+def _stop_call_over(rec: dict, quiet: float) -> None:
+    log.info("no call for %d s: stopping the recording", quiet)
+    text = _stop(rec, reason="the call ended")
+    if text.startswith("Stopped"):
+        _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}' - nothing has "
+                f"used the microphone or played call sound for {_duration(quiet)}. Writing the "
+                "transcript and notes now. (Tell the user briefly.)")
 
 
 # --- The small recorder (island.py) -------------------------------------------------------------
