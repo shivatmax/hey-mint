@@ -254,6 +254,52 @@ def test_a_barge_in_reports_idle_exactly_once_so_the_session_reopens_the_mic(mon
     assert idles == [1]
 
 
+def _idle_counter(a):
+    idles = []
+    a._on_idle, a._loop = object(), type("L", (), {"call_soon_threadsafe": lambda self, fn: idles.append(1)})()
+    a.player.stop = lambda: None
+    return idles
+
+
+def test_a_flush_with_nothing_playing_reports_no_idle(monkeypatch):
+    a, _, _, _ = _make(monkeypatch)
+    idles = _idle_counter(a)
+    a.flush()                                  # a stop, a new session, "voice off": no mic unmuting, no follow-up window
+    assert idles == []
+
+
+def test_a_flush_while_speaking_reports_idle_once(monkeypatch):
+    a, _, _, _ = _make(monkeypatch)
+    idles = _idle_counter(a)
+    a.playing, a._pending = True, 1
+    a.flush()
+    a.flush()                                  # (a second stop right after: nothing playing any more)
+    assert idles == [1]
+
+
+def test_a_rebuild_in_the_middle_of_a_reply_reports_idle_once(monkeypatch):
+    a, engines, _, _ = _make(monkeypatch)
+    idles = _idle_counter(a)
+    a.playing, a._pending = True, 2
+    a.restart("settings changed")
+    assert idles == [1] and len(engines) == 2 and not a.playing
+
+
+def test_a_rebuild_when_silent_reports_no_idle(monkeypatch):
+    a, _, _, _ = _make(monkeypatch)
+    idles = _idle_counter(a)
+    a.restart("settings changed")
+    assert idles == []
+
+
+def test_a_call_taking_the_speaker_mid_reply_reports_idle_once(monkeypatch):
+    a, _, _, _ = _make(monkeypatch)
+    idles = _idle_counter(a)
+    a.playing, a._pending = True, 1
+    a.suspend("call")
+    assert idles == [1]
+
+
 def test_a_rebuild_between_deciding_and_waking_is_not_torn_down(monkeypatch):
     a, engines, _, clock = _make(monkeypatch)
     a.rest()

@@ -544,6 +544,7 @@ class VoiceAudio:
         with self._build_lock:
             if self._closed or self._deferred:
                 return                         # deferred: the first start builds with the new settings
+            was_speaking = bool(self.playing or self._pending)
             self._restart_pending = False
             self._restart_after_play = ""      # this rebuild is the one that was waiting
             self._restarting = True
@@ -573,6 +574,8 @@ class VoiceAudio:
             finally:
                 self._restarting = False
                 self._restarted_at = time.monotonic()
+            if was_speaking:
+                self._maybe_idle()             # the reply was cut by this rebuild: the session must hear "idle"
             if self.on_reconfigure is not None:
                 try:
                     self.on_reconfigure(self)
@@ -713,9 +716,12 @@ class VoiceAudio:
         with self._build_lock:
             if self.suspended:
                 return
+            was_speaking = bool(self.playing or self._pending)
             self.suspended = True
             self._teardown()
             self._graph_dropped = True         # (observers are gone: a rest that ends later must rebuild)
+        if was_speaking:
+            self._maybe_idle()                 # (a call took the speaker mid-reply)
         log.info("audio suspended: %s", reason)
 
     def resume(self) -> None:
@@ -1039,6 +1045,7 @@ class VoiceAudio:
 
     def flush(self) -> None:
         """Stop speaking now: drop everything scheduled (the user cut in)."""
+        was_speaking = bool(self.playing or self._pending)
         with self._lock:
             self._pending = 0
         if self._started:
@@ -1050,8 +1057,13 @@ class VoiceAudio:
         self._drop_speech()
         # The stopped buffers' completions are stale now, so nothing else would say "idle": do it once, here (the
         # session reopens the mic, resets the wake model and the state - also the rebuild that waited for the last
-        # word runs now, see _maybe_idle).
-        self._maybe_idle()
+        # word runs now, see _maybe_idle). Only if something was speaking: a flush with nothing playing (a stop,
+        # a new session) must not unmute a half-duplex mic or open a follow-up window.
+        if was_speaking:
+            self._maybe_idle()
+        elif self._restart_after_play:
+            reason, self._restart_after_play = self._restart_after_play, ""
+            self._schedule_restart(reason)
 
     def close(self) -> None:
         with self._build_lock:
