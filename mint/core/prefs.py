@@ -24,6 +24,7 @@ changes apply at once, shortcuts included.
       "storage_folder": "",         where Mint saves what it makes; "" = ~/Documents/Mint (config.storage)
       "meeting_offer": true,        when a call starts, offer to take notes (meetings.py)
       "meeting_keep_audio": true,   keep meeting recordings (compressed) next to their notes
+      "copilot": false,             Mint Copilot on calls: text cards with suggested answers (copilot.py)
       "stop_words": ["stop", "cancel", ...]   said alone, these stop everything
       "voice_lock": true,           only your voice reaches Gemini (after Train my voice)
       "addressee_check": true,      ignore follow-ups said to someone else
@@ -176,6 +177,11 @@ DEFAULTS: dict = {
     "meeting_window_days": 30,       # 15 or 30: meetings listed and their audio kept this long (notes stay)
     "meeting_review_panel": True,    # after a call: the action-items review panel
     "meeting_live": True,            # during a call: "create a ticket?" suggestions ("OK, do it")
+    # Mint Copilot (copilot.py): on a call it listens (text only, never speaks into the call) and shows a card with a
+    # suggested answer when someone asks you a question. Default off.
+    "copilot": False,
+    "copilot_names": [],             # nicknames besides the first name in Settings > You ("Alex", "Lex")
+    "copilot_lookups": True,         # may check connected apps (Linear, Slack...) and the web for facts
     "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).

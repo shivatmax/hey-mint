@@ -246,7 +246,7 @@ def problem_shown(m, now: float, problem) -> bool:
 
 
 def pill_state(m, now: float, dismissed_call=None, done_dismissed: str = "", offer_on: bool = True,
-               problem=None) -> dict | None:
+               problem=None, copilot=None) -> dict | None:
     """What the pill shows, from the meeting state (meetings.py): the same order of importance as the island's capsule.
     None: nothing (also a recording the user hid - it goes on)."""
     phase = m.phase()
@@ -255,7 +255,7 @@ def pill_state(m, now: float, dismissed_call=None, done_dismissed: str = "", off
         if phase == "recording" and view == "hidden":
             return None
         return {"mode": phase, "view": view if phase == "recording" else "full", "title": m.current_title(),
-                "elapsed": m.elapsed()}
+                "elapsed": m.elapsed(), **_copilot_keys(copilot)}
     if problem and problem_shown(m, now, problem):
         return {"mode": "problem", "text": problem[0], "sticky": len(problem) > 3 and bool(problem[3])}
     working = m.processing()
@@ -266,8 +266,32 @@ def pill_state(m, now: float, dismissed_call=None, done_dismissed: str = "", off
         return {"mode": "done", "title": ready.get("title") or "", "folder": ready["folder"], "at": ready.get("at")}
     call = m.on_call()
     if call and call.get("since") != dismissed_call and offer_on:
-        return {"mode": "offer", "app": call.get("app") or "", "since": call.get("since")}
+        return {"mode": "offer", "app": call.get("app") or "", "since": call.get("since"), **_copilot_keys(copilot)}
     return None
+
+
+def _copilot_keys(copilot) -> dict:
+    """`copilot` is None (the feature is off in Settings: no button) or whether Copilot is running on this call."""
+    return {} if copilot is None else {"copilot_button": True, "copilot": bool(copilot)}
+
+
+def sweep_copilot() -> bool:
+    """At Lite's start: if a Copilot worker left a scratch recording behind (it was killed), stop and delete it - in a
+    one-shot process, so Lite imports nothing for it (and does nothing when there is nothing to find)."""
+    try:
+        import os
+        import subprocess
+        import sys
+        folder = os.environ.get("TMPDIR") or "/tmp"
+        if not any(name.startswith("mint-copilot-") for name in os.listdir(folder)):
+            return False
+        subprocess.Popen([sys.executable, "-m", "mint.tools.copilot_scratch"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p)))
+        return True
+    except Exception:
+        log.debug("copilot sweep", exc_info=True)
+        return False
 
 
 class Service:
@@ -296,6 +320,7 @@ class Service:
     # --- life ---------------------------------------------------------------------------------------------------------------
 
     def start(self) -> None:
+        sweep_copilot()                                        # a killed Copilot worker may have left a recorder
         self.m.LITE = True
         self.m.on_change(self.refresh)
         self.check_recorder()
@@ -388,7 +413,29 @@ class Service:
             late = {}
         if late and (problem is None or late.get("at", 0) > problem[1]):
             problem = (late["text"], late["at"])
-        return pill_state(self.m, time.time(), self.dismissed_call, self.done_dismissed, self.offer_on(), problem)
+        return pill_state(self.m, time.time(), self.dismissed_call, self.done_dismissed, self.offer_on(), problem,
+                          self.copilot_state())
+
+    def copilot_state(self):
+        """None while Copilot is off in Settings (no button), else whether it is running. A file check, no imports of
+        the models."""
+        if not self.prefs_get("copilot"):
+            return None
+        try:
+            from mint.tools import copilot
+            return copilot.is_on()
+        except Exception:
+            return None
+
+    def toggle_copilot(self) -> None:
+        def go():
+            try:
+                from mint.tools import copilot
+                print(f"  [copilot] {copilot.toggle()}", flush=True)
+            except Exception:
+                log.warning("copilot toggle", exc_info=True)
+            self.refresh()                                     # (start() returns once the worker holds its lock)
+        threading.Thread(target=go, daemon=True, name="copilot-toggle").start()
 
     def offer_on(self) -> bool:
         """The pill offers to record only when the call's rule is "ask" (meeting_rules.py) - worked out once per call:
@@ -437,7 +484,7 @@ class Service:
     def actions(self) -> dict:
         return {"record": self.record, "stop": self.stop_recording, "minimise": lambda: self.m.set_recorder_view("mini"),
                 "hide": lambda: self.m.set_recorder_view("hidden"), "expand": lambda: self.m.set_recorder_view("full"),
-                "dismiss": self.dismiss, "open": self.open_notes, "close": self.close_done, "retry": self.retry}
+                "dismiss": self.dismiss, "copilot": self.toggle_copilot, "open": self.open_notes, "close": self.close_done, "retry": self.retry}
 
     def record(self) -> None:
         threading.Thread(target=self.run_start, daemon=True, name="meeting-start").start()

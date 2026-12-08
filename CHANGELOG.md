@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Mint Copilot:** on a call (recorded or not), say "turn on copilot" or press **Copilot** on the call pill. When someone
+  asks you a question, a private text card (not in screen shares, never spoken) suggests an answer, first from the call
+  so far, then refined with facts from your connected apps or the web. Same question once, rate limited, **Copy** and
+  **Dismiss**. Off by default (Settings > Meetings); no process runs while it is off.
 - **A recording now stops when the call ends, in every case:** a recording that belongs to a call (started
   automatically, from the offer, by voice or from the menu, before or during the call) stops and gets its notes once
   the call app has let go of the microphone and the recorder agrees the call is over for the usual wait

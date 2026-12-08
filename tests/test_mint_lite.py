@@ -1371,3 +1371,15 @@ def test_the_pill_and_the_clipboard_card_are_given_back_when_hidden(monkeypatch)
     assert view.panel is not None, "a newer dictation: kept"
     view._release(7)
     assert view.panel is None and view.xpanel is None and view.rows == [] and view.bars == []
+
+
+def test_importing_copilot_pulls_no_models_or_speech_engine():
+    """Mint Lite (and the worker, before a question is heard) must not load the model stack just by importing Copilot."""
+    code = ("import sys\nimport mint.tools.copilot, mint.tools.copilot_scratch\n"
+            "try:\n    import mint.ui.copilot_card\nexcept ImportError:\n    pass\n"
+            "bad = [m for m in ('google.genai', 'mint.voice.local_speech', 'mint.core.llm', 'urllib.request', 'ssl') "
+            "if m in sys.modules]\nprint(','.join(bad))")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path))
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60, env=env)
+    assert done.returncode == 0, done.stderr[-600:]
+    assert done.stdout.strip() == "", done.stdout

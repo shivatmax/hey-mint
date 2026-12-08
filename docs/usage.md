@@ -398,6 +398,28 @@ An in-person recording (no call) only stops when you stop it.
 - **Afterwards:** "what did we decide in the Acme call?", "open yesterday's meeting notes", "list my
   meetings" → `meeting action=open/list`.
 
+### Copilot: suggested answers on a call
+
+On a call, whether or not it is being recorded, say "Hey Mint, turn on copilot" or press **Copilot** on the call pill.
+While it is on, Mint listens to the call. When someone asks **you** a question - they say your name (from Settings >
+You, plus any nicknames in `copilot_names`) or ask "you" something clearly aimed at you - a small card appears:
+
+> Alex, Sam asked: What is the status of the login fix? **Suggested answer:** It is in review and should ship today.
+
+- **Text only.** Mint never speaks into the call. The card does not take focus and is not in screen shares or
+  screenshots. **Copy** puts "Alex, Sam asked: ... Suggested answer: ..." on the clipboard; **Dismiss** closes it (cards
+  also go after 3 minutes). At most 3 are shown.
+- **Quick, then better.** The first suggestion comes from the call so far. When the answer needs facts, the card says
+  "Checking for facts..." and Mint reads your connected apps (Linear, Slack..., read only) or the web, then updates the
+  card ("From Linear"). Turn lookups off with `copilot_lookups`.
+- **Not noisy.** The same question is carded once; no more than one card every 12 seconds; nothing if you are already
+  answering; small talk and "can you hear me?" are ignored.
+- **Privacy.** Audio is transcribed on this Mac when a local speech model is installed (Settings > Speech), else by
+  Gemini within a small per-minute budget. Without a recording Mint listens through a private scratch recording that is
+  deleted when Copilot ends. Only the models, apps and web search Mint already uses see text. A web lookup sends a short search query that the model wrote from the question (it can contain words from the call) to web search; turn lookups off with `copilot_lookups` to prevent that. Copilot follows your recording rule for the call's app: if it is "never record", Copilot does not listen and tells you why; what it decided goes in the recording log. If Mint is force-quit, a small watchdog stops the scratch recording and deletes it within a few seconds (Mint also sweeps leftovers when it starts).
+- **Off by default** (Settings > Meetings > Copilot on calls); saying "turn on copilot" turns the setting on. "Turn off
+  copilot", the call ending, or switching the setting off stops it, and nothing runs while it is off.
+
 ### Teaching: the pointer and the clicks look recorded
 
 While Mint watches you (`teach`), `mint/ui/teach_fx.py` puts a ring in Mint's own colour round the pointer
@@ -1131,6 +1153,7 @@ each description.
 | `teach` | action, goal, title, narration | Learn a task by watching the user do it once, then save it as a skill Mint can follow later. |
 | `tutor` | action, task, app | Teach the user a task on screen instead of doing it: Mint plans the steps, points at each control with an arrow and a note, waits until the user has done it, then shows the next. |
 | `meeting` | action, video, title, which, show, everyone | Record a meeting/call on this Mac without a bot (the user's microphone and the call audio as two tracks), then a transcript and notes (summary, decisions, action items, quotes) saved in Mint's Meetings folder. |
+| `copilot` | action | Mint Copilot on a call: on / off / status. Private text cards with suggested answers when someone asks the user a question; never speaks into the call. |
 | `briefing` | focus, news_topic | The user's day in one spoken summary: today's calendar, reminders due, the newest mail (what needs them), unfinished tasks, today's meetings, the weather and a few headlines. |
 | `web_answer` | question | Look something up in one call, ready to say: a few plain sentences and the sources (Google Search grounding on a fast text model, 8 s limit). Declared in every voice session; `web_search` + `read_url` are the fallback. |
 | `weather` | place, when | The weather in one quick call: temperature now, today's high and low, the sky and the chance of rain; `when` is now/today or tomorrow. Declared in every voice session, so no `find_tools` or search first. |
