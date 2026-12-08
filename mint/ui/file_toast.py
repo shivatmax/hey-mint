@@ -332,6 +332,11 @@ class Toast:
         self.view = view
         if not had:
             self.window.setAlphaValue_(0.0)
+            try:
+                from mint.ui import sharing
+                sharing.dress(self.window)          # fades in from alpha 0: no occlusion note to dress it
+            except Exception:
+                pass
             self.window.orderFrontRegardless()
             AppKit.NSAnimationContext.beginGrouping()
             AppKit.NSAnimationContext.currentContext().setDuration_(0.18)

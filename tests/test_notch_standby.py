@@ -259,3 +259,39 @@ def test_every_window_is_dressed_for_screen_sharing_the_moment_it_appears(monkey
         if gfx_timer is not None:
             gfx_timer.invalidate()
         window.close()
+
+
+def test_a_fading_in_toast_is_dressed_before_it_is_ordered_front():
+    """A panel that fades in from alpha 0 gets no occlusion note: file_toast dresses it before ordering it front."""
+    import inspect
+    from mint.ui import file_toast
+    src = inspect.getsource(file_toast)
+    i = src.index("self.window.setAlphaValue_(0.0)")
+    assert src.index("sharing.dress(self.window)", i) < src.index("self.window.orderFrontRegardless()", i)
+
+
+def test_dress_sets_the_wanted_sharing_type_and_remembers_the_window(monkeypatch):
+    from mint.ui import sharing
+
+    class Win:
+        def __init__(self):
+            self.kind = 1
+        def className(self):
+            return "NSPanel"
+        def styleMask(self):
+            return 0
+        def canHide(self):
+            return False
+        def sharingType(self):
+            return self.kind
+        def setSharingType_(self, value):
+            self.kind = value
+        def windowNumber(self):
+            return 4242
+
+    monkeypatch.setattr(sharing, "_desired", lambda: 0)
+    monkeypatch.setattr(sharing, "_chat_window", lambda: None)
+    monkeypatch.setitem(sharing._dressed, 4242, None)
+    w = Win()
+    sharing.dress(w)
+    assert w.kind == 0 and sharing._dressed[4242] == 0

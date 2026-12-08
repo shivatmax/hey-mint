@@ -107,6 +107,19 @@ def _dress(window, want, chat=None) -> None:
         log.debug("could not set sharing on a window", exc_info=True)
 
 
+def dress(window) -> None:
+    """Dress one window now, before it is ordered front: a panel that fades in from alpha 0 gets no occlusion
+    notification, so it would wait for the keeper's next look."""
+    try:
+        want = _desired()
+        _dress(window, want, _chat_window())
+        number = int(window.windowNumber())
+        if number > 0:
+            _dressed[number] = want
+    except Exception:
+        log.debug("could not dress a window", exc_info=True)
+
+
 _dressed: dict = {}           # windowNumber -> the sharing type it was dressed with (apply() renews it)
 
 
