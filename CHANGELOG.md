@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A recording now stops when the call ends, in every case:** a recording that belongs to a call (started
+  automatically, from the offer, by voice or from the menu, before or during the call) stops and gets its notes once
+  the call app has let go of the microphone and the recorder agrees the call is over for the usual wait
+  (`meeting_end_grace`); before, a recording started by hand could run on for ever. The offer goes 15 seconds after
+  the call leaves the microphone (was 30), also with call sharing off. A call app that still holds the microphone
+  (a quiet Slack huddle) or a muted browser call is not taken for an ended call, the same call is not offered or
+  auto-started twice, and a recording stopped by hand is not offered again for that call.
 - **The fn (🌐) key sets itself up for dictation:** on a Mac where "Press 🌐 key to" is not "Do Nothing" (it opens emoji or
   switches the keyboard) or where macOS's own Dictation shortcut is "Press 🌐 twice", Mint now asks one plain question,
   "Let Mint set the 🌐 key for dictation?", with **Yes, set it** / **Not now** (in the welcome window's Shortcuts step, when Lite

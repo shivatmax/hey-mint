@@ -22,7 +22,8 @@ log = logging.getLogger("mint.lite.meetings")
 
 POLL = 3.0
 POLL_AWAY = 15.0
-GONE_AFTER = 30.0              # a call that left the mic this long is over (a flickering mic is one call)
+GONE_AFTER = 15.0              # a call off the mic this long is over (a flickering mic is one call): the offer
+                               # goes and a recording of the call stops
 OFFER_EVERY = 1800.0           # the spoken/typed offer is not repeated within this
 DONE_SHOW = 12.0
 RESUME_EVERY = 6 * 3600.0       # unfinished meetings are looked at this often (and at start and on wake)
@@ -52,7 +53,8 @@ class Detector:
         self.clock = clock
         self.away = away or self._away
         self.start = start or self._start_recording
-        self.state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0}
+        self.state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0, "family": "", "hidden": False}
+        self.holding = False                  # the tracked call's app still holds the microphone
         self.last_offer = -1e9
         self.offers: list[str] = []
 
@@ -69,7 +71,7 @@ class Detector:
             outputs = audio_devices.output_bundles()
         except Exception:
             outputs = set()
-        return self.m.meeting_caller(users, outputs=outputs)
+        return self.m.meeting_caller(users, outputs=outputs, keep=self.state["key"])
 
     @staticmethod
     def _prefs(key: str):
@@ -98,14 +100,17 @@ class Detector:
         """Look once. -> seconds until the next look."""
         now = self.clock()
         if not self.prefs_get("share_mic"):
-            return POLL_AWAY                  # (as the full Mint: with call sharing off the meeting check is off too)
+            self.users_seen, self.holding = False, False          # (with call sharing off nothing new is offered, but a call being tracked
+            self.watch(None, now, app_gone_known=False)     # still ends: its offer must not stay up)
+            return POLL_AWAY
         try:
             users = self.users()
         except Exception:
             return POLL
         self.users_seen = bool(users)
+        self.holding = self.holds_mic(users)
         meeting = None
-        if users:
+        if users or ":" in self.state["key"]:       # (a muted browser call: the mic is let go, its tab and sound are not)
             try:
                 meeting = self.caller(users)
             except Exception:
@@ -115,26 +120,52 @@ class Detector:
             self.offer(app, now)
         return POLL_AWAY if self.away() else POLL
 
+    def family(self, user: dict) -> str:
+        """The app a mic-holding process belongs to: a browser's helpers are the browser."""
+        bundle = str(user.get("bundle") or "")
+        try:
+            return str(self.m.browser_bundle(bundle) or bundle).lower()
+        except Exception:
+            return bundle.lower()
+
+    def holds_mic(self, users) -> bool:
+        family = self.state["family"]
+        return bool(family) and any(self.family(u) == family for u in users or ())
+
     def busy(self) -> bool:
         """Somebody holds the microphone, or a call is being tracked: the 3 s look; else Lite may sleep on mic events."""
         return self.users_seen or bool(self.state["key"])
 
-    def watch(self, meeting: dict | None, now: float) -> str:
+    def watch(self, meeting: dict | None, now: float, app_gone_known: bool = True) -> str:
         """-> the app to offer once a meeting has held the mic for MEETING_DEBOUNCE seconds (once per call), else ""."""
         state = self.state
         if meeting is None:
             if state["key"]:
                 state["gone"] = state["gone"] or now
                 if now - state["gone"] >= GONE_AFTER:
-                    state.update(key="", since=0.0, offered=False, gone=0.0)
-                    self.m.call_ended()
+                    if self.holding:
+                        # Still on the mic, just quiet (a Slack huddle nobody speaks in): the offer is put away, the
+                        # call is not over - not ended, not forgotten, so it is not offered or auto-started again.
+                        if not state["hidden"]:
+                            state.update(hidden=True)
+                            self.m.call_ended(app_gone=False)
+                        return ""
+                    state.update(key="", since=0.0, offered=False, gone=0.0, family="", hidden=False)
+                    self.m.call_ended(app_gone=app_gone_known)   # (call sharing off: the app may still be on)
             return ""
         state["gone"] = 0.0
         if state["key"] != meeting["key"]:
-            state.update(key=meeting["key"], since=now, offered=False)
+            state.update(key=meeting["key"], since=now, offered=False, hidden=False)
+        state["family"] = self.family(meeting.get("user") or {})
+        if state["hidden"]:
+            state["hidden"] = False                   # the same call went on: it is on again (no new offer, no auto-start)
+            self.m.call_started(self.label(meeting))
         if state["offered"] or now - state["since"] < self.m.MEETING_DEBOUNCE:
             return ""
         state["offered"] = True
+        return self.label(meeting)
+
+    def label(self, meeting: dict) -> str:
         user = meeting.get("user") or {}
         if self.m.is_native_call_app(str(user.get("bundle") or "")):
             return str(user.get("name") or user.get("bundle") or "Call")
@@ -428,6 +459,7 @@ class Service:
             self.refresh()
 
     def stop_recording(self) -> None:
+        self.dismissed_call = (self.m.on_call() or {}).get("since")     # stopped by hand: the same call is not offered again
         threading.Thread(target=lambda: print(f"  [meeting stop] {self.m.stop()}", flush=True), daemon=True,
                          name="meeting-stop").start()
 

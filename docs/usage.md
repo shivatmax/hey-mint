@@ -366,7 +366,13 @@ password, key or card number, is never kept, and Mint never pastes into a passwo
 ### Meeting notes (no bot joins your call)
 
 Click **Record meeting** in the menu bar, or say "take notes of this meeting". Mint records silently
-until you click **Stop recording**, or say "stop recording" once the call is over.
+until you click **Stop recording**, or say "stop recording" - or until the call ends: when the call app lets go of
+the microphone (you left, or it quit) the offer goes away within about 15 seconds, and a recording of that call
+stops once nothing of the call is left for the "meeting_end_grace" time (45 seconds by default) and its notes are
+written - whether Mint started it by itself, you clicked Record, or you started it by voice. A call app that still
+holds the microphone (a quiet Slack huddle) is not an ended call, and a muted browser call counts as on while its
+tab is open and playing sound.
+An in-person recording (no call) only stops when you stop it.
 
 - **Mint turns into a recorder on calls:** see "The island" below - on a call the orb becomes a small
   black capsule with a glowing record button and switches for your mic and for video (the call's window
