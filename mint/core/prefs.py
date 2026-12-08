@@ -147,6 +147,7 @@ DEFAULTS: dict = {
     "file_actions_ai": True,
     # Words dictation should spell exactly (names, jargon), comma-separated.
     "dictation_words": "",
+    "fn_offer": {},             # the one-click fn / globe key offer: {"answer": "declined" or "done", "at": time} (fn_key.py)
     # Speech to text on this Mac (local_speech.py, Handy's engine). dictation_engine: "auto" (a downloaded model,
     # else Gemini), "local" or "gemini". speech_model: a local_speech.CATALOG id. speech_language: "auto" or a code.
     "dictation_engine": "auto",

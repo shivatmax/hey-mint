@@ -79,15 +79,17 @@ def _fix_fn(win) -> None:
 
     def done(state: str) -> None:
         _fn["state"] = state                                     # fixed | relogin | failed
+        fn_key.record("done" if state in ("fixed", "relogin") else "declined", relogin=state == "relogin")
         AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
-    fn_key.fix(done)
+    globe, shortcut = fn_key.problems((prefs.get("shortcuts") or {}).get("dictate"))
+    fn_key.fix(done, globe=globe or not shortcut, shortcut=shortcut)
     win.refresh(keep_scroll=True)
 
 
 def _fn_wanted() -> bool:
     from mint.voice import fn_key
     key = (prefs.get("shortcuts") or {}).get("dictate")
-    return key == "fn" and (_fn["state"] in ("fixed", "relogin", "working", "failed") or fn_key.needs_fix(key))
+    return key == "fn" and (_fn["state"] in ("fixed", "relogin", "working", "failed") or any(fn_key.problems(key)))
 
 
 def _fn_row(win, page) -> None:

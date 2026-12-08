@@ -521,6 +521,12 @@ click it to open the chat.
 - **Settings ▸ Shortcuts:** click a shortcut and press the keys (Esc cancels); dictation also takes one
   modifier on its own (Right ⌥/⌘/⌃/⇧, fn). A hold of that key with any other key pressed is typing, not
   dictation. `mint/core/hotkeys.py` (Carbon press+release; `ModifierHold` for single modifiers).
+- **fn as the dictation key:** if macOS gives the 🌐 key another job (Settings ▸ Keyboard ▸ "Press 🌐 key to" not Do Nothing, or
+  the Dictation shortcut "Press 🌐 twice"), Mint asks "Let Mint set the 🌐 key for dictation?" (`mint/ui/fn_offer.py`): in the
+  welcome window, when Lite starts or Accessibility is granted, and when the emoji picker opens after an fn tap. Yes writes
+  `AppleFnUsageType 0` (and turns the fn Dictation shortcut off) and runs `activateSettings -u`. The answer is kept in
+  `settings.json` (`fn_offer`): "Not now" is not asked again, except when the problem happens again (at most daily).
+  Settings ▸ Dictation keeps a Fix it button.
 - **Settings ▸ Dictation ▸ Recent dictations / See all:** each dictation is the date, a small grey line with how
   long it was, the model and the time it took, and the text across the full width (cut after three lines; hover for
   all of it). Small icons copy it (a green check says it did), transcribe it again from its recording, or delete it.

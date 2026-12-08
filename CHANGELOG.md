@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The fn (🌐) key sets itself up for dictation:** on a Mac where "Press 🌐 key to" is not "Do Nothing" (it opens emoji or
+  switches the keyboard) or where macOS's own Dictation shortcut is "Press 🌐 twice", Mint now asks one plain question,
+  "Let Mint set the 🌐 key for dictation?", with **Yes, set it** / **Not now** (in the welcome window's Shortcuts step, when Lite
+  starts or Accessibility is granted, and when the emoji picker opens after an fn tap) and sets it itself, with no trip to System
+  Settings. It asks once: a "Not now" is respected, and only the problem happening again asks once more (at most daily).
 - **The notch never looks crashed when Mint is hidden:** a Mint set to "Hidden until needed" showed only the plain
   black notch (and, with the microphone off, nothing at all), so it looked dead, unlike the resting notch of Mint Ear,
   which has a small dot. The hidden notch now shows the same dot (a dim ring while the microphone is off), and a
