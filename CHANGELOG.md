@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.3 (2026-12-09)
+
 - **A cleaner notch with many agents and web searches.** A background job now reads "Searching the web" instead of
   "web_answer(web answer ...)", and outside text markers ("untrusted_content", "Outside text", `source=...`) never
   show in the notch, the bar or the agents pane (one plain-words function, `mint/ui/labels.py`). With many agents
