@@ -73,22 +73,27 @@ def _partial_tail(text: str) -> str:
 
 
 def _whole_call(text: str):
-    """(name, argument) when the whole text is ONE tool call name(args) - the first "(" closes at the very end and
-    no other call opens inside - else None ("browser(go) then browser(read)" is two calls, not one)."""
+    """(name, argument) when the whole text is ONE tool call, else None.
+    A KNOWN tool id followed by "(" is one call whatever its argument holds (nested or unbalanced parentheses,
+    or clipped before the end) - unless the first call closes and more text follows ("browser(go) then
+    browser(read)"). An unknown id is strict: balanced, nothing else, no other call inside."""
     m = _NAME.match(text)
-    if not m or not text.endswith(")"):
+    if not m:
         return None
-    depth = 0
+    name, depth, close = m.group(1), 0, -1
     for i in range(m.end() - 1, len(text)):
         depth += (text[i] == "(") - (text[i] == ")")
         if depth == 0:
-            if i != len(text) - 1:
-                return None
+            close = i
             break
-    else:
+    if name in TOOL_WORDS or name in _WRAPPERS:
+        if close == -1:                              # unbalanced or clipped: the argument is the rest
+            return name, text[m.end():-1 if text.endswith(")") else len(text)].strip()
+        return (name, text[m.end():close].strip()) if close == len(text) - 1 else None
+    if close != len(text) - 1:
         return None
     args = text[m.end():-1]
-    return None if re.search(r"[A-Za-z0-9_]\(", args) else (m.group(1), args.strip())
+    return None if re.search(r"[A-Za-z0-9_]\(", args) else (name, args.strip())
 
 
 def clean(text, limit: int = 0) -> str:

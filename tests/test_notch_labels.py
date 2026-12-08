@@ -209,8 +209,7 @@ def test_lone_brackets_and_angles_stay():
         assert labels.clean(text) == text
 
 
-@pytest.mark.parametrize("text", ["browser(go) then browser(read)", "task(a) and task(b)", "read_file(a)(b)",
-                                  "task(foo(bar))"])
+@pytest.mark.parametrize("text", ["browser(go) then browser(read)", "task(a) and task(b)", "read_file(a)(b)"])
 def test_two_calls_joined_are_not_one_tool_call(text):
     assert labels.clean(text) == text
     assert labels.job_title(text, 200) == text
@@ -234,3 +233,26 @@ def test_bare_words_are_words(word):
 def test_only_a_mint_tool_event_rewrites_its_verb():
     assert labels.step_words("Web_answer", "q", tool=True) == ("Searching the web", "")
     assert labels.step_words("Grep", "task", tool=True) == ("Grep", "task")     # never a target
+
+
+@pytest.mark.parametrize("label, words", [
+    ("web_answer(web answer · python print(x) meaning)", "Searching the web"),
+    ("read_file(/home/alex/f(1).txt)", "Reading files"),
+    ("browser(go https://en.wikipedia.org/wiki/Foo_(bar))", "Using the browser"),
+    ("web_answer(web answer · why :( sad)", "Searching the web"),
+    ("web_answer(web answer · who won (1998)", "Searching the web"),
+    ('run_applescript(tell app "Mail" to get count(inbox))', "Controlling an app"),
+    ("web_answer(web answer · a long question that was clipped", "Searching the web"),
+    ("task(fix foo(bar))", "fix foo(bar)"),
+    ("background_task(tidy (the) Downloads", "tidy (the) Downloads"),
+])
+def test_a_known_tool_call_maps_whatever_its_argument_holds(label, words):
+    assert labels.clean(label) == words
+    assert labels.job_title(label, 200) == words
+
+
+def test_unknown_ids_and_joined_calls_stay_strict():
+    for text in ("browser(go) then browser(read)", "browser(go) (and more)", "make_card(a(b))",
+                 "my_func(x) done"):
+        assert labels.clean(text) == text
+    assert labels.job_title("make_card(a)") == "Make card"
