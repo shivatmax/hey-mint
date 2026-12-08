@@ -117,13 +117,26 @@ def _stem(word: str) -> str:
 _JUNK = re.compile(r"[\[({]|\b(?:19|20)\d\d\b|\b(?:2160p|1080p|720p|480p|4k|x26[45]|h26[45]|hevc|web[ -]?dl|webrip|"
                    r"blu-?ray|brrip|bdrip|hdrip|dvdrip|hdtv|dual|audio|esubs?|hindi|english|unrated|proper|remux|"
                    r"aac|ddp?\d)\b")
+_PHRASAL = re.compile(r"\b(?:set|pick|look|give|speak|open|show|wake|make|cheer|hurry|turn|stand|back|clean|shut|line|"
+                      r"sign|keep|catch|end|pull|bring|add|sum|dress|fill|heat|warm|power|boot|start|clear|round|"
+                      r"hold|pop|come|get|go|grow|mix|screw|take) (?:up|on|in|out|off)\b")
 _TITLE_VERB = r"(?:play|open|watch|delete|rename|reveal|start|read|show|how long is|how big is|about)"
+
+
+_PREFIX = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+|^\s*(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,4}\s*[-\u2013\u2014]\s+", re.I)
+
+
+def strip_release_prefix(name: str) -> str:
+    """'[YTS.MX] Heat (1995).mkv' and 'www.Site.cc - Heat (1995).mkv' -> 'Heat (1995).mkv' (the name itself when
+    nothing else would be left)."""
+    stripped = _PREFIX.sub("", str(name), count=1)
+    return stripped if stripped.strip() else str(name)
 
 
 def _title(name: str) -> str:
     """'The Dark Knight.mkv' -> 'the dark knight'; 'Hot Fuzz Dual Audio 720p [x].mkv' and 'Hot Fuzz, 2007, 720p' ->
     'hot fuzz': the words before the extension, the year, the quality and release tags."""
-    text = str(name).lower().split(",")[0].strip().rstrip("/")
+    text = strip_release_prefix(str(name)).lower().split(",")[0].strip().rstrip("/")
     text = re.sub(r"\.[a-z0-9]{2,4}$", "", text)
     text = re.sub(r"[._]+", " ", text)
     cut = _JUNK.search(text)
@@ -141,15 +154,16 @@ def _mentions_listing(text: str) -> bool:
     title = {_stem(w) for w in re.findall(r"[a-z]{4,}", str(lst["title"]).lower())} - _GENERIC_TITLE
     if asked & (title | TOPICS.get(lst.get("kind") or "", set())):
         return True
+    plain = _PHRASAL.sub(" ", text)           # "set up the printer" does not name a movie called Up
     for name in lst["names"]:
         found = _title(name)
-        if len(found) < 3:
+        if len(found) < 2:
             continue
         spelled = re.escape(found)
         if len(found.split()) >= 2 or len(found) >= 6:
             if re.search(rf"(?<![a-z0-9]){spelled}(?![a-z0-9])", text):
                 return True
-        elif re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}\b", text):
+        elif re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}\b", plain):
             return True
     return False
 

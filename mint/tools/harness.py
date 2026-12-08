@@ -1078,7 +1078,8 @@ _QUALITY = re.compile(r"\b(2160p|1080p|720p|480p|4k)\b", re.I)
 def _media_title(path: Path) -> str:
     """'Hot Fuzz (2007) Dual Audio 720p.mkv' -> 'Hot Fuzz, 2007, 720p': the title, year and quality a release name
     holds (instant: no file is opened). '' when the name has no year to anchor on."""
-    stem = re.sub(r"[._]+", " ", path.stem) if path.stem.count(".") > 2 or "_" in path.stem else path.stem
+    stem = recent.strip_release_prefix(path.stem)
+    stem = re.sub(r"[._]+", " ", stem) if stem.count(".") > 2 or "_" in stem else stem
     found = _YEAR.search(" " + stem)
     if not found:
         return ""

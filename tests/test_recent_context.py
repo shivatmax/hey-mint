@@ -310,3 +310,33 @@ def test_titles_from_file_names_and_choosing_asks_are_followups(text):
 def test_short_titles_and_asks_do_not_overreach(text):
     recent.note_listing("~/Downloads/Media/Stuff", NAMES, "Stuff", 14, kind="")
     assert not recent.is_followup(text)
+
+
+# --- round 5: release-name prefixes and two-letter titles --------------------------------------------------------
+
+PREFIXED = ["[YTS.MX] Heat (1995) 1080p.mkv", "[YTS.MX] The Dark Knight (2008) 1080p.mkv",
+            "www.TamilBlasters.cc - Hot Fuzz (2007) 720p.mkv", "Up (2009).mp4"]
+
+
+def _prefixed_listing(monkeypatch=None, tmp_path=None):
+    names = [harness._listed(Path(n)) for n in PREFIXED]
+    recent.note_listing("~/Downloads/Media/Stuff", names, "Stuff", 4, kind="")
+
+
+@pytest.mark.parametrize("text", ["play heat", "play the dark knight", "play hot fuzz", "play up", "watch up",
+                                  "open the dark knight"])
+def test_release_prefixes_and_two_letter_titles_match(text):
+    _prefixed_listing()
+    assert recent.is_followup(text)
+
+
+@pytest.mark.parametrize("text", ["set up the printer", "pick up milk", "look up the weather in Paris",
+                                  "give up on that", "speak up please", "show up at nine", "wake up at seven"])
+def test_phrasal_up_is_not_the_movie(text):
+    _prefixed_listing()
+    assert not recent.is_followup(text)
+
+
+def test_media_title_drops_prefixes():
+    assert harness._media_title(Path("[YTS.MX] Heat (1995) 1080p.mkv")) == "Heat, 1995, 1080p"
+    assert harness._media_title(Path("www.TamilBlasters.cc - Hot Fuzz (2007) 720p.mkv")) == "Hot Fuzz, 2007, 720p"
