@@ -58,7 +58,7 @@ def test_a_notice_posted_during_settling_is_checked_afterwards_not_dropped(monke
     assert clock.now < a._settle_until         # just started
     before = len(timers)
     a._schedule_restart("the audio setup changed", device_change=True)
-    assert a._restart_pending and len(timers) == before + 1
+    assert a._notice_armed and not a._restart_pending and len(timers) == before + 1   # (blocks no reply)
     assert timers[-1].wait >= a._settle_until - clock.now - 1e-6
 
 
@@ -103,10 +103,10 @@ def test_a_mode_switch_waits_while_mint_speaks(monkeypatch):
     a.echo_cancelled = False                   # wants echo cancellation (speakers, on) but has none
     a._switch_later("a conversation started")
     timers[-1].fire()
-    assert not a.restarts and a._switching     # waiting, another check armed
+    assert not a.restarts and a._switch_deferred and not a._switching   # waiting; a reply must not wait for it
     a.playing = False
     timers[-1].fire()
-    assert a.restarts == ["a conversation started"] and not a._switching
+    assert a.restarts == ["a conversation started"] and not a._switching and not a._switch_deferred
 
 
 def _run_watchdog(a, monkeypatch, clock, beats):
@@ -138,3 +138,78 @@ def test_a_silent_mic_is_started_in_place_first_and_rebuilt_only_if_that_did_not
     assert not a.restarts and len(engines) == 1                    # first silence: started again in place
     _run_watchdog(a, monkeypatch, clock, 6)
     assert a.restarts and len(engines) >= 2                        # still silent: now a rebuild
+
+
+def test_a_start_notice_after_waking_does_not_hold_the_reply(monkeypatch):
+    a, _, _, _ = _make(monkeypatch)
+    a.rest()
+    a.wake()
+    a._schedule_restart("the audio setup changed", device_change=True)    # the engine's own start notice
+    assert not a._restart_pending and not a._restarting and not a._switching   # what play() waits on
+
+
+def test_barge_in_runs_the_rebuild_that_waited_for_the_last_word(monkeypatch):
+    a, engines, timers, _ = _make(monkeypatch)
+    _other_devices(monkeypatch)
+    a.playing, a._pending = True, 1
+    a._after_notice("the audio setup changed")
+    assert a._restart_after_play and not a.restarts
+    a.player.stop = lambda: None
+    a.flush()                                  # the user cut in: nothing will end the reply by itself
+    assert not a._restart_after_play
+    timers[-1].fire()
+    assert a.restarts == ["the audio setup changed"] and len(engines) == 2
+
+
+def test_a_deferred_rebuild_is_kept_while_backing_off(monkeypatch):
+    a, _, timers, _ = _make(monkeypatch)
+    a._retry_after = 1e12                      # backing off
+    before = len(timers)
+    a._schedule_restart("the audio setup changed")
+    assert a._restart_after_play == "the audio setup changed" and len(timers) == before
+
+
+def test_a_start_decided_before_a_rebuild_ran_leaves_the_fresh_engine_alone(monkeypatch):
+    a, engines, _, clock = _make(monkeypatch)
+    starts = []
+    real = a._start
+    a._start = lambda: (starts.append(1), real())[1]
+    decided = clock.now
+    clock.now += 1
+    a._restarted_at = clock.now                # a rebuild finished while the caller waited for the lock
+    assert a._resume_engine("the microphone went silent", decided) and not starts
+    a._restarted_at = 0.0
+    a._last_tap = clock.now                    # running, with audio coming in
+    assert a._resume_engine("the microphone went silent", clock.now) and not starts
+
+
+def test_mint_is_not_speaking_for_ever_when_the_completions_never_come(monkeypatch):
+    a, _, _, clock = _make(monkeypatch)
+    a.playing, a._pending, a._speech_until = True, 2, clock.now + 1
+    assert a._speaking()
+    clock.now += 1 + audio_vp.SPEAK_GRACE + 1
+    assert not a._speaking() and a._pending == 0 and not a.playing
+
+
+def test_waking_after_the_microphone_format_changed_rebuilds(monkeypatch):
+    a, engines, _, _ = _make(monkeypatch)
+    a.rest()
+    a.mic.outputFormatForBus_ = lambda _b: type("F", (), {"sampleRate": lambda self: 44100.0})()
+    a.wake()
+    assert a.restarts == ["the microphone is on again, or Mint speaks"] and len(engines) == 2
+
+
+def test_a_short_rest_resumes_in_place_but_a_long_one_lets_the_engine_go(monkeypatch):
+    a, engines, timers, _ = _make(monkeypatch)
+    a.rest()
+    release = next(t for t in timers if t.fn == a._release_rest)
+    assert release.wait == audio_vp.REST_KEEP
+    a.wake()                                   # hold-to-talk cadence: in place
+    assert not a.restarts and len(engines) == 1
+    release.fire()                             # (stale: the rest ended)
+    assert not a._graph_dropped
+    a.rest()
+    next(t for t in timers if t.fn == a._release_rest and t is not release).fire()
+    assert a._graph_dropped and a._observers == []
+    a.wake()                                   # a long rest: a new engine, the mic surely free meanwhile
+    assert a.restarts == ["the microphone is on again, or Mint speaks"] and len(engines) == 2
