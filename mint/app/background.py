@@ -871,7 +871,7 @@ def notch_event(event: dict) -> None:
         for step in s.steps:
             if step.status == "run":
                 step.status = "ok"
-        verb, target = labels.step_words(*_verb(event.get("text", "")))
+        verb, target = labels.step_words(*_verb(event.get("text", "")), tool=True)
         s.steps.append(agent_watch.Step(id=f"{run_id}-{len(s.steps)}", verb=verb, target=target,
                                         started=now))
         s.steps = s.steps[-agent_watch.MAX_STEPS:]
