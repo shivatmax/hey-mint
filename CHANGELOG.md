@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A cleaner notch with many agents and web searches.** A background job now reads "Searching the web" instead of
+  "web_answer(web answer ...)", and outside text markers ("untrusted_content", "Outside text", `source=...`) never
+  show in the notch, the bar or the agents pane (one plain-words function, `mint/ui/labels.py`). With many agents
+  nothing overflows any more: the wing and the row show "+N" (at most "+9+"), the chip list and the face column keep
+  only what fits and say "+N more", and the collapsed bar shows "+N" beside the lead agent. No new timers.
+
 ## 1.0.2 (2026-12-08)
 
 - **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**

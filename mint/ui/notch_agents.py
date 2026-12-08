@@ -60,7 +60,7 @@ from PyObjCTools import AppHelper
 
 from mint.core import prefs
 from mint.tools import agent_watch
-from mint.ui import critters, gfx, kinetics
+from mint.ui import critters, gfx, kinetics, labels
 
 log = logging.getLogger("mint.ui.notch_agents")
 
@@ -572,9 +572,9 @@ def _line(s) -> str:
     if a:
         d = a.get("detail") or {}
         what = d.get("cmd") or a.get("target") or a.get("tool") or ""
-        return f"wants to {str(a.get('verb') or 'run').lower()} {what}".strip()
+        return labels.strip_markers(f"wants to {str(a.get('verb') or 'run').lower()} {what}", 90)
     if s.state == "asking":
-        return (s.question or {}).get("text") or "Asking you"
+        return labels.strip_markers((s.question or {}).get("text"), 90) or "Asking you"
     if s.state == "done":
         return "Done"
     if s.state == "failed":
@@ -583,7 +583,7 @@ def _line(s) -> str:
     if s.state == "thinking" and (step is None or step.status != "run"):
         return "Thinking…"
     if step is not None and s.state != "idle":
-        return f"{step.verb} {step.target}".strip()
+        return labels.strip_markers(f"{step.verb} {step.target}", 90)
     return f"Idle · {_ago(s.updated)}" if s.updated else "Idle"
 
 
@@ -597,7 +597,7 @@ def _wheel_items(s):
     """(previous, current, next) for the task wheel: each (key, symbol, text, tone) or None."""
     steps = s.steps or []
     seq = [(st.id or f"{st.verb}{st.target}", VERB_SYMBOL.get(st.verb, "sparkle"),
-            f"{st.verb} {st.target}".strip(), st.status) for st in steps[-2:]]
+            labels.strip_markers(f"{st.verb} {st.target}", 60), st.status) for st in steps[-2:]]
     last = steps[-1] if steps else None
     state = "waiting" if s.approval else s.state
     if s.approval:
@@ -1128,6 +1128,7 @@ class AgentPane:
         self._next_hop = 0.0
         self.pals: dict = {}                # session key -> _Pal (the other sessions' faces)
         self.mode = None                    # chips / stack / detail / row (mini)
+        self._more_text, self._more_rect = "", None     # "+3" for the faces that do not fit (_slots)
         self.detail_pinned = False          # a click on the focus card: its detail even with agents around
         self._focus_key = None
         self._hover_key = None
@@ -1828,14 +1829,18 @@ class AgentPane:
         self._layout_pals(others, mode, prev_focus, animate)
 
     def _slots(self, n: int, mode: str) -> list:
-        """(face point, chip rect or None, scale, z) for n pals."""
+        """(face point, chip rect or None, scale, z) for n pals. Never more than fit: the rest get z < 0 (hidden)
+        and self._more_text / self._more_rect say "+N" where the last slot would have been."""
         w, h = self.w, self.h
         out = []
+        self._more_text, self._more_rect = "", AppKit.NSMakeRect(0, 0, 0, 0)
         if mode == "chips" and n:
             ax = FOCUS_W + GAP
             cw = w - ax
             cols = 1 if n == 1 else 2
-            rows = (n + cols - 1) // cols
+            fit = labels.rows_capacity(h, CHIP_H) * cols
+            shown, hidden = labels.cap_rows(n, fit)
+            rows = (shown + hidden_slot(hidden) + cols - 1) // cols
             chip_w = min(240.0, (cw - 28 - (cols - 1) * 8) / cols)
             total_w = cols * chip_w + (cols - 1) * 8
             total_h = rows * CHIP_H + (rows - 1) * 8
@@ -1845,18 +1850,34 @@ class AgentPane:
                 col, row = i % cols, i // cols
                 x = x0 + col * (chip_w + 8)
                 y = top - (row + 1) * CHIP_H - row * 8
-                out.append(((x + CHIP_INSET + PAL_D / 2, y + CHIP_H / 2), (x, y, chip_w, CHIP_H), 1.0, 1.0))
+                out.append(((x + CHIP_INSET + PAL_D / 2, y + CHIP_H / 2), (x, y, chip_w, CHIP_H), 1.0,
+                            1.0 if i < shown else -1.0))
+            if hidden:
+                col, row = shown % cols, shown // cols
+                self._more_text = labels.more_text(hidden, 99) + " more"
+                self._more_rect = AppKit.NSMakeRect(x0 + col * (chip_w + 8), top - (row + 1) * CHIP_H - row * 8,
+                                                    chip_w, CHIP_H - 10)
         elif mode == "stack" and n:
-            step = 18.0
-            top = h / 2 + (n - 1) * step / 2
+            fit = labels.stack_capacity(h)
+            shown, hidden = labels.cap_rows(n, fit)
+            slots = shown + hidden_slot(hidden)
+            step = labels.stack_step(slots, h)
+            top = h / 2 + (slots - 1) * step / 2
             for i in range(n):
-                out.append(((w - STACK_W / 2, top - i * step), None, 1.0, float(n - i)))
+                out.append(((w - STACK_W / 2, top - min(i, slots - 1) * step), None, 1.0,
+                            float(n - i) if i < shown else -1.0))
+            if hidden:
+                self._more_text = labels.more_text(hidden)
+                self._more_rect = AppKit.NSMakeRect(w - STACK_W, top - shown * step - 7, STACK_W, 14)
         elif mode == "row" and n:
             shown = n if n <= 4 else 3
             right = self.w - 64 - (20 if n > 4 else 0)
             for i in range(n):
                 x = right - (shown - 1 - min(i, shown - 1)) * 19 - 8
                 out.append(((x, h / 2 + 10), None, ROW_D / PAL_D, 1.0 if i < shown else -1.0))
+            if n > 4:
+                self._more_text = labels.more_text(n - 3)
+                self._more_rect = AppKit.NSMakeRect(self.w - 64 - 22, h / 2 + 3, 22, 14)
         return out
 
     def _layout_pals(self, others, mode: str, prev_focus, animate: bool) -> None:
@@ -1880,7 +1901,7 @@ class AgentPane:
             pal.update(x)
             point, rect, scale, z = slots[i]
             hidden = z < 0
-            pal.place(point, rect, scale, max(z, 0.0), mode == "chips", animate and not new)
+            pal.place(point, rect, scale, max(z, 0.0), mode == "chips" and not hidden, animate and not new)
             with _still():
                 pal.holder.setHidden_(hidden or mode == "detail")
             if new and animate and not hidden:
@@ -1888,11 +1909,10 @@ class AgentPane:
                     pal.arrive(self.face_center, FACE_D * self.face_scale / PAL_D)
                 else:
                     pal.arrive()
-        extra = len(others) - 3 if mode == "row" and len(others) > 4 else 0
         with _still():
-            self.more.setString_(f"+{extra}" if extra else "")
-            self.more.setFrame_(Quartz.CGRectMake(self.w - 64 - 22, self.h / 2 + 3, 22, 14))
-            self.more.setOpacity_(1.0 if extra else 0.0)
+            self.more.setString_(self._more_text)
+            self.more.setFrame_(self._more_rect)
+            self.more.setOpacity_(1.0 if self._more_text else 0.0)
 
     def chip_at(self, point):
         if self.mode not in ("chips", "stack", "row"):
@@ -2934,6 +2954,11 @@ def _wing_items() -> list:
     return [s for s in ordered() if _worth_showing(s, now, WING_DONE, WING_FAILED)]
 
 
+def hidden_slot(hidden: int) -> int:
+    """1 when a "+N" takes the last slot of a list that overflows, else 0."""
+    return 1 if hidden else 0
+
+
 def _wing_layout(n: int, height: float):
     """(face size, [centre per face], hidden count) for n faces: 1 big, 2 side by side, a 2x2, or 3 and "+N"."""
     cx, cy = WING_W / 2, height / 2
@@ -3074,7 +3099,7 @@ class _Wing:
                     _move(f["holder"], old, point)
             self._state(f, s)
         with _still():
-            self.plus.setString_(f"+{hidden}" if hidden else "")
+            self.plus.setString_(labels.more_text(hidden))
             if hidden:
                 x, y = spots[2][0] + 13, spots[2][1]
                 self.plus.setFrame_(Quartz.CGRectMake(x - 7, y - 5, 14, 10))
@@ -3137,7 +3162,7 @@ def compact():
     step = s.current
     running = state == "thinking" or (state == "working" and step is not None and step.status == "run")
     return {"key": s.key, "app": s.app, "project": s.project, "state": state, "text": _line(s),
-            "running": running, "plan": _plan_text(s), "species": sp, "hue": hue, "count": len(items),
+            "running": running, "plan": _plan_text(s) or labels.more_text(len(items) - 1), "species": sp, "hue": hue, "count": len(items),
             "waiting": len(waiting), "rotates": len(pool) > 1, "usage": _usage(s.app)}
 
 

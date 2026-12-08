@@ -619,7 +619,8 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
         what = name
     run = Run(agent, what, "", "none")
     run.id = f"task-{run.id.split('-')[-1]}"
-    run.title = what[:60]
+    from mint.ui import labels
+    run.title = labels.job_title(what, 60)               # "Searching the web", not "web_answer(web answer · …)"
     run.status, run.doing = "working", "still running"
     run.task_handle = coroutine_task
     run.why = why
@@ -829,7 +830,10 @@ _shown: dict = {}
 
 
 def _verb(text: str) -> tuple[str, str]:
-    words = str(text or "").replace("·", " ").split(None, 1)
+    if "·" in str(text or ""):                       # "Looking up · who won": the phrase, then what about
+        head, tail = str(text).split("·", 1)
+        return head.strip()[:24] or "Work", tail.strip()[:80]
+    words = str(text or "").split(None, 1)
     if not words:
         return "Work", ""
     return words[0][:14].capitalize(), (words[1] if len(words) > 1 else "")[:80]
@@ -843,6 +847,7 @@ def notch_event(event: dict) -> None:
     try:
         from mint.agents.runtime import hub
         from mint.tools import agent_watch
+        from mint.ui import labels
     except Exception:
         return
     run = hub.runs.get(run_id)
@@ -852,11 +857,11 @@ def notch_event(event: dict) -> None:
     now = time.time()
     s = _shown.get(run_id)
     if s is None:
-        title = getattr(run, "title", "") or run.task[:60]
+        title = labels.job_title(getattr(run, "title", "") or run.task, 60)
         if not run_id.startswith("task-"):          # a teammate it called in (Luna, a helper): its name first
-            title = f"{run.name} · {run.task[:50]}"
+            title = labels.ellipsize(f"{run.name} · {labels.job_title(run.task, 40)}", 60)
         s = agent_watch.Session(key=f"mint:{run_id}", app="mint", id=run_id, where="mint",
-                               title=title, prompt=run.task[:400], since=now, updated=now, turn_started=now)
+                               title=title, prompt=labels.clean(run.task, 400), since=now, updated=now, turn_started=now)
         _shown[run_id] = s
     state = _STATE.get(kind, "working")
     if state is None:
@@ -866,21 +871,21 @@ def notch_event(event: dict) -> None:
         for step in s.steps:
             if step.status == "run":
                 step.status = "ok"
-        verb, target = _verb(event.get("text", ""))
+        verb, target = labels.step_words(*_verb(event.get("text", "")))
         s.steps.append(agent_watch.Step(id=f"{run_id}-{len(s.steps)}", verb=verb, target=target,
                                         started=now))
         s.steps = s.steps[-agent_watch.MAX_STEPS:]
         s.turn_steps += 1
         s.runs += 1
     if kind == "ask":
-        s.question = {"text": str(event.get("text", ""))[:300], "options": []}
+        s.question = {"text": labels.clean(event.get("text", ""), 300), "options": []}
     elif kind in ("answered", "steered", "tool", "done", "failed", "stopped"):
         s.question = None
     if kind in ("done", "failed", "stopped"):
         for step in s.steps:
             if step.status == "run":
                 step.status = "ok" if kind == "done" else "fail" if kind == "failed" else "stop"
-        s.summary = str(event.get("text", ""))[:600]
+        s.summary = labels.clean(event.get("text", ""), 600)
     if state != s.state:
         s.state, s.since = state, now
     try:
