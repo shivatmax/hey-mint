@@ -30,6 +30,7 @@ import contextvars
 import logging
 import re
 import time
+import unicodedata
 
 log = logging.getLogger("mint.app.background")
 
@@ -624,6 +625,7 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
     run.status, run.doing = "working", "still running"
     run.task_handle = coroutine_task
     run.why = why
+    run.tool, run.tool_args = name, dict(args or {})       # what duplicate_of() compares a repeated call with
     hub.prune()
     hub.runs[run.id] = run
     hub.emit("start", run, what)
@@ -645,6 +647,130 @@ def detach(coroutine_task: asyncio.Task, name: str, args: dict, why: str) -> str
             "in a few words that it is still going, and carry on with what they ask now. You will be told "
             "when it finishes. (If the user's new words replace it, stop it with stop_agent "
             f"'{run.id}'.)")
+
+
+# --- the same call twice is one piece of work ----------------------------------------------
+# 9 Dec, 00:52:53: a web_answer went to the background, the model asked the same question again, and again: 14 runs
+# (task-13..26) of one question in 17 seconds. A repeat of a call that is running, or just answered, joins it.
+FUZZY = {"web_answer", "ask_apps"}      # reads: the same question in other words is the same question
+SAME_TOOL_MAX = 2                        # background reads of one tool at once; a third waits for a slot
+JOIN_DONE_FOR = 120.0                    # seconds an answer to a read stays good for the same question
+# Only these, as whole words at the start or end of a question, are politeness and not part of it.
+_POLITE_START = ("please", "hey", "ok", "okay", "can you", "could you", "tell me")
+_POLITE_END = ("please", "now")
+_QUOTES = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"',
+           "\u201e": '"', "\u201f": '"'}
+_EDGE = " \t\n?!.,;:\"'"
+_AGAIN = re.compile(r"\b(again|re-?check|refresh|re-?run|retry|redo|once more|fresh|latest|up to date)\b", re.I)
+_NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALREADY", "Cancelled", "Failed",
+                  "REFUSED", "PERMISSION", "UNVERIFIED", "Not confirmed")
+
+
+def _content(value) -> str:
+    """A question as text for comparing: NFC, lower case, straight quotes, one space between words, no ?!., or
+    quotes around it, no 'please' / 'can you' / 'now' at its ends. Nothing else is touched - a different word, order,
+    number, symbol or alphabet is a different question (a wrong 'same' gives a wrong answer; a wrong 'different'
+    costs one more search)."""
+    text = unicodedata.normalize("NFC", str(value)).casefold()
+    text = "".join(_QUOTES.get(c, c) for c in text)
+    text = " ".join(text.split()).strip(_EDGE)
+    changed = True
+    while changed and text:
+        changed = False
+        for phrase in _POLITE_START:
+            if text.startswith(phrase + " "):
+                text, changed = text[len(phrase):].lstrip(" ,").strip(_EDGE), True
+        for phrase in _POLITE_END:
+            if text.endswith(" " + phrase):
+                text, changed = text[:-len(phrase)].rstrip(" ,").strip(_EDGE), True
+    return text
+
+
+def similar(name: str, a: dict, b: dict) -> bool:
+    """The same call: identical arguments, or (for reads in FUZZY) the same text after the small clean-up in
+    _content. Anything else is a different question."""
+    a, b = dict(a or {}), dict(b or {})
+    if a == b:
+        return True
+    if name not in FUZZY or set(a) != set(b):
+        return False
+    return all(_content(a[k]) == _content(b[k]) != "" for k in a)
+
+
+def cacheable(result: str) -> bool:
+    """An answer that may be given again: not an error, a refusal or a permission prompt."""
+    text = str(result or "").strip()
+    if not text or text.startswith(_NOT_AN_ANSWER):
+        return False
+    try:
+        from mint.core import permit
+        return not permit.from_result(text)
+    except Exception:
+        return True
+
+
+def asked_again() -> bool:
+    """The user's own words ask for a fresh look ("check again", "refresh")."""
+    try:
+        from mint.app import live
+        return bool(_AGAIN.search(live.request() or ""))
+    except Exception:
+        return False
+
+
+def answer_text(result: str) -> str:
+    from mint.core import untrusted
+    return untrusted.clip(" ".join(str(result or "").split()), 1500)
+
+
+def duplicate_of(name: str, args: dict) -> str:
+    """'' when the call is new; else the answer to give the model instead of running it again."""
+    try:
+        from mint.agents.runtime import hub
+    except Exception:
+        return ""
+    again = None
+    for run in list(hub.runs.values()):
+        if run.agent.get("runner") != "detached" or getattr(run, "tool", None) != name:
+            continue
+        if not similar(name, run.tool_args, args):
+            continue
+        if run.active:
+            run.joined = True                  # whoever asked is promised its answer: report() says it loudly
+            return (f"ALREADY RUNNING as {run.id}: this same call is in the background. Do NOT call it again "
+                    "and do not wait: say in a few words that it is still going. Its answer comes to you "
+                    "once, when it ends.")
+        if name in FUZZY and run.status == "done" and time.time() - (run.finished or 0) < JOIN_DONE_FOR \
+                and cacheable(run.result):
+            again = asked_again() if again is None else again
+            if not again:
+                return (f"ALREADY ANSWERED a moment ago ({run.id}), not repeated. Use this answer and say it to "
+                        f"the user now: {answer_text(run.result)}")
+    return ""
+
+
+_slot_waiting: dict[str, list] = {}      # tool -> the tasks waiting for a slot, oldest first
+_slot_holding: dict[str, set] = {}       # tool -> the tasks that passed the slot and are still running
+
+
+async def wait_for_slot(name: str) -> None:
+    """A read waits here (before it starts) while SAME_TOOL_MAX of the same tool are running; the oldest waiter goes
+    first. Queued, not refused: it runs when one ends, and goes to the background itself if it waits long. Only
+    tasks that passed this gate count as running - waiters never block each other."""
+    me = asyncio.current_task()
+    queue = _slot_waiting.setdefault(name, [])
+    holding = _slot_holding.setdefault(name, set())
+    queue.append(me)
+    try:
+        while True:
+            holding -= {t for t in holding if t.done()}
+            if queue[0] is me and len(holding) < SAME_TOOL_MAX:
+                holding.add(me)
+                return
+            await asyncio.sleep(0.1)
+    finally:
+        if me in queue:
+            queue.remove(me)
 
 
 def stop_job(run) -> None:
@@ -712,13 +838,22 @@ def report(run, status: str, result: str) -> str:
     result = " ".join(str(result or "").split())
     title = getattr(run, "title", "") or run.task[:60]
     if run.agent.get("runner") == "detached":
-        if getattr(run, "why", "") == "interrupted":
-            if status == "stopped":
-                return ""
+        joined = bool(getattr(run, "joined", False))      # a repeat of this call was told "it is running"
+        if status == "stopped":
+            if joined:
+                return (f"Background job {run.id} ({run.task[:120]}) was stopped before it answered: tell the user "
+                        "it did not finish.")
+            return ""
+        if getattr(run, "why", "") == "interrupted" and not joined:
+            if status == "done" and getattr(run, "tool", "") in FUZZY:
+                # A read: its answer is what the user asked for, so it is told, whole, and said (not kept quiet).
+                return (f"The answer to your interrupted call {run.task[:120]} ({run.id}) is in: "
+                        f"{untrusted.clip(result, 1500)}")
             return (f"Your interrupted call {run.task[:120]} did {'finish' if status == 'done' else 'end'}: "
                     f"{untrusted.clip(result, 400)}")
-        if status == "stopped":
-            return ""
+        if status == "done" and getattr(run, "why", "") == "interrupted":
+            return (f"The answer to your interrupted call {run.task[:120]} ({run.id}) is in: "
+                    f"{untrusted.clip(result, 1500)}")
         return (f"Background job {run.id} ({run.task[:120]}) {'finished' if status == 'done' else 'failed'}: "
                 f"{untrusted.clip(result, 1500)}")
     if status == "done" and (not result or result == "(no summary given)"):

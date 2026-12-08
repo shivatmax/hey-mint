@@ -846,7 +846,7 @@ class Hub:
         still = [r for r in self.runs.values() if r.active]
         pending = (f" Still working: {', '.join(r.id if r.id.startswith('task-') else r.name for r in still)}."
                    if still else "")
-        jobs_only = all(b.startswith("Background job") or b.startswith("Your interrupted") for b in batch)
+        jobs_only = all(b.startswith("Background job") or b.startswith(("The answer to your interrupted", "Your interrupted")) for b in batch)
         head = ("(Background work update - not from the user.) " if jobs_only else
                 "(A message from your sub-agents, not from the user.) " if len(batch) > 1 else
                 "(A message from your sub-agent, not from the user.) ")
@@ -856,7 +856,7 @@ class Hub:
                     " The agents' account is out of credits: tell the user plainly they need to add credits (or "
                     "use another key) - you and the agents cannot fix that. Offer to do a small task yourself."
                     if any("has no credits left" in b for b in batch) else "")
-        quiet_ones = all(b.startswith("Your interrupted") for b in batch)
+        quiet_ones = all(b.startswith("Your interrupted") for b in batch)     # ended without an answer: context only
         await self.tell_mint(head + " | ".join(batch) + pending + key_note + (
             " This is for your context only: say nothing about it unless it changes what the user is doing now."
             if quiet_ones else

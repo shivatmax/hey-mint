@@ -245,6 +245,9 @@ def test_session_corrects_a_false_done_once(monkeypatch):
 
         def _print(self, text):
             pass
+
+        async def _send_note(self, text):
+            return None
     fake = Fake()
     session.Mint._check_false_done(fake, "Done, Boss! Everything back")
     session.Mint._check_false_done(fake, "All done.")              # not twice in 20 s
@@ -327,11 +330,13 @@ def test_a_long_read_gets_a_short_spoken_line():
     assert "NOT finished" in pending_work.slow_note("Reading Slack, about 20 seconds")
 
 
-def test_the_session_says_the_line_while_a_read_runs():
+def test_the_session_shows_the_line_but_sends_nothing_while_a_read_runs():
+    """The line used to go to the model as realtime text; the Live server took it as the user talking over the pending
+    call and cancelled it (9 Dec: web_answer cancelled 0.6 s in, asked again 14 times)."""
     import asyncio
 
     from mint.app import session
-    sent = []
+    sent, shown = [], []
 
     class Session:
         async def send_realtime_input(self, text):
@@ -341,7 +346,7 @@ def test_the_session_says_the_line_while_a_read_runs():
         session = Session()
 
         def _print(self, text):
-            pass
+            shown.append(text)
 
     async def go():
         work = asyncio.ensure_future(asyncio.sleep(5))
@@ -351,7 +356,7 @@ def test_the_session_says_the_line_while_a_read_runs():
         await quick
         await session._announce_slow(Fake(), "ask_apps", {"apps": "Slack"}, quick)   # already done: silent
     asyncio.run(go())
-    assert len(sent) == 1 and "Reading Slack, about 20 seconds" in sent[0]
+    assert sent == [] and len(shown) == 1 and "Reading Slack, about 20 seconds" in shown[0]
 
 
 def test_an_answer_that_arrives_after_stop_is_kept_and_shown(monkeypatch):
