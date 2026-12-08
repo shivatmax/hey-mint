@@ -255,6 +255,25 @@ def _v2_spawn_review(folder: Path) -> None:
         M.log.info("review worker", exc_info=True)
 
 
+def _v2_running(folder: Path) -> bool:
+    """An item of this meeting is being done right now (its thread lives in the review process). A "running" item
+    left by a process that died is stale after RUNNING_STALE and does not count."""
+    items, review = _v2("meeting_items"), _v2("meeting_review")
+    try:
+        return items is not None and review is not None and any(
+            i.get("status") == "running" and review._age(i) < review.RUNNING_STALE for i in items.items(folder))
+    except Exception:
+        return False
+
+
+def _v2_receipts_pending(folder: Path) -> bool:
+    review = _v2("meeting_review")
+    try:
+        return review is not None and review.receipts_pending(folder)
+    except Exception:
+        return False
+
+
 REVIEW_MAX = 3 * 3600.0          # a review panel nobody closes: its process ends after this
 
 
@@ -293,10 +312,13 @@ def _v2_worker(command: str, folder: Path) -> int:
             time.sleep(2)
             window = sys.modules.get(next((n for n in sys.modules if n.endswith("meeting_review_window")), ""))
             showing = bool(getattr(window, "_open", None)) if window is not None else False
+            closed = getattr(window, "closed_once", None) if window is not None else None
             if showing:
                 seen = True
-            elif seen or time.time() - started > 120:
+            elif seen or (closed is not None and closed.is_set()) or time.time() - started > 120:
                 break                                # closed - or it never managed to open
+        while time.time() - started < REVIEW_MAX and (_v2_running(folder) or _v2_receipts_pending(folder)):
+            time.sleep(2)                            # closed mid-action: let a send finish and its receipt be written
         try:
             fcntl.flock(held, fcntl.LOCK_UN)         # a later review of this meeting may open now
         except OSError:

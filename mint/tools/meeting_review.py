@@ -656,20 +656,39 @@ def write_receipts(folder, attempt: int = 0) -> bool:
         if not got:
             _retry_receipts(folder, attempt)
             return bool(text)
+        with _receipts_lock:
+            _receipts_waiting.discard(str(Path(folder)))
         return _write_receipts_locked(path, text)
+
+
+_receipts_waiting: set[str] = set()      # meetings whose receipts wait for the notes (the review process waits too)
+_receipts_lock = threading.Lock()
+
+
+def receipts_pending(folder) -> bool:
+    """Receipts for this meeting are still waiting to go into notes.md (a retry is scheduled)."""
+    with _receipts_lock:
+        return str(Path(folder)) in _receipts_waiting
 
 
 def _retry_receipts(folder, attempt: int) -> None:
     """The notes are being written by someone else: write the receipts later, off the calling thread."""
+    key = str(Path(folder))
     if attempt >= RECEIPT_TRIES:
         log.info("receipts of %s not written: the notes stayed busy", Path(folder).name)
+        with _receipts_lock:
+            _receipts_waiting.discard(key)
         return
+    with _receipts_lock:
+        _receipts_waiting.add(key)
 
     def later():
         try:
             write_receipts(folder, attempt + 1)
         except Exception:
             log.exception("writing receipts later")
+            with _receipts_lock:
+                _receipts_waiting.discard(key)
     timer = threading.Timer(RECEIPT_RETRY, later)
     timer.daemon = True
     timer.start()

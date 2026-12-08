@@ -1650,3 +1650,142 @@ def test_retry_chain_is_single_and_never_rebuilds_under_a_field_being_edited(fol
     monkeypatch.setattr(win, "_editing_field", lambda: None)
     win.render()
     assert win.panel.contentView() is not content and list(win.views) == ["i1", "i3"]
+
+
+def test_panel_has_a_close_button_that_closes_it(folder, world):
+    """8 Dec: the panel takes no focus, so Esc went to the app in front and the panel could not be closed at all."""
+    ak = _appkit()
+    seed(folder, text="Send deck", due=None)
+    win = window.ReviewWindow(folder)
+    with window._open_lock:
+        window._open[str(folder)] = win
+    win.show()
+    buttons = {str(b.title()): b for b in _walk(win.panel.contentView()) if isinstance(b, ak.NSButton)}
+    assert "Close" in buttons and win.close_button is buttons["Close"]
+    buttons["Close"].performClick_(None)
+    assert not win.panel.isVisible() and str(folder) not in window._open     # the review process then ends
+
+
+def test_panel_closes_itself_once_every_item_is_skipped_or_done(folder, world, monkeypatch):
+    """8 Dec: the one item was skipped and the empty panel stayed on screen until the 3-hour cap."""
+    _appkit()
+    _many(folder, 2)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append((delay, fn)))
+    review.skip(folder, [1])
+    win.model.refresh()
+    win.render()
+    assert later == []                                                 # one item still open: stays
+    items_store.update(folder, "i2", status="done")
+    win.model.refresh()
+    win.render()
+    win.render()
+    assert len(later) == 1 and later[0][0] == window.CLOSE_AFTER and later[0][1] == win._auto_close
+    assert "closing" in str(win.notice_label.stringValue())
+
+
+def test_a_failed_item_keeps_the_panel_open(folder, world, monkeypatch):
+    _appkit()
+    seed(folder, text="Send deck", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append(fn))
+    items_store.update(folder, "i1", status="failed", error="Slack is not connected")
+    win.model.refresh()
+    win.render()
+    assert later == [] and not win.model.nothing_left()
+
+
+def test_a_stale_auto_close_spares_a_reopened_panel_and_an_item_that_came_back(folder, world, monkeypatch):
+    """Audit: the 3-second timer closed whatever was registered for the meeting, and closed even after an item
+    had come back."""
+    _appkit()
+    seed(folder, text="Send deck", due=None)
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append(fn))
+    old = window.ReviewWindow(folder)
+    old.build()
+    items_store.update(folder, "i1", status="done")
+    old.model.refresh()
+    old.render()
+    old.close()                                                        # the user pressed Close...
+    new = window.ReviewWindow(folder)                                  # ...and it opened again
+    with window._open_lock:
+        window._open[str(folder)] = new
+    new.build()
+    later[0]()                                                         # the old timer fires
+    assert window._open.get(str(folder)) is new
+    old.close()
+    assert window._open.get(str(folder)) is new                        # an old panel never unregisters a new one
+    later.clear()
+    new.show()
+    new.render()                                                       # all done: a close is scheduled
+    items_store.update(folder, "i1", status="suggested")              # the item comes back
+    new.model.refresh()
+    new.render()
+    later[-1]()
+    assert new.panel.isVisible()
+    with window._open_lock:
+        window._open.pop(str(folder), None)
+
+
+def test_closing_mid_action_keeps_the_process_until_the_item_is_recorded(folder, world, monkeypatch):
+    """Audit: Close while "Do selected" runs ended the review process and cut the send off mid-way."""
+    from mint.tools import meeting_hooks
+    seed(folder, text="Send deck", due=None)
+    assert meeting_hooks._v2_running(folder) is False
+    items_store.update(folder, "i1", status="running")
+    assert meeting_hooks._v2_running(folder) is True
+    real_age = review._age
+    monkeypatch.setattr(review, "_age", lambda item: review.RUNNING_STALE + 1)   # left by a process that died
+    assert meeting_hooks._v2_running(folder) is False
+    monkeypatch.setattr(review, "_age", real_age)
+    items_store.update(folder, "i1", status="done")
+    assert meeting_hooks._v2_running(folder) is False
+
+
+def test_a_cancelled_auto_close_takes_its_notice_back_but_keeps_an_error(folder, world, monkeypatch):
+    _appkit()
+    seed(folder, text="Send deck", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append(fn))
+    items_store.update(folder, "i1", status="done")
+    win.model.refresh()
+    win.render()
+    assert str(win.notice_label.stringValue()) == window.CLOSING_NOTICE
+    items_store.update(folder, "i1", status="suggested")
+    win.model.refresh()
+    win.render()
+    assert str(win.notice_label.stringValue()) == "" and not win._closing
+    win.model.notice = "Slack is not connected"
+    win._stand_down()
+    assert win.model.notice == "Slack is not connected"
+
+
+def test_the_review_process_waits_for_receipts_still_waiting_on_the_notes(folder, world, monkeypatch):
+    """Audit: the panel closed itself while the receipts waited for the notes worker; the process quit and the
+    "Done after the meeting" section was never written."""
+    from contextlib import contextmanager
+
+    from mint.tools import meeting_hooks, meetings
+    seed(folder, text="Send deck", due=None)
+    items_store.update(folder, "i1", status="done", receipt="Sent")
+    timers = []
+    monkeypatch.setattr(review.threading, "Timer", lambda t, fn: type("T", (), {
+        "daemon": True, "start": lambda self: timers.append(fn)})())
+    real_lock = meetings.notes_lock
+
+    @contextmanager
+    def busy(folder):
+        yield False
+    monkeypatch.setattr(meetings, "notes_lock", busy)
+    review.write_receipts(folder)
+    assert meeting_hooks._v2_receipts_pending(folder) is True and timers
+    monkeypatch.setattr(meetings, "notes_lock", real_lock)            # the notes are free again: the retry writes
+    timers[0]()
+    assert meeting_hooks._v2_receipts_pending(folder) is False

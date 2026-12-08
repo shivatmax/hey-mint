@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The meeting action-items panel can be closed:** it has a **Close** button (Esc could not reach it, because the
+  panel never takes focus from the call, so it stayed on screen and on every Space), and it closes by itself a few
+  seconds after every item is done or skipped. A failed item keeps it open.
+
 ## 0.9.8 (2026-12-07)
 
 - **Hey Mint no longer looks broken when it is not:** the menu bar menu says why nothing happens ("Microphone off - Hey Mint

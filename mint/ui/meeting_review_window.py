@@ -4,7 +4,7 @@
 
     [x] Send Sam the deck            You   Fri 12 Dec   [Linear v]   suggested
     [ ] Book the offsite             Alex  -            [Note v]     suggested
-        [Do selected]  [Skip]  [Open notes]                                      (Esc closes)
+        [Do selected]  [Skip]  [Open notes]                                             [Close]
 
 A small floating panel in Mint's style: it never takes focus from the call (non-activating) and never shows
 in screen shares (sharingType none). Rows: a tick, the text (editable), the owner, the due day (a day or words
@@ -135,6 +135,10 @@ class ReviewModel:
                         "selectable": i["status"] not in ("done", "running") and not draft})
         return out
 
+    def nothing_left(self) -> bool:
+        """Every item is done or skipped (skipped ones leave the list): the panel has nothing more to ask."""
+        return all(r["status"] == "done" for r in self.rows())
+
     def row(self, item_id: str) -> dict | None:
         return next((r for r in self.rows() if r["id"] == item_id), None)
 
@@ -219,8 +223,11 @@ ROW_H = 58
 HEAD_H = 54
 FOOT_H = 56
 MAX_ROWS = 8                # rows visible at once: the list scrolls for the rest
+CLOSING_NOTICE = "All handled - closing."
+CLOSE_AFTER = 3.0           # every item done or skipped: the panel closes itself after this many seconds
 _open: dict[str, "ReviewWindow"] = {}
 _open_lock = threading.Lock()
+closed_once = threading.Event()     # a panel was closed in this process: its review process may end now
 
 
 def _make_panel_class():
@@ -260,6 +267,9 @@ def _make_controller_class():
         def skipSelected_(self, sender):
             self.window.skip_selected()
 
+        def closePanel_(self, sender):
+            self.window.close()
+
         def openNotes_(self, sender):
             import subprocess
             subprocess.run(["open", str(self.window.model.notes_path())], capture_output=True, check=False)
@@ -295,6 +305,8 @@ class ReviewWindow:
         self.doc = None
         self.subtitle = None
         self.notice_label = None
+        self.close_button = None
+        self._closing = False                    # every item handled: a close is on its way
         self._sig = None                         # what the built rows are for (ids + the places on offer)
         self._last_commit = (None, 0.0)          # (tag, value) of the last field edit, to drop a doubled one
         self._last_thread = None
@@ -411,6 +423,12 @@ class ReviewWindow:
                 b.setKeyEquivalent_("\r")
             root.addSubview_(b)
             x += width + 8
+        # The panel never takes focus from the call, so Esc usually goes to the app in front, not here: a real
+        # Close button is the way out (8 Dec: a panel with every item skipped stayed on screen, on every Space).
+        close = AppKit.NSButton.buttonWithTitle_target_action_("Close", self.controller, "closePanel:")
+        close.setFrame_(AppKit.NSMakeRect(W - 18 - 80, 8, 80, 26))
+        root.addSubview_(close)
+        self.close_button = close
         self.panel.setContentView_(root)
         self._sig = self._signature(rows)
         self.update(rows)
@@ -502,6 +520,41 @@ class ReviewWindow:
         else:
             self._retries = 0
             self.layout()
+        self._close_when_nothing_left()
+
+    def _nothing_to_ask(self) -> bool:
+        return self.panel is not None and self.model.nothing_left() and self._editing_field() is None
+
+    def _close_when_nothing_left(self):
+        """Every item done or skipped: say so, then close shortly (not under a field being typed in)."""
+        if not self.model.nothing_left():
+            self._stand_down()                   # an item is open again: a pending auto-close stands down
+            return
+        if self._closing or not self._nothing_to_ask():
+            return
+        self._closing = True
+        self.model.notice = CLOSING_NOTICE
+        if self.notice_label is not None:
+            self.notice_label.setStringValue_(self.model.notice)
+        if AppHelper is not None:
+            AppHelper.callLater(CLOSE_AFTER, self._auto_close)
+        else:
+            self._auto_close()
+
+    def _auto_close(self):
+        """The timer: close only if it still holds (an item may have come back, or a field is being typed in)."""
+        if self._closing and self._nothing_to_ask():
+            self.close()
+            self._closing = False
+        else:
+            self._stand_down()
+
+    def _stand_down(self):
+        self._closing = False
+        if self.model.notice == CLOSING_NOTICE:  # a real notice (an error) is left alone
+            self.model.notice = ""
+            if self.notice_label is not None:
+                self.notice_label.setStringValue_("")
 
     def _retry(self):
         self._retry_pending = False
@@ -590,7 +643,9 @@ class ReviewWindow:
         if self.panel is not None:
             self.panel.orderOut_(None)
         with _open_lock:
-            _open.pop(str(self.model.folder), None)
+            if _open.get(str(self.model.folder)) is self:      # a panel opened again since then stays registered
+                _open.pop(str(self.model.folder), None)
+        closed_once.set()
 
 
 def can_show() -> bool:
