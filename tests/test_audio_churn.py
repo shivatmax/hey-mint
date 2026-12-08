@@ -238,6 +238,22 @@ def test_late_completions_after_the_speaking_timeout_report_idle_once(monkeypatc
     assert idles == [1] and not [t for t in timers if t.fn == a._maybe_idle]
 
 
+def test_a_barge_in_reports_idle_exactly_once_so_the_session_reopens_the_mic(monkeypatch):
+    a, _, timers, _ = _make(monkeypatch)
+    idles = []
+    a._on_idle, a._loop = object(), type("L", (), {"call_soon_threadsafe": lambda self, fn: idles.append(1)})()
+    gen = a._speech_gen
+    a.playing, a._pending = True, 2
+    a.player.stop = lambda: None
+    a.flush()                                  # the user cut in (session._flush_playback -> _done_speaking)
+    assert idles == [1] and not a.playing and a._pending == 0
+    a._finished_one(gen)                       # the stopped buffers' completions arrive (stale)
+    a._finished_one(gen)
+    for t in [t for t in timers if t.fn == a._maybe_idle]:
+        t.fire()
+    assert idles == [1]
+
+
 def test_a_rebuild_between_deciding_and_waking_is_not_torn_down(monkeypatch):
     a, engines, _, clock = _make(monkeypatch)
     a.rest()

@@ -1018,13 +1018,13 @@ class VoiceAudio:
             np.frombuffer(buffer.floatChannelData()[0].as_buffer(samples.size), dtype=np.float32)[:] = samples
             with self._lock:
                 self._pending += 1
+                gen = self._speech_gen             # (with the count: a flush between the two would orphan it)
             self.playing = True
             if on_chunk is not None:
                 on_chunk(chunk)
             now = time.monotonic()
             self._speech_until = max(self._speech_until, now) + samples.size / config.RECEIVE_SAMPLE_RATE
             player = self.player
-            gen = self._speech_gen
             player.scheduleBuffer_completionHandler_(buffer, lambda: self._finished_one(gen))
 
     def set_silent(self, on: bool) -> None:
@@ -1048,9 +1048,10 @@ class VoiceAudio:
         self.playing = False
         self._speech_until = 0.0
         self._drop_speech()
-        if self._restart_after_play:           # the user cut in: the rebuild that waited for the last word runs now
-            reason, self._restart_after_play = self._restart_after_play, ""
-            self._schedule_restart(reason)
+        # The stopped buffers' completions are stale now, so nothing else would say "idle": do it once, here (the
+        # session reopens the mic, resets the wake model and the state - also the rebuild that waited for the last
+        # word runs now, see _maybe_idle).
+        self._maybe_idle()
 
     def close(self) -> None:
         with self._build_lock:
