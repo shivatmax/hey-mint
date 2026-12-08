@@ -487,3 +487,36 @@ def test_dotfiles_are_left_out_of_a_listing(tmp_path):
 def test_real_folder_negatives(text):
     _real_folder()
     assert not recent.is_followup(text)
+
+
+def test_continuity_is_one_hop_and_not_for_another_topic():
+    _real_folder()
+    assert recent.is_followup("I just want to recommend from my local movies")
+    assert recent.is_followup("give me three recommendations in the order")           # continues it: one hop
+    recent._state["followup_at"] -= 120
+    assert not recent.is_followup("give me three ideas for dinner")                   # for another topic
+    # the chain does not extend itself: the continuity-only answer above did not re-stamp the window
+    recent._state["followup_at"] = None
+    assert recent.is_followup("I just want to recommend from my local movies")
+    assert recent.is_followup("give me 3 recommendations")
+    recent._state["followup_at"] -= 100                                               # 100 s since the real follow-up
+    assert recent.is_followup("rank them")                                            # named: re-stamps
+    recent._state["followup_at"] -= 100
+    assert recent.is_followup("give me three picks")
+    recent._state["followup_at"] -= 100                                               # 200 s: the window is over
+    assert not recent.is_followup("give me three picks")
+
+
+def test_a_real_followup_does_not_make_an_unrelated_ask_one():
+    _real_folder()
+    assert recent.is_followup("which is the longest movie ever")
+    assert not recent.is_followup("give me 3 ideas for a gift")
+    assert not recent.is_followup("give me three ideas for my dog")
+
+
+def test_continuity_only_asks_never_chain():
+    _real_folder()
+    assert recent.is_followup("I just want to recommend from my local movies")
+    stamp = recent._state["followup_at"]
+    assert recent.is_followup("give me three recommendations in the order")
+    assert recent._state["followup_at"] == stamp                                       # not re-stamped

@@ -79,7 +79,7 @@ _REFERENCE = re.compile(r"\b(those|these|that one|this one|the first|the second|
                         r"from (?:my|the) (?:local |downloaded )?(?:list|folder|files?))\b")
 # "it" and "them" refer back only as the object of an action ("open it", "tell me about them"), not in "what time is it".
 _OBJECT = re.compile(r"\b(?:open|play|read|show|send|share|attach|move|copy|delete|rename|reveal|summari[sz]e|watch|"
-                     r"find|list|check|start|run|put|take|pick|choose|about|from|of|with) (?:me )?(?:it|them)\b")
+                     r"find|list|check|start|run|put|take|pick|choose|rank|rate|sort|order|compare|about|from|of|with) (?:me )?(?:it|them)\b")
 _ONLINE = re.compile(r"\b(web|online|internet|google|search the|look up|latest|news|trending|imdb|rotten|"
                      r"reviews?|agents?|delegate|sub-agent|codex|claude|astra|luna|sage|cody)\b")
 FOLLOWUP_WORDS = 14
@@ -109,6 +109,9 @@ _RANKING = re.compile(r"\b(?:give me (?:the )?(?:top )?(?:two|three|four|five|\d
                       r"(?:two|three|four|five|\d+) (?:recommendations?|suggestions?|picks?|options?|choices)|"
                       r"top (?:two|three|four|five|\d+)\b" + _UNITS + r"|in (?:the )?order(?! to\b)|"
                       r"rank(?:ed|ing)?\b|order also|shortest|longest|biggest|smallest|newest|oldest)")
+_OTHER_TARGET = re.compile(r"\bfor (?:an? |my |our |his |her |their )\w+|"
+                           r"\bfor (?:dinner|lunch|breakfast|brunch|christmas|birthday|work|school|tonight|today|tomorrow)\b")
+_via = threading.local()      # .continuity is True when only the continuity window made the last answer True
 CONTINUITY = 180.0         # seconds after a follow-up in which a bare ranking ask continues it
 RANKING_WORDS = 25
 _WEAK = ("the list", "the folder", "the ones", "the one")      # references that prove little on their own
@@ -276,8 +279,12 @@ def _followup(request: str) -> bool:
     if listing() is not None and count <= RANKING_WORDS and _RANKING.search(text):
         # "rank the cities by population" is not about the listing: it must name it (these, the list, a title, a
         # kind noun) or continue a follow-up from the last few minutes ("recommend from my movies" -> "three, in order").
-        about = bool(_REFERENCE.search(text) or _OBJECT.search(text) or _mentions_listing(text)) or _continuing()
-        return about and not wants_online(text) and not _another_group_is_clear(text)
+        named = bool(_REFERENCE.search(text) or _OBJECT.search(text) or _mentions_listing(text))
+        if not named:
+            if not _continuing() or _OTHER_TARGET.search(text):
+                return False
+            _via.continuity = True               # one hop: this answer does not extend the window
+        return not wants_online(text) and not _another_group_is_clear(text)
     if listing() is not None and count <= CHOOSE_WORDS and _CHOOSE.search(text):
         return not wants_online(text) and not _another_group_is_clear(text)
     return False
@@ -291,8 +298,9 @@ def _continuing() -> bool:
 
 def is_followup(request: str) -> bool:
     """See _followup. A True answer is remembered for CONTINUITY seconds (conversation continuity)."""
+    _via.continuity = False
     found = _followup(request)
-    if found:
+    if found and not getattr(_via, "continuity", False):
         with _lock:
             _state["followup_at"] = time.monotonic()
     return found
