@@ -742,7 +742,7 @@ def _watch_call(rec: dict) -> None:
     stopped playing sound for prefs "meeting_end_grace" seconds, the notes are written in the background. Only
     after a call was seen at all - an in-person recording (just the mic) is stopped by hand."""
     proc = rec["proc"]
-    seen, quiet_since, state = bool(rec.get("in_call")), time.time(), {}
+    seen, quiet_since, state = False, time.time(), {}
     while not rec["eof"].wait(AUTO_STOP_POLL):
         with _lock:
             if _rec is not rec or rec.get("stopping") or proc.poll() is not None:
@@ -751,16 +751,17 @@ def _watch_call(rec: dict) -> None:
             active = _call_active(proc.pid, state)
         now = time.time()
         over = rec.get("call_over_at")          # the call app let go of the mic (call_ended)
-        if active is None:
-            if over and now - over >= end_grace():       # the recorder cannot tell: the call app is gone, so is the call
-                _stop_call_over(rec, now - over)
-                return
-            continue
+        seen = seen or bool(rec.get("in_call"))  # (a call noticed after the recording began belongs to it too)
         if active:
             seen, quiet_since = True, now
             rec.pop("call_over_at", None)
             continue
         grace = end_grace()
+        if over and now - over >= grace:         # the call app let go of the mic, and the recorder does not hear a
+            _stop_call_over(rec, now - over)     # call either (False) or cannot tell (None): the call is over
+            return
+        if active is None:
+            continue
         if seen and now - quiet_since >= grace:
             _stop_call_over(rec, now - quiet_since)
             return
