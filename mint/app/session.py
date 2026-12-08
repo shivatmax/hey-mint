@@ -921,7 +921,10 @@ class Mint:
                 continue                          # Mint's own Google Meet call: its audio is Mint's already
             if not prefs.get("share_mic"):
                 if self._mic_lent_to or self._in_call:
-                    self._call_over()
+                    self._call_over(app_gone=False)      # (sharing off says nothing about the app: it may still hold the mic)
+                from mint.tools import meetings
+                if not meetings.lite_owns():         # a call being tracked still ends: its offer must not go stale
+                    self._meeting_watch_step(None, time.monotonic(), False, app_gone_known=False)
                 continue
             try:
                 users = await asyncio.to_thread(audio_devices.mic_users)
@@ -961,7 +964,10 @@ class Mint:
             if meetings.lite_owns():
                 continue                  # Mint Lite detects, offers and records meetings; this poll only steps aside
             meeting = self._meeting_poll(users, time.monotonic())
-            meet_state = self._meeting_watch_step(meeting, time.monotonic())
+            family = (getattr(self, "_meet_state", None) or {}).get("family") or ""
+            holding = bool(family) and any((meetings.browser_bundle(str(u.get("bundle") or ""))
+                                            or str(u.get("bundle") or "")).lower() == family for u in users)
+            meet_state = self._meeting_watch_step(meeting, time.monotonic(), holding)
             if meet_state:
                 self._offer_meeting_notes(meet_state)
 
@@ -997,36 +1003,50 @@ class Mint:
             threading.Thread(target=look, daemon=True, name="meeting-check").start()
         return meetings.answer_for(getattr(self, "_meet_found", None), getattr(self, "_meet_set", None), users)
 
-    def _meeting_watch_step(self, meeting: dict | None, now: float) -> str:
+    def _meeting_watch_step(self, meeting: dict | None, now: float, holding: bool = False,
+                            app_gone_known: bool = True) -> str:
         """One poll of the meeting detector -> the app name to offer when a meeting has held the mic for
         MEETING_DEBOUNCE seconds (once per call), else ""."""
         from mint.tools import meetings
         state = getattr(self, "_meet_state", None)
         if state is None:
-            state = self._meet_state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0}
+            state = self._meet_state = {"key": "", "since": 0.0, "offered": False, "gone": 0.0, "family": "",
+                                        "hidden": False}
         if meeting is None:
             if state["key"]:
                 state["gone"] = state["gone"] or now
-                if now - state["gone"] >= 30.0:          # one call, not a flickering mic
-                    state.update(key="", since=0.0, offered=False, gone=0.0)
-                    meetings.call_ended()
+                if now - state["gone"] >= 15.0:          # one call, not a flickering mic
+                    if holding:
+                        # still on the mic, only quiet: the offer goes, the call (and its recording) is not over
+                        if not state["hidden"]:
+                            state["hidden"] = True
+                            meetings.call_ended(app_gone=False)
+                        return ""
+                    state.update(key="", since=0.0, offered=False, gone=0.0, family="", hidden=False)
+                    meetings.call_ended(app_gone=app_gone_known)
             return ""
         state["gone"] = 0.0
         if state["key"] != meeting["key"]:
-            state.update(key=meeting["key"], since=now, offered=False)
+            state.update(key=meeting["key"], since=now, offered=False, hidden=False)
+        bundle = str((meeting.get("user") or {}).get("bundle") or "")
+        state["family"] = (meetings.browser_bundle(bundle) or bundle).lower()
+        if state["hidden"]:
+            state["hidden"] = False                      # the same call went on: on again, not offered twice
+            user = meeting.get("user") or {}
+            meetings.call_started(_app_label(user) if meetings.is_native_call_app(bundle) else meeting["name"])
         if state["offered"] or now - state["since"] < meetings.MEETING_DEBOUNCE:
             return ""
         state["offered"] = True
         user = meeting.get("user") or {}
         return _app_label(user) if meetings.is_native_call_app(str(user.get("bundle") or "")) else meeting["name"]
 
-    def _call_over(self) -> None:
+    def _call_over(self, app_gone: bool = True) -> None:
         """The call app let go of the microphone (or sharing was switched off): the usual microphone again."""
         if self._in_call:
             name, self._in_call = self._in_call, ""
             try:
                 from mint.tools import meetings
-                meetings.call_ended()
+                meetings.call_ended(app_gone=app_gone)
             except Exception:
                 pass
             set_mode = getattr(self.audio, "set_mode", None)
@@ -1035,7 +1055,7 @@ class Mint:
             self._print(f"[{name} is done with the microphone - Mint is back to its usual microphone]")
             self._state(self._idle_state())
         if self._mic_lent_to:
-            self._take_mic_back()
+            self._take_mic_back(app_gone)
 
     def _call_mic_check(self, pcm: bytes) -> None:
         """During a call: a call app that takes the microphone for itself leaves everyone else digital
@@ -1079,11 +1099,11 @@ class Mint:
         # The orb itself turns into the recorder (island.py); no notification on top of it.
         self.ui.action("On a call? Tap ● to record it")
 
-    def _take_mic_back(self) -> None:
+    def _take_mic_back(self, app_gone: bool = True) -> None:
         name, self._mic_lent_to = self._mic_lent_to, ""
         try:
             from mint.tools import meetings
-            meetings.call_ended()
+            meetings.call_ended(app_gone=app_gone)
         except Exception:
             pass
         threading.Thread(target=self.audio.resume, daemon=True).start()

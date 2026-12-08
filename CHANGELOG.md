@@ -6,6 +6,22 @@
   asks you a question, a private text card (not in screen shares, never spoken) suggests an answer, first from the call
   so far, then refined with facts from your connected apps or the web. Same question once, rate limited, **Copy** and
   **Dismiss**. Off by default (Settings > Meetings); no process runs while it is off.
+- **A recording now stops when the call ends, in every case:** a recording that belongs to a call (started
+  automatically, from the offer, by voice or from the menu, before or during the call) stops and gets its notes once
+  the call app has let go of the microphone and the recorder agrees the call is over for the usual wait
+  (`meeting_end_grace`); before, a recording started by hand could run on for ever. The offer goes 15 seconds after
+  the call leaves the microphone (was 30), also with call sharing off. A call app that still holds the microphone
+  (a quiet Slack huddle) or a muted browser call is not taken for an ended call, the same call is not offered or
+  auto-started twice, and a recording stopped by hand is not offered again for that call.
+- **The fn (🌐) key sets itself up for dictation:** on a Mac where "Press 🌐 key to" is not "Do Nothing" (it opens emoji or
+  switches the keyboard) or where macOS's own Dictation shortcut is "Press 🌐 twice", Mint now asks one plain question,
+  "Let Mint set the 🌐 key for dictation?", with **Yes, set it** / **Not now** (in the welcome window's Shortcuts step, when Lite
+  starts or Accessibility is granted, and when the emoji picker opens after an fn tap) and sets it itself, with no trip to System
+  Settings. It asks once: a "Not now" is respected, and only the problem happening again asks once more (at most daily).
+- **The notch never looks crashed when Mint is hidden:** a Mint set to "Hidden until needed" showed only the plain
+  black notch (and, with the microphone off, nothing at all), so it looked dead, unlike the resting notch of Mint Ear,
+  which has a small dot. The hidden notch now shows the same dot (a dim ring while the microphone is off), and a
+  click on the resting notch brings a hidden Mint out for the moment instead of loading into a blank notch.
 
 ## 0.9.9 (2026-12-08)
 

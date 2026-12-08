@@ -47,6 +47,7 @@ def scratch(monkeypatch, tmp_path):
     monkeypatch.setattr(meetings, "_view", {"mode": "full"})
     monkeypatch.setattr(meetings, "_held", {})
     monkeypatch.setattr(meetings, "_listeners", [])
+    monkeypatch.setattr(meetings, "guess_title", lambda: "")
     monkeypatch.setattr(meetings, "worker_log", lambda: tmp_path / "worker.log")
     yield folder
     shutil.rmtree(folder, ignore_errors=True)
@@ -70,7 +71,7 @@ class FakeMeetings:
     def call_started(self, app):
         self.calls.append(("call_started", app))
 
-    def call_ended(self):
+    def call_ended(self, app_gone=True):
         self.calls.append(("call_ended",))
 
     def is_recording(self):
@@ -837,3 +838,302 @@ def test_a_later_successful_start_clears_an_old_did_not_start_notice():
     service.problem = ("Could not record", time.time(), None, True)
     service.run_start()
     assert service.problem is None
+
+
+# --- the call ends: whatever was going on, it stops (fix/meeting-stop-on-call-end) -------------------------------------------
+
+class FakeProc:
+    def __init__(self):
+        self.stdin = types.SimpleNamespace(write=lambda t: None, flush=lambda: None)
+        self.pid = 4242
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def live_recording(monkeypatch, in_call):
+    rec = {"proc": FakeProc(), "folder": Path("/nonexistent"), "title": "Weekly sync", "started": time.time(),
+           "eof": threading.Event(), "in_call": in_call}
+    monkeypatch.setattr(meetings, "_rec", rec)
+    stops = []
+    monkeypatch.setattr(meetings, "_finish_recording", lambda r, reason="": stops.append(reason))
+    monkeypatch.setattr(meetings, "_notify", lambda text: None)
+    return rec, stops
+
+
+def wait_for(cond, seconds=3.0):
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.02)
+    return bool(cond())
+
+
+def test_call_end_stops_a_recording_that_belongs_to_the_call(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    meetings.call_started("zoom.us")
+    meetings.call_ended()
+    assert rec.get("call_over_at"), "the recording is not marked: the watch would never stop it"
+    assert stops == [] and meetings.on_call() == {}, "the offer is gone; the recording stops once the recorder agrees"
+
+
+def test_call_end_stops_a_recording_started_by_hand_before_the_call_was_noticed(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    meetings.call_started("Google Meet")          # the call is noticed while the recording runs: it belongs to it
+    assert rec["in_call"] is True
+    meetings.call_ended()
+    assert rec.get("call_over_at")
+
+
+def test_call_end_leaves_an_in_person_recording_alone(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    meetings.call_ended()
+    time.sleep(0.2)
+    assert stops == [] and not rec.get("stopping")
+
+
+def test_detector_ends_the_call_and_its_recording_after_a_short_gap(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    answers = {"users": [{"pid": 7, "bundle": "us.zoom.xos"}], "meeting": ZOOM}
+    clock = [1000.0]
+    det = lite_meetings.Detector(users=lambda: answers["users"], caller=lambda u: answers["meeting"],
+                                 prefs_get={"share_mic": True, "meeting_offer": True}.get, clock=lambda: clock[0],
+                                 away=lambda: False, meetings=meetings, start=lambda: None)
+    monkeypatch.setattr(det, "offer", lambda app, now: meetings.call_started(app))
+    run(det, clock, 40)
+    assert meetings.on_call()
+    answers["users"], answers["meeting"] = [], None
+    run(det, clock, lite_meetings.GONE_AFTER + 6)
+    assert rec.get("call_over_at"), "the call left the microphone but the recording was not marked over"
+    assert meetings.on_call() == {}
+    assert lite_meetings.GONE_AFTER <= 15
+
+
+def test_share_mic_off_still_ends_a_tracked_call():
+    det, fake, answers, clock, _ = detector()
+    run(det, clock, 40)
+    det.prefs_get = {"share_mic": False}.get
+    run(det, clock, 30)
+    assert ("call_ended",) in fake.calls, "the offer would stay up for ever"
+
+
+def test_a_muted_browser_call_is_not_an_ended_call():
+    def tabs(name):
+        return ("Google Meet", "Meet - Weekly sync")
+    key = "com.google.Chrome:Google Meet"
+    found = meetings.meeting_caller([], tabs=tabs, running={"com.google.Chrome"},
+                                    outputs={"com.google.chrome.helper"}, keep=key)
+    assert found and found["key"] == key and found["muted"]
+
+    def left(name):
+        return ("Google Meet", "You left the meeting - Meet")
+    assert meetings.meeting_caller([], tabs=left, running={"com.google.Chrome"},
+                                   outputs={"com.google.chrome.helper"}, keep=key) is None
+    assert meetings.meeting_caller([], tabs=tabs, running={"com.google.Chrome"}, outputs=set(), keep=key) is None
+
+
+def test_the_recorder_side_watch_counts_a_recording_started_inside_a_call_as_seen(monkeypatch):
+    seen = []
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    monkeypatch.setattr(meetings, "_stop", lambda rec, reason="": seen.append(reason) or "Stopped 'x'")
+    monkeypatch.setattr(meetings, "_notify", lambda text: None)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            return self.n > 6
+    rec = {"proc": FakeProc(), "eof": Eof(), "title": "x", "in_call": True}
+    monkeypatch.setattr(meetings, "_rec", rec)
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"]
+
+
+# --- audit round 1: a call app that still holds the mic is never an ended call -------------------------------------------------
+
+SLACK = {"pid": 9, "bundle": "com.tinyspeck.slackmacgap", "name": "Slack"}
+SLACK_CALL = {"key": "com.tinyspeck.slackmacgap", "name": "Slack", "user": SLACK}
+
+
+def slack_detector(monkeypatch, rec_in_call=True):
+    rec, stops = live_recording(monkeypatch, in_call=rec_in_call)
+    answers = {"users": [SLACK], "meeting": SLACK_CALL}
+    clock = [1000.0]
+    det = lite_meetings.Detector(users=lambda: answers["users"], caller=lambda u: answers["meeting"],
+                                 prefs_get={"share_mic": True, "meeting_offer": True}.get, clock=lambda: clock[0],
+                                 away=lambda: False, meetings=meetings, start=lambda: None)
+    det.offer_calls = []
+    monkeypatch.setattr(det, "offer", lambda app, now: (det.offer_calls.append(app), meetings.call_started(app)))
+    return det, answers, clock, rec, stops
+
+
+def test_a_quiet_call_that_still_holds_the_mic_does_not_stop_the_recording(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    run(det, clock, 40)
+    answers["meeting"] = None                      # everyone is quiet: no sound, but Slack still holds the mic
+    run(det, clock, 60)
+    time.sleep(0.3)
+    assert stops == [] and not rec.get("stopping"), "stopped mid-call while Slack held the microphone"
+    assert not rec.get("call_over_at")
+
+
+def test_a_quiet_call_resuming_is_the_same_call_and_never_auto_starts_a_second_recording(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    starts = []
+    det.start = lambda: starts.append(1)
+    run(det, clock, 40)
+    answers["meeting"] = None
+    run(det, clock, 30)
+    answers["meeting"] = SLACK_CALL
+    run(det, clock, 30)
+    assert starts == [] and det.offers == [] and det.offer_calls == ["Slack"], "one offer for the whole call"
+    assert meetings.on_call().get("app") == "Slack", "the call is on again (a manual record belongs to it)"
+
+
+def test_call_end_with_the_app_gone_marks_the_recording_and_the_watch_stops_it_after_the_grace(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    meetings.call_started("zoom.us")
+    meetings.call_ended()                          # the app let go of the mic
+    assert rec.get("call_over_at")
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: None)      # the recorder cannot tell
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            return self.n > 6
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"]
+
+
+# --- audit round 2 ---------------------------------------------------------------------------------------------------------
+
+def test_watch_stops_when_the_call_was_noticed_mid_recording_and_the_recorder_hears_no_call(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)       # the recorder: no call
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            if self.n == 2:
+                meetings.call_started("Slack")       # the detector notices the call: in_call is set mid-recording
+            if self.n == 4:
+                meetings.call_ended()                # the app quits: call_over_at
+            return self.n > 14
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"], "recording never stopped after the call app quit"
+
+
+def test_a_recorder_that_hears_the_call_cancels_the_call_over_mark(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: True)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    rec["call_over_at"] = time.time() - 100
+    rec["eof"] = types.SimpleNamespace(wait=lambda t, n=[0]: (n.__setitem__(0, n[0] + 1), n[0] > 3)[1])
+    meetings._watch_call(rec)
+    assert seen == [] and "call_over_at" not in rec
+
+
+def test_the_full_mint_does_not_mark_a_call_over_while_its_app_holds_the_mic(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    slack = {"key": "com.tinyspeck.slackmacgap", "name": "Slack",
+             "user": {"bundle": "com.tinyspeck.slackmacgap", "name": "Slack", "pid": 9}}
+    mint._meeting_watch_step(slack, 100.0)
+    assert mint._meeting_watch_step(None, 200.0, True) == ""
+    assert mint._meeting_watch_step(None, 220.0, True) == ""
+    assert calls == [False], "a quiet call that still holds the mic must only lose its offer"
+    mint._meeting_watch_step(None, 300.0, False)
+    assert calls == [False, True]
+
+
+def test_the_full_mints_call_over_paths_say_whether_the_app_let_go(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    mint._in_call, mint._mic_lent_to = "Slack", ""
+    mint.audio = types.SimpleNamespace()
+    mint._print = lambda text: None
+    mint._state = lambda *a, **k: None
+    mint._idle_state = lambda: "idle"
+    mint._call_over(app_gone=False)         # call sharing switched off says nothing about the app
+    mint._in_call = "Slack"
+    mint._call_over()                       # the call app stopped capturing
+    assert calls == [False, True]
+
+
+# --- audit round 3 ---------------------------------------------------------------------------------------------------------
+
+def test_a_call_noticed_mid_recording_is_quiet_from_then_not_from_the_watchers_start(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 45)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5 if self.n else 600       # a 10 minute in-person recording first
+            self.n += 1
+            if self.n == 2:
+                meetings.call_started("Slack")
+            return self.n > 4                        # 15 s after the call was noticed: well inside the 45 s grace
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == [], "an in-person recording stopped seconds after a call was noticed"
+
+
+def test_lite_with_call_sharing_off_ends_the_offer_but_does_not_mark_the_recording_over(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    run(det, clock, 40)
+    assert meetings.on_call()
+    det.prefs_get = {"share_mic": False}.get
+    run(det, clock, 30)
+    assert meetings.on_call() == {}, "the offer must not stay up"
+    assert not rec.get("call_over_at"), "sharing off says nothing about the app: no stop mark"
+
+
+def test_the_full_mint_ends_a_stale_offer_when_call_sharing_goes_off(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    slack = {"key": "com.tinyspeck.slackmacgap", "name": "Slack",
+             "user": {"bundle": "com.tinyspeck.slackmacgap", "name": "Slack", "pid": 9}}
+    mint._meeting_watch_step(slack, 100.0)
+    mint._meeting_watch_step(None, 200.0, False, app_gone_known=False)
+    mint._meeting_watch_step(None, 220.0, False, app_gone_known=False)
+    assert calls == [False]

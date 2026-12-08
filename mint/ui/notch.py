@@ -309,6 +309,15 @@ def _white(alpha=1.0):
 
 
 
+def rest_dot(mode: str, hidden: bool, mic_on: bool) -> str | None:
+    """The sign of life on a hidden notch: Mint hidden shows just the black notch, which looks exactly like a dead
+    notch (and unlike Mint Ear's resting notch, which has a dot). "on": a soft mint dot; "mic_off": a dim ring
+    (the microphone is off); None: nothing (the notch shows something else, or Mint is not hidden)."""
+    if not hidden or mode != "plain":
+        return None
+    return "on" if mic_on else "mic_off"
+
+
 def _holding(hud) -> bool:
     """The hold-to-talk keys are down (session.hold_to_talk: state "awake", note "hold")."""
     return getattr(hud, "_note", "") == "hold" and getattr(hud, "_state", "") == "awake"
@@ -462,6 +471,14 @@ class Notch:
         # Mic off: a small crossed-out mic tucked against the little Mint's lower right (it flies with the face).
         self.mic_badge = self._build_mic_badge(host)
         self._crisp(host, 2.0 * PANE_FACE)      # grown into the pane it stays sharp
+        # Hidden: a tiny dot under the camera so the plain notch is visibly alive (the same as Mint Ear's resting dot).
+        dot = Quartz.CALayer.layer()
+        dot.setBounds_(Quartz.CGRectMake(0, 0, 6, 6))
+        dot.setCornerRadius_(3)
+        dot.setPosition_(Quartz.CGPointMake(WIN_W / 2, WIN_H - self.nh + 8))
+        dot.setOpacity_(0.0)
+        box.layer().addSublayer_(dot)
+        self.rest_dot_layer, self._rest_dot_kind = dot, None
         # The wing's ambient light: a soft state-coloured glow behind the face, bleeding into the black (clipped
         # to the island with everything in the box). Under the face, and it flies with it.
         glow = Quartz.CAGradientLayer.layer()
@@ -1178,6 +1195,7 @@ class Notch:
         showing_face = mode != "plain" and not wings and not (scene and self._scene[0] != "composer")
         # The little Mint, a shared element: grown into the Mint pane while it shows, back in the wing otherwise.
         self._place_face("pane" if mode == "home" and getattr(self, "_mint_pane_on", False) else "wing")
+        self._rest_dot(rest_dot(mode, bool(getattr(hud, "hidden", False)), bool(prefs.get("mic"))))
         self._mic_badge(showing_face and self._face_where == "wing" and not prefs.get("mic") and activity is None
                         and state not in ("speaking", "thinking", "working") and not _holding(hud))
         self._show_status(state, activity, alert, mode)
@@ -1218,7 +1236,7 @@ class Notch:
         an agent's news)."""
         island = self._island()
         sign = (getattr(hud, "_state", ""), _holding(hud), getattr(hud, "_activity", None) is not None,
-                getattr(hud, "hidden", False),
+                getattr(hud, "hidden", False), bool(prefs.get("mic")),
                 bool(getattr(getattr(hud, "chat", None), "is_open", False)), self._inside(mouse), self.progress,
                 self.battery_peek_until, self.search_until, self.drag_until, self.music_peek_until,
                 bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"), self._agents_sign())
@@ -2996,6 +3014,30 @@ class Notch:
         host.addSublayer_(badge)
         self._mic_on_face = False
         return badge
+
+    def _rest_dot(self, kind: str | None) -> None:
+        """Paint the hidden notch's sign of life (see rest_dot); only when it changes."""
+        layer = getattr(self, "rest_dot_layer", None)
+        if layer is None or kind == self._rest_dot_kind:
+            return
+        self._rest_dot_kind = kind
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        if kind == "on":
+            mint = AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.24, 0.86, 0.62, 1.0).CGColor()
+            layer.setBackgroundColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.24, 0.86, 0.62, 0.85).CGColor())
+            layer.setBorderWidth_(0)
+            layer.setShadowColor_(mint)
+            layer.setShadowOpacity_(0.9)
+            layer.setShadowRadius_(4)
+            layer.setShadowOffset_(Quartz.CGSizeMake(0, 0))
+        elif kind == "mic_off":
+            layer.setBackgroundColor_(AppKit.NSColor.clearColor().CGColor())
+            layer.setBorderWidth_(1.2)
+            layer.setBorderColor_(AppKit.NSColor.colorWithWhite_alpha_(0.6, 0.75).CGColor())
+            layer.setShadowOpacity_(0.0)
+        layer.setOpacity_(0.0 if kind is None else 1.0)
+        Quartz.CATransaction.commit()
 
     def _mic_badge(self, on: bool) -> None:
         badge = getattr(self, "mic_badge", None)

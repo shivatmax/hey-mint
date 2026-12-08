@@ -423,11 +423,13 @@ def is_native_call_app(bundle: str) -> bool:
         any(low.startswith(p) for p in NATIVE_CALL_APPS)
 
 
-def meeting_caller(users: list[dict], tabs=None, running=None, outputs=None) -> dict | None:
+def meeting_caller(users: list[dict], tabs=None, running=None, outputs=None, keep: str = "") -> dict | None:
     """Which process holding the mic is a MEETING (not a voice assistant, dictation, a recorder)? A native call
     app (a chat app only while it also plays sound), or a browser that is RUNNING while one of its tabs is a
     meeting site. -> {"key", "name", "user"} or None. `users` are audio_devices.mic_users(); `outputs` the
-    lower-cased bundle ids playing sound; `running` the running bundle ids; `tabs` reads a browser's tabs."""
+    lower-cased bundle ids playing sound; `running` the running bundle ids; `tabs` reads a browser's tabs.
+    `keep`: the key of the browser call being tracked - it stays the call while its meeting tab is still open and the
+    browser still plays sound, although the mic was let go (muted), so a muted call is not taken for an ended one."""
     read = tabs or meeting_tab
     outputs = {o.lower() for o in (outputs or ())}
     for user in users:
@@ -450,6 +452,14 @@ def meeting_caller(users: list[dict], tabs=None, running=None, outputs=None) -> 
         site, _title = read(BROWSER_NAMES[parent])
         if site:
             return {"key": f"{parent}:{site}", "name": site, "user": user}
+    if keep and ":" in keep:
+        parent, _, held = keep.partition(":")
+        if parent in BROWSER_NAMES and any(o.startswith(parent.lower()) for o in outputs) and \
+                parent in (_running_bundles() if running is None else running):
+            site, title = read(BROWSER_NAMES[parent])
+            if site == held and not ENDED_TAB.search(title or ""):
+                return {"key": keep, "name": site, "user": {"bundle": parent, "name": BROWSER_NAMES[parent]},
+                        "muted": True}
     return None
 
 
@@ -502,6 +512,9 @@ def call_started(app: str) -> None:
         if _call.get("app"):
             return
         _call.update(app=app, since=time.time(), title="")
+        if _rec.get("proc") is not None and not _rec.get("stopping"):
+            _rec["in_call"] = True         # recording already, then a call began: the recording belongs to it too
+            _rec.pop("call_over_at", None)
     changed()
 
     def look():
@@ -515,10 +528,16 @@ def call_started(app: str) -> None:
     threading.Thread(target=look, daemon=True, name="meeting-title").start()
 
 
-def call_ended() -> None:
+def call_ended(app_gone: bool = True) -> None:
+    """The call's offer goes. With `app_gone` (the call app let go of the microphone or quit, see
+    lite_meetings.GONE_AFTER) a recording that belongs to the call (started during it, or by it - whoever started
+    it) is marked "call over": _watch_call stops it once the recorder agrees for end_grace() seconds (or cannot tell
+    for that long). A call app that still holds the microphone (a quiet Slack huddle) is not over: no mark."""
     with _lock:
         was = bool(_call)
         _call.clear()
+        if app_gone and _rec.get("in_call") and _rec.get("proc") is not None and not _rec.get("stopping"):
+            _rec.setdefault("call_over_at", time.time())
     if was:
         changed()
 
@@ -731,20 +750,31 @@ def _watch_call(rec: dict) -> None:
         with pools.pool():                  # (this thread has no autorelease pool: CoreAudio / AppKit calls leaked)
             active = _call_active(proc.pid, state)
         now = time.time()
-        if active is None:
-            continue
+        over = rec.get("call_over_at")          # the call app let go of the mic (call_ended)
+        if rec.get("in_call") and not seen:      # a call noticed after the recording began belongs to it too: it
+            seen, quiet_since = True, now        # is quiet from now, not from when the watcher started
         if active:
             seen, quiet_since = True, now
+            rec.pop("call_over_at", None)
             continue
         grace = end_grace()
-        if seen and now - quiet_since >= grace:
-            log.info("no call for %d s: stopping the recording", now - quiet_since)
-            text = _stop(rec, reason="the call ended")
-            if text.startswith("Stopped"):
-                _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}' - nothing has "
-                        f"used the microphone or played call sound for {_duration(grace)}. Writing the "
-                        "transcript and notes now. (Tell the user briefly.)")
+        if over and now - over >= grace:         # the call app let go of the mic, and the recorder does not hear a
+            _stop_call_over(rec, now - over)     # call either (False) or cannot tell (None): the call is over
             return
+        if active is None:
+            continue
+        if seen and now - quiet_since >= grace:
+            _stop_call_over(rec, now - quiet_since)
+            return
+
+
+def _stop_call_over(rec: dict, quiet: float) -> None:
+    log.info("no call for %d s: stopping the recording", quiet)
+    text = _stop(rec, reason="the call ended")
+    if text.startswith("Stopped"):
+        _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}' - nothing has "
+                f"used the microphone or played call sound for {_duration(quiet)}. Writing the "
+                "transcript and notes now. (Tell the user briefly.)")
 
 
 # --- The small recorder (island.py) -------------------------------------------------------------
@@ -841,7 +871,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
     with _lock:
         rec.pop("starting", None)
         rec.update(proc=proc, folder=folder, title=title, started=time.time(), warnings=[], levels={},
-                   eof=threading.Event())
+                   eof=threading.Event(), in_call=bool(_call.get("app")))
     mark_recording_here(True)
     changed()
     threading.Thread(target=_reader, args=(rec, started), daemon=True, name="meeting-recorder").start()

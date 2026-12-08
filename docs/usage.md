@@ -366,7 +366,13 @@ password, key or card number, is never kept, and Mint never pastes into a passwo
 ### Meeting notes (no bot joins your call)
 
 Click **Record meeting** in the menu bar, or say "take notes of this meeting". Mint records silently
-until you click **Stop recording**, or say "stop recording" once the call is over.
+until you click **Stop recording**, or say "stop recording" - or until the call ends: when the call app lets go of
+the microphone (you left, or it quit) the offer goes away within about 15 seconds, and a recording of that call
+stops once nothing of the call is left for the "meeting_end_grace" time (45 seconds by default) and its notes are
+written - whether Mint started it by itself, you clicked Record, or you started it by voice. A call app that still
+holds the microphone (a quiet Slack huddle) is not an ended call, and a muted browser call counts as on while its
+tab is open and playing sound.
+An in-person recording (no call) only stops when you stop it.
 
 - **Mint turns into a recorder on calls:** see "The island" below - on a call the orb becomes a small
   black capsule with a glowing record button and switches for your mic and for video (the call's window
@@ -543,6 +549,12 @@ click it to open the chat.
 - **Settings ▸ Shortcuts:** click a shortcut and press the keys (Esc cancels); dictation also takes one
   modifier on its own (Right ⌥/⌘/⌃/⇧, fn). A hold of that key with any other key pressed is typing, not
   dictation. `mint/core/hotkeys.py` (Carbon press+release; `ModifierHold` for single modifiers).
+- **fn as the dictation key:** if macOS gives the 🌐 key another job (Settings ▸ Keyboard ▸ "Press 🌐 key to" not Do Nothing, or
+  the Dictation shortcut "Press 🌐 twice"), Mint asks "Let Mint set the 🌐 key for dictation?" (`mint/ui/fn_offer.py`): in the
+  welcome window, when Lite starts or Accessibility is granted, and when the emoji picker opens after an fn tap. Yes writes
+  `AppleFnUsageType 0` (and turns the fn Dictation shortcut off) and runs `activateSettings -u`. The answer is kept in
+  `settings.json` (`fn_offer`): "Not now" is not asked again, except when the problem happens again (at most daily).
+  Settings ▸ Dictation keeps a Fix it button.
 - **Settings ▸ Dictation ▸ Recent dictations / See all:** each dictation is the date, a small grey line with how
   long it was, the model and the time it took, and the text across the full width (cut after three lines; hover for
   all of it). Small icons copy it (a green check says it did), transcribe it again from its recording, or delete it.
@@ -1045,7 +1057,7 @@ target is found in the front window), `harness_probe_attrs {"role": "AXRow"}`,
 | "macOS did not let Mint read it" | System Settings ▸ Privacy & Security ▸ Files and Folders ▸ Mint |
 | The menu says "Microphone off - Hey Mint can't hear you" | The microphone setting is off (Settings ▸ Microphone & voice). The menu's **Turn microphone on** row switches it on; the Ear and Mint follow at once. The resting notch shows a grey ring instead of the mint glow while it is off |
 | The menu says "Paused - automations off" and the icon is dimmed | **Pause everything** is on; **Resume everything** in the same menu turns automations back on |
-| "Mint is hidden and the microphone is off" | Both "Hidden until needed" and the microphone are off, so nothing shows and nothing listens: turn the microphone on from the menu |
+| "Mint is hidden and the microphone is off" | Both "Hidden until needed" and the microphone are off, so nothing shows and nothing listens (the notch keeps a small grey ring so you can see Mint is there): turn the microphone on from the menu, or click the notch |
 | Mint "restarts" every few minutes | It does not crash: after `unload_after_minutes` idle it frees its memory and the Ear reloads it on the next wake word (mint.log: "reloaded ... had unloaded itself"). It stays loaded while Settings or any Mint window is open and for 5 minutes after the last one closed. An install or update stops the Ear with SIGTERM; mint.log says `[ear] quitting: SIGTERM (an install ...)` |
 | An orange "did not start" notice on a call | It stays with **Try again** and **Dismiss** until clicked or the call ends. Lite's log says at start whether MintRecorder was found |
 | Meeting recording says the recorder is not installed | Fixed: Mint Lite now finds MintRecorder in the installed Hey Mint.app (it is given `MINT_APP_PATH` like the full Mint). Update the app if it still happens |
