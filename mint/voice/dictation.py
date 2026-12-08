@@ -918,7 +918,10 @@ def _paste(text: str, app_pid=None, before="state") -> str:
         from mint.voice import fn_key
         pid = _state.get("app_pid") if app_pid is None else app_pid
         snapshot = _state.get("picker_before") if before == "state" else before
-        stuck = fn_key.dismiss_picker(pid or None, before=snapshot) == fn_key.STUCK
+        closed = fn_key.dismiss_picker(pid or None, before=snapshot)
+        stuck = closed == fn_key.STUCK
+        if closed is not None:
+            fn_key.picker_seen()                       # our fn tap opened it: offer the one-click fix (asked at most daily)
     except Exception:
         log.debug("emoji picker guard", exc_info=True)
         stuck = True                                    # (unsure what is in front: never paste blind)

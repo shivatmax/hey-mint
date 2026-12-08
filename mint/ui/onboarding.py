@@ -1832,29 +1832,39 @@ class Onboarding:
         return items
 
     def _fn_offer(self, page) -> list:
-        """fn is the dictation key but macOS also opens Emoji & Symbols on it (a tap would open the picker and the text
-        would land in it): offer the one-click fix, below the cards. Never changed without the click."""
+        """fn is the dictation key but macOS gives it another job (emoji picker, input source, its own dictation): ask in
+        plain words, once, below the cards ("Not now" is remembered: fn_key.should_offer). Never changed without the click."""
         from mint.voice import fn_key
-        if (prefs.get("shortcuts") or {}).get("dictate") != "fn" or not fn_key.needs_fix("fn"):
+        if not fn_key.should_offer((prefs.get("shortcuts") or {}).get("dictate"), "auto"):
             return []
-        note = self._label(page, "Use fn only for dictation (macOS also opens emoji on fn)", 80, 548, 560, size=13, rgb=DIM)
-        button = self._pill(page, "Fix it", 660, 542, 120, 32, lambda: None, primary=False, size=13)
+        globe, shortcut = fn_key.problems("fn")
+        note = self._label(page, "Let Mint set the 🌐 key for dictation? (macOS also uses it for emoji)", 80, 548, 480, size=13, rgb=DIM)
+        yes = self._pill(page, "Yes, set it", 560, 542, 120, 32, lambda: None, primary=False, size=13)
+        later = self._pill(page, "Not now", 690, 542, 90, 32, lambda: None, primary=False, size=13)
 
-        def fix():
-            button.label.setStringValue_("Fixing…")
+        def answer(accepted):
+            if not accepted:
+                fn_key.record("declined")
+                note.setStringValue_("OK. You can set it any time in Settings ▸ Dictation.")
+                yes.setHidden_(True)
+                later.setHidden_(True)
+                return
+            yes.label.setStringValue_("Setting…")
 
             def done(state):
                 def show():
                     ok = state in ("fixed", "relogin")
-                    note.setStringValue_("fn now only dictates." if state == "fixed" else
-                                         "Fixed - takes effect after you log out and in." if ok else
+                    fn_key.record("done" if ok else "declined", relogin=state == "relogin")
+                    note.setStringValue_("The 🌐 key now only dictates." if state == "fixed" else
+                                         "Done - takes effect after you log out and in." if ok else
                                          "Couldn't change it: System Settings ▸ Keyboard ▸ “Press 🌐 key to” ▸ Do Nothing.")
-                    button.setHidden_(ok)
-                    button.label.setStringValue_("Fix it")
+                    yes.setHidden_(True)
+                    later.setHidden_(True)
                 AppHelper.callAfter(show)
-            fn_key.fix(done)
-        button.on_click = fix
-        return [note, button]
+            fn_key.fix(done, globe=globe, shortcut=shortcut)
+        yes.on_click = lambda: answer(True)
+        later.on_click = lambda: answer(False)
+        return [note, yes, later]
 
     def _paint_keys(self, key: str, prompt: str = "") -> None:
         card = self.key_cards[key]
