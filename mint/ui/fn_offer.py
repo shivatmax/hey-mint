@@ -61,7 +61,11 @@ def offer(reason: str = "auto", key=None, ask=None, fix=None) -> bool:
         else:
             fn_key.record("declined")
             AppHelper.callAfter(lambda: (ask or _tell)(None, FAILED))
-    (fix or fn_key.fix)(done, globe=globe, shortcut=shortcut)
+    try:
+        (fix or fn_key.fix)(done, globe=globe, shortcut=shortcut)
+    except Exception:
+        fn_key.clear_pending()
+        raise
     return True
 
 

@@ -99,7 +99,7 @@ def problems(key: str, usage="read", hotkeys="read") -> tuple[bool, bool]:
     return needs_fix(key, usage), shortcut_conflict(key, hotkeys)
 
 
-PENDING_FRESH = 180.0      # s: a "pending" answer (dialog open, fix running) counts only this long
+PENDING_FRESH = 3600.0     # s: a "pending" answer counts this long while the process that wrote it lives (a dialog can stay open)
 
 
 def _raw_offer() -> dict:
@@ -108,8 +108,17 @@ def _raw_offer() -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _number(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _alive(pid) -> bool:
     try:
+        if int(pid) <= 0:                 # (kill(0) is our own process group, kill(-1) everyone)
+            return False
         os.kill(int(pid), 0)
         return True
     except PermissionError:
@@ -124,7 +133,10 @@ def _offer(now=None) -> dict:
     value = _raw_offer()
     if str(value.get("answer") or "") != "pending":
         return value
-    age = (time.time() if now is None else now) - float(value.get("at") or 0)
+    try:
+        age = (time.time() if now is None else now) - float(value.get("at"))
+    except (TypeError, ValueError):
+        age = -1.0                        # (an unreadable time: stale)
     if 0 <= age < PENDING_FRESH and _alive(value.get("pid")):
         return value
     prev = value.get("prev")
@@ -147,7 +159,7 @@ def should_offer(key: str, reason: str = "auto", now=None, usage="read", hotkeys
         return False
     if state.get("boot") and str(state["boot"]) == str(boot_time()):
         return False                  # fixed, but it only takes effect after the next log out and in: wait for that
-    return (time.time() if now is None else now) - float(state.get("at") or 0) >= REOFFER_AFTER
+    return (time.time() if now is None else now) - _number(state.get("at")) >= REOFFER_AFTER
 
 
 def boot_time() -> str:

@@ -486,7 +486,7 @@ def test_a_stale_pending_answer_does_not_suppress_the_offer(monkeypatch):
     _raw(monkeypatch, fresh)
     assert not fn_key.should_offer("fn", "auto", now=now, **kw)                # a dialog / fix is really in progress
     assert not fn_key.should_offer("fn", "happened", now=now, **kw)
-    _raw(monkeypatch, {**fresh, "at": now - 400})                              # too old: the process died mid-way
+    _raw(monkeypatch, {**fresh, "at": now - 7200})                            # too old: the process died mid-way
     assert fn_key._offer(now) == prev
     assert fn_key.should_offer("fn", "happened", now=now, **kw)                # declined > a day ago: may ask again
     assert not fn_key.should_offer("fn", "auto", now=now, **kw)                # (back to "declined": respected)
@@ -515,3 +515,45 @@ def test_pending_keeps_the_earlier_record_and_an_exception_puts_it_back(monkeypa
         pass
     assert store["fn_offer"] == {"answer": "done", "at": 1000.0, "boot": "111"}
     assert fn_offer._showing == [False]
+
+
+def test_a_live_pending_survives_a_long_open_dialog_but_not_an_hour(monkeypatch):
+    import os
+    now = 500000.0
+    base = {"answer": "pending", "pid": os.getpid(), "prev": {}}
+    _raw(monkeypatch, {**base, "at": now - 1200})                      # 20 minutes, dialog still open, process alive
+    assert fn_key._offer(now)["answer"] == "pending"
+    assert not fn_key.should_offer("fn", "auto", now=now, usage=2, hotkeys={})
+    _raw(monkeypatch, {**base, "at": now - 7200})
+    assert fn_key._offer(now) == {}
+
+
+def test_alive_rejects_non_positive_and_junk_pids():
+    assert not fn_key._alive(0) and not fn_key._alive(-1) and not fn_key._alive("x") and not fn_key._alive(None)
+
+
+def test_a_malformed_timestamp_is_stale_not_a_crash(monkeypatch):
+    import os
+    _raw(monkeypatch, {"answer": "pending", "at": "soon", "pid": os.getpid(), "prev": {"answer": "declined", "at": "n/a"}})
+    assert fn_key._offer(1000.0)["answer"] == "declined"
+    assert not fn_key.should_offer("fn", "auto", now=1000.0, usage=2, hotkeys={})
+    _raw(monkeypatch, {"answer": "declined", "at": "never"})
+    assert fn_key.should_offer("fn", "happened", now=200000.0, usage=2, hotkeys={})   # at = 0: long ago
+
+
+def test_a_fix_that_raises_clears_the_pending_record(monkeypatch):
+    from mint.core import prefs
+    from mint.ui import fn_offer
+    store = {"fn_offer": {"answer": "declined", "at": 1000.0}}
+    monkeypatch.setattr(prefs, "get", lambda k, *a: store.get(k))
+    monkeypatch.setattr(prefs, "set", lambda k, v: store.__setitem__(k, v))
+    monkeypatch.setattr(fn_key, "problems", lambda key, *a: (True, False))
+    monkeypatch.setattr(fn_key, "should_offer", lambda key, reason="auto", **k: True)
+
+    def boom(done, **k):
+        raise OSError("cannot start the thread")
+    try:
+        fn_offer.offer("happened", key="fn", ask=lambda t, x: True, fix=boom)
+    except OSError:
+        pass
+    assert store["fn_offer"] == {"answer": "declined", "at": 1000.0}
