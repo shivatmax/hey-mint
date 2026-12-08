@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Fix: Mint's voice and the microphone no longer cut out and come back (fewer audio rebuilds).** One evening of
+  hold-to-talk showed 212 "audio: restarting" lines in `mint.log`: the engine was rebuilt every time Mint spoke after
+  the microphone had been off (the key-hold flow), every "the audio setup changed" notice from the engine itself was
+  taken as a real change (or dropped while the engine had really stopped, which the "microphone went silent" watchdog
+  then rebuilt), and a quiet microphone was rebuilt even while Mint was talking. Now resting only stops the engine and
+  waking starts it again in place; a setup notice rebuilds only if the microphone or speaker, or the microphone's
+  format, really changed (a stopped engine is started again in place first); no automatic rebuild or mode switch runs
+  while Mint is speaking (it waits for the last word, unless the speaker itself has gone); the silent-mic watchdog
+  starts the engine again in place before it rebuilds. The 0.9.9 crash protection for real rebuilds is unchanged.
+
 ## 1.0.2 (2026-12-08)
 
 - **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**

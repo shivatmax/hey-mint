@@ -68,6 +68,15 @@ OUT_IDLE = 4.0                # the speaker side (plain-mic mode) pauses after t
 RETIRE_FOR = 10.0             # seconds a replaced engine is kept alive after a rebuild
 VP_SETTLE = 0.2               # seconds between connecting the player and enabling voice processing
 
+# Fewer rebuilds (9 Dec 2026): in one evening of hold-to-talk mint.log had 212 "audio: restarting" lines - the mic
+# "went off" (rest) and was rebuilt from scratch when Mint spoke (50x), the engine's own "configuration changed"
+# notices were taken for real changes (12x) or dropped while it had really stopped, and the watchdog rebuilt a
+# "silent" mic even while Mint was talking. Each rebuild cuts the mic and Mint's voice for ~1-2 s. Now: rest only
+# stops the engine (the graph stays), a notice rebuilds only when the devices or the format really changed, a
+# stopped engine is first started again in place, and no automatic rebuild runs while Mint speaks.
+SILENT_STRIKES = 2            # watchdog: the first silence starts the engine again in place, the next rebuilds it
+DEFER_MAX = 60.0              # a mode switch waits at most this long for Mint to finish speaking
+
 # Quiet bypass (Dec 2026, battery). With the voice lock on (and no plain-mic voiceprint) voice processing has to run
 # while Mint waits for "Hey Mint": the voiceprint was recorded through it. Running, its DSP cost ~25% of a core
 # (measured: plain mic 0.8%, voice processing 25%, voice processing bypassed 4.3%), mostly for silence. Bypassing it
@@ -138,7 +147,11 @@ class VoiceAudio:
     _retry_after = 0.0
     degraded = False
     on_degraded = None                         # callback(audio), once per run of failures
-    _retired: list | None = None               # [(token, (engine, out_engine, player, mic))] (RETIRE_FOR)
+    _restart_after_play = ""                   # class defaults too, for engines made without __init__ (tests)
+    _built_for = None
+    _silent_strikes = 0
+    playing = False
+    _retired: list | None = None              # [(token, (engine, out_engine, player, mic))] (RETIRE_FOR)
 
     def __init__(self, echo: str = "auto", input_uid: str = "", output_uid: str = "", defer: bool = False,
                  quiet_asleep: bool = True) -> None:
@@ -171,6 +184,9 @@ class VoiceAudio:
         self._started = False
         self._last_tap = 0.0
         self._restart_pending = False
+        self._restart_after_play = ""          # a rebuild that waits for Mint to finish speaking (its reason)
+        self._built_for: tuple | None = None   # (input id, output id) the running graph was built for
+        self._silent_strikes = 0
         self._settle_until = 0.0               # our own rebuild's notifications, ignored
         self._closed = False
         # Quiet bypass (QUIET_FOR): the session sets idle_ok while it only waits for the wake word (session._on_audio).
@@ -240,6 +256,7 @@ class VoiceAudio:
         # period begins here.
         self._settle_until = time.monotonic() + 2.5
         in_id, out_id = self._devices()
+        self._built_for = (in_id, out_id)
         out = audio_devices.describe(out_id)
         self.private_output = audio_devices.is_private_listening(out)
         want_vp = self._wants_echo_cancel()
@@ -363,15 +380,23 @@ class VoiceAudio:
         wait = max(0.0, MIN_GAP - (time.monotonic() - self._restarted_at))
         self._switching = True
 
-        def switch() -> None:
+        def switch(waited: float = 0.0) -> None:
+            again = False
             try:
                 with self._build_lock:
                     if self._closed or self.suspended or self.resting or \
                             self._wants_echo_cancel() == self.echo_cancelled:
                         return                 # changed again meanwhile, or not needed any more
+                if self.playing and waited < DEFER_MAX:
+                    again = True               # never cut Mint's reply for a mode change: after the last word
+                    retry = threading.Timer(0.5, switch, args=(waited + 0.5,))
+                    retry.daemon = True
+                    retry.start()
+                    return
                 self.restart(reason)
             finally:
-                self._switching = False
+                if not again:
+                    self._switching = False
         timer = threading.Timer(wait, switch)
         timer.daemon = True
         timer.start()
@@ -410,7 +435,7 @@ class VoiceAudio:
             "echo cancellation off (headphones)" if self.private_output else "echo cancellation off")
         return f"mic {name(in_id)}, speaker {name(out_id)}, {mode}"
 
-    def _teardown(self) -> None:
+    def _teardown(self, keep_observers: bool = False) -> None:
         try:
             self.mic.removeTapOnBus_(0)        # always: a start that failed half-way leaves its tap behind
         except Exception:
@@ -421,11 +446,11 @@ class VoiceAudio:
                 self.out_engine.stop()
         except Exception:
             pass
-        if self._observers:
+        if self._observers and not keep_observers:
             center = _notification_center()
             for observer in self._observers:
                 center.removeObserver_(observer)
-        self._observers = []
+            self._observers = []
         self._started = False
         with self._lock:
             self._pending = 0
@@ -529,15 +554,86 @@ class VoiceAudio:
                     log.exception("on_reconfigure failed")
 
     def _schedule_restart(self, reason: str, device_change: bool = False) -> None:
-        """From any thread; several notifications in a burst make one restart. A real device change (a mic plugged
-        in) is "something changed": it ends the back-off and the given-up state and tries again."""
+        """From any thread; several notifications in a burst make one check. A real device change (a mic plugged
+        in) is "something changed": it ends the back-off and the given-up state and tries again. The check
+        (_after_notice) comes after the engine's own settling time, so a notice posted while the engine was
+        starting is looked at then instead of being dropped (it may have stopped it)."""
         if device_change and not (self._closed or self.suspended or self.resting):
             self._failed_rounds, self._retry_after, self.degraded = 0, 0.0, False
         if self._closed or self._restart_pending or self.suspended or self.resting or self._restarting \
-                or time.monotonic() < self._settle_until or not self._may_retry():
+                or not self._may_retry():
             return
         self._restart_pending = True
-        threading.Timer(0.5, lambda: self.restart(reason)).start()
+        wait = max(0.5, self._settle_until - time.monotonic())
+        timer = threading.Timer(wait, lambda: self._after_notice(reason))
+        timer.daemon = True
+        timer.start()
+
+    def _speaking(self) -> bool:
+        """Mint is talking and the speaker it talks through is still there: nothing automatic may cut it."""
+        return bool(self.playing or self._pending) and not self._output_gone()
+
+    def _output_gone(self) -> bool:
+        """The speaker the graph was built for has vanished (unplugged): the only reason to rebuild mid-speech."""
+        built = self._built_for
+        if not built or built[1] is None:
+            return False
+        try:
+            return audio_devices.describe(built[1]) is None
+        except Exception:
+            return False
+
+    def _setup_changed(self) -> bool:
+        """Did the devices or the microphone's format really change since the graph was built?"""
+        try:
+            if self._built_for is not None and self._devices() != self._built_for:
+                return True
+            return float(self.mic.outputFormatForBus_(0).sampleRate()) != self.in_rate
+        except Exception:
+            return True
+
+    def _engine_running(self) -> bool:
+        try:
+            return bool(self.engine.isRunning())
+        except Exception:
+            return False
+
+    def _resume_engine(self, why: str) -> bool:
+        """Start the stopped engine again with the graph it has (no new engine, no new devices, ~tens of ms). False:
+        it would not start - the caller rebuilds."""
+        with self._build_lock:
+            if self._closed or self.suspended or self.resting or self._deferred:
+                return True
+            try:
+                self._teardown(keep_observers=True)
+                self._start()
+            except Exception as error:
+                log.warning("audio: could not start the engine again (%s): %s", why, error)
+                return False
+            self._restarted_at = time.monotonic()
+        log.info("audio: engine started again in place (%s)", why)
+        return True
+
+    def _after_notice(self, reason: str) -> None:
+        """Timer: the engine posted "the audio setup changed". Rebuild only when it did, and not while Mint speaks."""
+        try:
+            if self._closed or self.suspended or self.resting or self._restarting:
+                return
+            if self._setup_changed():
+                if self._speaking():
+                    self._restart_after_play = reason       # after the last word (_maybe_idle)
+                    return
+                self.restart(reason)
+            elif not self._engine_running():
+                if self._speaking():
+                    self._restart_after_play = reason
+                    return
+                if not self._resume_engine(reason):
+                    self.restart(reason)
+            else:
+                log.info("audio: setup notice ignored, devices and format are as built (%s)", reason)
+        finally:
+            self._restart_pending = False
 
     def configure(self, echo: str | None = None, input_uid: str | None = None,
                   output_uid: str | None = None) -> None:
@@ -570,13 +666,24 @@ class VoiceAudio:
 
     def rest(self) -> None:
         """The mic is off (Mint paused) and nothing is playing: stop the engine. Running, voice processing cost
-        ~15% of a core while listening to nothing (6 Oct). wake() brings it back - for the mic, or to speak."""
+        ~15% of a core while listening to nothing (6 Oct). wake() brings it back - for the mic, or to speak.
+        Only stopped: the graph, devices and notices stay, so waking is a start, not a rebuild (9 Dec: the
+        rebuild on every reply to a hold-to-talk request cut the start of Mint's voice)."""
         with self._build_lock:
             if self.resting or self.suspended or self._closed or self._deferred or self.playing:
                 return
             self.resting = True
-            self._teardown()
+            self._teardown(keep_observers=True)
         log.info("audio resting: the microphone is off")
+
+    def _reusable(self) -> bool:
+        """The stopped graph still fits: same devices, same mode."""
+        try:
+            return (getattr(self, "engine", None) is not None and not self._deferred
+                    and self._built_for == self._devices()
+                    and self._wants_echo_cancel() == self.echo_cancelled)
+        except Exception:
+            return False
 
     def wake(self) -> None:
         with self._build_lock:
@@ -585,6 +692,14 @@ class VoiceAudio:
             self.resting = False
             if self.suspended:
                 return
+            reuse = self._reusable()
+        if reuse and self._resume_engine("the microphone is on again, or Mint speaks"):
+            if self.on_reconfigure is not None:
+                try:
+                    self.on_reconfigure(self)
+                except Exception:
+                    log.exception("on_reconfigure failed")
+            return
         self.restart("the microphone is on again, or Mint speaks")
 
     # --- capture ---------------------------------------------------------------
@@ -592,6 +707,7 @@ class VoiceAudio:
     def _tap(self, buffer, when) -> None:
         """Audio thread: convert to 16 kHz 16-bit mono and hand to the loop."""
         self._last_tap = time.monotonic()
+        self._silent_strikes = 0
         if self.muted or self._loop is None or self._mic_queue is None:
             return
         frames = buffer.frameLength()
@@ -702,6 +818,14 @@ class VoiceAudio:
                     continue                   # backing off, or given up (degraded): the watchdog stays quiet
                 if (self._started and not self.suspended and not self._restart_pending
                         and time.monotonic() - self._last_tap > 3.0):
+                    if self._speaking():
+                        continue               # never cut Mint's voice for a quiet mic: looked at after the last word
+                    self._silent_strikes += 1
+                    if self._silent_strikes < SILENT_STRIKES and await asyncio.to_thread(
+                            self._resume_engine, "the microphone went silent"):
+                        self._last_tap = time.monotonic()
+                        continue               # started again in place: a rebuild only if that did not help
+                    self._silent_strikes = 0
                     await asyncio.to_thread(self.restart, "the microphone went silent")
                 elif not self._started and not self.suspended:
                     await asyncio.to_thread(self.restart, "the microphone was not running")
@@ -728,6 +852,9 @@ class VoiceAudio:
                 return
         self.playing = False
         self._rest_output_later()
+        if self._restart_after_play:
+            reason, self._restart_after_play = self._restart_after_play, ""
+            self._schedule_restart(reason)      # (looked at again: it may not be needed any more)
         if self._relax_after_play:
             self._relax_after_play = False
             if not self.conversation:

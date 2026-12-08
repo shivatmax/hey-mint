@@ -43,7 +43,7 @@ def _audio():
     a._build_lock, a.resting, a.suspended, a._closed, a._deferred, a.playing = threading.RLock(), False, False, \
         False, False, False
     calls = []
-    a._teardown = lambda: calls.append("teardown")
+    a._teardown = lambda keep_observers=False: calls.append("teardown")
     a.restart = lambda reason: calls.append("restart")
     return a, calls
 
@@ -53,7 +53,7 @@ def test_the_audio_engine_rests_while_the_mic_is_off():
     a.rest()
     assert a.resting and calls == ["teardown"]
     a.rest()                                        # once
-    a.wake()
+    a.wake()                                        # no graph to start again: a rebuild
     assert not a.resting and calls == ["teardown", "restart"]
     a.playing = True
     a.rest()                                        # never while Mint is talking
