@@ -210,6 +210,15 @@ class NotchState:
                 self.open.left_at = self.inside_at
         self.tick(now)
 
+    def rest_already(self, now: float) -> bool:
+        """The pointer has been resting on the notch since before this look (Mint was started by hovering it, and the
+        Ear already waited out the dwell): the peek is due now, not another 0.3 s later. True if it was hovering."""
+        if not self.hover or self.open is not None:
+            return False
+        self.armed = True
+        self.hover_at = self.still_at = now - self.T["peek"] - 1e-3
+        return True
+
     def click(self, now: float) -> str:
         """A click on the notch: open it, or fold it back. Returns "opened" or "closed"."""
         self.away = False

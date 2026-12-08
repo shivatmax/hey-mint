@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: hovering the notch did nothing while Mint was resting.** After Mint unloads itself (10 minutes asleep),
+  only a click on the notch brought it back, so hovering looked broken. Now resting the pointer on the notch
+  (a fifth of a second) starts Mint with its hover already open, and a small face appears beside the camera while it
+  loads (a grey ring with a slash if the microphone is off). Nothing is drawn while Mint rests: the camera notch is a
+  hole in the screen, so the face shows beside it.
+
 ## 1.0.0 (2026-12-08)
 
 - **Mint Copilot:** on a call (recorded or not), say "turn on copilot" or press **Copilot** on the call pill. When someone
