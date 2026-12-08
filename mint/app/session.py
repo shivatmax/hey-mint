@@ -4492,14 +4492,33 @@ class Mint:
             # in testing it unloaded 2 minutes after the user opened the console.
             limit = minutes * 60 if self._ever_awake else min(minutes * 60, 120)
             idle = time.monotonic() - max(self._last_active, self._last_voice)
-            if idle < limit or not self._can_unload():
-                continue
+            if idle < limit or not self._can_unload() or self._notch_in_use():
+                continue                    # (on the notch right now: the next look decides)
             self._print(f"[unloading after {idle / 60:.1f} min asleep - Mint Ear listens meanwhile]")
             await asyncio.to_thread(self._unload)
+
+    def _notch_in_use(self) -> bool:
+        try:
+            from mint.app import ear
+            from mint.ui import notch as notch_ui
+            if notch_ui.enabled():
+                st = notch_ui.notch.st
+                return ear.notch_in_use(bool(st.hover), bool(st.is_open))
+        except Exception:
+            log.debug("notch in use", exc_info=True)
+        return False
 
     def _unload(self) -> None:
         from mint.app import ear
         from mint.core import prefs
+        code = ear.UNLOADED
+        try:
+            from mint.ui import notch as notch_ui
+            if notch_ui.enabled():
+                st = notch_ui.notch.st
+                code = ear.unload_code(bool(st.hover), time.monotonic() - st.inside_at)
+        except Exception:
+            log.debug("hover at unload", exc_info=True)
         try:
             if prefs.get("notch_mode"):
                 pass                         # the Ear shows a plain notch, no orb (EarUI.showNotch)
@@ -4519,7 +4538,7 @@ class Mint:
         except Exception:
             log.debug("speech shutdown", exc_info=True)
         logging.shutdown()
-        os._exit(ear.UNLOADED)
+        os._exit(code)
 
     def close(self) -> None:
         for task in list(self._timers):

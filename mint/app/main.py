@@ -386,6 +386,14 @@ def peek_if_hidden(reason: str, hud) -> bool:
     return True
 
 
+def hover_start(reason: str, notch_ui) -> bool:
+    """Mint was started by the pointer resting on the Ear's notch (reason "notch"): its notch opens the hover at once
+    if the pointer is still there. (A click starts it the same way; the pointer is on the notch then too.)"""
+    if reason != "notch" or notch_ui is None or not hasattr(notch_ui, "start_hovered"):
+        return False
+    return bool(notch_ui.start_hovered())
+
+
 def reopen_response(setup_unfinished: bool, resume_setup, fire) -> str:
     """The app opened again while Mint runs (Dock, Spotlight, Launchpad): something visible must answer. Setup not
     finished: setup again, where it was left. Otherwise Settings - the console would show nothing for a Mint that stays hidden."""
@@ -930,6 +938,12 @@ def main() -> int:
             ear_link.send("READY")
         reason = ear_link.reason if ear_link is not None else os.environ.get("MINT_EAR_REASON", "")
         peek_if_hidden(reason, getattr(presence, "hud", None))
+        try:
+            from mint.ui import notch as notch_ui
+            if notch_ui.enabled():
+                hover_start(reason, notch_ui.notch)
+        except Exception:
+            logging.getLogger("mint").debug("hover start", exc_info=True)
         if reason == "console" and not files_waiting:
             presence.fire("console")
         elif reason == "settings":

@@ -111,6 +111,12 @@ def geometry():
     return screen, frame.origin.x + frame.size.width / 2, top, 150.0, max(24.0, bar or 28.0), False
 
 
+def near_zone(mx, my, cx, top, nw, nh) -> bool:
+    """The pointer is over the notch or just beside it (the hover zone: half the notch plus one wing, the camera row
+    and 4 pt under it). Mint Ear's resting notch uses the same numbers (EarUI.hoverZone)."""
+    return abs(mx - cx) < nw / 2 + WING and my > top - nh - 4
+
+
 def island_path(W, H, w, h, ear=EAR, r=10.0):
     """The shape, hanging from the top edge of a WxH box: concave top corners, round bottom
     corners. Always the same list of pieces, so one shape springs smoothly into another."""
@@ -718,6 +724,20 @@ class Notch:
 
     # --- geometry -----------------------------------------------------------------------------
 
+    def start_hovered(self, point=None) -> bool:
+        """Mint was started by hovering the Ear's resting notch: if the pointer is still on it, show the hover at once
+        (the Ear already waited out the dwell). True if it was on the notch."""
+        try:
+            where = point if point is not None else AppKit.NSEvent.mouseLocation()
+            if not near_zone(where.x, where.y, self.cx, self.top, self.nw, self.nh):
+                return False
+            now = time.monotonic()
+            self.st.pointer(True, now, (where.x, where.y))
+            return self.st.rest_already(now)
+        except Exception:
+            log.debug("start_hovered", exc_info=True)
+            return False
+
     def _moved(self) -> None:
         """Screens changed (a display plugged in, resolution): follow the notch."""
         self.screen, self.cx, self.top, self.nw, self.nh, self.real = geometry()
@@ -1011,7 +1031,7 @@ class Notch:
             return                              # calm and nothing it shows changed: no full look (~5 ms)
         island = self._island()
         inside = self._inside(mouse)
-        near_notch = (abs(mouse.x - self.cx) < self.nw / 2 + WING and mouse.y > self.top - self.nh - 4)
+        near_notch = near_zone(mouse.x, mouse.y, self.cx, self.top, self.nw, self.nh)
         st = self.st
         if not self._agents_hooked:
             self._hook_agents()                 # coding agents: the wing, and their alerts (notch_state)

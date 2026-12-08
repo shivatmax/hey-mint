@@ -37,6 +37,13 @@ enum Bundled {
     static let arguments = info["MintArguments"] as? [String] ?? ["--hands-free"]
 }
 let unloadedCode: Int32 = 75
+let unloadedHoveredCode: Int32 = 77       // unloaded while the pointer moved on the notch: start Mint again at once
+
+/// What the Ear does when Mint exits with `status`: 75 = unloaded, listen; 77 = unloaded while the pointer moved on the
+/// notch (mint/app/ear.py unload_code): listen, and start Mint again once. Pure, for checking.
+func unloadOutcome(status: Int32) -> (unloaded: Bool, wakeAgain: Bool) {
+    (status == unloadedCode || status == unloadedHoveredCode, status == unloadedHoveredCode)
+}
 let restartCode: Int32 = 76
 
 final class Controller: NSObject, NSApplicationDelegate {
@@ -262,6 +269,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         } catch {
             Log.write("[ear] could not start Mint: \(error)")
             launching = false
+            ui.clearSign()
             return
         }
         child = process
@@ -311,9 +319,19 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         let unloading = ((Settings.read()["unload_after_minutes"] as? NSNumber)?.doubleValue ?? 0) > 0
-        if status == unloadedCode {
+        let outcome = unloadOutcome(status: status)
+        if outcome.unloaded {
             unloadedBefore = true
             Log.write("[ear] Mint unloaded; listening for the wake word (Mint Ear)")
+            if outcome.wakeAgain {
+                Log.write("[ear] the pointer moved on the notch while Mint unloaded; starting it again")
+                stopListener()
+                listen()
+                DispatchQueue.main.async { [weak self] in
+                    if self?.child == nil { self?.launch(reason: "notch") }
+                }
+                return
+            }
         } else if !unloading {
             // Staying loaded is the setting: bring Mint straight back, as the user
             // left it - a few times, then stop rather than loop.
