@@ -2793,7 +2793,7 @@ def start() -> None:
     _hook()
 
 
-def _changed() -> None:
+def _apply_changes() -> None:
     live = {s.key for s in agent_watch.sessions()}
     if any(key not in live for key in _species):
         _forget_species(live)                       # a session gone for good gives its species back
@@ -2808,6 +2808,11 @@ def _changed() -> None:
         bar.update()
     if _card is not None:
         _card.refresh()
+
+
+CHANGE_WINDOW = 0.12         # a burst of agent changes repaints as one (a one-shot timer, nothing repeating)
+_changed = labels.Coalescer(_apply_changes, CHANGE_WINDOW, time.monotonic,
+                            lambda delay, fn: AppHelper.callLater(delay, fn))
 
 
 def alerts_for(kind: str) -> bool:
@@ -2936,6 +2941,7 @@ _held = {"key": None}           # a session focus() holds; events don't take the
 # notch.py hosts these (wing_view() in its right wing, compact_view() / compact() in the collapsed bar).
 
 WING_W = 32                  # the notch's right wing (notch.WING)
+WING_FACE = 18               # faces are built at this size and scaled (a count change moves and scales, never rebuilds)
 WING_DONE = 2.2              # a finished agent shows its tick this long, then hops away
 WING_FAILED = 8.0            # a failed one keeps its red dot this long
 LEAD_EVERY = 4.0             # the collapsed bar's lead agent changes this often (the waiting ones first)
@@ -2994,6 +3000,7 @@ class _Wing:
         self.size = 0
         self.plus = _text(7.5, AppKit.NSFontWeightHeavy, (1.0, 1.0, 1.0), 0.8)
         self.plus.setAlignmentMode_(Quartz.kCAAlignmentCenter)
+        self.plus.setTruncationMode_(Quartz.kCATruncationNone)
         self.root.addSublayer_(self.plus)
         self._wake = 0
 
@@ -3009,7 +3016,8 @@ class _Wing:
         except Exception:
             log.exception("agents wing update failed")
 
-    def _face(self, s, size):
+    def _face(self, s, scale):
+        size = WING_FACE
         sp = species_of(s.key)
         holder = Quartz.CALayer.layer()
         holder.setBounds_(Quartz.CGRectMake(0, 0, size, size))
@@ -3026,7 +3034,7 @@ class _Wing:
         holder.addSublayer_(ring)
         self.root.addSublayer_(holder)
         return {"holder": holder, "face": face, "ring": ring, "badge": None, "state": None, "mood": None,
-                "step": None, "size": size}
+                "step": None, "size": size, "scale": scale}
 
     def _state(self, f, s) -> None:
         state = "waiting" if s.approval else s.state
@@ -3035,8 +3043,7 @@ class _Wing:
             old, f["state"] = f["state"], state
             if f["badge"] is not None:
                 f["badge"].removeFromSuperlayer()
-            d = 7.0 if state == "done" or size >= 16 else max(4.6, size * 0.42)
-            badge = _badge(state, d)
+            badge = _badge(state, 7.0)
             if badge is not None:
                 badge.setPosition_(Quartz.CGPointMake(size * 0.14, size * 0.86))
                 f["holder"].addSublayer_(badge)
@@ -3067,7 +3074,7 @@ class _Wing:
         if hop and not kinetics.reduce_motion():
             p = holder.position()
             kinetics.basic(holder, "position", (p.x, p.y), (p.x, p.y + 7), 0.38, anim_key="leave-p")
-            kinetics.basic(holder, "transform.scale", 1.0, 0.55, 0.38, anim_key="leave-s")
+            kinetics.basic(holder, "transform.scale", f["scale"], f["scale"] * 0.55, 0.38, anim_key="leave-s")
             kinetics.basic(holder, "opacity", 1.0, 0.0, 0.38, anim_key="leave-o")
         else:
             kinetics.fade(holder, False, 0.2)
@@ -3077,32 +3084,46 @@ class _Wing:
         items = _wing_items()
         _assign_species(ordered())
         size, spots, hidden = _wing_layout(len(items), self.h)
+        scale = size / WING_FACE
         shown = items[:len(spots)]
         keys = [s.key for s in shown]
-        resized = size != self.size
         for key in list(self.faces):
-            if key not in keys or resized:
+            if key not in keys:
                 f = self.faces.pop(key)
-                self._leave(f, hop=f["state"] == "done" and key not in keys)
+                self._leave(f, hop=f["state"] == "done")
         for i, s in enumerate(shown):
             f = self.faces.get(s.key)
             point = spots[i]
             if f is None:
-                f = self._face(s, size)
+                f = self._face(s, scale)
                 self.faces[s.key] = f
                 with _still():
                     f["holder"].setPosition_(Quartz.CGPointMake(*point))
-                kinetics.pop(f["holder"], "snappy" if kinetics.reduce_motion() or resized else "bouncy")
+                    f["holder"].setTransform_(Quartz.CATransform3DMakeScale(scale, scale, 1))
+                if kinetics.reduce_motion():
+                    kinetics.fade(f["holder"], True, 0.18)
+                else:
+                    kinetics.spring(f["holder"], "transform.scale", scale * 0.4, scale, "snappy")
+                    kinetics.basic(f["holder"], "opacity", 0.0, 1.0, 0.14)
             else:
                 old = _now_pos(f["holder"])
                 if abs(old[0] - point[0]) + abs(old[1] - point[1]) > 0.5:
                     _move(f["holder"], old, point)
+                if abs(f["scale"] - scale) > 0.01:     # 1 -> 2 -> 3 faces: the same faces glide and shrink
+                    cur = float((f["holder"].presentationLayer() or f["holder"])
+                                .valueForKeyPath_("transform.scale") or f["scale"])
+                    if kinetics.reduce_motion():
+                        with _still():
+                            f["holder"].setTransform_(Quartz.CATransform3DMakeScale(scale, scale, 1))
+                    else:
+                        kinetics.spring(f["holder"], "transform.scale", cur, scale, "snappy", anim_key="wing-s")
+                f["scale"] = scale
             self._state(f, s)
         with _still():
-            self.plus.setString_(labels.more_text(hidden))
+            self.plus.setString_(f"+{hidden}" if hidden <= 9 else "9+")
             if hidden:
                 x, y = spots[2][0] + 13, spots[2][1]
-                self.plus.setFrame_(Quartz.CGRectMake(x - 7, y - 5, 14, 10))
+                self.plus.setFrame_(Quartz.CGRectMake(x - 8, y - 5, 16, 10))
             self.plus.setOpacity_(1.0 if hidden else 0.0)
         self.size = size
         # Come back when a finished face's moment is over (its tick, then the hop).

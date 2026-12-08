@@ -137,3 +137,30 @@ def stack_step(n: int, height: float, step: float = 18.0, pad: float = 8.0, min_
 def stack_capacity(height: float, pad: float = 8.0, min_step: float = 11.0) -> int:
     """The most faces a column of `height` holds at its tightest."""
     return max(1, int((height - pad) // min_step) + 1)
+
+
+class Coalescer:
+    """Turns a burst of calls into one repaint: the first call runs at once, calls within `window` seconds of it
+    become ONE more run when the window ends. A one-shot timer from `later(delay, fn)`, never a repeating one, so
+    an idle app has nothing ticking (agents appearing or leaving in a burst animate as one change)."""
+
+    def __init__(self, fn, window: float, now, later) -> None:
+        self.fn, self.window, self.now, self.later = fn, window, now, later
+        self.last = -1e9
+        self.pending = False
+
+    def __call__(self) -> None:
+        if self.pending:
+            return
+        wait = self.window - (self.now() - self.last)
+        if wait <= 0:
+            self.last = self.now()
+            self.fn()
+        else:
+            self.pending = True
+            self.later(wait, self._flush)
+
+    def _flush(self) -> None:
+        self.pending = False
+        self.last = self.now()
+        self.fn()

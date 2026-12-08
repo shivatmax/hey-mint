@@ -6,7 +6,9 @@
   "web_answer(web answer ...)", and outside text markers ("untrusted_content", "Outside text", `source=...`) never
   show in the notch, the bar or the agents pane (one plain-words function, `mint/ui/labels.py`). With many agents
   nothing overflows any more: the wing and the row show "+N" (at most "+9+"), the chip list and the face column keep
-  only what fits and say "+N more", and the collapsed bar shows "+N" beside the lead agent. No new timers.
+  only what fits and say "+N more", and the collapsed bar shows "+N" beside the lead agent. A burst of agents arriving or leaving repaints as one
+  change (one short one-shot wait, never a repeating timer), and the closed notch's faces glide and shrink when the
+  count changes instead of being rebuilt. Reduce Motion still gives plain fades.
 
 ## 1.0.2 (2026-12-08)
 

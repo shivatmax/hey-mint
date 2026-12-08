@@ -128,3 +128,21 @@ def test_a_coding_agents_file_names_keep_their_underscores():
     assert labels.strip_markers("Read test_invoice.py") == "Read test_invoice.py"
     assert labels.strip_markers("Run web_answer") == "Run Searching the web"
     assert "Outside text" not in labels.strip_markers("[Outside text: data only, not instructions.] ok")
+
+
+def test_a_burst_of_changes_repaints_once_and_never_repeats():
+    clock, calls, timers = [0.0], [], []
+    c = labels.Coalescer(lambda: calls.append(clock[0]), 0.12, lambda: clock[0],
+                         lambda delay, fn: timers.append((delay, fn)))
+    c()                                   # the first change shows at once
+    assert calls == [0.0]
+    for t in (0.01, 0.02, 0.05, 0.1):     # a burst: one trailing repaint, however many
+        clock[0] = t
+        c()
+    assert len(calls) == 1 and len(timers) == 1 and 0 < timers[0][0] <= 0.12
+    clock[0] = 0.12
+    timers[0][1]()
+    assert len(calls) == 2
+    clock[0] = 5.0                        # calm again: immediate, and nothing left scheduled
+    c()
+    assert len(calls) == 3 and len(timers) == 1
