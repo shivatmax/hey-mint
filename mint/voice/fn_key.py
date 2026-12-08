@@ -8,6 +8,8 @@ lands in the picker's search field: the dictation is lost. Two defences:
     needs_fix(key)        the dictation key is fn and macOS still gives fn another job (AppleFnUsageType != 0)
     fix(done)             the one-click fix, only ever from a click: defaults write ... -int 0, then activateSettings -u
     dismiss_picker(pid)   the paste guard: the picker is open -> Esc it, bring the app dictation started in back
+    should_offer / record the "ask once" memory behind the one-click offer (mint/ui/fn_offer.py asks, in plain words)
+    shortcut_conflict()   macOS's own Dictation shortcut set to "Press 🌐 twice" also fires on Mint's double tap of fn
 
 (Nothing here can swallow the tap itself: NSEvent global monitors only watch, and an event tap that filters fn would
 need more permission and still not stop the system's own globe handling. So: the fix, then the guard.)
@@ -57,6 +59,101 @@ def needs_fix(key: str, usage="read") -> bool:
     return (current_usage() if usage == "read" else usage) != 0
 
 
+SYMBOLIC = "com.apple.symbolichotkeys"     # System Settings ▸ Keyboard ▸ Dictation ▸ Shortcut lives here, as hot key 164
+DICTATION_HOTKEY = "164"
+FN_MASK = 1 << 23                          # NSEventModifierFlagFunction: the third parameter of an fn-based shortcut
+OFFER_KEY = "fn_offer"                     # settings.json: {"answer": "" | "declined" | "done", "at": epoch seconds}
+REOFFER_AFTER = 24 * 3600.0                # after a "Not now", the picker opening again may ask once more, at most daily
+
+
+def dictation_shortcut(hotkeys="read"):
+    """macOS's Dictation shortcut as stored: {"enabled": bool, "parameters": [...]} or None when unset/unreadable."""
+    try:
+        if hotkeys == "read":
+            import Foundation
+            Foundation.CFPreferencesAppSynchronize(SYMBOLIC)
+            hotkeys = Foundation.CFPreferencesCopyAppValue("AppleSymbolicHotKeys", SYMBOLIC)
+        entry = (hotkeys or {}).get(DICTATION_HOTKEY) or (hotkeys or {}).get(int(DICTATION_HOTKEY))
+        if not entry:
+            return None
+        params = [int(x) for x in ((entry.get("value") or {}).get("parameters") or [])]
+        return {"enabled": bool(int(entry.get("enabled", 0))), "parameters": params,
+                "type": str((entry.get("value") or {}).get("type") or "standard")}
+    except Exception:
+        log.debug("reading the dictation shortcut", exc_info=True)
+        return None
+
+
+def shortcut_conflict(key: str = "fn", hotkeys="read") -> bool:
+    """fn is the dictation key and macOS's own Dictation shortcut is on and uses fn (Press 🌐 twice): Mint's tap-twice
+    for hands-free would also start macOS dictation. Only an enabled shortcut with the fn flag counts."""
+    if str(key or "") != "fn":
+        return False
+    found = dictation_shortcut(hotkeys)
+    return bool(found and found["enabled"] and len(found["parameters"]) >= 3 and found["parameters"][2] & FN_MASK)
+
+
+def problems(key: str, usage="read", hotkeys="read") -> tuple[bool, bool]:
+    """(the globe key has another job, macOS's Dictation shortcut uses fn too) for the dictation key `key`."""
+    return needs_fix(key, usage), shortcut_conflict(key, hotkeys)
+
+
+def _offer() -> dict:
+    from mint.core import prefs
+    value = prefs.get(OFFER_KEY)
+    return value if isinstance(value, dict) else {}
+
+
+def should_offer(key: str, reason: str = "auto", now=None, usage="read", hotkeys="read") -> bool:
+    """Ask the user (one click, in plain words) now? reason "auto" (onboarding, Lite's start, a permission step): only
+    while nothing was answered yet. reason "happened" (the picker opened after an fn tap): ask again after a "Not now"
+    (at most once a day) and after an earlier fix that was undone. A "Not now" is otherwise respected: no nagging."""
+    if not any(problems(key, usage, hotkeys)):
+        return False
+    state = _offer()
+    answer = str(state.get("answer") or "")
+    if not answer:
+        return True
+    if reason != "happened":
+        return False
+    if state.get("boot") and str(state["boot"]) == str(boot_time()):
+        return False                  # fixed, but it only takes effect after the next log out and in: wait for that
+    return (time.time() if now is None else now) - float(state.get("at") or 0) >= REOFFER_AFTER
+
+
+def boot_time() -> str:
+    """When this Mac started (kern.boottime), "" when unknown. A log out and in does not change it, so a "relogin" fix is
+    only waited for until the next restart; after that the daily limit is the only guard."""
+    try:
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=3).stdout
+        return out.split("sec =")[1].split(",")[0].strip()
+    except Exception:
+        return ""
+
+
+def record(answer: str, now=None, relogin: bool = False) -> None:
+    """Remember the answer ("declined" / "done") in settings.json. relogin: the fix needs a log out and in: remember this
+    boot, so the picker opening meanwhile does not ask again."""
+    from mint.core import prefs
+    value = {"answer": answer, "at": time.time() if now is None else now}
+    if relogin:
+        value["boot"] = boot_time()
+    prefs.set(OFFER_KEY, value)
+
+
+OFFER_HOOK = None      # set by the process that owns dictation (Lite, the full Mint): hook(reason) asks, on the main thread
+
+
+def picker_seen() -> None:
+    """The paste guard found the picker that our own fn tap opened: the problem is happening, so offer the fix."""
+    hook = OFFER_HOOK
+    if hook is not None:
+        try:
+            hook("happened")
+        except Exception:
+            log.debug("fn offer hook", exc_info=True)
+
+
 def _run(argv: list[str]) -> bool:
     try:
         return subprocess.run(argv, capture_output=True, timeout=15).returncode == 0
@@ -65,13 +162,30 @@ def _run(argv: list[str]) -> bool:
         return False
 
 
-def fix(done=None) -> threading.Thread:
-    """Set "Press 🌐 key to" to Do Nothing. Both commands run on a thread of their own; done(state) is called from it:
-    "fixed" (written and activated), "relogin" (written, but activateSettings failed: it takes effect after the next
-    log out and in) or "failed". Only from a click: never automatic."""
+def _shortcut_off_argv(hotkeys="read") -> list[str] | None:
+    """The defaults command that turns macOS's fn-based Dictation shortcut off, keeping the keys it was set to."""
+    found = dictation_shortcut(hotkeys)
+    if not found or not found["parameters"]:
+        return None
+    numbers = ", ".join(str(n) for n in found["parameters"])          # (every parameter, not only the first three)
+    entry = f"{{ enabled = 0; value = {{ parameters = ({numbers}); type = {found.get('type') or 'standard'}; }}; }}"
+    return [DEFAULTS, "write", SYMBOLIC, "AppleSymbolicHotKeys", "-dict-add", DICTATION_HOTKEY, entry]
+
+
+def fix(done=None, globe: bool = True, shortcut: bool = False) -> threading.Thread:
+    """Set "Press 🌐 key to" to Do Nothing (globe) and, when asked for (shortcut), turn off macOS's own "Press 🌐 twice"
+    Dictation shortcut. All of it runs on a thread of its own; done(state) is called from it: "fixed" (written and
+    activated), "relogin" (written, but activateSettings failed: it takes effect after the next log out and in) or
+    "failed". Only from a click: never automatic."""
     def work():
         state = "failed"
-        if _run([DEFAULTS, "write", DOMAIN, USAGE_KEY, "-int", "0"]):
+        wrote = True
+        if globe:
+            wrote = _run([DEFAULTS, "write", DOMAIN, USAGE_KEY, "-int", "0"])
+        if wrote and shortcut:
+            argv = _shortcut_off_argv()
+            wrote = argv is not None and _run(argv)
+        if wrote:
             state = "fixed" if _run([ACTIVATE, "-u"]) else "relogin"
         if done:
             try:

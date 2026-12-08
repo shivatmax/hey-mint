@@ -326,6 +326,27 @@ class Lite:
         except Exception:
             return True
 
+    def offer_fn_fix(self) -> None:
+        """fn is the dictation key and macOS gives it another job (emoji, input source, its own dictation): one plain question,
+        once (voice/fn_key.should_offer remembers the answer). Also when the picker opens after an fn tap (the paste guard)."""
+        from mint.voice import fn_key
+
+        def ask(reason):
+            from mint.ui import fn_offer
+            fn_offer.hook(reason)
+        fn_key.OFFER_HOOK = ask
+        if self._dictate_is_fn():
+            threading.Timer(4.0, lambda: self.running and self._on_main(self._offer_now)).start()
+
+    @staticmethod
+    def _dictate_is_fn() -> bool:
+        from mint.core import prefs
+        return (prefs.get("shortcuts") or {}).get("dictate") == "fn"
+
+    def _offer_now(self) -> None:
+        from mint.ui import fn_offer
+        fn_offer.at_start()
+
     def on_trust_change(self) -> None:
         """Accessibility may have been granted (the welcome window, System Settings): monitors made before it get no events,
         so the keys are registered again - once."""
@@ -333,6 +354,8 @@ class Lite:
             self.untrusted = False
             say("Accessibility granted: the keys are armed")
             self.register()
+            if self._dictate_is_fn():
+                self._on_main(self._offer_now)         # a permission step just finished: the moment to ask about fn too
 
     def watch_trust(self) -> None:
         from Foundation import NSDistributedNotificationCenter
@@ -549,6 +572,7 @@ class Lite:
         FileWatch(prefs.PATH, prefs.check_file).start()
         self.start_heartbeat()
         threading.Thread(target=dictation.expire_audio, daemon=True, name="lite-expire").start()
+        self.offer_fn_fix()
         self._trimmed = time.monotonic() - self.TRIM_EVERY + 45   # the first hand-back after the start-up burst
 
     def register(self) -> None:

@@ -291,6 +291,9 @@ class Presence:
         if "dictation" in self._lite_owned:
             print("  [dictation: Mint Lite owns the key]", flush=True)
             return
+        from mint.voice import fn_key
+        from mint.ui import fn_offer
+        fn_key.OFFER_HOOK = fn_offer.hook           # the picker opened after an fn tap: offer the one-click fix
         self._dictation_hold = dictation.register(keys, self._hotkeys,
                                                   guard=lambda: not lite_client.owns_dictation())
 

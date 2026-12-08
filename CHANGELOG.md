@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The fn (🌐) key sets itself up for dictation:** on a Mac where "Press 🌐 key to" is not "Do Nothing" (it opens emoji or
+  switches the keyboard) or where macOS's own Dictation shortcut is "Press 🌐 twice", Mint now asks one plain question,
+  "Let Mint set the 🌐 key for dictation?", with **Yes, set it** / **Not now** (in the welcome window's Shortcuts step, when Lite
+  starts or Accessibility is granted, and when the emoji picker opens after an fn tap) and sets it itself, with no trip to System
+  Settings. It asks once: a "Not now" is respected, and only the problem happening again asks once more (at most daily).
+
 ## 0.9.9 (2026-12-08)
 
 - **The meeting action-items panel can be closed:** it has a **Close** button (Esc could not reach it, because the

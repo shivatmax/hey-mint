@@ -274,6 +274,9 @@ def test_settings_row_only_when_fn_needs_it_and_fix_updates_it(monkeypatch):
     monkeypatch.setitem(settings_speech._fn, "state", "")
     monkeypatch.setattr(prefs, "get", lambda k, *a: {"dictate": "fn"} if k == "shortcuts" else None)
     monkeypatch.setattr(fn_key, "current_usage", lambda: 2)
+    monkeypatch.setattr(fn_key, "dictation_shortcut", lambda hotkeys="read": None)     # (never read this Mac's settings)
+    recorded = []
+    monkeypatch.setattr(fn_key, "record", lambda answer, now=None, relogin=False: recorded.append(answer))   # (nor write them)
     assert settings_speech._fn_wanted()
     monkeypatch.setattr(fn_key, "current_usage", lambda: 0)
     assert not settings_speech._fn_wanted()
@@ -293,4 +296,139 @@ def test_settings_row_only_when_fn_needs_it_and_fix_updates_it(monkeypatch):
             break
         time.sleep(0.02)
     assert settings_speech._fn["state"] == "fixed" and len(ran) == 2 and len(refreshed) >= 2
+    assert recorded == ["done"]
     settings_speech._fn["state"] = ""
+
+
+# --- the one-click offer: ask once, in plain words ----------------------------------------------------------------
+
+def _hotkeys(enabled, params):
+    return {"164": {"enabled": enabled, "value": {"parameters": params, "type": "standard"}}}
+
+
+FN_TWICE = [65535, 65535, 8388608]
+
+
+def test_dictation_shortcut_conflict_only_when_enabled_and_on_fn():
+    assert fn_key.shortcut_conflict("fn", hotkeys=_hotkeys(1, FN_TWICE))
+    assert not fn_key.shortcut_conflict("fn", hotkeys=_hotkeys(0, FN_TWICE))                  # switched off
+    assert not fn_key.shortcut_conflict("fn", hotkeys=_hotkeys(1, [65535, 65535, 0]))         # another key
+    assert not fn_key.shortcut_conflict("fn", hotkeys={})
+    assert not fn_key.shortcut_conflict("right_option", hotkeys=_hotkeys(1, FN_TWICE))
+
+
+def _state(monkeypatch, value):
+    monkeypatch.setattr(fn_key, "_offer", lambda: value)
+
+
+def test_offer_is_made_once_then_a_not_now_is_respected(monkeypatch):
+    kw = dict(usage=2, hotkeys={})
+    _state(monkeypatch, {})
+    assert fn_key.should_offer("fn", "auto", **kw)                       # never asked
+    _state(monkeypatch, {"answer": "declined", "at": 1000.0})
+    assert not fn_key.should_offer("fn", "auto", now=1000.0 + 5 * 86400, **kw)       # no nagging at start / onboarding
+    assert not fn_key.should_offer("fn", "happened", now=1000.0 + 3600, **kw)        # not twice in one day
+    assert fn_key.should_offer("fn", "happened", now=1000.0 + 86400 + 1, **kw)       # the problem really happened again
+    _state(monkeypatch, {"answer": "done", "at": 1000.0})
+    assert not fn_key.should_offer("fn", "auto", **kw)
+    assert fn_key.should_offer("fn", "happened", **kw)                   # fixed once, undone since (an OS update)
+
+
+def test_no_offer_without_a_problem(monkeypatch):
+    _state(monkeypatch, {})
+    assert not fn_key.should_offer("fn", "auto", usage=0, hotkeys={})
+    assert not fn_key.should_offer("right_option", "happened", usage=2, hotkeys={})
+    assert fn_key.should_offer("fn", "auto", usage=0, hotkeys=_hotkeys(1, FN_TWICE))  # only the shortcut is in the way
+
+
+def test_fix_also_turns_the_dictation_shortcut_off_with_one_activate(monkeypatch):
+    ran = []
+    monkeypatch.setattr(fn_key, "_run", lambda argv: ran.append(argv) or True)
+    monkeypatch.setattr(fn_key, "dictation_shortcut", lambda hotkeys="read": {"enabled": True, "parameters": FN_TWICE})
+    done = []
+    fn_key.fix(done.append, globe=True, shortcut=True).join(2)
+    assert done == ["fixed"] and len(ran) == 3
+    assert ran[1][:5] == ["/usr/bin/defaults", "write", "com.apple.symbolichotkeys", "AppleSymbolicHotKeys", "-dict-add"]
+    assert ran[1][5] == "164" and "enabled = 0" in ran[1][6] and "8388608" in ran[1][6]
+    assert ran[2][-1] == "-u"
+
+
+def test_pasting_after_an_fn_tap_opened_the_picker_triggers_the_offer(monkeypatch):
+    asked = []
+    monkeypatch.setattr(fn_key, "OFFER_HOOK", asked.append)
+    monkeypatch.setattr(fn_key, "dismiss_picker", lambda pid, **k: fn_key.READY)
+    try:
+        from mint.tools import fastinput
+        from mint.tools import everyday as skills
+    except ImportError:
+        from mint import fastinput, everyday as skills
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(fastinput, "press_key", lambda *a, **k: None)
+
+    class Clip:
+        board = type("B", (), {"clearContents": lambda s: None, "setString_forType_": lambda s, *a: None})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(skills, "_Clipboard", Clip)
+    dictation._state.clear()
+    dictation._state.update(mode="writing", app_pid=9)
+    assert dictation._paste("hi") == dictation.PASTED
+    assert asked == ["happened"]
+    monkeypatch.setattr(fn_key, "dismiss_picker", lambda pid, **k: None)       # no picker: no question
+    asked.clear()
+    dictation._paste("hi")
+    dictation._state.clear()
+    assert asked == []
+
+
+def test_offer_asks_in_plain_words_and_remembers_the_answer(monkeypatch):
+    from mint.ui import fn_offer
+    records, fixes, texts = [], [], []
+    monkeypatch.setattr(fn_key, "should_offer", lambda key, reason: True)
+    monkeypatch.setattr(fn_key, "problems", lambda key, *a: (True, False))
+    monkeypatch.setattr(fn_key, "record", lambda answer, now=None, relogin=False: records.append(answer))
+    assert fn_offer.offer("auto", key="fn", ask=lambda t, x: texts.append(t) or False,
+                          fix=lambda *a, **k: fixes.append(k))
+    assert texts == ["Let Mint set the 🌐 key for dictation?"] and records == ["declined"] and fixes == []
+    records.clear()
+    assert fn_offer.offer("auto", key="fn", ask=lambda t, x: True,
+                          fix=lambda done, **k: (fixes.append(k), done("fixed")))
+    assert fixes == [{"globe": True, "shortcut": False}] and records == ["done"]
+
+
+def test_a_done_answer_is_throttled_too_and_a_relogin_fix_waits_for_the_next_boot(monkeypatch):
+    kw = dict(usage=2, hotkeys={})
+    _state(monkeypatch, {"answer": "done", "at": 1000.0})
+    assert not fn_key.should_offer("fn", "happened", now=1000.0 + 600, **kw)         # fix not in effect yet: no modal per dictation
+    assert fn_key.should_offer("fn", "happened", now=1000.0 + 86400 + 1, **kw)
+    monkeypatch.setattr(fn_key, "boot_time", lambda: "111")
+    _state(monkeypatch, {"answer": "done", "at": 1000.0, "boot": "111"})
+    assert not fn_key.should_offer("fn", "happened", now=1000.0 + 9 * 86400, **kw)   # needs a log out and in: not before that
+    monkeypatch.setattr(fn_key, "boot_time", lambda: "222")
+    assert fn_key.should_offer("fn", "happened", now=1000.0 + 9 * 86400, **kw)
+
+
+def test_existing_installs_without_the_onboarded_flag_still_get_the_start_offer(monkeypatch, tmp_path):
+    from mint.core import prefs
+    from mint.ui import fn_offer
+    asked = []
+    monkeypatch.setattr(fn_offer, "offer", lambda reason, **k: asked.append(reason))
+    monkeypatch.setattr(prefs, "get", lambda k, *a: False if k == "onboarded" else None)
+    monkeypatch.setattr(prefs, "PATH", tmp_path / "missing.json")
+    fn_offer.at_start()
+    assert asked == []                                   # a first run: the welcome window asks
+    (tmp_path / "settings.json").write_text("{}")
+    monkeypatch.setattr(prefs, "PATH", tmp_path / "settings.json")
+    fn_offer.at_start()
+    assert asked == ["auto"]                             # settings from before the flag existed: an existing user
+
+
+def test_shortcut_off_keeps_every_parameter_and_the_type(monkeypatch):
+    monkeypatch.setattr(fn_key, "dictation_shortcut", lambda hotkeys="read": {
+        "enabled": True, "parameters": [65535, 65535, 8388608, 7], "type": "standard"})
+    argv = fn_key._shortcut_off_argv()
+    assert "(65535, 65535, 8388608, 7)" in argv[6] and "type = standard" in argv[6] and "enabled = 0" in argv[6]
