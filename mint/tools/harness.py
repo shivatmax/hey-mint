@@ -1080,11 +1080,13 @@ def _media_title(path: Path) -> str:
     holds (instant: no file is opened). '' when the name has no year to anchor on."""
     stem = recent.strip_release_prefix(path.stem)
     stem = re.sub(r"[._]+", " ", stem) if stem.count(".") > 2 or "_" in stem else stem
-    found = _YEAR.search(" " + stem)
-    if not found:
-        return ""
-    title = " ".join(re.sub(r"[(\[{]", " ", (" " + stem)[:found.start()]).split())
-    if not title:
+    found, title = None, ""
+    for match in _YEAR.finditer(" " + stem):           # a year at the start is the title ('1917 (2019)')
+        title = " ".join(re.sub(r"[(\[{]", " ", (" " + stem)[:match.start()]).split())
+        if title:
+            found = match
+            break
+    if found is None:
         return ""
     quality = _QUALITY.search(stem)
     return f"{title}, {found.group(1)}" + (f", {quality.group(1).lower()}" if quality else "")

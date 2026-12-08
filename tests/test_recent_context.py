@@ -349,7 +349,7 @@ def test_media_title_drops_prefixes():
     ("[YTS.MX] Heat (1995) 1080p.mkv", "heat"), ("Mad.Max - Fury.Road.2015.mkv", "mad max - fury road"),
     ("Star.Wars - A New Hope (1977).mkv", "star wars - a new hope"), ("Mr.Bean - Holiday.mkv", "mr bean - holiday"),
     ("Spider.Man - Homecoming.mkv", "spider man - homecoming"), ("Dr.No - 1962.mkv", "dr no"),
-    ("www.TamilBlasters.cc - Hot Fuzz (2007) 720p.mkv", "hot fuzz"), ("Site.com - 1917 (2019).mkv", "site com"),
+    ("www.TamilBlasters.cc - Hot Fuzz (2007) 720p.mkv", "hot fuzz"), ("Site.com - 1917 (2019).mkv", "1917"),
 ])
 def test_title_reading_keeps_bracket_and_dotted_titles(name, title):
     assert recent._title(name) == title
@@ -377,3 +377,31 @@ def test_two_letter_titles_must_end_the_request():
     recent.note_listing("~/Stuff", ["Up (2009).mkv"], "Stuff", 1)
     assert recent.is_followup("play up") and recent.is_followup("watch up the movie")
     assert not recent.is_followup("play up the volume please")
+
+
+# --- round 7: numeric titles ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name,title", [
+    ("[YTS.MX] 300 (2006).mkv", "300"), ("[YTS.MX] 21 (2008).mkv", "21"), ("[YTS.MX] 1917 (2019).mkv", "1917"),
+    ("www.1TamilMV.cc - 1917 (2019).mkv", "1917"), ("www.site.in - 2012 (2009).mkv", "2012"),
+    ("[REC] (2007).mkv", "rec"), ("[YTS.MX] 1917 1080p.mkv", "1917"),
+])
+def test_numeric_titles_lose_their_release_prefix(name, title):
+    assert recent._title(name) == title
+
+
+@pytest.mark.parametrize("name,shown", [
+    ("[YTS.MX] 300 (2006).mkv", "300, 2006"), ("[YTS.MX] 1917 (2019).mkv", "1917, 2019"),
+    ("www.1TamilMV.cc - 1917 (2019).mkv", "1917, 2019"), ("www.site.in - 2012 (2009).mkv", "2012, 2009"),
+])
+def test_media_title_for_numeric_titles(name, shown):
+    assert harness._media_title(Path(name)) == shown
+
+
+@pytest.mark.parametrize("text", ["play 300", "open 21", "play 1917", "watch 2012"])
+def test_numeric_titles_are_followups(text):
+    names = [harness._listed(Path(n)) for n in ("[YTS.MX] 300 (2006).mkv", "[YTS.MX] 21 (2008).mkv",
+                                                "[YTS.MX] 1917 (2019).mkv", "www.site.in - 2012 (2009).mkv")]
+    recent.note_listing("~/Stuff", names, "Stuff", 4)
+    assert recent.is_followup(text)
+    assert not recent.is_followup("play yts mx")

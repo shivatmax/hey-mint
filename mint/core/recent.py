@@ -131,11 +131,33 @@ _SITE = re.compile(r"^\s*((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:" + "|".join
                    + r")|www\.[a-z0-9.-]+)\s*[-\u2013\u2014]\s+", re.I)
 
 
+def _cut(text: str) -> int:
+    """Where a release name's title ends (the first year, bracket or quality tag), or len(text). A year at the very
+    start is part of the title ('1917 (2019)', '2012 (2009)', '300 1080p'): the cut comes after it."""
+    found = _JUNK.search(text)
+    if found and found.start() == 0 and re.match(r"(?:19|20)\d\d\b", text):
+        found = _JUNK.search(text, found.end())
+    return found.start() if found else len(text)
+
+
+def _head(text: str) -> str:
+    """The title part of a release name: lower case, up to the first year, bracket or quality tag."""
+    low = text.lower().lstrip()
+    return low[:_cut(low)]
+
+
 def _has_title(text: str) -> bool:
     """Real title words are left in `text` (not just a year, a number or release tags)."""
-    cut = _JUNK.search(text.lower())
-    head = text.lower()[:cut.start()] if cut else text.lower()
-    return bool(re.search(r"[a-z]{2}", head))
+    return bool(re.search(r"[a-z]{2}|\d", _head(text)))
+
+
+_GROUPS = {"yts", "yify", "rarbg", "eztv", "ettv", "bollyflix", "vegamovies", "psa", "ion10", "galaxytv", "tgx"}
+
+
+def _looks_like_group(text: str) -> bool:
+    """A release group or site tag ('YTS.MX', 'RARBG', 'x-site'), not a title in brackets ('REC', 'Se7en')."""
+    low = text.lower().strip()
+    return "." in low or "-" in low or low.split(" ")[0] in _GROUPS
 
 
 def strip_release_prefix(name: str) -> str:
@@ -147,10 +169,13 @@ def strip_release_prefix(name: str) -> str:
     found = _BRACKETS.match(text)
     if found:
         rest = text[found.end():]
-        if _has_title(rest):
+        groups = re.findall(r"\[([^\]]*)\]", found.group(1))
+        words = bool(re.search(r"[a-z]{2}", _head(rest)))
+        numbers = _has_title(rest) and not words
+        # '[YTS.MX] 21 (2008)': a number after a release group is the title; '[REC] 2 (2009)': after a title, a sequel.
+        if words or (numbers and groups and _looks_like_group(groups[-1])):
             text = rest
         else:
-            groups = re.findall(r"\[([^\]]*)\]", found.group(1))
             text = f"{groups[-1]} {rest}".strip() if groups else rest
     site = _SITE.match(text)
     if site and _has_title(text[site.end():]):
@@ -164,8 +189,7 @@ def _title(name: str) -> str:
     text = strip_release_prefix(str(name)).lower().split(",")[0].strip().rstrip("/")
     text = re.sub(r"\.[a-z0-9]{2,4}$", "", text)
     text = re.sub(r"[._]+", " ", text)
-    cut = _JUNK.search(text)
-    return " ".join((text[:cut.start()] if cut else text).split()).strip(" -")
+    return " ".join(_head(text).split()).strip(" -")
 
 
 def _mentions_listing(text: str) -> bool:
