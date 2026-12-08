@@ -45,6 +45,15 @@ import threading
 log = logging.getLogger("mint.app.ear")
 
 UNLOADED = 75
+UNLOADED_HOVERED = 77       # unloaded while the pointer moved on the notch: the Ear starts Mint again once
+HOVER_WINDOW = 10.0         # seconds: a move on the notch this recently counts as "while it unloaded"
+
+
+def unload_code(hovering: bool, moved_ago: float) -> int:
+    """The exit code for unloading. A pointer on the notch that MOVED within HOVER_WINDOW seconds (hovering to wake
+    Mint while it was shutting down) makes the Ear start Mint again; one parked there for ages does not (it would
+    reload Mint every idle period)."""
+    return UNLOADED_HOVERED if hovering and moved_ago < HOVER_WINDOW else UNLOADED
 
 
 def managed() -> bool:

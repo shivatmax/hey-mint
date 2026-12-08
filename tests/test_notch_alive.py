@@ -75,3 +75,11 @@ def test_main_starts_the_hover_only_for_the_notch_reason():
     assert app_main.hover_start("notch", ui) is True
     assert app_main.hover_start("wake", ui) is False and app_main.hover_start("notch", None) is False
     assert calls == [1]
+
+
+def test_a_parked_pointer_does_not_reload_mint_but_a_move_during_unload_does():
+    from mint.app import ear
+    assert ear.unload_code(False, 0.0) == ear.UNLOADED                  # nowhere near the notch
+    assert ear.unload_code(True, 600.0) == ear.UNLOADED                 # parked there for ages: no reload loop
+    assert ear.unload_code(True, 2.0) == ear.UNLOADED_HOVERED           # moved on it while unloading: start again
+    assert ear.unload_code(True, ear.HOVER_WINDOW + 0.1) == ear.UNLOADED

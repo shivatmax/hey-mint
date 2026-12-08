@@ -4500,6 +4500,14 @@ class Mint:
     def _unload(self) -> None:
         from mint.app import ear
         from mint.core import prefs
+        code = ear.UNLOADED
+        try:
+            from mint.ui import notch as notch_ui
+            if notch_ui.enabled():
+                st = notch_ui.notch.st
+                code = ear.unload_code(bool(st.hover), time.monotonic() - st.still_at)
+        except Exception:
+            log.debug("hover at unload", exc_info=True)
         try:
             if prefs.get("notch_mode"):
                 pass                         # the Ear shows a plain notch, no orb (EarUI.showNotch)
@@ -4519,7 +4527,7 @@ class Mint:
         except Exception:
             log.debug("speech shutdown", exc_info=True)
         logging.shutdown()
-        os._exit(ear.UNLOADED)
+        os._exit(code)
 
     def close(self) -> None:
         for task in list(self._timers):

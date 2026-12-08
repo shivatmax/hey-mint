@@ -231,8 +231,9 @@ final class EarUI: NSObject {
             self.hoverWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + EarUI.hoverDwell, execute: work)
         }
+        // Only a real move starts a dwell: a pointer parked on the notch while Mint unloads must not reload it
+        // (every idle period, forever). A hover that happened while it unloaded is Mint's to report (exit code 77).
         hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in check() }
-        check()          // a pointer already resting there (Mint just unloaded under it) wakes it again, once
     }
 
     private func stopWatching() {
