@@ -2,4 +2,4 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint: Gemini Live for reasoning and speech, Jev for fast screen control."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
