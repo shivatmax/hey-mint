@@ -69,8 +69,14 @@ def apply(force: bool = False) -> None:
             return
         _applied["key"] = key
     chat = _chat_window()
+    _dressed.clear()
     for window in AppKit.NSApplication.sharedApplication().windows():
         _dress(window, want, chat)
+        try:
+            if int(window.windowNumber()) > 0:
+                _dressed[int(window.windowNumber())] = want
+        except Exception:
+            pass
     _indicator(visible() and not _private)
 
 
@@ -101,13 +107,27 @@ def _dress(window, want, chat=None) -> None:
         log.debug("could not set sharing on a window", exc_info=True)
 
 
+_dressed: dict = {}           # windowNumber -> the sharing type it was dressed with (apply() renews it)
+
+
 def _window_seen(note) -> None:
-    """Any Mint window, the moment it first updates or comes on screen - Settings, the chat, a card, a panel built
-    anywhere, with or without a sharing type of its own - is dressed before the next look of the keeper (which only
-    runs every few seconds, a safety net). No timer: the window's own notification."""
+    """Any Mint window, the moment it first comes on screen, becomes key or is exposed (the notifications fire on a
+    real change only; NSWindowDidUpdate fires for every window on every display pass and is NOT used) - Settings,
+    the chat, a card, a panel built anywhere, with or without a sharing type of its own - is dressed before the
+    keeper's next look (a safety net every few seconds). Known windows return at once."""
     window = note.object()
-    if window is not None:
-        _dress(window, _desired(), _chat_window())
+    if window is None:
+        return
+    want = _desired()
+    try:
+        number = int(window.windowNumber())
+    except Exception:
+        number = -1
+    if number > 0 and _dressed.get(number) == want:
+        return                    # already dressed for this wish: nothing to do (no per-window work on repeats)
+    _dress(window, want, _chat_window())
+    if number > 0:
+        _dressed[number] = want
 
 
 def set_visible(on: bool) -> str:
@@ -245,7 +265,8 @@ def install() -> None:
         log.warning("could not wrap screen capture; Mint may see itself while visible", exc_info=True)
     _keeper = _SharingKeeper.alloc().init()
     center = AppKit.NSNotificationCenter.defaultCenter()
-    for name in (AppKit.NSWindowDidUpdateNotification, AppKit.NSWindowDidChangeOcclusionStateNotification):
+    for name in (AppKit.NSWindowDidBecomeKeyNotification, AppKit.NSWindowDidExposeNotification,
+                 AppKit.NSWindowDidChangeOcclusionStateNotification):
         _observers.append(center.addObserverForName_object_queue_usingBlock_(name, None, None, _window_seen))
     from mint.ui import gfx
     gfx.pace(_pace, "timer", _keeper, "tick:", 1.0, common=True)      # (a tolerance, so macOS may group the wake-ups)

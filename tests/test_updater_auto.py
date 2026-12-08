@@ -297,7 +297,14 @@ def test_a_failed_install_from_the_unload_watch_is_not_retried_every_look(up, mo
     assert updater.unload_gate() == "install"
     updater.install_failed()
     assert updater.unload_gate() == ""                           # no new try, and Mint is not held for it
-    updater._retry_install_now()                                 # (a new check found the update)
+    monkeypatch.setattr(updater, "fetch_release", lambda channel: {})
+    monkeypatch.setattr(updater, "parse_release", lambda raw: dict(OFFER, min_macos=""))
+    monkeypatch.setattr(updater, "_prepare_async", lambda: None)
+    updater._offer = dict(OFFER)
+    updater.check(now=True)                                      # the same update found again: still backed off
+    assert updater.unload_gate() == ""
+    monkeypatch.setattr(updater, "parse_release", lambda raw: dict(OFFER, version="9.9.10", min_macos=""))
+    updater.check(now=True)                                      # a different one: worth trying
     assert updater.unload_gate() == "install"
 
 

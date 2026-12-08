@@ -47,6 +47,16 @@ class NudgeDict(dict):
         super().update(*args, **kwargs)
         poke()
 
+    def popitem(self):
+        out = super().popitem()
+        poke()
+        return out
+
+    def __ior__(self, other):
+        super().update(other)
+        poke()
+        return self
+
     def clear(self):
         super().clear()
         poke()

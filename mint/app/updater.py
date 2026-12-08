@@ -89,6 +89,7 @@ _can_install = None             # the session's "not mid-conversation" check, gi
 _held_since = 0.0               # when an idle unload was first put off for an update (0: not put off)
 _held_last = 0.0                # the last time the unload watch asked (a gap = Mint was busy: the hold starts over)
 _install_failed_until = 0.0     # an install from the unload watch failed: no new try (and no hold) before this time
+_install_failed_for = ""        # the version that failed (the same one found again by a check keeps the back-off)
 INSTALL_RETRY = 3600.0
 UNLOAD_HOLD = 2 * 3600          # an update that cannot install (macOS says no, never idle) holds an unload this long
 
@@ -326,7 +327,8 @@ def check(now: bool = False, background: bool = True) -> str:
         return _state["detail"]
     with _lock:
         _offer = offer
-    _retry_install_now()                          # a fresh look at the update: the unload watch may try it again
+    if offer["version"] != _install_failed_for:
+        _retry_install_now()                      # a different update than the one that failed: try again
     ok, why = packaged(app)
     if not ok:
         _set("available", f"Hey Mint {offer['version']} is out (this is {current}). Download it, then drag it "
@@ -1060,15 +1062,17 @@ def unload_gate() -> str:
 
 
 def _retry_install_now() -> None:
-    global _install_failed_until
-    _install_failed_until = 0.0
+    global _install_failed_until, _install_failed_for
+    _install_failed_until, _install_failed_for = 0.0, ""
 
 
 def install_failed() -> None:
     """The unload watch's install failed (macOS said no, the check failed): not tried again, and Mint not held for
     it, for INSTALL_RETRY seconds - or until the next check finds an update."""
-    global _install_failed_until
+    global _install_failed_until, _install_failed_for
     _install_failed_until = time.monotonic() + INSTALL_RETRY
+    with _lock:
+        _install_failed_for = str((_offer or {}).get("version") or "")
 
 
 def _recover_staged() -> None:

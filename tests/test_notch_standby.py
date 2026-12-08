@@ -212,6 +212,11 @@ def test_tool_state_changes_poke_the_ui_so_the_island_need_not_look(monkeypatch)
     pokes.clear()
     dictation._end("done", text="hi")                        # the pill: shown for 1.8 s, must not be missed
     assert pokes
+    table = nudge.NudgeDict(a=1)
+    pokes.clear()
+    table.popitem()
+    table |= {"b": 2}
+    assert len(pokes) == 2 and table == {"b": 2}
     assert isinstance(teach._saving, nudge.NudgeDict)
     assert all("nudge.poke()" in Path(m.__file__).read_text() for m in (screenrec, trackers, teach))
 
@@ -222,6 +227,7 @@ def test_every_window_is_dressed_for_screen_sharing_the_moment_it_appears(monkey
     from mint.ui import sharing
     monkeypatch.setattr(sharing, "_installed", False)
     monkeypatch.setattr(sharing, "_observers", [])
+    monkeypatch.setattr(sharing, "_dressed", {})
     monkeypatch.setattr(sharing, "_private", 0)
     monkeypatch.setattr(sharing.prefs, "get", lambda key, default=None: False if key == sharing.PREF else default)
     monkeypatch.setattr(sharing, "apply", lambda force=False: None)
@@ -231,11 +237,21 @@ def test_every_window_is_dressed_for_screen_sharing_the_moment_it_appears(monkey
         AppKit.NSMakeRect(-40000, 0, 40, 40), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False)
     try:
         window.setSharingType_(AppKit.NSWindowSharingReadOnly)           # what a new window starts as
-        center.postNotificationName_object_(AppKit.NSWindowDidUpdateNotification, window)
+        window.orderFrontRegardless()
+        center.postNotificationName_object_(AppKit.NSWindowDidExposeNotification, window)
         assert window.sharingType() == AppKit.NSWindowSharingNone
-        window.setSharingType_(AppKit.NSWindowSharingReadOnly)
+        # Known windows return at once: no per-window work on the notifications that repeat (and none at all on
+        # NSWindowDidUpdate, which fires for every window on every display pass).
+        dressed = []
+        real = sharing._dress
+        monkeypatch.setattr(sharing, "_dress", lambda *a: dressed.append(1) or real(*a))
+        for _ in range(30):
+            center.postNotificationName_object_(AppKit.NSWindowDidUpdateNotification, window)
+            center.postNotificationName_object_(AppKit.NSWindowDidChangeOcclusionStateNotification, window)
+        assert dressed == []
+        sharing._dressed.clear()                                 # (the wish changed: apply() starts over)
         center.postNotificationName_object_(AppKit.NSWindowDidChangeOcclusionStateNotification, window)
-        assert window.sharingType() == AppKit.NSWindowSharingNone
+        assert len(dressed) == 1
     finally:
         for observer in sharing._observers:
             center.removeObserver_(observer)
