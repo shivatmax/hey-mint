@@ -146,7 +146,8 @@ class Session:
     @property
     def project(self) -> str:
         if self.app == "mint":
-            return self.title or "Background job"
+            from mint.ui import labels
+            return labels.job_title(self.title, 60) if self.title else "Background job"
         name = os.path.basename(self.cwd.rstrip("/")) if self.cwd else ""
         return name or ("Claude Code" if self.app == "claude" else "Codex")
 

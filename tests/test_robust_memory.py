@@ -134,7 +134,7 @@ def test_a_mic_plugged_in_after_giving_up_tries_again(monkeypatch):
     a = _engine()
     a.degraded, a._failed_rounds, a._retry_after = True, 3, 9e18
     a._schedule_restart("the audio setup changed", device_change=True)
-    assert a._restart_pending and started and not a.degraded
+    assert a._notice_armed and started and not a.degraded
 
 
 def test_a_good_start_clears_the_failures(monkeypatch):

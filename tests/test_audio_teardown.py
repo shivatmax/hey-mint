@@ -128,7 +128,8 @@ def test_waking_from_rest_keeps_the_old_engine_alive_until_after_the_rebuild(mon
     a._start()
     first = engines[0]
     a.rest()
-    a.wake()                                   # the 8 Dec path: rest, then "the microphone is on again"
+    monkeypatch.setattr(audio_vp.audio_devices, "default_device", lambda output: 4 if output else 3)  # (9 Dec: wake
+    a.wake()                                   # only rebuilds when the devices changed; else it starts in place)
     assert len(engines) == 2 and a.engine is engines[1]()
     assert first() is not None                 # not freed while the new engine was being built
 

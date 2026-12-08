@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **A cleaner notch with many agents and web searches.** A background job now reads "Searching the web" instead of
+  "web_answer(web answer ...)", and outside text markers ("untrusted_content", "Outside text", `source=...`) never
+  show in the notch, the bar or the agents pane (one plain-words function, `mint/ui/labels.py`). With many agents
+  nothing overflows any more: the wing and the row show "+N" (at most "+9+"), the chip list and the face column keep
+  only what fits and say "+N more", and the collapsed bar shows "+N" beside the lead agent. A burst of agents arriving or leaving repaints as one
+  change (one short one-shot wait, never a repeating timer), and the closed notch's faces glide and shrink when the
+  count changes instead of being rebuilt. Reduce Motion still gives plain fades.
+- **Fix: Mint's voice and the microphone no longer cut out and come back (fewer audio rebuilds).** One evening of
+  hold-to-talk showed 212 "audio: restarting" lines in `mint.log`: the engine was rebuilt every time Mint spoke after
+  the microphone had been off (the key-hold flow), every "the audio setup changed" notice from the engine itself was
+  taken as a real change (or dropped while the engine had really stopped, which the "microphone went silent" watchdog
+  then rebuilt), and a quiet microphone was rebuilt even while Mint was talking. Now resting only stops the engine and
+  waking starts it again in place; a setup notice rebuilds only if the microphone or speaker, or the microphone's
+  format, really changed (a stopped engine is started again in place first); no automatic rebuild or mode switch runs
+  while Mint is speaking (it waits for the last word, unless the speaker itself has gone); the silent-mic watchdog
+  starts the engine again in place before it rebuilds. The 0.9.9 crash protection for real rebuilds is unchanged.
+- **Fix: a slow web search no longer starts dozens of copies of itself.** The "Reading the web, about 15 seconds" line
+  was sent to the voice model while the search was still running; the Live server took it as you talking over the
+  call and cancelled it, the model asked again, and again (14 runs of one question in 17 seconds). Mint's own notes
+  now wait until the running call has answered, a repeat of a call that is running or was just answered (the same
+  web question in other words) joins it instead of starting new work, at most two background reads of one tool run at
+  once (a third waits its turn), and the answer of a read that went to the background is told to you once, in full. Different requests still
+  run side by side, each under its own task number.
+- **Follow-ups understand what you were just looking at, and answer faster.** Mint now remembers the folder it just
+  listed or opened (`mint.core.recent`): "open it", "recommend from my local movies", "give me three, in order" mean
+  that folder, and the model is told so (and not to search the web or start a sub-agent for it); the context only
+  ever adds the files group and never removes a group the request needs. Folder listings show
+  the title, year and quality of movie files (and play time when Spotlight knows it). The tool router decides
+  from the request's words in a few milliseconds when one group is clearly ahead; any other request waits for a model
+  for at most one second (it used to wait 2 to 4 seconds), with the word match as the fallback.
+
 ## 1.0.2 (2026-12-08)
 
 - **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**

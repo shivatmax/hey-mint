@@ -26,6 +26,7 @@ import AppKit
 from google.genai import types
 
 from mint.app import live
+from mint.core import recent
 from mint.knowledge import memory as membank
 from mint.knowledge import notes
 from mint.knowledge import skills as skillbook
@@ -1031,6 +1032,10 @@ def _gather_context(request: str, want_skill: bool) -> tuple[str, dict | None]:
         memories = memory_job.result()
         groups = route_job.result().groups if route_job else []
     parts = []
+    files = next((f for f, info in tool_diet.FAMILIES.items() if info.get("label") == "files"), None)
+    if (recent.is_followup(request) or files in groups) and (recent_note := recent.snapshot()):
+        print("  [context: what was just listed or opened]", flush=True)
+        parts.append(recent_note)
     if groups and (kit := tool_diet.pack(groups, request, budget=4000)):
         print(f"  [context: tools for {', '.join(groups)}]", flush=True)
         parts.append(kit)
@@ -1141,6 +1146,7 @@ async def _wrapped(core, name: str, args: dict):
     result, image = await core(name, args)
     if prior is not None:
         result = await asyncio.to_thread(_give_front_back, prior, result)
+    recent.note_result(name, result)
 
     if name == "type_text" and result.startswith("FAILED") and "no text field" in result:
         # A menu, popover or dialog is in front (ChatGPT's project picker, in
