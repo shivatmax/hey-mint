@@ -35,7 +35,7 @@ to **agents** that run in the background and report back.
 | `mint.agents` | Background agents | `runtime` (the hub and each agent's tool loop), `registry` (agents.json), `providers` (OpenAI: every agent runs on GPT-6 Luna), `codex` (OpenAI Codex runner), `team` (agents asking agents), `orchestrator` (the tools Gemini uses to delegate) |
 
 `launcher/` holds Mint.app's Swift launcher and **Mint Ear**, which keeps the wake word
-running in about 70 MB while the Python process is unloaded, and the **screen-control engine**
+running in about 70 MB while the Python process is unloaded (Mint exits with code 75 to unload, or 77 when the pointer was on the notch just before: the Ear then starts it again at once; an older Ear treats 77 as an unexpected stop and restarts Mint, which is harmless, and both ship together in the app), and the **screen-control engine**
 (`launcher/engine`, adapted from [jev-use](https://github.com/savka777/jev-use)). The engine
 ships inside Mint.app as `MintEngine`; `mint.tools.desktop` starts it as a child of Mint on the
 first `desktop` goal, so it shares Mint's Accessibility permission, and it quits with Mint.

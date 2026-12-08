@@ -77,9 +77,27 @@ def test_main_starts_the_hover_only_for_the_notch_reason():
     assert calls == [1]
 
 
-def test_a_parked_pointer_does_not_reload_mint_but_a_move_during_unload_does():
+def test_a_pointer_there_long_ago_does_not_reload_mint_but_one_just_there_does():
     from mint.app import ear
-    assert ear.unload_code(False, 0.0) == ear.UNLOADED                  # nowhere near the notch
-    assert ear.unload_code(True, 600.0) == ear.UNLOADED                 # parked there for ages: no reload loop
-    assert ear.unload_code(True, 2.0) == ear.UNLOADED_HOVERED           # moved on it while unloading: start again
-    assert ear.unload_code(True, ear.HOVER_WINDOW + 0.1) == ear.UNLOADED
+    assert ear.unload_code(False, 600.0) == ear.UNLOADED                # long gone: no reload loop
+    assert ear.unload_code(False, 2.0) == ear.UNLOADED_HOVERED          # was on it as Mint shut down: start again
+    assert ear.unload_code(False, ear.HOVER_WINDOW + 0.1) == ear.UNLOADED
+    assert ear.unload_code(True, 0.0) == ear.UNLOADED                   # (hovering now: it never unloads, see below)
+
+
+def test_mint_does_not_unload_while_the_notch_is_hovered_or_open():
+    from mint.app import ear
+    assert ear.notch_in_use(True, False) and ear.notch_in_use(False, True)
+    assert not ear.notch_in_use(False, False)
+
+
+def test_the_unload_loop_postpones_while_the_notch_is_in_use(monkeypatch):
+    from mint.app.session import Mint as Session
+    from mint.ui.notch_state import NotchState
+    st = NotchState()
+    st.hover = True
+    monkeypatch.setattr(notch, "enabled", lambda: True)
+    monkeypatch.setattr(notch.notch, "st", st, raising=False)
+    assert Session._notch_in_use(object.__new__(Session)) is True
+    st.hover = False
+    assert Session._notch_in_use(object.__new__(Session)) is False

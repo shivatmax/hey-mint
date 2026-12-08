@@ -40,6 +40,7 @@ final class EarUI: NSObject {
         _ = name
         if notchMode {
             hideOrb()
+            clearSign()                       // a hover-started Mint that died before READY must not leave its face behind
             notchMicOff = paused
             showNotch()
             styleNotch()
@@ -234,6 +235,15 @@ final class EarUI: NSObject {
         // Only a real move starts a dwell: a pointer parked on the notch while Mint unloads must not reload it
         // (every idle period, forever). A hover that happened while it unloaded is Mint's to report (exit code 77).
         hoverMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in check() }
+    }
+
+    /// Takes the loading face away and lets the next hover wake Mint again (Mint is not loading: it came up, or it died).
+    func clearSign() {
+        sign?.orderOut(nil)
+        sign = nil
+        hoverWork?.cancel()
+        hoverWork = nil
+        hoverWoken = false
     }
 
     private func stopWatching() {

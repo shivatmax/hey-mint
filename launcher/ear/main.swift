@@ -269,6 +269,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         } catch {
             Log.write("[ear] could not start Mint: \(error)")
             launching = false
+            ui.clearSign()
             return
         }
         child = process
