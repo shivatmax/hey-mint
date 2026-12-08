@@ -283,3 +283,30 @@ def test_generic_words_do_not_make_a_followup(text):
 def test_the_users_phrasings_stay_followups(text):
     _movies_folder()
     assert recent.is_followup(text)
+
+
+# --- round 4: titles from real file names, and choosing asks without a kind noun --------------------------------
+
+NAMES = ["The Dark Knight.mkv", "Hot Fuzz Dual Audio 720p BollyFlix.mkv", "Heat.mkv", "Alien.mkv", "Up.mkv",
+         "Invoice March.pdf", "Hot Fuzz, 2007, 720p"]
+
+
+@pytest.mark.parametrize("text", [
+    "open the dark knight", "play hot fuzz", "play Heat", "open alien", "open invoice march", "how long is hot fuzz",
+    "which one should I watch tonight", "what should I watch", "I want something funny to watch",
+    "what's the best one", "pick one for me",
+])
+def test_titles_from_file_names_and_choosing_asks_are_followups(text):
+    recent.note_listing("~/Downloads/Media/Stuff", NAMES, "Stuff", 14, kind="")
+    recent.note_groups([next(f for f, i in tool_diet.FAMILIES.items() if i.get("label") == "files")])
+    assert recent.is_followup(text)
+
+
+@pytest.mark.parametrize("text", [
+    "set up the printer", "set up a timer for five minutes", "what time is it", "show me the weather",
+    "text mom the list", "schedule a meeting with Anna", "tell codex to watch the build",
+    "tell Sam to watch the kids", "pick up milk on the way home", "is the alien movie on tv tonight online",
+])
+def test_short_titles_and_asks_do_not_overreach(text):
+    recent.note_listing("~/Downloads/Media/Stuff", NAMES, "Stuff", 14, kind="")
+    assert not recent.is_followup(text)

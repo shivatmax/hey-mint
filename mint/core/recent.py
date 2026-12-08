@@ -94,10 +94,16 @@ TOPICS = {"video": {"movie", "film", "video", "episode", "cinema"},
 TOPIC_WORDS = 25           # a topic match with the open folder counts in a request this long
 # The request must also ASK something of the listing: choose, recommend, play, open, find, rank, or what to watch.
 _ASKS = re.compile(r"\b(recommend\w*|suggest\w*|pick|choose|which|play|open|find|list|rank\w*|best|top|shortest|"
+                   r"watch|delete|rename|reveal|read|start|how (?:long|big|old) is|tell me about|"
                    r"longest|newest|oldest|biggest|smallest|(?:can|could|should|want to|to) (?:i )?(?:watch|see|hear|"
                    r"listen)|(?:something|anything) to (?:watch|listen))\b")
 _GENERIC_TITLE = {"files", "file", "downloads", "documents", "desktop", "folder", "stuff", "media", "show", "watch",
                   "note", "notes", "report", "paper", "series", "list", "recent", "items", "untitled"}
+_CHOOSE = re.compile(r"\b(?:(?:which|best|pick|choose|favou?rite|top) (?:the )?ones?|pick one|one for me|"
+                     r"(?:should|can|could|shall) (?:i|we) (?:watch|play|listen|read|see)|"
+                     r"what (?:should|can) (?:i|we) (?:watch|play|listen|read|see)|"
+                     r"(?:something|anything|stuff|what|which)\b.*\bto (?:watch|play|listen|read))\b")
+CHOOSE_WORDS = 10
 _WEAK = ("the list", "the folder", "the ones", "the one")      # references that prove little on their own
 
 
@@ -108,9 +114,26 @@ def _stem(word: str) -> str:
     return word
 
 
+_JUNK = re.compile(r"[\[({]|\b(?:19|20)\d\d\b|\b(?:2160p|1080p|720p|480p|4k|x26[45]|h26[45]|hevc|web[ -]?dl|webrip|"
+                   r"blu-?ray|brrip|bdrip|hdrip|dvdrip|hdtv|dual|audio|esubs?|hindi|english|unrated|proper|remux|"
+                   r"aac|ddp?\d)\b")
+_TITLE_VERB = r"(?:play|open|watch|delete|rename|reveal|start|read|show|how long is|how big is|about)"
+
+
+def _title(name: str) -> str:
+    """'The Dark Knight.mkv' -> 'the dark knight'; 'Hot Fuzz Dual Audio 720p [x].mkv' and 'Hot Fuzz, 2007, 720p' ->
+    'hot fuzz': the words before the extension, the year, the quality and release tags."""
+    text = str(name).lower().split(",")[0].strip().rstrip("/")
+    text = re.sub(r"\.[a-z0-9]{2,4}$", "", text)
+    text = re.sub(r"[._]+", " ", text)
+    cut = _JUNK.search(text)
+    return " ".join((text[:cut.start()] if cut else text).split())
+
+
 def _mentions_listing(text: str) -> bool:
     """The request names the listing: a kind noun for what the folder holds (a folder of video files = movie, film,
-    video; "movie" ~ "Movies"), the folder's own title word, or a whole file title ("play hot fuzz")."""
+    video; "movie" ~ "Movies"), the folder's own title word, or a file's title as whole words ("play hot fuzz").
+    A short or one-word title ("Up", "Heat") must be the object of a verb ("play heat"): "set up" is not "Up"."""
     lst = listing()
     if not lst:
         return False
@@ -118,7 +141,17 @@ def _mentions_listing(text: str) -> bool:
     title = {_stem(w) for w in re.findall(r"[a-z]{4,}", str(lst["title"]).lower())} - _GENERIC_TITLE
     if asked & (title | TOPICS.get(lst.get("kind") or "", set())):
         return True
-    return any(len(n) >= 6 and n in text for n in (str(x).lower().split(",")[0].strip() for x in lst["names"]))
+    for name in lst["names"]:
+        found = _title(name)
+        if len(found) < 3:
+            continue
+        spelled = re.escape(found)
+        if len(found.split()) >= 2 or len(found) >= 6:
+            if re.search(rf"(?<![a-z0-9]){spelled}(?![a-z0-9])", text):
+                return True
+        elif re.search(rf"\b{_TITLE_VERB} (?:(?:the|me|a|my) )?(?:(?:movie|film|file|song|video|one) )?{spelled}\b", text):
+            return True
+    return False
 
 
 def _another_group_is_clear(text: str) -> bool:
@@ -148,6 +181,8 @@ def is_followup(request: str) -> bool:
             return True
     if count <= TOPIC_WORDS and _ASKS.search(text) and _mentions_listing(text):
         return not wants_online(text)
+    if listing() is not None and count <= CHOOSE_WORDS and _CHOOSE.search(text):
+        return not wants_online(text) and not _another_group_is_clear(text)
     return False
 
 
