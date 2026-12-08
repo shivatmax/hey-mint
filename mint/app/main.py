@@ -373,6 +373,19 @@ def halt_from_menu(on: bool) -> None:
     threading.Thread(target=automations.halt, args=(on, "menu bar"), daemon=True).start()
 
 
+SHOWS_MINT_REASONS = ("notch", "settings")      # a click on the Ear's resting notch / the app icon: something must show
+
+
+def peek_if_hidden(reason: str, hud) -> bool:
+    """Mint was started because the user clicked its notch (or the app icon). A Mint set to stay hidden would load
+    into a plain black notch and look dead (the notch "crashed"): bring it out for the moment, as a reply does.
+    It hides again by itself when it falls asleep. True when it was brought out."""
+    if reason not in SHOWS_MINT_REASONS or hud is None or not getattr(hud, "hidden", False):
+        return False
+    hud.set_hidden(False, peek=True)
+    return True
+
+
 def reopen_response(setup_unfinished: bool, resume_setup, fire) -> str:
     """The app opened again while Mint runs (Dock, Spotlight, Launchpad): something visible must answer. Setup not
     finished: setup again, where it was left. Otherwise Settings - the console would show nothing for a Mint that stays hidden."""
@@ -916,6 +929,7 @@ def main() -> int:
         if ear_link is not None:
             ear_link.send("READY")
         reason = ear_link.reason if ear_link is not None else os.environ.get("MINT_EAR_REASON", "")
+        peek_if_hidden(reason, getattr(presence, "hud", None))
         if reason == "console" and not files_waiting:
             presence.fire("console")
         elif reason == "settings":
