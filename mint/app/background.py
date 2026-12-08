@@ -664,13 +664,17 @@ _NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALR
 
 
 def _content(value) -> tuple:
-    """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count)."""
-    text = " ".join(unicodedata.normalize("NFC", str(value)).casefold().split())
-    if not text.isascii():
-        # Other alphabets and accents: marks and letters cannot be told apart safely by a regex (Devanagari vowel
-        # signs, Thai tones...), so only the very same words are the same question.
-        return (text,)
-    return tuple(w for w in re.findall(r"[a-z0-9]+", text) if w not in _FILLER)
+    """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count).
+    Punctuation, quotes, dashes and emoji are not words. Text with combining marks (Devanagari, Thai, Arabic...)
+    cannot be split into words safely: there only the very same text is the same question."""
+    text = unicodedata.normalize("NFKC", str(value)).casefold()
+    text = "".join(" " if (unicodedata.category(c)[0] in "PS" and c not in "+#") else c
+                   for c in text
+                   if unicodedata.category(c) != "Cf" and c not in "\ufe00\ufe01\ufe02\ufe03\ufe04\ufe05\ufe06"
+                   "\ufe07\ufe08\ufe09\ufe0a\ufe0b\ufe0c\ufe0d\ufe0e\ufe0f\u20e3")
+    if any(unicodedata.category(c)[0] == "M" for c in text):
+        return (" ".join(text.split()),)
+    return tuple(w for w in re.findall(r"[\w+#]+", text) if w not in _FILLER)
 
 
 def similar(name: str, a: dict, b: dict) -> bool:

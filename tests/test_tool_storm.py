@@ -431,3 +431,16 @@ def test_combining_marks_make_a_different_question(a, b):
 
 def test_the_same_hindi_question_is_the_same():
     assert background.similar("web_answer", {"question": "दिल्ली का मौसम"}, {"question": "  दिल्ली  का मौसम "})
+
+
+@pytest.mark.parametrize("a,b", [
+    ("What\u2019s the weather in Paris?", "what\u2019s the weather in paris"),
+    ("What is Apple\u2019s stock price", "Apple\u2019s stock price"),
+    ("weather in Z\u00fcrich today", "weather in Z\u00fcrich today!"),
+    ("weather in Paris \u2013 today", "weather in Paris today"),
+    ("weather in Paris \U0001F600", "weather in Paris"),
+    ("price of \u201ciPhone\u201d now", "price of \u201ciPhone\u201d"),
+])
+def test_punctuation_quotes_dashes_and_emoji_do_not_make_a_new_question(a, b):
+    assert background.similar("web_answer", {"question": a}, {"question": b})
+    assert background.similar("web_answer", {"question": b}, {"question": a})
