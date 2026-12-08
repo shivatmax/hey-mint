@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.1 (2026-12-08)
+
 - **Fixed: hovering the notch did nothing while Mint was resting.** After Mint unloads itself (10 minutes asleep),
   only a click on the notch brought it back, so hovering looked broken. Now resting the pointer on the notch
   (a fifth of a second) starts Mint with its hover already open, and a small face appears beside the camera while it
