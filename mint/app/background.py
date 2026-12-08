@@ -30,6 +30,7 @@ import contextvars
 import logging
 import re
 import time
+import unicodedata
 
 log = logging.getLogger("mint.app.background")
 
@@ -664,7 +665,8 @@ _NOT_AN_ANSWER = ("FAILED", "NOT ", "Could not", "Cannot", "STILL RUNNING", "ALR
 
 def _content(value) -> tuple:
     """The words of a value that matter, in order (case ignored; names, numbers, dates and places all count)."""
-    return tuple(w for w in re.findall(r"[a-z0-9]+", str(value).lower()) if w not in _FILLER)
+    text = unicodedata.normalize("NFC", str(value)).casefold()
+    return tuple(w for w in re.findall(r"\w+", text) if w not in _FILLER)
 
 
 def similar(name: str, a: dict, b: dict) -> bool:
@@ -731,20 +733,28 @@ def duplicate_of(name: str, args: dict) -> str:
     return ""
 
 
+_slot_waiting: dict[str, list] = {}      # tool -> the tasks waiting for a slot, oldest first
+_slot_holding: dict[str, set] = {}       # tool -> the tasks that passed the slot and are still running
+
+
 async def wait_for_slot(name: str) -> None:
-    """A read waits here (before it starts) while SAME_TOOL_MAX of the same tool are already running in the
-    background: queued, not refused - it runs when one ends, and goes to the background itself if it waits long."""
-    try:
-        from mint.agents.runtime import hub
-    except Exception:
-        return
+    """A read waits here (before it starts) while SAME_TOOL_MAX of the same tool are running; the oldest waiter goes
+    first. Queued, not refused: it runs when one ends, and goes to the background itself if it waits long. Only
+    tasks that passed this gate count as running - waiters never block each other."""
     me = asyncio.current_task()
-    while True:
-        busy = [r for r in hub.runs.values() if r.active and r.agent.get("runner") == "detached"
-                and getattr(r, "tool", None) == name and getattr(r, "task_handle", None) is not me]
-        if len(busy) < SAME_TOOL_MAX:
-            return
-        await asyncio.sleep(0.25)
+    queue = _slot_waiting.setdefault(name, [])
+    holding = _slot_holding.setdefault(name, set())
+    queue.append(me)
+    try:
+        while True:
+            holding -= {t for t in holding if t.done()}
+            if queue[0] is me and len(holding) < SAME_TOOL_MAX:
+                holding.add(me)
+                return
+            await asyncio.sleep(0.1)
+    finally:
+        if me in queue:
+            queue.remove(me)
 
 
 def stop_job(run) -> None:

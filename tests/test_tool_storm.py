@@ -359,3 +359,61 @@ def test_duplicate_of_marks_the_run_as_joined(mint, monkeypatch):
     m.loop.run_until_complete(go())
     run = next(iter(hub.runs.values()))
     assert run.joined is True
+
+
+# --- round 3 -------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("running,waiting", [(2, 3), (0, 3)])
+def test_waiting_reads_do_not_starve_each_other(running, waiting):
+    """Waiters used to count each other as busy: with 3 waiting none ever started."""
+    old = background.SAME_TOOL_MAX
+    background.SAME_TOOL_MAX = 2
+    order = []
+    hub.runs.clear()
+
+    async def tool(i, hold):
+        await background.wait_for_slot("web_answer")
+        order.append(i)
+        await asyncio.sleep(hold)
+
+    def start(i, hold):
+        task = asyncio.ensure_future(tool(i, hold))
+        background.detach(task, "web_answer", {"question": i}, "it is taking a while")   # as _run_detachable does
+        return task
+
+    async def go():
+        hub.loop = asyncio.get_running_loop()
+        tasks = [start(f"r{i}", 0.6) for i in range(running)]
+        await asyncio.sleep(0.05)
+        for i in range(waiting):
+            tasks.append(start(f"w{i}", 0.2))
+            await asyncio.sleep(0.02)
+        await asyncio.wait_for(asyncio.gather(*tasks), 6)
+    try:
+        asyncio.run(go())
+    finally:
+        background.SAME_TOOL_MAX = old
+        hub.loop = None
+    assert order[running:] == [f"w{i}" for i in range(waiting)]          # oldest waiter first
+
+
+@pytest.mark.parametrize("a,b", [
+    ("weather 東京", "weather 大阪"),
+    ("погода в Москве", "погода в Казани"),
+    ("मौसम दिल्ली", "मौसम मुंबई"),
+    ("weather in Zürich", "weather in Zörich"),
+])
+def test_other_alphabets_and_accents_are_different_questions(a, b):
+    assert not background.similar("web_answer", {"question": a}, {"question": b})
+    assert background.similar("web_answer", {"question": a}, {"question": a.upper()})
+
+
+def test_a_dropped_permission_note_resets_the_turn_flags(mint):
+    """A reconnect drops held notes; the turn flags set for them must not stay on (the model never gets the note)."""
+    m = mint
+    m.session = _Live()
+    m._batch = [("c1", "x")]
+    m.loop.run_until_complete(m._send_note("permission granted: carry on"))
+    m._turn_open = m._nudge_turn = True
+    m._drop_held_notes()
+    assert m.__dict__.get("_held_notes") == [] and not m._turn_open and not m._nudge_turn

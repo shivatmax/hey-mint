@@ -2308,6 +2308,14 @@ class Mint:
             except Exception:
                 log.debug("held note not sent", exc_info=True)
 
+    def _drop_held_notes(self) -> None:
+        """Notes that waited for a call are dropped (a new connection); the turn flags set for them go with them,
+        or the turn would stay 'open' for a note the model never gets."""
+        if self.__dict__.get("_held_notes"):
+            self._turn_open = False
+            self._nudge_turn = False
+        self._held_notes = []
+
     def _release_notes(self) -> None:
         """The call is no longer pending (answered, cancelled, failed): what waited for it goes now."""
         if self.__dict__.get("_held_notes") and self.loop is not None and not getattr(self, "_batch", None):
@@ -4145,7 +4153,7 @@ class Mint:
                         handle=self._resume_handle)
                 async with client.aio.live.connect(model=config.MODEL, config=settings) as session:
                     self.session = session
-                    self._held_notes = []              # notes held for the old connection are not sent to this one
+                    self._drop_held_notes()            # notes held for the old connection are not sent to this one
                     self._connected_at = time.monotonic()
                     self._session_day = dt.date.today()   # the date the instructions give
                     attempt = 0
