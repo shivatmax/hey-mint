@@ -181,6 +181,11 @@ class _File:
 def _agent_processes() -> bool:
     """A Claude Code (`claude`) or Codex (`codex`) process is running. True when it can't be told (no pgrep)."""
     import subprocess
+
+    from mint.core import procs
+    asked = procs.any_running("claude", "codex")      # the kernel, in this process: no pgrep to start every 10 s
+    if asked is not None:
+        return asked
     try:
         return subprocess.run(["pgrep", "-xq", "claude|codex"], timeout=3).returncode == 0
     except (OSError, subprocess.TimeoutExpired):

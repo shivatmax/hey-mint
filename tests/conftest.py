@@ -97,7 +97,7 @@ def _app_written(path: str) -> bool:
 SERIAL_FILES = {   # timing / footprint measurements: run alone, never next to other test workers (see `make test`)
     "test_mint_lite.py", "test_mint_lite_meetings.py", "test_mint_lite_stability.py", "test_perf_wakeups.py",
     "test_idle_tickers.py", "test_idle_cost.py", "test_battery_idle.py", "test_clipboard_pictures.py",
-    "test_menubar.py", "test_listening_cost.py",
+    "test_menubar.py", "test_listening_cost.py", "test_notch_standby.py",
 }
 
 

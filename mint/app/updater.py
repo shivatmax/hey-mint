@@ -85,6 +85,9 @@ _failures = 0                   # failed tries in a row (the backoff)
 _next_try = 0.0                 # no new try before this time
 _installing = False
 _started = False
+_can_install = None             # the session's "not mid-conversation" check, given to start()
+_held_since = 0.0               # when an idle unload was first put off for an update (0: not put off)
+UNLOAD_HOLD = 2 * 3600          # an update that cannot install (macOS says no, never idle) holds an unload this long
 
 
 class UpdateError(Exception):
@@ -1023,15 +1026,61 @@ def _welcome_back() -> None:
                seconds=15)
 
 
+def pending() -> bool:
+    """An update is downloading, downloaded and waiting, or being installed: Mint should stay loaded to finish it
+    (an unloaded Mint has no updater; the Ear reloads it only for a wake word, a hover or a click)."""
+    with _lock:
+        working = _worker is not None and _worker.is_alive()
+        return bool(_installing or _staged is not None or working)
+
+
+def unload_gate() -> str:
+    """Asked by the idle unload (session._unload_watch) before it unloads Mint. "" = go ahead; "hold" = an update is
+    downloading or waiting for a quiet moment: stay loaded; "install" = it is downloaded and Mint is idle right now:
+    install it (the new app replaces this one, so nothing is unloaded). No new timer: the unload watch already
+    looks every 15 s. A hold ends after UNLOAD_HOLD, so an update that never installs cannot pin the memory."""
+    global _held_since
+    if not pending():
+        _held_since = 0.0
+        return ""
+    now = time.monotonic()
+    _held_since = _held_since or now
+    if now - _held_since > UNLOAD_HOLD:
+        return ""
+    with _lock:
+        staged, installing = _staged, _installing
+    if staged is not None and not installing and _can_install is not None and idle_enough() and bool(_can_install()):
+        return "install"
+    return "hold"
+
+
+def _recover_staged() -> None:
+    """At start (Mint was unloaded and reloaded, or restarted): an update found and downloaded by the Mint before
+    is still in the cache. Pick it up again without asking GitHub (the last check may be minutes old, and a check
+    is not due for hours), so the idle install can finish it."""
+    global _offer
+    saved = _load()
+    version = str(saved.get("latest") or "")
+    if not version or not newer(version, current_version()) or not (CACHE / version / APP_NAME).is_dir():
+        return
+    with _lock:
+        if _offer is None:
+            _offer = {"version": version, "url": saved.get("latest_url") or "", "page": saved.get("latest_page") or "",
+                      "notes": "", "size": 0, "min_macos": ""}
+    log.info("update: %s is downloaded; carrying on", version)
+    _prepare_async()                               # checks the download again, then the idle loop installs it
+
+
 def start(can_install=None) -> None:
     """Once, when Mint starts: the "Updated" card, then checks at launch and every 12 hours.
     A downloaded update installs itself once nobody has touched the Mac for 10 minutes, nothing is
     being recorded or tracked, and `can_install()` (the session: not mid-conversation) agrees.
     One the user asked for doesn't wait for the Mac: it installs as soon as Mint is idle (request())."""
-    global _started
+    global _started, _can_install
     if _started:
         return
     _started = True
+    _can_install = can_install
 
     def ready() -> bool:
         return idle_enough() and (can_install is None or bool(can_install()))
@@ -1044,9 +1093,17 @@ def start(can_install=None) -> None:
         except Exception as error:
             log.info("update card: %s", error)
         try:
-            sweep_stale()                            # what we just installed, and old downloads that never finished
+            # what we just installed, and old downloads that never finished (not the one found last time: it
+            # waits for a quiet moment, however long ago it landed)
+            latest = str(_load().get("latest") or "")
+            sweep_stale(keep=latest if latest and newer(latest, current_version()) else "")
         except Exception as error:
             log.info("update cleanup: %s", error)
+        try:
+            if auto():
+                _recover_staged()                    # downloaded before an unload / restart: carry on
+        except Exception as error:
+            log.info("update recover: %s", error)
         try:
             _resume_request()                        # asked for before a reload: carry on now
         except Exception as error:

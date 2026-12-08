@@ -269,6 +269,59 @@
       "budget": 0.01,
       "version": "fix/robust-memory 2026-12-07",
       "how": "30,000 looks (changeCount, types) on a plain thread: +10.5 MB without an autorelease pool, +0.2 MB inside one"
+    },
+    "live_full_mint_notch_asleep_installed_1_0_1": {
+      "value": {
+        "cpu_pct": [
+          1.14,
+          1.44,
+          2.87
+        ],
+        "interrupt_wakeups_per_s": [
+          17.5,
+          17.9,
+          24.8
+        ],
+        "footprint_mb": 290
+      },
+      "budget": {
+        "cpu_pct": 0.1,
+        "wakeups_per_s": 1
+      },
+      "status": "FAIL (before perf/notch-standby)",
+      "version": "1.0.1 installed, 2026-12-08",
+      "how": "proc_pid_rusage delta over 30-60 s on the live `mint --hands-free` (notch mode, asleep, mic off, hidden, pointer away), 3 windows; in `sample` (20 s) the main thread spent 55 ms in timers and was parked the rest; the in-process profile (kill -USR2, 60 s) lists 5 tickers at 1 s, the presence poll at 2 s, the heartbeat at 5 s and 5 view timers at 5 s"
+    },
+    "scratch_notch_asleep_wakeups_per_s": {
+      "before": 3.3,
+      "after": 0.5,
+      "budget": 1,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "harness: real HUD + notch built off screen in a scratch process (HOME in /tmp, notch mode, asleep, mic pref off), 30 s window after the 10 s hover grace, proc_pid_rusage interrupt wakeups. Remaining: sharing keeper 0.2/s (5 s), agent watcher 0.25/s (4 s scan while a Claude Code process runs on this Mac), tickers 0.07/s. The session loops, presence poll and heartbeat of the real app are not in this harness"
+    },
+    "scratch_notch_asleep_cpu_pct": {
+      "before": 0.28,
+      "after": 0.12,
+      "budget": 0.1,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "same harness, proc_pid_rusage over 30 s (0.26-0.30 before; 0.10-0.15 after). Not yet under the 0.1 budget: the agent watcher's scan and the sharing keeper remain"
+    },
+    "scratch_notch_asleep_ticker_fires_per_s": {
+      "before": 3.0,
+      "after": 0.3,
+      "budget": 1,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "harness: tick: calls per second counted by wrapping each ticker class (notch, orb, island 1.0/s each before; sharing keeper 0.2/s + three tickers 0.02/s after)"
+    },
+    "full_mint_unload_default_minutes": {
+      "value": 0,
+      "before": 20,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "prefs.DEFAULTS['unload_after_minutes']; saved values are reset once (migrated_unload_never). Costs the full Mint's memory all day: 290 MB footprint asleep on the live 1.0.1 process"
+    },
+    "full_mint_mic_on_wakeups": {
+      "value": null,
+      "how": "UNMEASURED on this branch (a scratch audio engine would take the live microphone): see full_mint_idle_wakeups_proposal - the 100 ms tap (10 callbacks/s) is most of the mic-on cost"
     }
   },
   "date_updated": "2026-12-07"

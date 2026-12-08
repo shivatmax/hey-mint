@@ -92,6 +92,21 @@ When the Python process has unloaded, it has already written the next due time t
 A Flash model then writes the digest from the transcript, the sheet and the measured pace and
 colours. Everything is cached per video.
 
+## What a resting Mint costs
+
+Mint stays loaded by default (`unload_after_minutes` 0), so a hover on the notch is answered at once. Asleep, with the
+pointer away, nothing repeats on a short timer: every UI ticker (`gfx.pace`: notch, orb, island, agents bar, sharing
+keeper, the notch views) falls from 30 a second to a calm 1 s and then to `gfx.STANDBY` (30 s) once nothing has
+kicked for `gfx.LIVELY` seconds and its hover zone is armed (`gfx.rest_pace`). Whatever can change what the notch shows
+calls `gfx.kick()` / `kick_soon()`, which runs every resting ticker now at its fastest pace: the pointer reaching
+the hover zone (a tracking area, no polling), words and state changes (`hud._touch`), settings and screen changes
+(`gfx.follow_changes`), agents' news (`agent_watch` `on_change`), the battery, music, menus, and a pressed button near
+the top edge (a global mouse monitor: macOS sends Mint no hover events during another app's drag). A new source of
+change must kick; a new repeating timer must use `gfx.pace` and `rest_pace`. Background loops sleep on events
+(`threading.Event.wait` without a timeout) rather than a clock, and ask which processes run in-process
+(`mint.core.procs`) instead of starting `pgrep`. `tests/test_notch_standby.py` builds a real notch off screen and
+fails if a repeating timer faster than 5 s is left on the run loop.
+
 ## Safety by construction
 
 - Password fields are never typed into, and secrets are refused by the file, memory and skill

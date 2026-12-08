@@ -1870,7 +1870,7 @@ class Island:
         # Nothing showing and no drag: the ticker looks once a second (gfx.CALM); a pushed card, a click or the pointer
         # on Mint wakes it at once (gfx.kick). Showing: 30 a second, looking every 3rd tick.
         idle = not self.shown and not self.dragging and not self.closing
-        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM if idle else gfx.FAST)
+        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.rest_pace() if idle else gfx.FAST)
         look = idle or self.frame % 3 == 0
         if look:
             self._watch_drag()

@@ -916,7 +916,7 @@ class Mint:
         free_since = 0.0
         while True:
             # Paused (mic off): a call is still noticed for the meeting offer, at half the pace (battery).
-            await asyncio.sleep(3.0 if self.paused and not (self._mic_lent_to or self._in_call) else 1.5)
+            await asyncio.sleep(PAUSED_SHARE_LOOK if self.paused and not (self._mic_lent_to or self._in_call) else 1.5)
             if self.meet is not None:
                 continue                          # Mint's own Google Meet call: its audio is Mint's already
             if not prefs.get("share_mic"):
@@ -1905,9 +1905,9 @@ class Mint:
     async def _until_needed(self) -> None:
         """Resting: wait until the connection is needed (_link_needed), then let run() connect. No socket, no
         keep-alive, no hourly reconnect in the meantime. stir() makes it at once (typing, the talk keys, the mic going
-        on, and the display waking); otherwise it looks once a second while someone is at the Mac (an agent's report,
-        a call), every 3 s while nobody is (the display asleep, the screen locked) and every 2 s in Low Power Mode
-        (Dec 2026, battery)."""
+        on, and the display waking); otherwise it looks every 5 s while someone is at the Mac (an agent's report,
+        a call), every 15 s while nobody is (the display asleep, the screen locked) and every 10 s in Low Power Mode
+        (Dec 2026, battery: it was 1 s, 3 s and 2 s)."""
         self._stir_event = asyncio.Event()
         from mint.core import powerstate
         powerstate.on_wake(self.stir)
@@ -1916,7 +1916,7 @@ class Mint:
                 why = self._link_needed()
                 if why:
                     break
-                look = 3.0 if powerstate.away() else 2.0 if powerstate.low_power() else 1.0
+                look = 15.0 if powerstate.away() else 10.0 if powerstate.low_power() else 5.0
                 try:
                     await asyncio.wait_for(self._stir_event.wait(), look)
                 except asyncio.TimeoutError:
@@ -1992,7 +1992,7 @@ class Mint:
             powerstate.off_wake(self._poke_idle)
 
     IDLE_FAST = 0.5      # _idle_watch while Mint is awake (the listening window's sleep check needs this)
-    IDLE_SLOW = 3.0      # ... asleep or paused: only a stale connection and a mic left closed are looked for
+    IDLE_SLOW = 10.0     # ... asleep or paused: only a stale connection and a mic left closed are looked for
 
     def _idle_interval(self) -> float:
         """How long _idle_watch waits before its next look: IDLE_FAST while it has a window to close (awake, listening,
@@ -4494,6 +4494,20 @@ class Mint:
             idle = time.monotonic() - max(self._last_active, self._last_voice)
             if idle < limit or not self._can_unload() or self._notch_in_use():
                 continue                    # (on the notch right now: the next look decides)
+            try:
+                from mint.app import updater
+                gate = updater.unload_gate()        # an update downloading or waiting: stay loaded to finish it
+            except Exception:
+                gate = ""
+            if gate == "install":
+                self._print("[an update is ready and Mint is idle: installing it instead of unloading]")
+                try:
+                    await asyncio.to_thread(updater.install_now, True, 2.0)
+                except Exception:
+                    log.warning("update install from the unload watch failed", exc_info=True)
+                continue
+            if gate:
+                continue
             self._print(f"[unloading after {idle / 60:.1f} min asleep - Mint Ear listens meanwhile]")
             await asyncio.to_thread(self._unload)
 
@@ -4700,6 +4714,7 @@ def _seconds(value) -> float:
 
 
 SLOW_MEDIAN = 2.0      # seconds to the first sound or tool call, the median of the last 3 requests
+PAUSED_SHARE_LOOK = 10.0   # mic off: a call is still noticed (the meeting offer) this often (it was 3 s; Dec 2026, battery)
 SLOW_STALL = 3.0       # nothing at all back this long after a request: another model, at once
 PROMISE_WAIT = 10.0    # "I'll start that" with the turn left in progress, and no tool call this long after
 

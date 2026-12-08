@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import functools
+import logging
 import time
 import weakref
 
@@ -13,6 +14,8 @@ import objc
 
 from mint.core import powerstate
 from mint.core import prefs
+
+log = logging.getLogger("mint.ui.gfx")
 
 GREY = (0.55, 0.57, 0.60)
 RED = (1.00, 0.35, 0.35)
@@ -368,6 +371,68 @@ def kick() -> None:
         if timer.timeInterval() > fastest + 1e-6:
             timer = pace(owner, attr, target, selector, fastest, common)
             timer.setFireDate_(AppKit.NSDate.date())     # on the next pass of the run loop, not inside the caller
+
+
+STANDBY = 30.0             # a ticker whose owner is asleep, settled and unwatched: a safety net only. Everything that
+                           # can change what it shows kicks (the pointer reaching Mint's hover zone, words, a state,
+                           # a setting, an agent's news, a song, a battery event, a drag towards the top, the screens).
+                           # Dec 2026: five such tickers at 1 s were 5 wakeups a second, all day, for nothing.
+
+
+def rest_pace(zone=None) -> float:
+    """The interval for a calm ticker: STANDBY, once nothing has kicked for LIVELY seconds and its hover zone is
+    armed (the pointer is off it, so the next arrival is an event). A disarmed zone (the pointer is resting on it)
+    keeps the ticker at CALM: it re-arms the zone when the pointer leaves, and no event tells it that."""
+    if lively():
+        return CALM
+    rect = getattr(zone, "rect", None)
+    if zone is not None and not getattr(zone, "armed", True) and rect and rect[2] > 0 and rect[3] > 0:
+        return CALM
+    return STANDBY
+
+
+_follow: list = []
+
+
+def follow_changes() -> None:
+    """Main thread, once: a setting changing (the mic, the idle face, hand edits), the screens changing, and a
+    drag starting anywhere near the top of the screen (a file dragged to the notch or the island: macOS sends no
+    hover events to Mint during another app's drag) kick the tickers. Global mouse monitors cost nothing until a
+    button is pressed; the handler returns at once unless the pointer is near the top."""
+    if _follow:
+        return
+    _follow.append(True)
+    try:
+        prefs.on_change(lambda key, value: kick_soon())
+    except Exception:
+        pass
+    try:
+        center = AppKit.NSNotificationCenter.defaultCenter()
+        center.addObserverForName_object_queue_usingBlock_(
+            AppKit.NSApplicationDidChangeScreenParametersNotification, None, None, lambda note: kick())
+    except Exception:
+        pass
+
+    def pressed(event):
+        try:
+            where = AppKit.NSEvent.mouseLocation()
+            for screen in AppKit.NSScreen.screens() or []:
+                frame = screen.frame()
+                if frame.origin.x <= where.x <= frame.origin.x + frame.size.width \
+                        and where.y > frame.origin.y + frame.size.height - DRAG_BAND:
+                    kick_soon()
+                    break
+        except Exception:
+            pass
+        return event
+    try:
+        mask = AppKit.NSEventMaskLeftMouseDown | AppKit.NSEventMaskLeftMouseDragged
+        _follow.append(AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(mask, pressed))
+    except Exception:
+        log.debug("no global mouse monitor: drags towards the notch are found by the ticker", exc_info=True)
+
+
+DRAG_BAND = 260.0          # points under the top edge in which a pressed button wakes the tickers
 
 
 def kick_soon() -> None:

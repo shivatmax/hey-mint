@@ -834,7 +834,7 @@ class _Driver:
             _paint_compact(info)
         # No player on screen: a look every 5 s (it was twice a second all day; Dec 2026, battery). A song
         # changing kicks it at once (notch: music.on_change -> gfx.kick_soon), as does the notch opening.
-        gfx.pace(self, "timer", self.target, "tick:", 0.5 if shown or gfx.lively() else 5.0)
+        gfx.pace(self, "timer", self.target, "tick:", 0.5 if shown or gfx.lively() else gfx.STANDBY)
 
 
 _driver_instance: list = []

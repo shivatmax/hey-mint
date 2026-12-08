@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Notch mode: Mint stays loaded and costs almost nothing while it waits.** "Free memory when asleep" is now **Never**
+  by default (and recommended for the notch): hovering the notch is answered at once, for about 250-330 MB of memory.
+  Everybody's saved choice is reset to Never once, on the first start of this version; a time picked in Settings
+  afterwards stays. Measured on a Mac with Mint loaded in the notch, asleep, microphone off, pointer away: 17-25
+  wake-ups a second and 1.1-2.9% of a core. The notch, orb, island, sharing and agents tickers (1 s each) and the
+  notch views' 5 s timers now rest (30 s safety net) while nothing can change; the pointer reaching the notch, words,
+  a state change, a setting, an agent's news, a battery event, a menu, a screen change or a drag started near the top
+  of the screen wake them at once. The agent watcher and music watcher no longer start `pgrep` every few
+  seconds (the kernel's process list is read in-process), the agent approvals thread sleeps until an approval is held,
+  and the sleeping session looks for a call or an agent's report every 5-10 s instead of every 1-3 s.
+- **An update is no longer lost to the idle unload.** With a download under way or waiting for a quiet moment, Mint
+  does not unload (it installs the update instead when the Mac is idle, and gives up holding after two hours); after
+  a reload a download found before is picked up again without asking GitHub, and the cleanup keeps it however old.
+- Settings are written atomically (a temporary file renamed over `settings.json`), and two Mint processes migrating
+  at the same moment no longer write over each other.
+
 ## 1.0.1 (2026-12-08)
 
 - **Fixed: hovering the notch did nothing while Mint was resting.** After Mint unloads itself (10 minutes asleep),

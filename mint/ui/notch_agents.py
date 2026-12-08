@@ -2484,7 +2484,7 @@ class AgentPane:
 
     def _tick(self) -> None:
         if not self._visible():
-            gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM, common=True)    # hidden: once a second
+            gfx.pace(self, "_timer", self.ticker, "tick:", gfx.rest_pace(), common=True)    # hidden: at rest
             self.orb.park(True)                 # and its face still (an endless swirl nobody sees)
             return
         self.orb.park(False)

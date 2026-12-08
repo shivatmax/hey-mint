@@ -35,8 +35,9 @@ changes apply at once, shortcuts included.
       "voice_name": "",             one of the 30 Gemini live voices; "" = Zephyr
       "speaking_style": "",         e.g. "warm and calm, a little faster"
       "hearing_fixes": [],          words Mint misheard: [{"heard": "amen", "meant": "Aman"}]
-      "unload_after_minutes": 20,   >0: asleep this long, unload; Mint Ear listens (and Mint Lite keeps dictation,
-                                    the clipboard, meetings and file actions). 0 = never. Default 20 since 0.9.1
+      "unload_after_minutes": 0,    >0: asleep this long, unload; Mint Ear listens (and Mint Lite keeps dictation,
+                                    the clipboard, meetings and file actions). 0 = never (the default since 1.0.2:
+                                    the notch must answer a hover at once; costs ~250-330 MB while loaded)
       "input_device": "",           CoreAudio UIDs; "" follows the system default
       "output_device": "",
       "echo_cancellation": "auto",  auto (off with headphones) | on | off
@@ -239,9 +240,10 @@ DEFAULTS: dict = {
     # server drop its oldest turns (compaction.py).
     "auto_compact": True,
     # Minutes asleep and idle before Mint unloads and Mint Ear listens instead
-    # (mint/app/ear.py). 0 = stay loaded - the default: in the user's first hour with
-    # it (27 Sep) the Ear missed wakes and the hand-over was not reliable enough.
-    "unload_after_minutes": 20,
+    # (mint/app/ear.py). 0 = stay loaded - the default (again, Dec 2026): the notch answers a hover at once and an
+    # asleep, loaded Mint costs almost nothing (notch.py: no ticker runs while asleep). Was 20 for 0.9.1-1.0.1;
+    # saved values were reset to 0 once (UNLOAD_NEVER_KEY), after which a chosen value stays.
+    "unload_after_minutes": 0,
     # Audio. Devices are CoreAudio UIDs; "" follows the system default.
     "input_device": "",
     "output_device": "",
@@ -337,19 +339,40 @@ def _ensure_loaded() -> None:
         _values.update(_load())
         _mtime = _mtime_now()
         if _migrate(_values):
-            _save()
+            # Mint Lite and the full Mint can both be the first to load: look at the file again right before
+            # writing, so one does not write over what the other just saved (or migrated).
+            now = _load()
+            if now.get(UNLOAD_NEVER_KEY) and now != _values:
+                _values.clear()
+                _values.update(now)
+                _mtime = _mtime_now()
+            else:
+                _save()
 
 
 DISPLAY_VERSION = 2
+
+
+UNLOAD_NEVER_KEY = "migrated_unload_never"
 
 
 def _migrate(values: dict) -> bool:
     """Once per settings file. 8 Oct (display 2): coding agents pop up only when they ask or finish - an "auto"
     saved before that (the old default, written by turning Claude mode back on) becomes "quiet", and a finished
     agent's pop-up, which is half of that, comes back on."""
+    fresh = not values
+    changed = False
+    if not values.get(UNLOAD_NEVER_KEY):
+        # Dec 2026: "Free memory when asleep" is Never by default (the notch answers a hover at once). Everybody's
+        # saved value (20 was the old default, and what the popup recommended) goes back to the default ONCE; a
+        # value chosen afterwards stays. A new user has nothing to reset: the marker is saved with their first setting.
+        values[UNLOAD_NEVER_KEY] = True
+        if "unload_after_minutes" in values:
+            values["unload_after_minutes"] = 0
+        changed = not fresh
     if int(values.get("display_version") or 0) >= DISPLAY_VERSION:
-        return False
-    if not values:                    # a new user: already on today's defaults (saved with the first setting)
+        return changed
+    if fresh:                         # a new user: already on today's defaults (saved with the first setting)
         values["display_version"] = DISPLAY_VERSION
         return False
     if values.get("agent_mode") == "auto":
@@ -391,8 +414,11 @@ def get(key: str):
 def _save() -> None:
     global _mtime
     try:
-        PATH.write_text(json.dumps(_values, indent=2, ensure_ascii=False) + "\n")
-        os.chmod(PATH, 0o600)
+        # Written beside it and renamed over it: a reader (Mint Lite, the Ear's file watcher) never sees half a file.
+        temp = PATH.with_name(f"{PATH.name}.{os.getpid()}.tmp")
+        temp.write_text(json.dumps(_values, indent=2, ensure_ascii=False) + "\n")
+        os.chmod(temp, 0o600)
+        os.replace(temp, PATH)
         _mtime = _mtime_now()
     except OSError as error:
         log.warning("could not save settings: %s", error)

@@ -358,7 +358,7 @@ def test_sound_costs_the_wake_word_little():
 
 # --- notch mode unloads too (with an Ear that stands in for the notch) -----------------------------------------------
 
-def _unload_run(monkeypatch, notch_mode, ear_notch, camera_notch=True):
+def _unload_run(monkeypatch, notch_mode, ear_notch, camera_notch=True, gate="", installs=None):
     try:
         from mint.app import ear
         from mint.core import prefs
@@ -372,6 +372,9 @@ def _unload_run(monkeypatch, notch_mode, ear_notch, camera_notch=True):
         monkeypatch.delenv("MINT_EAR_NOTCH", raising=False)
     values = {"notch_mode": notch_mode, "unload_after_minutes": 10}
     monkeypatch.setattr(prefs, "get", lambda key, default=None: values.get(key, default))
+    from mint.app import updater
+    monkeypatch.setattr(updater, "unload_gate", lambda: gate)
+    monkeypatch.setattr(updater, "install_now", lambda *a: (installs if installs is not None else []).append(a))
     m = session.Mint.__new__(session.Mint)
     m.text_mode, m._ever_awake = False, True
     m._last_active = m._last_voice = time.monotonic() - 3600
@@ -463,3 +466,14 @@ def test_mint_leaves_the_ear_its_own_verdict_on_how_to_wait(tmp_path, monkeypatc
     assert json.loads((tmp_path / "ear" / "waiting.json").read_text()) == {"lock_needs_processing": False}
     listener = _swift("Listener.swift")
     assert '"/ear/waiting.json"' in listener and 'object["lock_needs_processing"] as? Bool' in listener
+
+
+def test_an_update_waiting_for_a_quiet_moment_holds_the_unload(monkeypatch):
+    unloaded, _ = _unload_run(monkeypatch, notch_mode=False, ear_notch=False, gate="hold")
+    assert not unloaded
+
+
+def test_a_ready_update_is_installed_instead_of_unloading(monkeypatch):
+    installs = []
+    unloaded, _ = _unload_run(monkeypatch, notch_mode=False, ear_notch=False, gate="install", installs=installs)
+    assert not unloaded and installs

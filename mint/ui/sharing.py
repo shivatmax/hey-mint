@@ -27,6 +27,7 @@ import logging
 import os
 import threading
 import time
+import types
 
 import AppKit
 from PyObjCTools import AppHelper
@@ -197,9 +198,15 @@ class _SharingKeeper(AppKit.NSObject):
             apply()
             if _PROFILE:
                 _profiled("sharing", time.perf_counter() - started)
+        from mint.ui import gfx
+        # A window of Mint's own appears with something to show (a kick): a look a second then, every KEEP_EVERY s
+        # after that (Dec 2026, battery: a look every second, all day).
+        gfx.pace(_pace, "timer", self, "tick:", 1.0 if gfx.lively() else KEEP_EVERY, common=True)
 
 
 _keeper = None
+_pace = types.SimpleNamespace(timer=None)      # the keeper's ticker (gfx.pace)
+KEEP_EVERY = 5.0
 
 
 def install() -> None:
@@ -219,8 +226,8 @@ def install() -> None:
     except Exception:
         log.warning("could not wrap screen capture; Mint may see itself while visible", exc_info=True)
     _keeper = _SharingKeeper.alloc().init()
-    AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-        1.0, _keeper, "tick:", None, True).setTolerance_(0.5)    # macOS may group it with other wake-ups
+    from mint.ui import gfx
+    gfx.pace(_pace, "timer", _keeper, "tick:", 1.0, common=True)      # (a tolerance, so macOS may group the wake-ups)
     def changed(key, value):
         if key == PREF:
             AppHelper.callAfter(apply)

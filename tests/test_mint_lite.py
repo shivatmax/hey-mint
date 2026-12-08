@@ -1241,10 +1241,9 @@ def test_gemini_rest_raises_typed_errors(monkeypatch):
     assert caught.value.kind == "network"
 
 
-def test_the_full_mint_unloads_when_idle_by_default_now_that_lite_keeps_the_daily_features():
-    """0.9.1: the ~250 MB assistant frees itself after 20 idle minutes unless the user chose Never; dictation, the
-    clipboard, meetings and file actions keep working in Lite meanwhile."""
-    assert prefs.DEFAULTS["unload_after_minutes"] == 20
+def test_the_full_mint_stays_loaded_by_default_so_the_notch_answers_a_hover_at_once():
+    """Dec 2026: Never is the default (an asleep, loaded Mint costs almost nothing); 5-60 minutes stay choices."""
+    assert prefs.DEFAULTS["unload_after_minutes"] == 0
 
 
 # --- memory that Lite must give back (7 Dec 2026: 167 MB after an hour, 108 fresh) -----------------------------------------

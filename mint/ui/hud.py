@@ -938,7 +938,8 @@ class HUD:
         # A second at full speed first, so the eyes and the glow settle back before the face is left still.
         settled = calm and now - getattr(self, "_lively_at", 0.0) > SETTLE
         self.orb.calm = calm
-        gfx.pace(self, "_timer", self._ticker, "tick:", gfx.CALM if settled else gfx.FAST)
+        gfx.pace(self, "_timer", self._ticker, "tick:",
+                 gfx.rest_pace(getattr(self, "_hot", None)) if settled else gfx.FAST)
         if settled:
             return
         self.orb.tick(now, 0.0 if calm else self._level, look, over, busy)

@@ -78,6 +78,9 @@ class _Handler(AppKit.NSObject):
             pass
 
 
+POLL_EVERY = 6.0
+
+
 class Presence:
     """Menu bar item, HUD and effects. Safe to call from any thread."""
 
@@ -118,9 +121,10 @@ class Presence:
             self.hud.build()
         effects.fx.build()
         self.register_shortcuts()
-        # Hand edits to settings.json apply within two seconds.
+        # Hand edits to settings.json, Lite's pause flag and Lite coming or going apply within POLL_EVERY seconds
+        # (it was 2: a wake-up and three file looks, all day).
         AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            2.0, self._handler, "poll:", None, True).setTolerance_(1.0)
+            POLL_EVERY, self._handler, "poll:", None, True).setTolerance_(POLL_EVERY / 2)
 
     # --- the menu bar item: Mint Lite's when it runs (menubar.py), this one only as the fallback ------------------------
 

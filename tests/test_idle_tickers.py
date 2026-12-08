@@ -356,7 +356,7 @@ def _mint():
     return m
 
 
-@pytest.mark.parametrize("state, expected", [("away", 3.0), ("low", 2.0), ("present", 1.0)])
+@pytest.mark.parametrize("state, expected", [("away", 15.0), ("low", 10.0), ("present", 5.0)])
 def test_a_resting_connection_looks_at_the_interval_of_the_moment(monkeypatch, state, expected):
     """How long it waits between two looks is computed, not slept: the wait is captured, not waited."""
     m = _mint()

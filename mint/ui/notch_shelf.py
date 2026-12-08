@@ -1177,7 +1177,7 @@ class ShelfView:
 _views: list = []
 _timer: list = []
 _pace = types.SimpleNamespace(timer=None)   # the ticker: 1 s while a view shows, IDLE_EVERY while none does
-IDLE_EVERY = 5.0
+IDLE_EVERY = 30.0                 # (gfx.STANDBY) - a kick brings it back to full pace when the notch opens
 
 
 def _tick() -> None:

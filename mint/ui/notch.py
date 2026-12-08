@@ -545,7 +545,8 @@ class Notch:
         self._build_rim(box.layer())
         self._resize(self.nw + 2 * WING, self.nh, animate=False)
         self.ticker = MintNotchTicker.alloc().initWithOwner_(self)
-        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.FAST, common=True)   # once a second when calm (tick)
+        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.FAST, common=True)   # at rest when calm (tick)
+        gfx.follow_changes()
         try:
             from mint.tools import music as _music
             _music.on_change(_music_kick)       # a song starting or changing shows at once (once: same function)
@@ -556,6 +557,7 @@ class Notch:
 
         def menu(delta):
             self._menus = max(0, self._menus + delta)
+            gfx.kick()
         self._menu_obs = [
             center.addObserverForName_object_queue_usingBlock_(AppKit.NSMenuDidBeginTrackingNotification, None, None,
                                                                lambda note: menu(1)),
@@ -1024,7 +1026,10 @@ class Notch:
         # itself slows (a timer firing to do nothing still wakes the Mac). Anything happening (the pointer coming
         # close, Mint waking, words, a song) is back at 30.
         stirring = self._stirring(hud, mouse, now)
-        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM if self._calm and not stirring else gfx.FAST,
+        # Calm, nothing near and nobody there: the ticker rests (gfx.STANDBY) - the pointer arriving on the hover zone,
+        # words, a state, a setting, an agent, a song, a battery event or a drag towards the top all kick it at once.
+        gfx.pace(self, "_timer", self.ticker, "tick:",
+                 gfx.rest_pace(getattr(self, "_hot", None)) if self._calm and not stirring else gfx.FAST,
                  common=True)
         self._place_hot_zone()
         if self._calm and not stirring and self._unchanged(hud, mouse, now):
@@ -1608,6 +1613,8 @@ class Notch:
                     self.orb.hop()
         try:
             mod.on_event(event)
+            from mint.tools import agent_watch
+            agent_watch.watcher.on_change(gfx.kick_soon)    # the wing and the bar follow the agents' news at once
         except Exception:
             log.debug("agents hook failed", exc_info=True)
 
@@ -2426,6 +2433,7 @@ class Notch:
     def peek_battery(self, info) -> None:
         self.battery_event = str((info or {}).get("event") or "")
         self.battery_peek_until = time.monotonic() + 3.0
+        gfx.kick_soon()                         # shown now, not at the next look
 
     def _battery_wings(self, on: bool) -> None:
         """For a moment: what happened on the left ("Plugged In"), the badge on the right."""

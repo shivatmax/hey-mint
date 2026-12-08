@@ -118,8 +118,9 @@ STYLES = [("", "Natural (no style)", ("waveform", _GREY)),
 VOICE_FILTERS = [("all", "All 30 voices", ("person.2.fill", _GREY)),
                  ("female", "Female voices", ("person.fill", settings_art.GENDER_RGB["female"])),
                  ("male", "Male voices", ("person.fill", settings_art.GENDER_RGB["male"]))]
-UNLOAD = [(0, "Never", ("bolt.fill", _GREEN), "Answers at once, keeps ~250 MB")] + [
-    (m, f"After {words} asleep" + (" (recommended)" if m == 20 else ""), ("moon.zzz.fill", _PURPLE),
+UNLOAD = [(0, "Never (recommended)", ("bolt.fill", _GREEN),
+           "Answers at once (the notch too); keeps ~250-330 MB and costs almost nothing while asleep")] + [
+    (m, f"After {words} asleep", ("moon.zzz.fill", _PURPLE),
      "Wakes a second or two slower; dictation, clipboard and meetings keep working")
     for m, words in ((5, "5 minutes"), (10, "10 minutes"), (20, "20 minutes"), (30, "30 minutes"), (60, "an hour"))]
 MCP_NAMES = {"claude": "Claude Code", "codex": "Codex"}
@@ -1515,7 +1516,8 @@ class SettingsWindow:
                         "Mint (and its helpers, and Claude Code when connected) explains and waits for your "
                         "yes - at the Mac or on Telegram.", w=300)
         self._row_popup(page, "unload_after_minutes", "Free memory when asleep", UNLOAD, w=220,
-                        hint="Unloads (~270 MB freed); a small listener (~35 MB) keeps the orb, ⌘J and the "
+                        hint="Never keeps Mint ready for a hover or the wake word, using ~250-330 MB of memory. Other choices unload "
+                             "it (~270 MB freed); a small listener (~35 MB) keeps the orb, ⌘J and the "
                              "wake word. Waking takes about a second longer.")
 
     def _facts_voice(self) -> dict:
