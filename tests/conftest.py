@@ -181,6 +181,19 @@ def _private_agent_history(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_env_file(tmp_path, monkeypatch):
+    """catalog.write_key writes the checkout's .env, where a contributor keeps
+    their keys: in tests it is a tmp file, so a run can never change real keys."""
+    try:
+        from mint.agents import catalog
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(catalog, "ENV_FILE", tmp_path / ".env")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_codex(monkeypatch):
     """Usage limits: never start the real `codex app-server` from a test (and no reading left from another test)."""
     try:
