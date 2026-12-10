@@ -786,7 +786,10 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "", claims: d
                     if stands(k, t["who"], who_of(t["who"]), tail):
                         found[who_of(t["who"])] = line(t)
                 elif t["who"] == "Others" and t.get("voice") and claims is not None:
-                    claims[t["voice"]] = line(t)
+                    tail = _SENTENCE.split(t["text"].strip())
+                    tail = tail[tail.index(sent) + 1:] if sent in tail else []
+                    if stands(k, t["who"], None, tail):          # the same checks as for a named speaker
+                        claims[t["voice"]] = line(t)
                 continue
             if vocative:                                                     # B: "Name, can you <verb> ..."
                 asked = people.owner(vocative.group(1))

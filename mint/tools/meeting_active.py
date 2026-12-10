@@ -32,6 +32,7 @@ log = logging.getLogger("mint.tools.meeting_active")
 
 FILE = "active.jsonl"
 POLL = 4.0                  # seconds between reads of what the page noted (one CDP call each)
+RECHECK = 20.0                # seconds between checks that the tab read is still this call
 RETRY = 20.0                # seconds between tries to find and attach to the call's tab
 MEET_URL = re.compile(r"^https://meet\.google\.com/[a-z]{3,4}-[a-z]{3,4}-[a-z]{3,4}", re.I)
 
@@ -41,12 +42,13 @@ MEET_URL = re.compile(r"^https://meet\.google\.com/[a-z]{3,4}-[a-z]{3,4}-[a-z]{3
 SCRIPT = r"""(() => {
   if (window.__mintSpk) return 1;
   const log = []; window.__mintSpk = log; let last = null;
+  window.__mintSpkDrain = Date.now();
   const nameOf = (t) => {
     let s = '';
     const c = t.querySelector('[data-self-name]'); if (c) s = c.textContent || '';
     if (!s) { const n = t.querySelector('.notranslate'); if (n) s = n.textContent || ''; }
     if (!s) s = t.getAttribute('aria-label') || '';
-    return s.replace(/\s+/g, ' ').trim().slice(0, 40);
+    return s.replace(/\s+/g, ' ').trim().slice(0, 60);
   };
   const speaking = (t) => {
     for (const el of t.querySelectorAll('*')) {
@@ -58,6 +60,9 @@ SCRIPT = r"""(() => {
     return false;
   };
   const sample = () => {
+    if (Date.now() - window.__mintSpkDrain > 30000) {      // Mint is gone: stop on our own
+      clearInterval(window.__mintSpkTimer); delete window.__mintSpk; return;
+    }
     const now = [];
     for (const t of document.querySelectorAll('[data-participant-id]')) {
       const n = nameOf(t);
@@ -71,8 +76,22 @@ SCRIPT = r"""(() => {
   window.__mintSpkTimer = setInterval(sample, 500);
   return 1;
 })()"""
-DRAIN = "(() => { const l = window.__mintSpk; return l ? JSON.stringify(l.splice(0)) : null; })()"
-REMOVE = "(() => { clearInterval(window.__mintSpkTimer); delete window.__mintSpk; return 1; })()"
+DRAIN = "(() => { const l = window.__mintSpk; window.__mintSpkDrain = Date.now(); return l ? JSON.stringify(l.splice(0)) : null; })()"
+REMOVE = "(() => { clearInterval(window.__mintSpkTimer); delete window.__mintSpk; delete window.__mintSpkDrain; return 1; })()"
+
+
+_STATE = re.compile(r"\s*(?:[,(\-\u2013\u2014]\s*|\bis\s+)(?:\(?(?:muted|unmuted|presenting|pinned|speaking|host|"
+                    r"co-?host|you|raised hand|hand raised|camera off)\)?\s*)+\)?\s*$", re.I)
+
+
+def clean_name(raw: str) -> str:
+    """A tile's name without the state words some labels add ("Jo Park (muted)", "Jo Park, presenting")."""
+    name = " ".join(str(raw or "").split())
+    while True:
+        shorter = _STATE.sub("", name).strip()
+        if shorter == name or not shorter:
+            return name
+        name = shorter
 
 
 def path(folder) -> Path:
@@ -86,7 +105,7 @@ def read(folder) -> list[tuple[float, float, frozenset[str]]]:
         lines = [json.loads(x) for x in path(folder).read_text().splitlines() if x.strip()]
     except (OSError, ValueError):
         return []
-    points = sorted((float(x["t"]), [str(n) for n in x.get("names") or []], bool(x.get("end")))
+    points = sorted((float(x["t"]), [clean_name(n) for n in x.get("names") or [] if clean_name(n)], bool(x.get("end")))
                     for x in lines if isinstance(x, dict) and "t" in x)
     out = []
     for k, (t, names, _end) in enumerate(points):
@@ -107,7 +126,29 @@ def _append(folder, rows) -> None:
             handle.write(json.dumps(row) + "\n")
 
 
-def _attach(hint_url: str = ""):
+def _code(url: str) -> str:
+    m = MEET_URL.match(str(url or ""))
+    return m.group(0).lower().rsplit("/", 1)[-1] if m else ""
+
+
+def pick_page(pages, hint_title: str = "", hint_url: str = ""):
+    """The Meet tab that is this call: its meeting code is the hint's, or its title is the call's title; the only Meet
+    tab when there is one. None when several are open and nothing says which (a wrong call's names are worse than none)."""
+    meet = [p for p in pages if p.get("type") == "page" and MEET_URL.match(str(p.get("url") or ""))]
+    code = _code(hint_url)
+    if code:
+        same = [p for p in meet if _code(p["url"]) == code]
+        if len(same) == 1:
+            return same[0]
+    title = " ".join(str(hint_title or "").split()).casefold()
+    if title:
+        same = [p for p in meet if " ".join(str(p.get("title") or "").split()).casefold() == title]
+        if len(same) == 1:
+            return same[0]
+    return meet[0] if len(meet) == 1 else None
+
+
+def _attach(hint_url: str = "", hint_title: str = ""):
     """(browser, tab) for the call's tab in the user's Chrome, without ever making Chrome ask for permission; None
     when that is not possible now."""
     from mint.tools import cdp
@@ -115,10 +156,9 @@ def _attach(hint_url: str = ""):
         return None
     browser = cdp.get("chrome")
     infos = browser.call("Target.getTargets").get("targetInfos", [])
-    pages = [i for i in infos if i.get("type") == "page" and MEET_URL.match(str(i.get("url") or ""))]
-    if not pages:
+    pick = pick_page(infos, hint_title, hint_url)
+    if pick is None:
         return None
-    pick = next((i for i in pages if hint_url and str(i["url"])[:36] == hint_url[:36]), pages[0])
     session = browser.call("Target.attachToTarget", {"targetId": pick["targetId"], "flatten": True})["sessionId"]
     return browser, cdp.Tab(browser, pick["targetId"], session)
 
@@ -127,8 +167,9 @@ class Sampler:
     """Reads the speaking indicator of a Meet call into active.jsonl until stop(). `started` is time.time() when the
     recording's clock began; `attach` (tests) replaces the way the tab is found."""
 
-    def __init__(self, folder, started: float, hint_url: str = "", attach=None) -> None:
-        self.folder, self.started, self.hint = Path(folder), float(started), hint_url
+    def __init__(self, folder, started: float, hint_url: str = "", attach=None, hint_title: str = "") -> None:
+        self.folder, self.started, self.hint, self.hint_title = Path(folder), float(started), hint_url, hint_title
+        self.target = None
         self._attach = attach or _attach
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -147,7 +188,13 @@ class Sampler:
 
     def _run(self) -> None:
         try:
+            checked = time.monotonic()
             while not self._stop.is_set():
+                if self.tab is not None and time.monotonic() - checked >= RECHECK:
+                    checked = time.monotonic()
+                    if not self.still_the_call():
+                        self.poll()
+                        self._drop()                            # another call's tab, or this one ended
                 if self.tab is None:
                     self._connect()
                     if self.tab is None:
@@ -163,15 +210,25 @@ class Sampler:
 
     def _connect(self) -> None:
         try:
-            found = self._attach(self.hint)
+            found = self._attach(self.hint, self.hint_title)
             if not found:
                 return
             self.browser, tab = found
+            self.target = getattr(tab, "target", None)
             tab.call("Runtime.evaluate", {"expression": SCRIPT, "returnByValue": True}, timeout=5)
             self.tab = tab
         except Exception:
             log.debug("no call tab to read", exc_info=True)
             self.tab = None
+
+    def still_the_call(self) -> bool:
+        """The tab being read is still the one tab that is this call (tabs open and close, a second call starts)."""
+        try:
+            infos = self.browser.call("Target.getTargets").get("targetInfos", [])
+        except Exception:
+            return False
+        pick = pick_page(infos, self.hint_title, self.hint)
+        return pick is not None and pick["targetId"] == self.target
 
     def poll(self) -> bool:
         """Read what the page noted since last time and write it down. False when the page is gone."""

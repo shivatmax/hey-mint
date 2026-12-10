@@ -305,6 +305,14 @@ def drop_echo(you, others, slack: float = 1.5, floor: int = 3) -> list[dict]:
         theirs: list[str] = []
         for o in sorted(near, key=lambda r: float(r["s"])):
             theirs += _tokens(o.get("text"))
+        if len(mine) <= 4:
+            # a short line is the user's unless it lies inside ONE call row and is a copy of it: "thank you",
+            # "sounds good" are what people say, whatever the call said at the same moment
+            if any(float(o["s"]) - slack <= a and b <= float(o["e"]) + slack and _garbled_copy(mine, _tokens(o["text"]))
+                   for o in near):
+                continue
+            kept.append(row)
+            continue
         gone = [False] * len(mine)
         match = difflib.SequenceMatcher(None, mine, theirs, autojunk=False)
         need = max(2, min(floor, len(mine)))
@@ -316,10 +324,13 @@ def drop_echo(you, others, slack: float = 1.5, floor: int = 3) -> list[dict]:
         if not left:
             continue
         marked = [i for i, g in enumerate(gone) if g]
-        at_one_end = bool(marked) and marked[-1] - marked[0] + 1 == len(marked) and \
-            (marked[0] == 0 or marked[-1] == len(mine) - 1) and len(left) >= 4
-        if not at_one_end:
-            # the copy is not at one end of the row: a row is the call's or it is not, it is not cut in pieces
+        # A row is cut only when its start is the call's words: a call row that began no later than this one, one run
+        # of words at the front that is at least half the row, and words of the user's own after it. A phrase both
+        # sides happen to say ("I think we need to ...") is not echo. Anything unclear is kept.
+        starts_first = any(float(o["s"]) <= a + 0.3 for o in near)
+        at_the_front = bool(marked) and marked[0] == 0 and marked[-1] - marked[0] + 1 == len(marked) and \
+            len(marked) / len(mine) >= 0.5 and len(left) >= 2 and starts_first
+        if not at_the_front:
             if _garbled_copy(mine, theirs) or (marked and len(left) / len(mine) <= 0.2):
                 continue
             kept.append(row)
@@ -354,7 +365,7 @@ _NAME = r"([A-Z][a-z]{1,14})"
 _CALL_START = re.compile(r"(?:^|[.?!]\s+)" + _LEAD + _NAME + r"\s*[,?!:]")
 _CALL_END = re.compile(r",\s*" + _NAME + r"\s*[?.!]?\s*$")
 _INTRO_STRONG = re.compile(r"\b(?:my name is|this is|name'?s)\s+" + _NAME + r"(?=[\s,.!?]|$)")
-_INTRO_I_AM = re.compile(r"(?:^|[.?!]\s+)" + _LEAD + r"(?:i am|i'm|i’m|it'?s)\s+" + _NAME + r"\s*(?:[,.!?]|$|here\b|from\b)",
+_INTRO_I_AM = re.compile(r"(?:^|[.?!]\s+)" + _LEAD + r"(?:i am|i'm|i’m)\s+" + _NAME + r"\s*(?:[,.!?]|$|here\b|from\b)",
                          re.IGNORECASE)
 _ANSWER_WINDOW = 10.0       # seconds: the voice that answers a call by name speaks within this long of it
 
@@ -376,10 +387,12 @@ def _calls(text: str) -> list[str]:
 
 
 def _intros(text: str) -> list[tuple[str, float]]:
-    out = [(m.group(1), 0.8) for m in _INTRO_STRONG.finditer(text or "") if m.group(1)[0].isupper()]
+    """"My name is Sam", "this is Sam ...", "I'm Sam": only near the start of a turn."""
+    out = [(m.group(1), 0.8) for m in _INTRO_STRONG.finditer(text or "")
+           if m.group(1)[0].isupper() and m.start() <= 40]
     for m in _INTRO_I_AM.finditer(text or ""):
         name = m.group(1)
-        if name[0].isupper() and name.casefold() not in _NOT_NAMES and len(text.split()) <= 14:
+        if name[0].isupper() and name.casefold() not in _NOT_NAMES and len(text.split()) <= 14 and m.start() <= 40:
             out.append((name, 0.7))
     return [(n, c) for n, c in out if n.casefold() not in _NOT_NAMES]
 
@@ -423,10 +436,12 @@ def talk_evidence(turns, attendees=(), me: str = "") -> dict[tuple[int, str], li
 
     votes: dict[tuple[int, str], int] = {}
     out: dict[tuple[int, str], list[tuple[float, str]]] = {}
+    seen: dict[int, int] = {}
     for k, t in enumerate(turns):
         who = t["who"]
         if isinstance(who, int):
-            for name, conf in _intros(t["text"]):
+            seen[who] = seen.get(who, 0) + 1
+            for name, conf in (_intros(t["text"]) if seen[who] <= 3 else []):      # people introduce themselves early
                 if real(name) or name.casefold() in guests:
                     out.setdefault((who, name.casefold()), []).append((conf, "said who they are"))
         for name in _calls(t["text"]):
@@ -680,7 +695,7 @@ def path(folder) -> Path:
 def load(folder) -> dict:
     try:
         data = json.loads(path(folder).read_text())
-        return data if isinstance(data, dict) and isinstance(data.get("voices"), list) else {}
+        return data if isinstance(data, dict) and isinstance(data.get("voices"), list) and data["voices"] else {}
     except (OSError, ValueError):
         return {}
 
@@ -768,15 +783,24 @@ def rename_voice(folder, speaker: str, name: str) -> dict:
         if m and m.group(2).casefold() in olds:
             lines[i] = f"[{m.group(1)}] **{name}:** {m.group(3)}"
             count += 1
-    _replace_atomic(path_, "\n".join(lines))
+    # every substitution first, every write after: a failure leaves no file half changed
     notes = folder / "notes.md"
     try:
         body = notes.read_text()
-        for label in {voice["label"], taken["label"] if taken else voice["label"]}:
-            body = re.sub(re.escape(label) + r"(?!\w)", name, body)
-        _replace_atomic(notes, body)
     except OSError:
-        pass
+        body = None
+    if body is not None:
+        old_names = {x for x in (voice.get("name"), taken.get("name") if taken else None) if x and x != name}
+        for label in {voice["label"], taken["label"] if taken else voice["label"]}:
+            body = re.sub(re.escape(label) + r"(?!\w)", lambda _m: name, body)
+        for old_name in old_names:                          # correcting a name: the old one goes from the notes too
+            body = re.sub(r"(?<!\w)" + re.escape(old_name) + r"(?!\w)", lambda _m: name, body)
+    _replace_atomic(path_, "\n".join(lines))
+    if body is not None:
+        try:
+            _replace_atomic(notes, body)
+        except OSError:
+            log.info("notes.md", exc_info=True)
     tasks = _retarget_tasks(folder, voice["label"], olds, name)
     voice.update(name=name, confidence=1.0, how="you said so")
     if taken is not None:

@@ -201,7 +201,7 @@ def test_the_sampler_writes_what_the_page_noted_and_stops_cleanly(tmp_path):
         def call(self, method, params=None):
             return {}
     tab = FakeTab()
-    sampler = active.Sampler(tmp_path, started=1000.0, attach=lambda hint: (FakeBrowser(), tab))
+    sampler = active.Sampler(tmp_path, started=1000.0, attach=lambda *_: (FakeBrowser(), tab))
     sampler._connect()
     assert sampler.poll() is True
     sampler.stop(0)
@@ -222,7 +222,7 @@ def test_no_chrome_connection_means_no_timeline_and_no_prompt(tmp_path, monkeypa
 def test_a_long_mic_line_that_opens_with_the_calls_words_is_cut_not_kept_or_dropped():
     you = [row(0, 20, "we shipped the banner on friday and moved it to qa so the sanity can start now I will review "
                       "it tonight")]
-    others = [row(2, 9, "we shipped the banner on friday and moved it to qa so the sanity can start", "Speaker 1")]
+    others = [row(0.2, 9, "we shipped the banner on friday and moved it to qa so the sanity can start", "Speaker 1")]
     kept = sp.drop_echo(you, others)
     assert len(kept) == 1 and kept[0]["text"] == "now I will review it tonight"
     assert kept[0]["s"] > 0
@@ -424,3 +424,132 @@ def test_the_transcript_says_a_numbered_voice_is_one_person_for_the_whole_call()
     md = meetings.transcript_markdown([{"s": 1.0, "speaker": "Others (2)", "text": "hi"}],
                                       {"title": "T", "seconds": 60})
     assert "same person all through the call" in md and "per 2-minute piece" not in md
+
+
+# --- audit round: tab choice, page script, names, echo, rename, failures ---------------------------------------------
+
+def _pages(*specs):
+    return [{"targetId": f"t{i}", "type": "page", "url": url, "title": title} for i, (url, title) in enumerate(specs)]
+
+
+def test_the_sampler_reads_the_tab_of_this_call_and_none_when_it_cannot_tell():
+    a = "https://meet.google.com/abc-defg-hij"
+    b = "https://meet.google.com/klm-nopq-rst"
+    pages = _pages((a, "Meet - abc-defg-hij"), (b, "Meet - klm-nopq-rst"))
+    assert active.pick_page(pages, hint_title="Meet - klm-nopq-rst")["targetId"] == "t1"
+    assert active.pick_page(pages, hint_url=a + "?authuser=1")["targetId"] == "t0"
+    assert active.pick_page(pages) is None                                  # two calls open, nothing says which
+    assert active.pick_page(pages, hint_title="Something else") is None
+    assert active.pick_page(pages[:1])["targetId"] == "t0"                  # only one Meet tab: that one
+    assert active.pick_page(_pages(("https://example.com", "x"))) is None
+
+
+def test_the_sampler_drops_a_tab_that_is_no_longer_the_call(tmp_path):
+    a = "https://meet.google.com/abc-defg-hij"
+    b = "https://meet.google.com/klm-nopq-rst"
+    state = {"pages": _pages((a, "Meet - abc-defg-hij"))}
+
+    class T:
+        session = "s"
+
+        def call(self, method, params=None, timeout=15):
+            return {"result": {"value": json.dumps([])}}
+
+    class B:
+        def call(self, method, params=None):
+            return {"targetInfos": state["pages"]}
+    sampler = active.Sampler(tmp_path, started=0.0, hint_title="Meet - abc-defg-hij", attach=lambda *_: (B(), T()))
+    sampler._connect()
+    sampler.target = "t0"
+    assert sampler.still_the_call() is True
+    state["pages"] = _pages((b, "Meet - klm-nopq-rst"), (a, "Meet - abc-defg-hij"))
+    assert sampler.still_the_call() is False                                # t0 is now the other call
+    state["pages"] = []
+    assert sampler.still_the_call() is False                                # the call ended
+
+
+def test_the_page_script_stops_itself_when_mint_is_gone_and_reads_the_visible_name():
+    assert "__mintSpkDrain" in active.SCRIPT and "30000" in active.SCRIPT and "clearInterval" in active.SCRIPT
+    assert "__mintSpkDrain" in active.DRAIN
+
+
+def test_state_words_in_a_tile_name_are_not_part_of_the_name(tmp_path):
+    for raw in ("Jo Park (muted)", "Jo Park, muted", "Jo Park - Presenting", "Jo Park is muted", "Jo Park (Host)",
+                "Jo Park, pinned"):
+        assert active.clean_name(raw) == "Jo Park", raw
+    assert active.clean_name("Mute Mia") == "Mute Mia"
+    active._append(tmp_path, [{"t": 1.0, "names": ["Jo Park (muted)"]}, {"t": 3.0, "names": [], "end": True}])
+    assert active.read(tmp_path) == [(1.0, 3.0, frozenset({"Jo Park"}))]
+
+
+def test_the_users_opening_words_stay_when_the_call_merely_shares_a_stock_phrase():
+    you = [row(10, 16, "I think we need to ship it on friday after the review")]
+    call = [row(10.6, 14, "I think we need to talk about the budget", "Speaker 1")]
+    assert sp.drop_echo(you, call) == you                  # the call's row starts after the user's: not its echo
+    call = [row(9.0, 14, "I think we need to talk about the budget", "Speaker 1")]
+    kept = sp.drop_echo(you, call)
+    assert kept == you                                      # started before, but the shared run is a small share
+    call = [row(9.0, 14, "I think we need to ship it on friday", "Speaker 1")]
+    assert sp.drop_echo(you, call)[0]["text"] == "after the review"
+
+
+def test_short_user_lines_are_not_dropped_for_sharing_words_with_the_call():
+    for text in ("thank you", "sounds good", "ship Friday", "works for me"):
+        you = [row(10, 12, text)]
+        call = [row(8, 20, f"ok so {text} and then we also need the other thing done", "Speaker 1")]
+        assert sp.drop_echo(you, call) == you, text
+    you = [row(10, 12, "thank you")]
+    assert sp.drop_echo(you, [row(30, 33, "thank you", "Speaker 1")]) == you
+
+
+def test_renaming_a_named_voice_replaces_the_old_name_in_the_notes_and_odd_names_do_not_break_it(tmp_path):
+    folder = _meeting(tmp_path)
+    sp.rename_voice(folder, "Others (2)", "Samir")
+    (folder / "notes.md").write_text("# Sync\n\nSamir will send the deck. Samira agreed. Others (1) objected.\n")
+    done = sp.rename_voice(folder, "Samir", "Sam\\1 Lee")
+    assert done["ok"]
+    notes = (folder / "notes.md").read_text()
+    assert "Sam\\1 Lee will send the deck. Samira agreed." in notes and "Samir " not in notes
+    assert "**Sam\\1 Lee:**" in (folder / "transcript.md").read_text()
+
+
+def test_a_rename_that_cannot_finish_changes_no_file(tmp_path, monkeypatch):
+    folder = _meeting(tmp_path)
+    before = {n: (folder / n).read_text() for n in ("transcript.md", "notes.md", "speakers.json")}
+    real = sp.re.sub
+
+    def boom(*a, **k):
+        raise sp.re.error("bad")
+    monkeypatch.setattr(sp.re, "sub", boom)
+    with pytest.raises(sp.re.error):
+        sp.rename_voice(folder, "Others (2)", "Sam")
+    monkeypatch.setattr(sp.re, "sub", real)
+    assert {n: (folder / n).read_text() for n in before} == before
+
+
+def test_it_is_sam_said_by_anyone_or_late_in_the_call_does_not_name_a_voice():
+    attendees = ["Sam Lee"]
+    turns = [_turn(2, 0, "It's Sam."), _turn(1, 5, "Okay.")]
+    assert sp.talk_evidence(turns, attendees=attendees) == {}
+    turns = [_turn(2, 0, "Hello."), _turn(2, 20, "Right."), _turn(2, 40, "Sure."), _turn(2, 60, "Fine."),
+             _turn(2, 90, "By the way this is Sam, the one from finance.")]
+    assert sp.talk_evidence(turns, attendees=attendees) == {}
+    turns = [_turn(2, 0, "Hi all, this is Sam from finance.")]
+    assert sp.decide(sp.talk_evidence(turns, attendees=attendees))[2]["name"] == "sam"
+
+
+def test_a_task_an_unnamed_voice_took_back_is_not_theirs():
+    turns = [{"t": 20, "who": "Others", "voice": "Others (2)", "text": "I'll send the deck on Friday."},
+             {"t": 25, "who": "Others", "voice": "Others (2)", "text": "Actually, never mind, I can't do it."}]
+    claims: dict = {}
+    items.infer_owner(21, turns, items.People(), "Send the deck on Friday", claims)
+    assert claims == {}
+
+
+def test_a_failed_attribution_writes_no_speakers_file(tmp_path, monkeypatch):
+    from mint.tools import meetings
+    assert sp.load(tmp_path) == {}
+    sp.save(tmp_path, [])
+    assert sp.load(tmp_path) == {}                                          # no voices: not "stable", not truthy
+    monkeypatch.setattr(sp, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no model")))
+    assert meetings._attribute_call(tmp_path, [], [{"s": 0.0, "text": "hi"}], None, {}, {}) is None

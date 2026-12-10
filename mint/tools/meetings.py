@@ -1652,6 +1652,22 @@ def _beyond_limit(wav: Path) -> float:
         return 0.0
 
 
+def _attribute_call(folder, you, others, wav, meta, report) -> list | None:
+    """The call track's rows get their voices and names (meeting_speakers.run). When that fails the rows are plain
+    "Others" and report["voices"] is None, so no speakers.json is written (a file would say the voices are settled)."""
+    try:
+        from mint.tools import meeting_speakers
+        voices = meeting_speakers.run(folder, you, others, wav, meta)
+    except Exception as error:
+        log.info("voices of the call: %s", error)
+        voices = None
+        for r in others:
+            r["speaker"] = "Others"
+    if report is not None:
+        report["voices"] = voices
+    return voices
+
+
 def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[dict]:
     """Both tracks -> rows {"s", "speaker", "text"} merged by time. `report` gets "failed_pieces" (pieces
     that could not be transcribed) and "cut_seconds" (audio past the length limit, left out)."""
@@ -1710,16 +1726,7 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
                 tracks = {name: f.result() for name, f in futures.items()}
         you, others = tracks.get("you", []), tracks.get("others", [])
         you = _drop_echo(you, others)
-        try:
-            from mint.tools import meeting_speakers
-            voices = meeting_speakers.run(folder, you, others, wavs.get("others"), _read_meta(folder))
-        except Exception as error:
-            log.info("voices of the call: %s", error)
-            voices = []
-            for r in others:
-                r["speaker"] = "Others"
-        if report is not None:
-            report["voices"] = voices
+        _attribute_call(folder, you, others, wavs.get("others"), _read_meta(folder), report)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if report is not None:
@@ -1888,7 +1895,7 @@ def process(folder: Path, compress: bool = True) -> dict:
         (folder / "transcript.md").write_text(transcript)
         if report.get("engine"):
             meta["engine"] = report["engine"]
-        if report.get("voices") is not None:
+        if report.get("voices"):
             try:
                 from mint.tools import meeting_speakers
                 meeting_speakers.save(folder, report["voices"], engine=report.get("engine") or "")
