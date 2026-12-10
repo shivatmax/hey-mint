@@ -143,10 +143,13 @@ def _v2_active_start(rec: dict, folder: Path) -> None:
         if active is None or not active.wanted(M.on_call()):
             return
         try:
-            hint_title = M.meeting_tab("Google Chrome")[1]
+            tabs = M._read_tabs("Google Chrome")
+            known = [str(((M._read_meta(folder).get("event") or {}).get("url")) or "")]
+            hint_url, hint_title = active.hint_for(tabs, known)
         except Exception:
-            hint_title = ""
-        sampler = active.Sampler(folder, rec.get("started") or time.time(), hint_title=hint_title)
+            hint_url = hint_title = ""
+        sampler = active.Sampler(folder, rec.get("started") or time.time(), hint_url=hint_url,
+                                 hint_title=hint_title)
         rec["active"] = sampler
         sampler.start()
     except Exception:

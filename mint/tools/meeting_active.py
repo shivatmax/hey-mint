@@ -148,6 +148,17 @@ def pick_page(pages, hint_title: str = "", hint_url: str = ""):
     return meet[0] if len(meet) == 1 else None
 
 
+def hint_for(tabs, known_urls=()) -> tuple[str, str]:
+    """(url, title) of the tab that is this call, or ("", "") when that is not certain: the only Meet tab open, or the
+    one whose meeting code is a code known for the recording (the calendar event's link). `tabs`: [(url, title)]."""
+    meet = [(u, t) for u, t in tabs if MEET_URL.match(str(u or ""))]
+    if len(meet) == 1:
+        return meet[0]
+    codes = {_code(u) for u in known_urls if _code(u)}
+    same = [(u, t) for u, t in meet if _code(u) in codes]
+    return same[0] if len(same) == 1 else ("", "")
+
+
 def _attach(hint_url: str = "", hint_title: str = ""):
     """(browser, tab) for the call's tab in the user's Chrome, without ever making Chrome ask for permission; None
     when that is not possible now."""

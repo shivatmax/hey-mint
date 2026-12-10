@@ -278,75 +278,77 @@ def fill_ends(rows) -> None:
         row["e"] = min(guess, nxt) if nxt is not None else guess
 
 
-def drop_echo(you, others, slack: float = 1.5, floor: int = 3) -> list[dict]:
-    """The microphone's rows without what the call's speakers played into it. A word the user's microphone has
-    that falls inside (within `slack` seconds of) a call-track row and is a word of a run of at least `floor` words
-    (2 for a short line) the two share, in the same order, is the call's; the rest is the user's. A row with
-    nothing left is dropped; one with some words left keeps them (so a long line that opens with somebody
-    else's words and goes on with the user's own is cut, not kept or dropped whole). Rows are compared by overlap in
-    time, not by where they start. Failed pieces ("[... could not be transcribed]") are never echo."""
+def _is_content(word: str) -> bool:
+    return word not in _SMALL and len(word) >= 2
+
+
+def drop_echo(you, others, slack: float = 1.5) -> list[dict]:
+    """The microphone's rows without what the call's speakers played into it, by one rule. For each microphone row,
+    the call rows that overlap it in time (within `slack` seconds) are lined up with it word by word (difflib). A shared
+    run of words is the call's when it is
+    - 4 or more words (6 or more always; a run of 4-5 words at the very start of the row only when that call row
+      began no later than a second after the microphone row: people say "I think we need to" too), or
+    - 3 words and at least 60 % of the row, or
+    - the whole row, when the row is 4 words or fewer and sits contiguously inside one overlapping call row.
+    The marked words are removed. What is left is kept when at least two content words remain (as separate rows when it
+    is not contiguous), otherwise the row goes. Separately, a row of 6 or more words that is a muffled, mis-heard copy
+    of the call as a whole (`_garbled_copy`) goes. Failed pieces ("[... could not be transcribed]") are never echo."""
     import difflib
     fill_ends(you)
     heard = [r for r in others if not str(r.get("text", "")).startswith("[")]
     fill_ends(heard)
-    kept = []
+    kept: list[dict] = []
     for row in you:
         text = str(row.get("text", ""))
-        mine = _tokens(text)
-        if not mine or text.startswith("["):
-            kept.append(row)
-            continue
         a, b = float(row["s"]), float(row["e"])
-        near = [o for o in heard if float(o["s"]) - slack < b and float(o["e"]) + slack > a]
-        if not near:
-            kept.append(row)
-            continue
-        # the call words around this row, in time order (rows are overlapped, not cut: a long row has several)
-        theirs: list[str] = []
-        for o in sorted(near, key=lambda r: float(r["s"])):
-            theirs += _tokens(o.get("text"))
-        if len(mine) <= 4:
-            # a short line is the user's unless it lies inside ONE call row and is a copy of it: "thank you",
-            # "sounds good" are what people say, whatever the call said at the same moment
-            if any(float(o["s"]) - slack <= a and b <= float(o["e"]) + slack and _garbled_copy(mine, _tokens(o["text"]))
-                   for o in near):
-                continue
-            kept.append(row)
-            continue
-        gone = [False] * len(mine)
-        match = difflib.SequenceMatcher(None, mine, theirs, autojunk=False)
-        need = max(2, min(floor, len(mine)))
-        for block in match.get_matching_blocks():
-            if block.size >= need:
-                for i in range(block.a, block.a + block.size):
-                    gone[i] = True
-        left = [i for i, g in enumerate(gone) if not g]
-        if not left:
-            continue
-        marked = [i for i, g in enumerate(gone) if g]
-        # A row is cut only when its start is the call's words: a call row that began no later than this one, one run
-        # of words at the front that is at least half the row, and words of the user's own after it. A phrase both
-        # sides happen to say ("I think we need to ...") is not echo. Anything unclear is kept.
-        starts_first = any(float(o["s"]) <= a + 0.3 for o in near)
-        at_the_front = bool(marked) and marked[0] == 0 and marked[-1] - marked[0] + 1 == len(marked) and \
-            len(marked) / len(mine) >= 0.5 and len(left) >= 2 and starts_first
-        if not at_the_front:
-            if _garbled_copy(mine, theirs) or (marked and len(left) / len(mine) <= 0.2):
-                continue
-            kept.append(row)
-            continue
-        if _garbled_copy([mine[i] for i in left], theirs):
-            continue                                         # what is left is still the call, mis-heard
         words = text.split()
-        owner = [k for k, w in enumerate(words) for _t in _tokens(w)]        # token -> the word it came from
-        if len(owner) != len(mine):
+        mine, owner = [], []
+        for k, w in enumerate(words):
+            for token in _tokens(w):
+                mine.append(token)
+                owner.append(k)
+        near = [o for o in heard if float(o["s"]) - slack < b and float(o["e"]) + slack > a]
+        if not mine or text.startswith("[") or not near:
             kept.append(row)
             continue
-        dead = {k for k in range(len(words))} - {owner[i] for i in left}
-        remaining = " ".join(w for k, w in enumerate(words) if k not in dead and _tokens(w))
-        first = left[0]
-        span = b - a
-        kept.append(dict(row, text=remaining, s=a + span * first / len(mine)))
+        marked = [False] * len(mine)
+        for o in near:
+            theirs = _tokens(o.get("text"))
+            for block in difflib.SequenceMatcher(None, mine, theirs, autojunk=False).get_matching_blocks():
+                size, n = block.size, len(mine)
+                if size < 1:
+                    continue
+                whole = n <= 4 and size == n
+                counts = size >= 4 or (size >= 3 and size / n >= 0.6) or whole
+                if counts and block.a == 0 and size < 6 and float(o["s"]) > a + 1.0:
+                    counts = False                       # the call said it after the user began: not what they heard
+                if counts:
+                    for i in range(block.a, block.a + size):
+                        marked[i] = True
+        theirs_all = [t for o in near for t in _tokens(o.get("text"))]
+        if not any(marked):
+            if len(mine) >= 6 and _garbled_copy(mine, theirs_all):
+                continue
+            kept.append(row)
+            continue
+        pieces, run = [], []
+        for i, gone in enumerate(marked + [True]):
+            if not gone:
+                run.append(i)
+            elif run:
+                pieces.append(run)
+                run = []
+        if sum(1 for run in pieces for i in run if _is_content(mine[i])) < 2:
+            continue
+        span = max(b - a, 0.1)
+        for run in pieces:
+            if not any(_is_content(mine[i]) for i in run):
+                continue
+            if len(run) >= 6 and _garbled_copy([mine[i] for i in run], theirs_all):
+                continue
+            ks = sorted({owner[i] for i in run})
+            kept.append(dict(row, text=" ".join(words[k] for k in ks), s=a + span * run[0] / len(mine),
+                             e=a + span * (run[-1] + 1) / len(mine)))
     return kept
 
 
@@ -747,6 +749,30 @@ def _replace_atomic(target: Path, text: str) -> None:
     tmp.replace(target)
 
 
+def _write_all(writes: list[tuple[Path, str]]) -> None:
+    """Write every file next to its place first, then move them all in: when anything fails none is changed."""
+    tmps: list[tuple[Path, Path]] = []
+    try:
+        for target, text in writes:
+            tmp = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(text)
+            tmps.append((tmp, target))
+        done: list[tuple[Path, str]] = []
+        try:
+            for tmp, target in tmps:
+                previous = target.read_text() if target.exists() else None
+                tmp.replace(target)
+                done.append((target, previous))
+        except OSError:
+            for target, previous in done:                  # put back what was already moved in
+                if previous is not None:
+                    target.write_text(previous)
+            raise
+    finally:
+        for tmp, _target in tmps:
+            tmp.unlink(missing_ok=True)
+
+
 def rename_voice(folder, speaker: str, name: str) -> dict:
     """The user says who a voice is ("Others (2)" is Sam): every line of that voice in transcript.md, the notes'
     mentions of the label, the tasks that were that voice's, and speakers.json (confidence 1, "you said so").
@@ -792,15 +818,12 @@ def rename_voice(folder, speaker: str, name: str) -> dict:
     if body is not None:
         old_names = {x for x in (voice.get("name"), taken.get("name") if taken else None) if x and x != name}
         for label in {voice["label"], taken["label"] if taken else voice["label"]}:
-            body = re.sub(re.escape(label) + r"(?!\w)", lambda _m: name, body)
-        for old_name in old_names:                          # correcting a name: the old one goes from the notes too
-            body = re.sub(r"(?<!\w)" + re.escape(old_name) + r"(?!\w)", lambda _m: name, body)
-    _replace_atomic(path_, "\n".join(lines))
-    if body is not None:
-        try:
-            _replace_atomic(notes, body)
-        except OSError:
-            log.info("notes.md", exc_info=True)
+            body = re.sub(re.escape(label) + r"(?!\w)", lambda _m: name, body)       # a label is nobody's word
+        for old_name in old_names:       # a name given before: only where it speaks ("**Sam:**", "Sam:" at a line start)
+            body = re.sub(r"(?m)^(\s*(?:[-*>]\s*)?(?:\*\*)?)" + re.escape(old_name) + r"((?:\*\*)?\s*:)",
+                          lambda m: m.group(1) + name + m.group(2), body)
+    writes = [(path_, "\n".join(lines))] + ([(notes, body)] if body is not None else [])
+    _write_all(writes)
     tasks = _retarget_tasks(folder, voice["label"], olds, name)
     voice.update(name=name, confidence=1.0, how="you said so")
     if taken is not None:

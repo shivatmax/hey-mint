@@ -482,37 +482,6 @@ def test_state_words_in_a_tile_name_are_not_part_of_the_name(tmp_path):
     assert active.read(tmp_path) == [(1.0, 3.0, frozenset({"Jo Park"}))]
 
 
-def test_the_users_opening_words_stay_when_the_call_merely_shares_a_stock_phrase():
-    you = [row(10, 16, "I think we need to ship it on friday after the review")]
-    call = [row(10.6, 14, "I think we need to talk about the budget", "Speaker 1")]
-    assert sp.drop_echo(you, call) == you                  # the call's row starts after the user's: not its echo
-    call = [row(9.0, 14, "I think we need to talk about the budget", "Speaker 1")]
-    kept = sp.drop_echo(you, call)
-    assert kept == you                                      # started before, but the shared run is a small share
-    call = [row(9.0, 14, "I think we need to ship it on friday", "Speaker 1")]
-    assert sp.drop_echo(you, call)[0]["text"] == "after the review"
-
-
-def test_short_user_lines_are_not_dropped_for_sharing_words_with_the_call():
-    for text in ("thank you", "sounds good", "ship Friday", "works for me"):
-        you = [row(10, 12, text)]
-        call = [row(8, 20, f"ok so {text} and then we also need the other thing done", "Speaker 1")]
-        assert sp.drop_echo(you, call) == you, text
-    you = [row(10, 12, "thank you")]
-    assert sp.drop_echo(you, [row(30, 33, "thank you", "Speaker 1")]) == you
-
-
-def test_renaming_a_named_voice_replaces_the_old_name_in_the_notes_and_odd_names_do_not_break_it(tmp_path):
-    folder = _meeting(tmp_path)
-    sp.rename_voice(folder, "Others (2)", "Samir")
-    (folder / "notes.md").write_text("# Sync\n\nSamir will send the deck. Samira agreed. Others (1) objected.\n")
-    done = sp.rename_voice(folder, "Samir", "Sam\\1 Lee")
-    assert done["ok"]
-    notes = (folder / "notes.md").read_text()
-    assert "Sam\\1 Lee will send the deck. Samira agreed." in notes and "Samir " not in notes
-    assert "**Sam\\1 Lee:**" in (folder / "transcript.md").read_text()
-
-
 def test_a_rename_that_cannot_finish_changes_no_file(tmp_path, monkeypatch):
     folder = _meeting(tmp_path)
     before = {n: (folder / n).read_text() for n in ("transcript.md", "notes.md", "speakers.json")}
@@ -546,10 +515,109 @@ def test_a_task_an_unnamed_voice_took_back_is_not_theirs():
     assert claims == {}
 
 
-def test_a_failed_attribution_writes_no_speakers_file(tmp_path, monkeypatch):
+
+
+# --- second audit round: one alignment rule for the echo, the tab hint, the notes, a stale file ---------------------
+
+def test_one_alignment_rule_cuts_the_calls_words_wherever_they_are_and_keeps_the_users():
+    # a call row's words at the front of a mixed row: the user's words after them stay
+    you = [row(0, 14, "thanks everyone for joining today then I will share the plan")]
+    call = [row(0, 5, "thanks everyone for joining today", "Speaker 1")]
+    assert [r["text"] for r in sp.drop_echo(you, call)] == ["then I will share the plan"]
+    # a seven-word bleed prefix is under half of a long row and still goes
+    you = [row(0, 20, "we are going to ship the new build on friday and then I will write the release notes tonight")]
+    call = [row(0, 6, "we are going to ship the new build", "Speaker 1")]
+    assert sp.drop_echo(you, call)[0]["text"] == "on friday and then I will write the release notes tonight"
+    # a run in the middle: what is left on both sides is kept as separate rows when it is not contiguous
+    you = [row(0, 12, "quarterly numbers look strong review the budget plan carefully before friday")]
+    call = [row(0, 12, "so please review the budget plan today", "Speaker 1")]
+    out = sp.drop_echo(you, call)
+    assert [r["text"] for r in out] == ["quarterly numbers look strong", "carefully before friday"]
+    assert out[0]["s"] < out[1]["s"]
+
+
+def test_short_pieces_of_the_calls_sound_go_and_the_same_words_elsewhere_stay():
+    call = [row(28, 36, "that was a lot better than expected for everyone and it dropped again", "Speaker 1")]
+    for text in ("than expected", "dropped again"):
+        assert sp.drop_echo([row(30, 32, text)], call) == []
+    # "thank you" said by the user while the call says something else, or not in one piece, or before the call row
+    assert sp.drop_echo([row(30, 32, "than a lot")], call) != []
+    assert sp.drop_echo([row(60, 62, "than expected")], call) != []                     # not at the same time
+    assert sp.drop_echo([row(30, 32, "expected than")], call) != []                     # not contiguous in the call row
+    assert sp.drop_echo([row(30, 32, "better everyone")], call) != []
+
+
+def test_the_users_stock_phrase_stays_unless_the_call_said_it_first():
+    you = [row(10, 16, "I think we need to ship it on friday after the review")]
+    later = [row(12.5, 16, "I think we need to talk about the budget", "Speaker 1")]
+    assert sp.drop_echo(you, later) == you                 # the call's row began 2.5 s after: not echo of it
+    first = [row(9.0, 14, "I think we need to talk about the budget", "Speaker 1")]
+    assert sp.drop_echo(you, first)[0]["text"] == "ship it on friday after the review"
+    four = [row(10.5, 14, "we need to ship it", "Speaker 1")]
+    assert sp.drop_echo([row(10, 16, "we need to ship it somewhere else entirely today")], four)[0]["text"] \
+        == "somewhere else entirely today"                 # (starts within a second of the user's row)
+    assert sp.drop_echo([row(10, 16, "we need to ship something else entirely today")],
+                        [row(12.0, 16, "we need to ship it", "Speaker 1")])[0]["text"].startswith("we need to")
+
+
+def test_a_row_with_too_little_of_its_own_left_goes_and_a_fuzzy_copy_needs_six_words():
+    you = [row(0, 8, "thanks everyone for joining today ok")]
+    call = [row(0, 5, "thanks everyone for joining today", "Speaker 1")]
+    assert sp.drop_echo(you, call) == []                                          # one content word is not a line
+    you = [row(0, 6, "Button stabna issues address feature")]                      # 5 words: never a fuzzy copy
+    call = [row(0, 6, "This is the button stop now I also address this issue and the feature video", "Speaker 1")]
+    assert sp.drop_echo(you, call) == you
+
+
+def test_the_tab_hint_is_only_given_when_it_is_certain():
+    a, b = "https://meet.google.com/abc-defg-hij", "https://meet.google.com/klm-nopq-rst"
+    assert active.hint_for([(a, "Meet - abc-defg-hij")], []) == (a, "Meet - abc-defg-hij")
+    assert active.hint_for([(a, "A"), (b, "B")], []) == ("", "")                    # two calls, nothing known
+    assert active.hint_for([(a, "A"), (b, "B")], [b + "?x=1"]) == (b, "B")          # the recording's own code
+    assert active.hint_for([(a, "A"), (b, "B")], ["https://meet.google.com/zzz-zzzz-zzz"]) == ("", "")
+    assert active.hint_for([("https://example.com/x", "X")], []) == ("", "")
+
+
+def test_a_correction_changes_speaker_prefixes_and_labels_in_the_notes_not_free_text(tmp_path):
+    folder = _meeting(tmp_path)
+    sp.rename_voice(folder, "Others (2)", "Samir")
+    (folder / "notes.md").write_text(
+        "# Sync\n\nSamir will send the deck. Samira agreed. Others (1) objected.\n- **Samir:** hello\nSamir: hi\n")
+    done = sp.rename_voice(folder, "Samir", "Sam\\1 Lee")
+    assert done["ok"]
+    notes = (folder / "notes.md").read_text()
+    assert "Samir will send the deck. Samira agreed." in notes                       # free text is left alone
+    assert "- **Sam\\1 Lee:** hello" in notes and "\nSam\\1 Lee: hi" in notes
+    assert "**Sam\\1 Lee:**" in (folder / "transcript.md").read_text()
+
+
+def test_a_correction_writes_the_transcript_and_the_notes_together_or_not_at_all(tmp_path, monkeypatch):
+    folder = _meeting(tmp_path)
+    before = {n: (folder / n).read_text() for n in ("transcript.md", "notes.md")}
+    real = sp.Path.replace
+    calls = []
+
+    def flaky(self, target):
+        calls.append(str(target))
+        if str(target).endswith("notes.md"):
+            raise OSError("disk")
+        return real(self, target)
+    monkeypatch.setattr(sp.Path, "replace", flaky)
+    with pytest.raises(OSError):
+        sp.rename_voice(folder, "Others (2)", "Sam")
+    monkeypatch.setattr(sp.Path, "replace", real)
+    assert {n: (folder / n).read_text() for n in before} == before
+    assert not list(folder.glob("*.tmp"))
+
+
+def test_a_failed_attribution_writes_no_speakers_file_and_removes_an_old_one(tmp_path, monkeypatch):
     from mint.tools import meetings
     assert sp.load(tmp_path) == {}
     sp.save(tmp_path, [])
     assert sp.load(tmp_path) == {}                                          # no voices: not "stable", not truthy
+    sp.save(tmp_path, [{"number": 1, "label": "Others (1)", "name": None, "seconds": 30.0}])
+    assert sp.load(tmp_path)
     monkeypatch.setattr(sp, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no model")))
-    assert meetings._attribute_call(tmp_path, [], [{"s": 0.0, "text": "hi"}], None, {}, {}) is None
+    report = {}
+    assert meetings._attribute_call(tmp_path, [], [{"s": 0.0, "text": "hi"}], None, {}, report) is None
+    assert report["voices"] is None and sp.load(tmp_path) == {} and not sp.path(tmp_path).exists()

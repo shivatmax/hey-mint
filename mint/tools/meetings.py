@@ -1663,6 +1663,10 @@ def _attribute_call(folder, you, others, wav, meta, report) -> list | None:
         voices = None
         for r in others:
             r["speaker"] = "Others"
+        try:
+            meeting_speakers.path(folder).unlink(missing_ok=True)       # an earlier run's file would be stale
+        except Exception:
+            log.debug("stale speakers.json", exc_info=True)
     if report is not None:
         report["voices"] = voices
     return voices
