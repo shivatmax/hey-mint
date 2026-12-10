@@ -604,8 +604,9 @@ _FILLER = {"please", "just", "then", "now", "also", "really", "definitely", "hap
            "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may",
            "june", "july", "august", "september", "october", "november", "december", "this", "have", "get", "okay"}
 _VOCATIVE = re.compile(r"^\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)\s*([,:])\s+(?P<rest>.+)$")
-_POLITE = re.compile(r"^(?:(?:can|could|would|will) you|please)\s+", re.I)
-_UNNAMED_ASK = re.compile(r"^" + _LEAD + r"(?:(?:can|could|would|will) you|please)\s+", re.I)
+_POLITE = re.compile(r"^(?:(?:can|could|would|will) you(?: please)?|please)\s+", re.I)
+_RETRACT = re.compile(r"\b(?:actually|hold off|forget|wait|stop|instead|never ?mind|scratch that)\b", re.I)
+_UNNAMED_ASK = re.compile(r"^" + _LEAD + r"(?:(?:can|could|would|will) you(?: please)?|please)\s+", re.I)
 
 
 def _item_parts(item: str) -> tuple[str, list[str]]:
@@ -650,6 +651,13 @@ def _names_in(sentence: str, people: "People", skip: str = "") -> bool:
     return False
 
 
+def _starts_with_verb(item: str, core: str) -> bool:
+    """The ask goes straight to the item's verb ("send the deck", "please send ...")."""
+    verb, _nouns = _item_parts(item)
+    words = re.findall(r"[a-z0-9']+", core.lower())
+    return bool(words) and words[0] in ({verb} | _VERB_SYNONYMS.get(verb, set()))
+
+
 def _plain_yes(reply: str, people: "People") -> bool:
     """The whole reply is a yes-word and/or a known affirmation ("will do", "on it") - nothing else."""
     return bool(reply.strip(" .,!")) and bool(_PLAIN_YES.match(reply.strip()))
@@ -665,9 +673,10 @@ def _item_tail(item: str) -> list[str]:
     return []
 
 
-def _clean_commit(item: str, sent: str, rest: str, people: "People") -> bool:
-    """Rule A's extra checks: the whole item (its tail too), nothing it lacks, no unknown capitalised name."""
-    if sent.rstrip().endswith("?") or _BLOCK_A.search(sent):
+def _clean_commit(item: str, sent: str, rest: str, people: "People", ask: bool = False) -> bool:
+    """Rule A's extra checks: the whole item (its tail too), nothing it lacks, no unknown capitalised name.
+    `ask`: the sentence is what a person was asked to do (a question mark is fine there)."""
+    if (sent.rstrip().endswith("?") and not ask) or _BLOCK_A.search(sent):
         return False
     got = re.findall(r"[a-z0-9']+", sent.lower())
     if not all(any(_same(t, w) for w in got) for t in _item_tail(item)):
@@ -728,41 +737,57 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
                 rivals.add(who_of(t["who"]) or "?" + t["who"])
             if not sent or not _matches(text, sent):
                 continue
-            commit = _COMMITS.match(sent)
             vocative = _VOCATIVE.match(sent)
+            said = sent
+            if vocative and _COMMITS.match(vocative.group("rest")) and people.owner(vocative.group(1)):
+                # "Alex, I'll send it": the speaker's, never Alex's
+                said = vocative.group("rest")
+                vocative = None
+            commit = _COMMITS.match(said)
             if commit:                                                       # A
-                if _BLOCK.search(sent) or len(_CLAUSES.findall(sent)) != 1 or _names_in(sent, people) \
-                        or not _clean_commit(text, sent, commit.group("rest"), people):
+                if _BLOCK.search(said) or len(_CLAUSES.findall(said)) != 1 or _names_in(said, people) \
+                        or not _clean_commit(text, said, commit.group("rest"), people):
                     continue
                 if t["who"] != "Others" and who_of(t["who"]):
                     found[who_of(t["who"])] = line(t)
-            elif vocative:                                                   # B
+                continue
+            if vocative:                                                     # B: "Name, can you <verb> ..."
                 asked = people.owner(vocative.group(1))
                 body = vocative.group("rest")
-                core = _POLITE.sub("", body, count=1)
-                if not asked or _BLOCK.search(core) or _names_in(body, people, vocative.group(1)) \
-                        or _WHOLE_GROUP.match(core):
+                opener = _POLITE.match(body)
+                core = body[opener.end():] if opener else ""
+                if not asked or not opener or not _starts_with_verb(text, core) or _BLOCK.search(core) \
+                        or _names_in(body, people, vocative.group(1)) or _WHOLE_GROUP.match(core) \
+                        or not _clean_commit(text, core, core, people, ask=True):
                     continue
-                imperative = not _POLITE.match(body)
-                replied = False
-                for r in turns[k + 1:k + 3]:
-                    who = who_of(r["who"])
-                    if who == asked and _plain_yes(r["text"], people):
-                        found[asked] = line(t)
-                        replied = True
-                        break
-                if not replied and imperative and t["who"] == "You" and asked != "You" \
-                        and all(r["who"] == t["who"] for r in turns[k + 1:k + 3]):
-                    found[asked] = line(t)
-            elif _UNNAMED_ASK.match(sent) and len(voices) <= 2 \
-                    and not _BLOCK.search(_UNNAMED_ASK.sub("", sent, count=1)) \
-                    and not _WHOLE_GROUP.match(_UNNAMED_ASK.sub("", sent, count=1)):   # C
-                for r in turns[k + 1:k + 3]:
-                    if r["who"] != t["who"]:
-                        who = who_of(r["who"])
-                        if who and _plain_yes(r["text"], people):
-                            found[who] = line(t)
-                        break
+                answerer = None
+                asked_by = t["who"]
+            elif _UNNAMED_ASK.match(sent) and len(voices) <= 2:              # C: "Can you <verb> ..."
+                core = _UNNAMED_ASK.sub("", sent, count=1)
+                if not _starts_with_verb(text, core) or _BLOCK.search(core) or _WHOLE_GROUP.match(core) \
+                        or _names_in(core, people) or not _clean_commit(text, core, core, people, ask=True):
+                    continue
+                asked = None
+            else:
+                continue
+            # the yes is the VERY NEXT turn, nobody asks or questions anything after this ask, nobody takes it back
+            later = _SENTENCE.split(t["text"].strip())
+            later = later[later.index(sent) + 1:] if sent in later else []
+            if any("?" in x or _UNNAMED_ASK.match(x) or _VOCATIVE.match(x) or _RETRACT.search(x) for x in later):
+                continue
+            if _RETRACT.search(sent) or k + 1 >= len(turns):
+                continue
+            reply = turns[k + 1]
+            who = who_of(reply["who"])
+            if asked is not None and who != asked:
+                continue
+            if asked is None and (reply["who"] == t["who"] or not who):
+                continue
+            if not _plain_yes(reply["text"], people):
+                continue
+            if any(_RETRACT.search(x["text"]) for x in turns[k + 2:k + 4] if x["who"] == t["who"]):
+                continue
+            found[who] = line(t)
     if len(found) == 1 and not (rivals - set(found)):          # a rival commitment makes it unclear
         who, quote = next(iter(found.items()))
         return who, quote

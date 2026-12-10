@@ -250,10 +250,8 @@ def test_a_yes_from_the_wrong_person_does_not_count():
 
 
 def test_a_named_ask_with_a_plain_yes_is_that_person_and_an_imperative_from_you_alone_too():
-    turns = _turns((100, "You", "Alex: book the venue."), (104, "Alex Chen", "Will do."))
+    turns = _turns((100, "You", "Alex, can you book the venue?"), (104, "Alex Chen", "Will do."))
     assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] == "Alex Chen"
-    assert items_store.infer_owner(100, _turns((100, "You", "Alex: book the venue.")), _p(), "Book the venue")[0] \
-        == "Alex Chen"
     turns = _turns((100, "Sam Rivera", "Jordan, can you book the venue?"), (104, "You", "On it."))
     assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] == "You"
     turns = _turns((100, "Alex Chen", "Jordan: book the venue."))                  # said to you, not by you
@@ -298,7 +296,7 @@ def test_an_imperative_is_only_assigned_when_nobody_else_answers():
     turns = _turns((100, "You", "Alex, send the deck."), (104, "Alex Chen", "Hmm, which deck?"))
     assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
     turns = _turns((100, "You", "Alex, send the deck."), (104, "You", "Thanks."))
-    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] == "Alex Chen"
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None       # no reply: never assumed
 
 
 def test_a_rival_commitment_makes_it_nobody():
@@ -331,3 +329,72 @@ def test_can_you_all_is_never_one_person():
         assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None, ask
     turns = _turns((100, "Others", "Everyone, can you send the deck?"), (104, "You", "Yes."))
     assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+# --- round 6: B and C are strict ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ask,reply", [
+    ("Alex, did you send the deck?", "Yes."), ("Alex, can I send the deck?", "Sure."),
+    ("Alex, can we send the deck?", "Sure."), ("Alex, how do you send the deck?", "Sure."),
+    ("Alex, nobody will send the deck.", "Sure."), ("Alex: send the deck.", "Will do."),
+    ("Alex, send the deck.", "On it."), ("Alex, can you send the deck? Actually, hold off.", "Sure."),
+    ("Alex, can you send the deck? Forget it.", "Sure."), ("Alex, can you send the deck? Never mind.", "Sure.")])
+def test_b_is_strict_about_the_ask_and_retractions(ask, reply):
+    turns = _turns((100, "You", ask), (104, "Alex Chen", reply))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+def test_b_accepts_only_can_you_and_please_forms():
+    for ask in ("Alex, can you send the deck?", "Alex, could you please send the deck?", "Alex, would you send the deck?",
+                "Alex, please send the deck.", "Alex, can you please send the deck?"):
+        turns = _turns((100, "You", ask), (104, "Alex Chen", "Sure thing."))
+        assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] == "Alex Chen", ask
+
+
+def test_b_compares_the_tail_and_adds_nothing():
+    turns = _turns((100, "You", "Alex, can you send the deck to legal?"), (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck to the board")[0] is None
+    turns = _turns((100, "You", "Alex, can you send the deck to the board?"), (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck to the board")[0] == "Alex Chen"
+    turns = _turns((100, "You", "Alex, can you send the deck design to the agency?"), (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+def test_the_yes_must_be_the_very_next_turn_and_answer_one_ask():
+    p = _p()
+    stacked = _turns((100, "You", "Alex, can you send the deck? Alex, can you book the venue?"),
+                     (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, stacked, p, "Send the deck")[0] is None
+    assert items_store.infer_owner(104, stacked, p, "Book the venue")[0] == "Alex Chen"     # the last ask is answered
+    across = _turns((100, "You", "Alex, can you send the deck?"), (102, "Sam Rivera", "Alex, can you book the venue?"),
+                    (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, across, p, "Send the deck")[0] is None
+    late = _turns((100, "You", "Alex, can you send the deck?"), (102, "Casey Ng", "Hmm."), (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, late, p, "Send the deck")[0] is None
+
+
+def test_a_retraction_in_the_askers_next_turn_cancels_it():
+    turns = _turns((100, "You", "Alex, can you send the deck?"), (102, "Alex Chen", "Sure."),
+                   (104, "You", "Actually, wait, I'll do it myself."))
+    assert items_store.infer_owner(102, turns, _p(), "Send the deck")[0] is None
+
+
+def test_name_comma_ill_is_the_speaker_never_the_addressee():
+    turns = _turns((100, "Casey Ng", "Alex, I'll send the deck."))
+    assert items_store.infer_owner(100, turns, _p(), "Send the deck")[0] == "Casey Ng"
+    turns = _turns((100, "Casey Ng", "Alex, I'll send the deck to legal."))
+    assert items_store.infer_owner(100, turns, _p(), "Send the deck to the board")[0] is None
+
+
+def test_c_is_strict_too():
+    p = _p()
+    stacked = _turns((100, "Others", "Can you send the deck? Can you book the venue?"), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, stacked, p, "Send the deck")[0] is None
+    late = _turns((100, "Others", "Can you send the deck?"), (102, "Others", "Hello?"), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, late, p, "Send the deck")[0] is None
+    tail = _turns((100, "Others", "Can you send the deck to legal?"), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, tail, p, "Send the deck to the board")[0] is None
+    retract = _turns((100, "Others", "Can you send the deck? Actually, hold off."), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, retract, p, "Send the deck")[0] is None
+    ok = _turns((100, "Others", "Can you send the deck to the board?"), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, ok, p, "Send the deck to the board")[0] == "You"
