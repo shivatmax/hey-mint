@@ -149,11 +149,14 @@ def test_the_old_behaviour_is_one_setting_away():
     assert a._wants_echo_cancel()                            # echo cancellation even asleep, as before
 
 
-def test_the_voice_lock_allows_for_the_plain_mic():
+def test_the_voice_lock_allows_for_the_plain_mic(monkeypatch):
     try:
         from mint.voice import voicelock
     except ImportError:
         from mint import voicelock
+    # Start from no allowance: an earlier test in this process may have left the plain-mic shift on, and then
+    # "before" would already include it (CI: -0.05 == -0.05 + -0.05).
+    monkeypatch.setattr(voicelock, "capture_shift", 0.0)
     before = voicelock.strictness()
     plain = _audio()
     session.Mint._voice_allowance(plain)                     # asleep on speakers: the plain mic

@@ -13,9 +13,12 @@ NAMES = cp.user_names("Alex Rivera", ["Lex"])
 
 
 @pytest.fixture(autouse=True)
-def _profile_done(monkeypatch):
-    """start() asks for the setup window the first time (copilot_profile.gate); these tests have a finished profile."""
-    from mint.tools import copilot_profile
+def _profile_done(monkeypatch, tmp_path):
+    """start() asks for the setup window the first time (copilot_profile.gate); these tests have a finished profile.
+    start() also opens the meeting worker's log before it starts the (faked) worker: that log is in tmp, never in
+    ~/Library/Logs/Mint (a clean runner's home got a new file there and the run's real-file guard failed it)."""
+    from mint.tools import copilot_profile, meetings
+    monkeypatch.setattr(meetings, "worker_log", lambda: tmp_path / "meeting-worker.log")
     monkeypatch.setattr(copilot_profile, "load", lambda: copilot_profile.normalize({"name": "Alex", "done": True}))
 
 

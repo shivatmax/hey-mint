@@ -321,6 +321,7 @@ def world(folder, monkeypatch):
             return 'Linear · list_teams:\n[{"id": "team-1", "name": "Platform"}]'
         return c.hub_reply
 
+    monkeypatch.setattr(review, "_today", lambda: dt.date(2026, 12, 7))      # the meeting's Monday: not the real date
     monkeypatch.setattr(skills, "create_reminder", reminder)
     monkeypatch.setattr(skills, "create_event", event)
     monkeypatch.setattr(skills, "compose_email", lambda to="", subject="", body="", app=None:
@@ -643,6 +644,14 @@ def test_no_results_no_section(folder):
 
 
 # --- edits and skips --------------------------------------------------------------------------------------------------
+
+def test_a_spoken_weekday_is_counted_from_the_later_of_the_meeting_and_today(folder, world, monkeypatch):
+    """Reviewing days after the meeting, "Friday" means the next Friday from today; said on a Friday, a week on."""
+    seed(folder, due=None, owner=None)
+    monkeypatch.setattr(review, "_today", lambda: dt.date(2026, 12, 11))       # a Friday
+    assert review.edit(folder, 1, due="Friday").startswith("DONE") and status(folder, "i1")["due"] == "2026-12-18"
+    assert review.edit(folder, 1, due="Wednesday").startswith("DONE") and status(folder, "i1")["due"] == "2026-12-16"
+
 
 def test_edit_fields(folder, world):
     item = seed(folder, due=None, owner=None)

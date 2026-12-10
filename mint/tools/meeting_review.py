@@ -720,6 +720,11 @@ def _write_receipts_locked(path: Path, text: str) -> bool:
 
 # --- editing ----------------------------------------------------------------------------------------------------
 
+def _today() -> dt.date:
+    """The day a spoken "Friday" is counted from (one place, so a test can fix the clock)."""
+    return dt.date.today()
+
+
 def edit(folder, ref, **fields) -> str:
     """Change an item before it is done: text, due ("Friday" or a date; "" clears), owner ("me" = You), target,
     detail. -> DONE ... / FAILED ... A waiting draft follows: a new channel / recipient (detail) or day (due) rebuilds
@@ -753,7 +758,7 @@ def _edit_locked(folder: Path, ref, fields: dict) -> str:
                 said.append("no due day")
             else:
                 got = items_store._iso_date(raw) or items_store.resolve_due(
-                    raw, max(items_store.meeting_date(folder), dt.date.today()))
+                    raw, max(items_store.meeting_date(folder), _today()))
                 if got is None:
                     return f"FAILED: I could not read '{raw}' as a day."
                 changes["due"] = got
@@ -926,7 +931,7 @@ def _parse_clause(c: str) -> dict | None:
             return {"op": "edit", "n": int(m.group(1)), "fields": {"target": target}}
     m = _fm(r"(?:set|put|move|push|change|make)\s+(?:the\s+)?(?:due(?: date| day)?\s+(?:of|for|on)\s+)?"
             r"(?:number\s+|item\s+|#)?(\d+)\s+(?:due|to|for|by|on)\s+(.+)", c)
-    if m and items_store.resolve_due(m.group(2), dt.date.today()):
+    if m and items_store.resolve_due(m.group(2), _today()):
         return {"op": "edit", "n": int(m.group(1)), "fields": {"due": m.group(2)}}
     m = _fm(r"(?:change|set|edit|rename)\s+(?:number\s+|item\s+|#)?(\d+)\s+(?:to|into|as)\s+(.+)", c)
     if m:
@@ -938,7 +943,7 @@ def _parse_clause(c: str) -> dict | None:
             return {"op": "edit", "n": n, "fields": {"detail": x}}
         return {"op": "edit", "n": n, "fields": {"text": x}}
     m = _fm(r"due\s+(?:of\s+|for\s+)?(\d+)\s+(.+)", c)
-    if m and items_store.resolve_due(m.group(2), dt.date.today()):
+    if m and items_store.resolve_due(m.group(2), _today()):
         return {"op": "edit", "n": int(m.group(1)), "fields": {"due": m.group(2)}}
     return None
 
@@ -972,7 +977,7 @@ def _llm_commands(folder, words: str) -> list[dict]:
     rows = "\n".join(f"{i['n']}. {i['text']} (owner {i['owner'] or '?'}, due {i['due'] or '-'}, to {i['target']})"
                      for i in items_store.items(folder) if i["status"] not in ("skipped",))
     try:
-        data = llm.think(_VOICE_PROMPT.format(items=rows, today=dt.date.today().isoformat(), words=words,
+        data = llm.think(_VOICE_PROMPT.format(items=rows, today=_today().isoformat(), words=words,
                                               targets=", ".join(items_store.allowed_targets())),
                          json=True, kind="meeting review voice")
     except Exception:
