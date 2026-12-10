@@ -276,6 +276,20 @@ def _no_background_pointer(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clean_agent_hub():
+    """The sub-agent hub is one object for the whole process: a report, a queued message or a run left by one test
+    made the updater (which waits for a sub-agent's report) refuse to install in every later test on that CI worker."""
+    try:
+        from mint.agents.runtime import hub
+    except ImportError:
+        yield
+        return
+    hub.runs, hub._outbox, hub._finished, hub._flush_handle = {}, [], [], None
+    yield
+    hub.runs, hub._outbox, hub._finished, hub._flush_handle = {}, [], [], None
+
+
+@pytest.fixture(autouse=True)
 def _private_tool_log(tmp_path, monkeypatch):
     """Tool calls run by a test (fake jobs calling web_search "A") went into the user's real
     ~/Library/Logs/Mint/tools.log, mixed in with real requests: keep them in tmp."""

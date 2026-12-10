@@ -118,6 +118,7 @@ print(json.dumps({"heavy": lite.heavy_loaded(), "genai": "google.genai" in sys.m
 helper.cleanup()
 """
 
+LITE_ADDS_MB = 20          # what Lite may add to a bare `import AppKit, Quartz` (see the comment in the test)
 DENY = ("numpy", "PIL", "httpx", "google", "requests", "pydantic", "websockets", "pyaudio")
 # The network stack (urllib.request pulls http.client, email and ssl: ~2 MB of the ~13 MB Lite adds) and difflib (meetings'
 # echo filter) are loaded by the one call that needs them, not at start-up.
@@ -158,10 +159,14 @@ def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
         assert not set(report[stage]) & set(DENY_MODULES), (stage, sorted(set(report[stage]) & set(DENY_MODULES)))
     # Memory as Activity Monitor counts it (phys_footprint), against a bare `import AppKit, Quartz` in the same Python: the
     # PyObjC bridge alone is ~90 MB on macOS 27 (it was ~40 MB earlier - the OS decides), so the budget is what LITE ADDS
-    # on top of it: ~10 MB measured (menu bar icon included), 15 allowed, 120 in all. Peak resident also counts the shared frameworks: capped loosely.
+    # on top of it: ~10 MB measured on the 99 MB floor (menu bar icon included), 120 in all. On macOS 27.2, where the bare import
+    # reads ~27 MB, the same Lite reads 13.7-15.4 MB above it (v0.9.9 40.7 MB, v1.0.0+ 42.1-42.4 MB; the same 284 modules, so
+    # nothing new is imported: allocator/OS drift), so 15 failed on a clean main. The precise guard against a heavier Lite is the
+    # module deny-lists above; this number only catches a big leak or an import that slipped past them, so it is floor + 20.
+    # Peak resident also counts the shared frameworks: capped loosely.
     base = subprocess.run([sys.executable, "-c", BASELINE], capture_output=True, text=True, timeout=60)
     floor = float(base.stdout.strip().splitlines()[-1])
-    assert report["footprint"] is not None and report["footprint"] - floor < 15 and report["footprint"] < 120, (report["footprint"], floor)   # (with the menu bar icon: ~10)
+    assert report["footprint"] is not None and report["footprint"] - floor < LITE_ADDS_MB and report["footprint"] < 120, (report["footprint"], floor)   # (with the menu bar icon: ~10)
     assert report["rss"] < 125 + max(0.0, floor - 50), report["rss"]      # (the icon's drawing frameworks: ~5 MB shared)
     assert json.loads(report["owner"])["owns"] == list(OWNS)
     assert not (scratch / "lite.pid").exists(), "cleanup removes the ownership file"
