@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.1 (2026-12-10)
+
 - **Action items go to the right person: voices are the same person all through the call, and a name is only
   put on a voice when something proves it.** Root causes (found on a real Google Meet call): the call's voices were
   numbered again in every 2-minute piece (or limited to four by the speaker model) and then **named by a model from the
