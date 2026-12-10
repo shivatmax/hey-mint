@@ -182,6 +182,8 @@ DEFAULTS: dict = {
     # suggested answer when someone asks you a question. Default off.
     "copilot": False,
     "copilot_names": [],             # nicknames besides the first name in Settings > You ("Alex", "Lex")
+    "copilot_profile": {},           # who you are on calls, from the first-time setup: name, nicknames, role, company, work, help, done
+    "copilot_tips": True,            # a short, dismissible "what to expect" card when a Copilot call starts
     "copilot_lookups": True,         # may check connected apps (Linear, Slack...) and the web for facts
     "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in

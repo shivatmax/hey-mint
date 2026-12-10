@@ -60,6 +60,12 @@ recording, from a private scratch recorder (deleted when it ends); transcribes o
 installed; finds questions aimed at the user (name, nicknames, "you"); drafts a card with `llm.think`, then refines it
 with read-only connector (`connector_agent.ask`) and web (`web_answer`) lookups. Cards are text only and excluded from
 screen sharing. The scratch recorder is stopped and deleted by a small watchdog shell if the worker dies, and `copilot_scratch` sweeps leftovers (at worker start and, in a one-shot process, at Lite start). The call app's "never record" rule stops Copilot listening too. Pure parts (questions, dedupe, limits, card text) are tested without audio or a screen.
+The profile (`mint.tools.copilot_profile`, pref `copilot_profile`) is asked once in a small setup window
+(`python -m mint.ui.copilot_setup`, spawned by `copilot.start()` the first time and from Settings > Meetings); it feeds
+the names used for detection, the answer prompt (role, work, meeting title and people from `meeting_context.event_now`)
+and the start-of-call tips card. Precision: openers need the verb before the subject, `clean_heard` drops made-up text,
+`join_slices` repairs sentences cut between audio slices, the user's own words (`Engine.said_by_you`) are never carded,
+and the model's `is_question` / `confidence` / `grounded` fields gate each card.
 
 ## How a request flows
 

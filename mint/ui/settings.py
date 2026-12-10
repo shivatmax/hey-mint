@@ -955,6 +955,20 @@ class SettingsWindow:
         card, top, x, h = page.row(title, hint, control_w=38)
         return self._switch(card, x, top + (h - 22) / 2, bool(prefs.get(key)), lambda on: prefs.set(key, on))
 
+    @staticmethod
+    def _copilot_switched(on: bool) -> None:
+        """Turning Copilot on the first time asks who you are (the setup window); it does not start a call by itself."""
+        prefs.set("copilot", on)
+        if on:
+            from mint.tools import copilot_profile
+            if copilot_profile.needs_setup():
+                copilot_profile.spawn_setup(False)
+
+    @staticmethod
+    def _edit_copilot_profile() -> None:
+        from mint.tools import copilot_profile
+        copilot_profile.spawn_setup(False)
+
     def _row_slider(self, page, key, title, lo, hi, hint="", w=200, on_release=None):
         card, top, x, h = page.row(title, hint, control_w=w)
         slider = AppKit.NSSlider.sliderWithValue_minValue_maxValue_target_action_(
@@ -3442,10 +3456,13 @@ class SettingsWindow:
         self._row_switch(page, "meeting_live", "Suggest actions during the call",
                          "When someone says \"create a ticket for this\", Mint suggests it - say \"OK, do it\". "
                          "Pauses in Low Power Mode.")
-        self._row_switch(page, "copilot", "Copilot on calls",
-                         "A Copilot button on the call pill, or say \"turn on copilot\". When someone asks you a "
-                         "question, a private card (not in screen shares) suggests an answer. Text only: Mint never "
-                         "speaks in the call.")
+        card, top, x, h = page.row("Copilot on calls",
+                                   "A Copilot button on the call pill, or say \"turn on copilot\". When someone asks "
+                                   "you a question, a private card (not in screen shares) suggests an answer. Text "
+                                   "only: Mint never speaks in the call.", control_w=38)
+        self._switch(card, x, top + (h - 22) / 2, bool(prefs.get("copilot")), self._copilot_switched)
+        self._row_buttons(page, "Copilot profile", [("Edit Copilot profile…", 170, self._edit_copilot_profile)],
+                          hint="Your name, role and what you work on, so Copilot knows who is being asked.")
         self._row_switch(page, "meeting_review_panel", "Review action items after a call",
                          "A small panel: tick, edit or skip each item, and Mint does them. Nothing is sent before "
                          "you approve it.")

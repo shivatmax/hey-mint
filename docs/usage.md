@@ -406,6 +406,24 @@ You, plus any nicknames in `copilot_names`) or ask "you" something clearly aimed
 
 > Alex, Sam asked: What is the status of the login fix? **Suggested answer:** It is in review and should ship today.
 
+- **Set up once, in plain words.** The first time you turn Copilot on (the pill button, "turn on copilot" or the Settings
+  switch) a small window asks your name (filled in from Settings > You), nicknames, your role, your team or company,
+  what you work on, and what you want help with (suggested answers, quick facts from your apps, reminders of what was
+  said). It shows tips for your next call too. Save it and Copilot starts. Change it any time: Settings > Meetings >
+  **Edit Copilot profile...** (saved as `copilot_profile`). Mint uses it to know who is being asked and to word the
+  answer for your role.
+- **Tips, never spoken.** When a Copilot call starts, an optional first card gives two or three short tips on what to
+  expect, from the meeting's title and people (Calendar, only if Mint already had access) and your profile. Dismiss it;
+  turn it off with `copilot_tips`.
+- **Fewer, better cards.** A card needs a real question aimed at you: your name or nickname said to you, or "you" on a
+  one-to-one call (in a group, "you" must be clear). Statements that start with a question word ("What you see here is..."),
+  rhetorical questions ("you know what?"), words a speech engine makes up on noise ("Thanks for watching"), a sentence cut
+  in the middle by the audio slices, and your own words played back from the speakers are ignored. Mint also asks the
+  model how sure it is and drops anything it is not sure about. Answers rest on your profile, the call so far and
+  facts it found; when it cannot tell, the card says "Not sure about this one" instead of inventing something.
+- **What a card shows.** Who asked (from the call or the calendar), the question, a one-to-three sentence suggested
+  answer, a "From Linear" chip when facts came from an app or the web, and "Earlier: ..." when something said before
+  matters.
 - **Text only.** Mint never speaks into the call. The card does not take focus and is not in screen shares or
   screenshots. **Copy** puts "Alex, Sam asked: ... Suggested answer: ..." on the clipboard; **Dismiss** closes it (cards
   also go after 3 minutes). At most 3 are shown.

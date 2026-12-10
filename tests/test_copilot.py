@@ -12,6 +12,13 @@ from mint.tools import copilot_scratch as sc
 NAMES = cp.user_names("Alex Rivera", ["Lex"])
 
 
+@pytest.fixture(autouse=True)
+def _profile_done(monkeypatch):
+    """start() asks for the setup window the first time (copilot_profile.gate); these tests have a finished profile."""
+    from mint.tools import copilot_profile
+    monkeypatch.setattr(copilot_profile, "load", lambda: copilot_profile.normalize({"name": "Alex", "done": True}))
+
+
 def test_names_first_full_and_nicknames():
     assert NAMES == ["alex", "alex rivera", "rivera", "lex"]
     assert cp.user_names("", "") == []
