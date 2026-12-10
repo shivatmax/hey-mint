@@ -654,3 +654,20 @@ def test_a_lone_tab_that_is_not_the_recordings_call_gets_no_hint():
     assert active.hint_for([(a, "A")], ["https://meet.google.com/zzz-zzzz-zzz"]) == ("", "")
     assert active.hint_for([(a, "A")], [a]) == (a, "A")
     assert active.hint_for([(a, "A")], [""]) == (a, "A")
+
+
+def test_a_short_echo_of_a_long_call_turn_is_still_echo():
+    from mint.tools import meeting_speakers as ms
+    words = "we should review the budget and then look at hiring plans for next quarter with the whole team before friday ends".split()
+    call = [{"s": 0.0, "e": 30.0, "text": " ".join(words[:20]), "who": "Others (1)"}]
+    start = [{"s": 0.3, "e": 2.5, "text": "we should review the budget", "who": "You"}]
+    middle = [{"s": 14.3, "e": 16.5, "text": " ".join(words[8:13]), "who": "You"}]
+    assert ms.drop_echo(start, [dict(r) for r in call]) == []
+    assert ms.drop_echo(middle, [dict(r) for r in call]) == []
+
+
+def test_the_same_words_much_later_in_a_long_turn_stay_the_users():
+    from mint.tools import meeting_speakers as ms
+    call = [{"s": 0.0, "e": 20.0, "text": "thank you all for coming today and then more words follow here for a while", "who": "Others (1)"}]
+    mine = [{"s": 18.0, "e": 20.0, "text": "thank you", "who": "You"}]
+    assert [r["text"] for r in ms.drop_echo(mine, call)] == ["thank you"]

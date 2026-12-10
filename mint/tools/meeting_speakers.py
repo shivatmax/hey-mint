@@ -295,7 +295,10 @@ def _same_moment(a: float, b: float, n: int, i: int, size: int, cs: float, ce: f
 
     def call(k):
         return cs + (ce - cs) * (k + 0.5) / m
-    return all(abs(mic(i + d) - call(j + d)) <= SAME_MOMENT for d in (0, size - 1))
+    # Evenly spread times drift on long rows (a 30 s call turn whose words came out unevenly): allow a quarter of the
+    # longer row's length, never less than SAME_MOMENT. The same words said many seconds apart still stay two sayings.
+    window = max(SAME_MOMENT, 0.25 * max(ce - cs, b - a))
+    return all(abs(mic(i + d) - call(j + d)) <= window for d in (0, size - 1))
 
 
 def drop_echo(you, others, slack: float = 1.5) -> list[dict]:
