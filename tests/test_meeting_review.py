@@ -1355,11 +1355,11 @@ def test_panel_list_scrolls_and_holds_every_row(folder, world):
     win.build()
     scroll = [v for v in _walk(win.panel.contentView()) if isinstance(v, ak.NSScrollView)]
     assert len(scroll) == 1 and win.scroll is scroll[0]
-    assert win.doc.frame().size.height == 12 * window.ROW_H            # all 12 rows are in the list...
-    assert scroll[0].frame().size.height == window.MAX_ROWS * window.ROW_H   # ...of which 8 are in view at once
+    assert win.doc.frame().size.height >= 12 * window.ROW_H            # all 12 rows are in the list...
+    assert scroll[0].frame().size.height == window.MAX_LIST_H          # ...of which a screenful is in view at once
     assert len(win.views) == 12 and len([v for v in _walk(win.doc) if isinstance(v, ak.NSTextField)
                                          and v.isEditable()]) == 36
-    assert "12 action items" in str(win.subtitle.stringValue()) and "scroll" in str(win.subtitle.stringValue())
+    assert "12 action items" in str(win.subtitle.stringValue())
     assert len(win.model.selected_ids()) == 12                         # what "Do selected" covers = what is in the list
 
 
@@ -1789,3 +1789,157 @@ def test_the_review_process_waits_for_receipts_still_waiting_on_the_notes(folder
     monkeypatch.setattr(meetings, "notes_lock", real_lock)            # the notes are free again: the retry writes
     timers[0]()
     assert meeting_hooks._v2_receipts_pending(folder) is False
+
+
+# --- the redesigned panel: people, sections, per-row Done / Skip, keys ------------------------------------------------------------------
+
+def test_rows_are_grouped_by_person_you_first_someone_last(folder, world):
+    seed(folder, text="a", owner="Sam Rivera")
+    seed(folder, text="b", owner=None)
+    seed(folder, text="c", owner="You")
+    seed(folder, text="d", owner="Sam Rivera")
+    seed(folder, text="e", owner="Alex Chen")
+    model = window.ReviewModel(folder)
+    groups = model.grouped()
+    assert [g["name"] for g in groups] == ["You", "Sam Rivera", "Alex Chen", "Someone"]
+    assert [r["text"] for r in groups[1]["rows"]] == ["a", "d"]
+    assert model.rows()[1]["owner_label"] == "Someone" and model.rows()[1]["owner"] == ""   # the item stays unowned
+
+
+def test_header_knows_when_how_long_and_who(folder, world, monkeypatch):
+    meta = json.loads((folder / "meta.json").read_text())
+    meta.update(seconds=2310, event={"attendees": [{"name": "Jordan Lee", "self": True}, {"name": "Sam Rivera"}]})
+    (folder / "meta.json").write_text(json.dumps(meta))
+    monkeypatch.setattr(items_store, "user_name", lambda: "")
+    model = window.ReviewModel(folder)
+    assert model.when_text == "Mon 7 Dec · 10:00 · 38 min"
+    assert model.me_name == "Jordan Lee" and model.people_chips() == [("Jordan Lee", True), ("Sam Rivera", False)]
+
+
+def test_initials_colours_and_due_captions():
+    ak = _appkit()
+    assert window.initials("Sam Rivera") == "SR" and window.initials("Alex") == "A" and window.initials("") == "?"
+    assert window.person_color("Sam Rivera").isEqual_(window.person_color("Sam Rivera"))
+    assert window.person_color("You").isEqual_(ak.NSColor.systemBlueColor())
+    today = dt.date(2026, 12, 7)
+    assert window.due_style("2026-12-06", today) == ("Overdue", "red")
+    assert window.due_style("2026-12-07", today) == ("Today", "orange")
+    assert window.due_style("2026-12-08", today) == ("Tomorrow", "orange")
+    assert window.due_style("2026-12-11", today) == ("in 4 days", "secondary")
+    assert window.due_style("", today)[0] == ""
+
+
+def test_panel_has_a_section_per_person_and_colored_avatars(folder, world):
+    ak = _appkit()
+    seed(folder, text="mine", owner="You")
+    seed(folder, text="theirs", owner="Sam Rivera")
+    seed(folder, text="nobody's", owner=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    names = {str(v.stringValue()) for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and not v.isEditable()}
+    assert {"You", "Sam Rivera", "Someone"} <= names
+    avatars = [v for v in _walk(win.doc) if type(v).__name__ == "_AvatarView"]
+    assert len(avatars) == 3 and {str(a.text) for a in avatars} == {"Y", "SR", "?"}
+    assert str(win.progress_label.stringValue()) == "3 to do"
+
+
+def test_row_done_and_skip_buttons_act_on_that_row_only(folder, world):
+    _appkit()
+    seed(folder, text="one", due=None)
+    seed(folder, text="two", due=None)
+    seed(folder, text="three", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    win.views["i1"]["done"].performClick_(None)
+    win._last_thread.join(5)
+    win.views["i2"]["skip"].performClick_(None)
+    win._last_thread.join(5)
+    assert status(folder, 1)["status"] == "done" and status(folder, 1)["receipt"] == "Marked done by you"
+    assert status(folder, 2)["status"] == "skipped" and status(folder, 3)["status"] == "suggested"
+    assert review.mark_done(folder, [1]).startswith("NOT DONE")            # already done: left as it is
+    assert review.mark_done(folder, ["i9"]).startswith("NOT DONE")
+
+
+def test_panel_follows_the_system_look_and_closes_with_cmd_w_and_esc(folder, world):
+    ak = _appkit()
+    seed(folder, text="one", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert win.panel.appearance() is None                                  # light or dark like the Mac, not forced
+    for how in ("esc", "cmd-w"):
+        with window._open_lock:
+            window._open[str(folder)] = win
+        win.panel.orderFrontRegardless()
+        if how == "esc":
+            win.panel.cancelOperation_(None)
+        else:
+            event = ak.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                ak.NSEventTypeKeyDown, (0, 0), ak.NSEventModifierFlagCommand, 0, win.panel.windowNumber(), None, "w", "w", False, 13)
+            assert win.panel.performKeyEquivalent_(event)
+        assert not win.panel.isVisible() and str(folder) not in window._open
+
+
+# --- audit round: scroll, long names, blanks, no unfinished hint, empty meeting -------------------------------------
+
+def test_rebuild_keeps_the_scroll_position(folder, world):
+    _appkit()
+    _many(folder, 30)
+    win = window.ReviewWindow(folder)
+    win.build()
+    clip = win.scroll.contentView()
+    clip.scrollToPoint_((0, 600))
+    win.scroll.reflectScrolledClipView_(clip)
+    review.skip(folder, [2])
+    win.model.refresh()
+    win.render()                                                          # the set of rows changed: a rebuild
+    assert abs(win.scroll.contentView().bounds().origin.y - 600) < 1
+    review.skip(folder, list(range(3, 31)))                               # nearly everything gone: clamped
+    win.model.refresh()
+    win.render()
+    top = win.scroll.contentView().bounds().origin.y
+    assert 0 <= top <= max(0, win.doc.frame().size.height - win.scroll.frame().size.height) + 1
+
+
+def test_a_long_owner_name_keeps_the_count_inside_the_panel(folder, world):
+    ak = _appkit()
+    seed(folder, text="one", owner="Bartholomew Maximilian Fitzgerald-Wolfeschlegelstein")
+    win = window.ReviewWindow(folder)
+    win.build()
+    counts = [v for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and str(v.stringValue()).endswith("to do")]
+    assert counts and all(v.frame().origin.x + 60 <= window.W for v in counts)
+    names = [v for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and str(v.stringValue()).startswith("Bartho")]
+    assert names[0].frame().size.width <= 221
+
+
+def test_blank_attendee_names_do_not_break_the_header(folder, world):
+    _appkit()
+    meta = json.loads((folder / "meta.json").read_text())
+    meta["event"] = {"attendees": [{"name": "  "}, {"name": ""}, {"name": "Sam Rivera"}]}
+    (folder / "meta.json").write_text(json.dumps(meta))
+    seed(folder, text="one")
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert win.panel is not None
+
+
+def test_no_unfinished_scroll_hint(folder, world):
+    _appkit()
+    _many(folder, 12)
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert "scroll" not in str(win.subtitle.stringValue())
+
+
+def test_no_items_stays_open_a_while_and_says_so(folder, world, monkeypatch):
+    ak = _appkit()
+    (folder / "items.json").unlink(missing_ok=True)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append((delay, fn)))
+    win.render()
+    texts = [str(v.stringValue()) for v in _walk(win.doc) if isinstance(v, ak.NSTextField)]
+    assert any("No action items" in t for t in texts)
+    assert win.close_button is not None
+    assert not later or later[0][0] >= 8                                  # not closed after 3 s
+    assert win.model.notice != window.CLOSING_NOTICE

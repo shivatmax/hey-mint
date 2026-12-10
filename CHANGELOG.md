@@ -18,6 +18,15 @@
   Meetings > Edit Copilot profile.... An optional first card at the start of each Copilot call gives 2-3 short
   tips (never spoken; `copilot_tips` turns it off). Cards show who asked, the question, a short answer, the source chip
   and, when useful, what was said earlier.
+- **The post-meeting checklist looks like a Mac app, and knows who is who.** The panel follows light or dark mode
+  (frosted material, SF Symbols, system fonts) with a header showing the meeting title, day, time, length and the
+  people as coloured initials, one section per person (You first, "Someone" last), a card per task with a round tick,
+  owner, due day (red if overdue, orange for today or tomorrow), a line of what was said, the place it goes, and
+  **Done** / **Skip** buttons per task. Esc or Cmd-W closes it; rows fade softly when done. Owners are now checked
+  against the meeting: "You" is you (Settings > You or the calendar's own attendee), first names become the invited
+  person's full name, speaker turns ("I'll send it", "Sam, can you ...?") fill the gaps, and a name nobody in the
+  meeting has is dropped (shown as "Someone") instead of being guessed. The notes writer and the action-item
+  extractor are both told who the user and the invited people are. New `meeting_review.mark_done`.
 
 ## 1.0.3 (2026-12-09)
 
