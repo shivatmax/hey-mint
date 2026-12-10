@@ -605,6 +605,11 @@ _FILLER = {"please", "just", "then", "now", "also", "really", "definitely", "hap
            "june", "july", "august", "september", "october", "november", "december", "this", "have", "get", "okay"}
 _VOCATIVE = re.compile(r"^\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)\s*([,:])\s+(?P<rest>.+)$")
 _POLITE = re.compile(r"^(?:(?:can|could|would|will) you(?: please)?|please)\s+", re.I)
+_HEDGE = re.compile(r"\b(?:actually|never ?mind|sorry|no|nope|instead|meant|already|kidding|not|cannot)\b|n['’]t\b",
+                    re.I)
+_TAKES = re.compile(r"\b(?:i['’]ll|i will|let me|i can|i['’]ll take|i['’]ll handle|i['’]ll do it)\b", re.I)
+_CLAUSE_MARK = re.compile(r"\b(?:and|but|or|then|because|unless|if|too|also)\b|;", re.I)
+_OBJ_PRONOUNS = {"me", "us", "it", "him", "her", "them", "you", "'em"}
 _RETRACT = re.compile(r"\b(?:actually|hold off|forget|wait|stop|instead|never ?mind|scratch that)\b", re.I)
 _UNNAMED_ASK = re.compile(r"^" + _LEAD + r"(?:(?:can|could|would|will) you(?: please)?|please)\s+", re.I)
 
@@ -668,8 +673,8 @@ def _item_tail(item: str) -> list[str]:
     words = re.findall(r"[a-z0-9']+", str(item or "").lower())
     for n, w in enumerate(words):
         if w in _PREPS and n:
-            return [x for x in words[n + 1:] if len(x) >= 3 and x not in _DET and x not in _STOP and x not in _PREPS
-                    and x not in _FILLER]
+            return [x for x in words[n + 1:] if (len(x) >= 3 or x in _OBJ_PRONOUNS) and x not in _DET
+                    and (x not in _STOP or x in _OBJ_PRONOUNS) and x not in _PREPS and x not in _FILLER]
     return []
 
 
@@ -684,6 +689,8 @@ def _clean_commit(item: str, sent: str, rest: str, people: "People", ask: bool =
     verb, _nouns = _item_parts(item)
     known = {w for w in re.findall(r"[a-z0-9']+", str(item or "").lower())} | {verb} | _VERB_SYNONYMS.get(verb, set())
     for w in re.findall(r"[a-z0-9']+", rest.lower()):
+        if w in _OBJ_PRONOUNS and not any(_same(w, k) for k in known):
+            return False                                    # "me", "us", "it", "him", "them": a recipient it lacks
         if len(w) >= 3 and w not in _DET and w not in _PREPS and w not in _STOP and w not in _FILLER \
                 and not any(_same(w, k) for k in known) and not w.isdigit():
             return False                                    # it adds an object or a recipient the item lacks
@@ -727,6 +734,23 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
     fits = [turns[k] for k in idx if _overlap(text, turns[k]["text"])]
     best = line(fits[-1]) if fits else ""
     voices = {t["who"] for t in turns}
+    def stands(d, label, owner, rest_of_turn=()):
+        """Nothing after the deciding turn cancels it: within the next 4 turns / 60 s nobody hedges or retracts
+        (actually, never mind, sorry, no, instead, meant, already, not, can't), names another known person, or - a
+        different speaker - commits; and the rest of the deciding turn does none of that either."""
+        skip = people.me if owner == "You" else owner
+        for text_ in rest_of_turn:
+            if _HEDGE.search(text_) or _names_in(text_, people, skip or ""):
+                return False
+        for x in turns[d + 1:d + 5]:
+            if x["t"] - turns[d]["t"] > 60:
+                break
+            if _HEDGE.search(x["text"]) or _names_in(x["text"], people, skip or ""):
+                return False
+            if x["who"] != label and _TAKES.search(x["text"]):
+                return False
+        return True
+
     found: dict[str, str] = {}
     rivals: set[str] = set()
     for k in idx:
@@ -749,7 +773,10 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
                         or not _clean_commit(text, said, commit.group("rest"), people):
                     continue
                 if t["who"] != "Others" and who_of(t["who"]):
-                    found[who_of(t["who"])] = line(t)
+                    tail = _SENTENCE.split(t["text"].strip())
+                    tail = tail[tail.index(sent) + 1:] if sent in tail else []
+                    if stands(k, t["who"], who_of(t["who"]), tail):
+                        found[who_of(t["who"])] = line(t)
                 continue
             if vocative:                                                     # B: "Name, can you <verb> ..."
                 asked = people.owner(vocative.group(1))
@@ -773,7 +800,8 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
             # the yes is the VERY NEXT turn, nobody asks or questions anything after this ask, nobody takes it back
             later = _SENTENCE.split(t["text"].strip())
             later = later[later.index(sent) + 1:] if sent in later else []
-            if any("?" in x or _UNNAMED_ASK.match(x) or _VOCATIVE.match(x) or _RETRACT.search(x) for x in later):
+            if any("?" in x or _UNNAMED_ASK.match(x) or _VOCATIVE.match(x) or _RETRACT.search(x)
+                   or _CLAUSE_MARK.search(x) or _names_in(x, people) for x in later):
                 continue
             if _RETRACT.search(sent) or k + 1 >= len(turns):
                 continue
@@ -787,7 +815,8 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
                 continue
             if any(_RETRACT.search(x["text"]) for x in turns[k + 2:k + 4] if x["who"] == t["who"]):
                 continue
-            found[who] = line(t)
+            if stands(k + 1, reply["who"], who):
+                found[who] = line(t)
     if len(found) == 1 and not (rivals - set(found)):          # a rival commitment makes it unclear
         who, quote = next(iter(found.items()))
         return who, quote
