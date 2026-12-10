@@ -367,7 +367,7 @@ def _section(notes: str) -> str:
     return m.group(1) if m else ""
 
 
-def parse_notes(notes: str, base: dt.date) -> list[dict]:
+def parse_notes(notes: str, base: dt.date, people: "People | None" = None) -> list[dict]:
     """The `## Action items` lines of notes.md as items (no model). Checked boxes are done work: not listed."""
     out = []
     for line in _section(notes).splitlines():
@@ -399,11 +399,182 @@ def parse_notes(notes: str, base: dt.date) -> list[dict]:
             head, _, tail = rest.partition(":")
             if re.fullmatch(r"[A-Z][\w'-]*(?: [A-Z][\w'-]*)?", head.strip()):
                 owner, rest = head.strip(), tail.strip()
+        if people is not None:
+            owner = people.owner(owner) or ""
         mine = owner.lower() in ("you", "me", "i")
         out.append({"text": rest, "owner": "You" if mine else (owner or None), "due": due,
                     "target": "reminders" if mine or not owner else "note",
                     "detail": "", "quote": "", "at": at, "source": "notes"})
     return out
+
+
+# --- who is who ------------------------------------------------------------------------------------------------
+# An owner is "You" (the user), a name that really is in this meeting, or nobody (None, shown as "Someone").
+# A wrong name is worse than no name, so a name the model made up is dropped.
+
+_TURN = re.compile(r"^\[(?:(\d+):)?(\d{1,2}):(\d{2})\]\s*\*\*(.+?):\*\*\s*(.*)$")
+_NOBODY = {"", "unassigned", "unknown", "nobody", "none", "n/a", "?", "tbd", "null", "someone", "others", "other",
+           "everyone", "everybody", "team", "all", "speaker", "voice", "them", "they", "the team"}
+_ME = {"you", "me", "i", "myself", "user", "the user", "yourself"}
+_COMMIT = re.compile(r"\b(?:i['’]ll|i will|i can|i['’]m going to|i['’]m gonna|let me|i['’]ve got|i can take|"
+                     r"i['’]ll take|will do|on it)\b", re.I)
+_ASK = re.compile(r"\b(?:can|could|would|will) you\b|\bplease\b|\bdo you mind\b", re.I)
+_YES = re.compile(r"\b(?:sure|yes|yep|yeah|will do|of course|no problem|on it|okay|ok|got it|i['’]ll|i will|can do)\b",
+                  re.I)
+
+
+def _folded(s: str) -> str:
+    return " ".join(re.sub(r"[^\w\s'-]", " ", str(s or "").lower()).split())
+
+
+def user_name() -> str:
+    """The name from Settings > You ('' when not set)."""
+    try:
+        from mint.core import prefs
+        return " ".join(str(prefs.get("user_name") or "").split())
+    except Exception:
+        return ""
+
+
+def read_turns(folder) -> list[dict]:
+    """transcript.md as [{"t": seconds, "who": "You" | name | "Others", "text": ...}]."""
+    try:
+        text = (Path(folder) / "transcript.md").read_text()
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        m = _TURN.match(line.strip())
+        if m:
+            who = m.group(4).strip()
+            if re.fullmatch(r"(?:Others|Other|Speaker|Voice)(?:\s*\(?\d+\)?)?", who, re.I):
+                who = "Others"
+            elif who.lower() in _ME:
+                who = "You"
+            out.append({"t": int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)), "who": who,
+                        "text": m.group(5).strip()})
+    return out
+
+
+class People:
+    """Who was in a meeting: the user, the invited people, the names that spoke."""
+
+    def __init__(self, me: str = "", attendees=(), speakers=(), corpus: str = ""):
+        self.me = me.strip()
+        self.attendees = [a for a in dict.fromkeys(" ".join(str(a).split()) for a in attendees) if a]
+        self.speakers = [s for s in dict.fromkeys(speakers) if s and s not in ("You", "Others")]
+        self.corpus = _folded(corpus)
+
+    @property
+    def names(self) -> list[str]:
+        return list(dict.fromkeys(self.attendees + self.speakers))
+
+    def _is_me(self, name: str) -> bool:
+        low = _folded(name)
+        if low in _ME:
+            return True
+        mine = _folded(self.me)
+        if not mine:
+            return False
+        return low == mine or low == mine.split()[0] or (" " not in mine and low == mine)
+
+    def _match(self, name: str) -> str:
+        """A known full name for a first name or a full name, '' when nobody (or two people) fit."""
+        low = _folded(name)
+        for n in self.names:
+            if _folded(n) == low:
+                return n
+        if not low or " " in low:
+            return ""
+        hits = [n for n in self.names if _folded(n).split()[0] == low]
+        return hits[0] if len(hits) == 1 else ""
+
+    def owner(self, raw) -> str | None:
+        """What the notes or the model call the owner -> "You", a real name, or None (never a guess)."""
+        name = " ".join(str(raw or "").split())
+        name = re.sub(r"\s*\((?:you|me)\)$", "", name, flags=re.I)
+        low = _folded(name)
+        if low in _NOBODY or re.fullmatch(r"(?:others|speaker|voice)\s*\(?\d+\)?", low):
+            return None
+        if self._is_me(name):
+            return "You"
+        found = self._match(name)
+        if found:
+            return "You" if self._is_me(found) else found
+        # not invited and not a speaker: fine only when the name is really said in the meeting
+        if re.fullmatch(r"[A-Za-z][\w'’.-]*(?: [A-Za-z][\w'’.-]*){0,2}", name) and self.corpus \
+                and re.search(rf"(?<!\w){re.escape(low)}(?!\w)", self.corpus):
+            return name
+        return None
+
+    def block(self) -> str:
+        """The 'who is who' lines for a prompt."""
+        lines = []
+        if self.me:
+            lines.append(f'The user is {self.me} (their microphone: speaker "You").')
+        else:
+            lines.append('The user is the speaker "You" (their microphone); their name is not known.')
+        if self.attendees:
+            lines.append("Invited (calendar): " + ", ".join(self.attendees) + ".")
+        spoke = [s for s in self.speakers if s not in self.attendees]
+        if spoke:
+            lines.append("Named in the transcript: " + ", ".join(spoke) + ".")
+        return "\n".join(lines)
+
+
+def people_for(folder_or_meta, corpus: str = "") -> People:
+    """People for a meeting folder (reads meta.json, transcript.md, notes.md) or a meta dict."""
+    if isinstance(folder_or_meta, dict):
+        meta, turns, notes = folder_or_meta, [], ""
+    else:
+        meta, turns = meeting_meta(folder_or_meta), read_turns(folder_or_meta)
+        try:
+            notes = (Path(folder_or_meta) / "notes.md").read_text()
+        except OSError:
+            notes = ""
+    event = meta.get("event") or {}
+    me = user_name()
+    attendees = []
+    for p in event.get("attendees") or []:
+        name = " ".join(str(p.get("name") or "").split())
+        if not name or "@" in name:
+            continue
+        if p.get("self"):
+            me = me or name
+            continue
+        attendees.append(name)
+    text = (" ".join(t["text"] for t in turns) if turns else notes) + " " + corpus
+    return People(me, attendees, [t["who"] for t in turns], text)
+
+
+def infer_owner(at, turns: list[dict], people: People) -> tuple[str | None, str]:
+    """Who took the task said around second `at`, from the speaker turns: -> (owner or None, "Who: what was said").
+    "I'll send it" -> the speaker (You, or a named person); "Sam, can you ..." -> Sam; "can you ..." from the others
+    answered by You -> You. Unclear -> (None, the line)."""
+    if at is None or not turns:
+        return None, ""
+    window = [t for t in turns if at - 60 <= t["t"] <= at + 5]
+    if not window:
+        return None, ""
+    shown = f"{window[-1]['who']}: {window[-1]['text']}"[:200]
+    for i in range(len(window) - 1, -1, -1):
+        t = window[i]
+        line = f"{t['who']}: {t['text']}"[:200]
+        if _COMMIT.search(t["text"]):
+            if t["who"] == "Others":
+                return None, line
+            return ("You" if t["who"] == "You" else people.owner(t["who"])), line
+        if _ASK.search(t["text"]):
+            named = re.match(r"\s*(?:hey,?\s*|ok(?:ay)?,?\s*)?([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)[,:]\s", t["text"])
+            if named:
+                who = people.owner(named.group(1))
+                if who:
+                    return who, line
+            if i + 1 < len(window) and window[i + 1]["who"] not in (t["who"], "Others") \
+                    and _YES.search(window[i + 1]["text"]):
+                who = window[i + 1]["who"]
+                return ("You" if who == "You" else people.owner(who)), line
+    return None, shown
 
 
 def _dedupe(rows: list[dict]) -> list[dict]:
@@ -417,10 +588,14 @@ def _dedupe(rows: list[dict]) -> list[dict]:
 
 
 _PROMPT = """You list the action items of a meeting for its owner ("You" is the person who recorded it).
+Who is who:
+{people}
 Use ONLY what the notes (and transcript excerpt) say. Rules:
 - one item per concrete task somebody agreed to do; no decisions, no discussion points, no vague wishes.
-- "owner": "You" when the user took it on, the person's name when the notes name who does it, otherwise null.
-  NEVER guess an owner.
+- "owner": "You" when the user took it on (they said "I'll ...", or were asked and agreed), the person's full name
+  (as written in the Who-is-who lines) when the notes or the speakers' turns say who does it, otherwise null.
+  A first name ("Sam") means the invited person with that first name. NEVER guess an owner and never use a name
+  that is not in the meeting; null is better than a wrong name. "Others" is not a person: null.
 - "due": an ISO date (YYYY-MM-DD) only when a day or date was said, worked out from the meeting date {date}
   ({weekday}) - "by Friday" is the next Friday after the meeting day. null when no day was said. NEVER guess.
 - "target": where it should go, one of {targets}. Use "reminders" for the user's own to-dos, "calendar" for
@@ -429,7 +604,7 @@ Use ONLY what the notes (and transcript excerpt) say. Rules:
   "tell / send X a message / email", "agent" for work a coding or research agent can do on the computer, "note" for
   other people's tasks that are only to be remembered.
 - "detail": team / project / channel / recipient if said, else "".
-- "quote": the short words from the notes that this comes from, "at": seconds from the start when a [m:ss] stamp
+- "quote": one short line of what was said, with who said it ("Sam: I'll send the deck by Friday"), "at": seconds from the start when a [m:ss] stamp
   is given, else null. At most {most} items.
 Reply as JSON: {{"items": [{{"text", "owner", "due", "target", "detail", "quote", "at"}}]}}
 
@@ -456,6 +631,7 @@ def _ask_model(folder, notes: str, base: dt.date) -> list[dict] | None:
         pass
     prompt = _PROMPT.format(date=base.isoformat(), weekday=_DAYS[base.weekday()].title(),
                             targets=", ".join(allowed_targets()), most=MAX_ITEMS, title=meeting_title(folder),
+                            people=people_for(folder).block(),
                             notes=notes[:20000], transcript=transcript)
     try:
         data = llm.think(prompt, models or None, json=True, kind="meeting action items")
@@ -528,7 +704,8 @@ def extract(folder) -> list[dict]:
         return load(folder)["items"]
     base = meeting_date(folder)
     rows = _ask_model(folder, notes, base) if _section(notes) or len(notes) > 200 else None
-    plain = parse_notes(notes, base)
+    people = people_for(folder)
+    plain = parse_notes(notes, base, people)
     if rows is None:
         rows = plain
     else:                                    # the model is better at targets; the notes' own words win on facts
@@ -539,6 +716,13 @@ def extract(folder) -> list[dict]:
                 r["due"] = r["due"] or p["due"]
                 r["at"] = r["at"] if r["at"] is not None else p["at"]
                 r["owner"] = r["owner"] or p["owner"]
+    turns = read_turns(folder)
+    for r in rows:                           # names are checked against the meeting; gaps are filled from the talk
+        r["owner"] = people.owner(r.get("owner"))
+        who, line = infer_owner(r.get("at"), turns, people)
+        r["owner"] = r["owner"] or who
+        if not r.get("quote") and line:
+            r["quote"] = line
     rows = _dedupe(rows)[:MAX_ITEMS]
     existing = len(load(folder)["items"])
     room = max(0, MAX_ITEMS - existing)

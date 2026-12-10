@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+"""Who is who in the action items: the user is "You", invited people get their full name, an invented name is
+dropped, speaker turns say who took a task. Realistic transcripts; the model is mocked."""
+import json
+import sys
+
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Mint's modules import macOS frameworks")
+
+from mint.core import llm  # noqa: E402
+from mint.tools import meeting_items as items_store  # noqa: E402
+from mint.tools import meetings  # noqa: E402
+
+NOTES = """# Launch sync
+**Date:** Monday 7 December 2026, 10:00 · **Length:** 30 min
+
+## Action items
+- [ ] **Unassigned** - Send the deck to the board [12:34]
+- [ ] **Unassigned** - Book the offsite venue [14:00]
+- [ ] **Unassigned** - Share the churn numbers [15:20]
+- [ ] **Unassigned** - Fix the billing bug [16:10]
+- [ ] **Unassigned** - Look at pricing
+"""
+
+TRANSCRIPT = """# Launch sync
+
+[12:20] **Sam Rivera:** The board wants the deck before the weekend.
+[12:34] **You:** I'll send the deck to the board by Friday.
+[13:50] **You:** Alex, can you book the offsite venue?
+[14:00] **Alex Chen:** Sure, I'll look at a few places.
+[15:10] **Others:** Can you share the churn numbers with us?
+[15:20] **You:** Yes, will do.
+[16:05] **Others (2):** I'll fix the billing bug this week.
+"""
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    f = tmp_path / "Meetings" / "2026-12-07 10.00 Launch sync"
+    f.mkdir(parents=True)
+    (f / "notes.md").write_text(NOTES)
+    (f / "transcript.md").write_text(TRANSCRIPT)
+    event = {"attendees": [{"name": "Jordan Lee", "self": True}, {"name": "Sam Rivera"}, {"name": "Alex Chen"},
+                           {"name": "Sam Okafor"}]}
+    (f / "meta.json").write_text(json.dumps({"title": "Launch sync", "started": "2026-12-07T10:00:00",
+                                             "status": "done", "event": event}))
+    monkeypatch.setattr(meetings, "meetings_root", lambda: tmp_path / "Meetings")
+    monkeypatch.setattr(items_store, "connected_targets", lambda: [])
+    monkeypatch.setattr(items_store, "user_name", lambda: "Jordan")
+    monkeypatch.setattr(llm, "think", lambda *a, **k: None)
+    return f
+
+
+def by_text(folder):
+    return {i["text"]: i for i in items_store.extract(folder)}
+
+
+def test_speaker_turns_name_the_owner_without_a_model(folder):
+    got = by_text(folder)
+    assert got["Send the deck to the board"]["owner"] == "You"                   # "I'll send ..." said by You
+    assert got["Book the offsite venue"]["owner"] == "Alex Chen"                  # "Alex, can you ..." -> invited
+    assert got["Share the churn numbers"]["owner"] == "You"                       # asked by Others, You agreed
+    assert got["Fix the billing bug"]["owner"] is None                            # an unnamed voice: never a name
+    assert got["Look at pricing"]["owner"] is None
+
+
+def test_each_item_gets_a_line_of_what_was_said(folder):
+    got = by_text(folder)
+    assert got["Send the deck to the board"]["quote"].startswith("You: I'll send the deck")
+    assert "Alex" in got["Book the offsite venue"]["quote"]
+
+
+def test_model_owners_are_checked_against_the_meeting(folder, monkeypatch):
+    def rows(**k):
+        return {"items": [
+            {"text": "Send the deck to the board", "owner": "Jordan", "due": "2026-12-11", "target": "reminders"},
+            {"text": "Book the offsite venue", "owner": "Alex", "due": None, "target": "note"},
+            {"text": "Share the churn numbers", "owner": "Taylor", "due": None, "target": "note"},   # invented
+            {"text": "Fix the billing bug", "owner": "Others (2)", "due": None, "target": "note"},
+            {"text": "Look at pricing", "owner": "Sam", "due": None, "target": "note"}]}      # two Sams invited
+    monkeypatch.setattr(llm, "think", lambda *a, **k: rows())
+    got = by_text(folder)
+    assert got["Send the deck to the board"]["owner"] == "You"        # the user's own first name
+    assert got["Book the offsite venue"]["owner"] == "Alex Chen"       # first name -> the invited person
+    assert got["Share the churn numbers"]["owner"] == "You"            # an unknown name falls back to the talk
+    assert got["Fix the billing bug"]["owner"] is None
+    assert got["Look at pricing"]["owner"] is None                    # ambiguous first name: no guess
+
+
+def test_the_prompt_says_who_is_who(folder, monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "think", lambda prompt, *a, **k: seen.append(prompt))
+    items_store.extract(folder)
+    assert seen and "The user is Jordan" in seen[0] and "Sam Rivera" in seen[0] and "Alex Chen" in seen[0]
+
+
+def test_people_owner_rules():
+    p = items_store.People("Jordan Lee", ["Sam Rivera", "Alex Chen"], ["You", "Others", "Casey Ng"],
+                           "Casey Ng said hi")
+    assert p.owner("me") == "You" and p.owner("Jordan Lee") == "You" and p.owner("jordan") == "You"
+    assert p.owner("sam") == "Sam Rivera" and p.owner("Casey") == "Casey Ng"
+    assert p.owner("Unassigned") is None and p.owner("Someone") is None and p.owner("Others") is None
+    assert p.owner("Morgan") is None                                  # not in the meeting
+
+
+def test_notes_writer_prompt_names_people(folder, monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "think", lambda prompt, *a, **k: seen.append(prompt) or ("# T\n", "m"))
+    meta = json.loads((folder / "meta.json").read_text())
+    meetings.write_notes(folder, "[0:01] **You:** hi", meta)
+    assert "The user is Jordan" in seen[0] and "Sam Rivera" in seen[0]
