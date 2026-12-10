@@ -176,16 +176,46 @@ def _starts_with_name(s: str, names: list[str]) -> str:
     return ""
 
 
+_HAND_OVER = re.compile(r"(?:over to you|your turn|what about you|how about you|you(?:'re| are) up|go ahead|take it away|"
+                        r"back to you|come in|you there)\W*$", re.IGNORECASE)
+
+
 def turned_to_you(prev: str, names: list[str]) -> bool:
-    """The sentence just before the question was said TO the user - their name first or alone ("Alex, over to you.", "Okay
-    Alex, over to you.", "Alex?") - so the question after it is theirs too. Short sentences only."""
+    """The sentence just before the question hands the floor to the user: their name alone ("Alex?", "Alex,") or their name
+    and a hand-over ("Alex, over to you.", "Okay Alex, your turn."). "Alex, thanks." or "Alex is out today." is not one."""
     s = " ".join(str(prev or "").split())
     if not s or len(s.split()) > 8:
         return False
     if bare_vocative(s, names):
         return True
-    folded = re.sub("^" + _FILLER, "", fold(s))                   # "Alex is out today." is about Alex; "Alex, over to you." is to Alex
-    return any(re.match(re.escape(n) + r"\s*[,:]", folded) and n not in COMMON_WORDS for n in names)
+    folded = re.sub("^" + _FILLER, "", fold(s))
+    for n in names:
+        m = re.match(re.escape(n) + r"\s*[,:]\s*(.*)$", folded)
+        if m and n not in COMMON_WORDS and (not m.group(1).strip(" .?!") or _HAND_OVER.search(m.group(1))):
+            return True
+    return False
+
+
+_TITLE = r"[A-Z][a-z][\w'-]*"
+
+
+def names_someone_else(question: str, names: list[str]) -> bool:
+    """The question itself is put to somebody else: it opens with another person's name ("Sam, what..." / "Sam what is..."),
+    ends with one (", Sam?"), or has one right after the verb ("Can Sam take..."). Names are told apart by capital letters."""
+    q = " ".join(str(question or "").split())
+    q = re.sub("^" + _FILLER, "", q, flags=re.IGNORECASE)
+    for m in (re.match(r"(" + _TITLE + r")\s*[,:]", q),
+              re.match(r"(" + _TITLE + r")\s+(?=" + _AUX + r"\b)", q),
+              re.search(r",\s*(" + _TITLE + r")\s*[?.!]*$", q),
+              re.match(r"(?:" + _AUX + r")\s+(" + _TITLE + r")\b", q, re.IGNORECASE)):
+        if m and fold(m.group(1)) not in names and fold(m.group(1)) not in _NOT_NAMES:
+            return True
+    return False
+
+
+_NOT_NAMES = {"what", "what's", "how", "why", "when", "where", "who", "which", "can", "could", "would", "will", "do", "does",
+              "did", "is", "are", "was", "were", "have", "has", "had", "should", "any", "anyone", "tell", "please", "so",
+              "okay", "ok", "and", "but", "now", "well", "thanks", "the", "this", "that", "you", "we", "it", "there", "i"}
 
 
 def bare_vocative(sentence: str, names: list[str]) -> bool:
@@ -365,7 +395,8 @@ def addressed(question: str, names: list[str], prev: str = "", nxt: str = "") ->
     or alone in the sentence just before / after it ("Alex?" ... "Where are we on the budget?"); "you" - it says "you"
     (or a near-miss of their name opens it) and nothing decides, so the model must; "" - not aimed at them."""
     hit = vocative(question, names)
-    if hit == "exact" or turned_to_you(prev, names) or bare_vocative(nxt, names):
+    elsewhere = names_someone_else(question, names)
+    if hit == "exact" or (not elsewhere and (turned_to_you(prev, names) or bare_vocative(nxt, names))):
         return "name"
     if hit == "fuzzy" or _YOU.search(question):
         return "you"

@@ -460,3 +460,20 @@ def test_the_worker_reloads_when_your_name_or_nicknames_change():
     assert c.user == "Sasha Petrov"
     c.hear("Them", "Sash, what is the status of the login fix?", 0.0)
     assert len(ui.shown) == 1
+
+
+@pytest.mark.parametrize("q", ["Sam, what do you think?", "Sam what is the status of the login fix?",
+                               "What do you think, Sam?", "Can Sam take the migration?"])
+def test_a_hand_over_does_not_make_a_question_for_somebody_else_yours(q):
+    assert cp.addressed(q, NAMES, prev="Alex, over to you.") != "name"
+    assert cp.addressed(q, NAMES, prev="Alex?") != "name"
+
+
+@pytest.mark.parametrize("prev", ["Alex, thanks.", "Alex, great.", "Alex is out today.", "Thanks Alex, that was clear."])
+def test_only_a_hand_over_turns_the_next_question_to_you(prev):
+    assert cp.addressed("What is the status of the login fix?", NAMES, prev=prev) == ""
+
+
+@pytest.mark.parametrize("prev", ["Alex, over to you.", "Okay Alex, your turn.", "Alex?", "Alex,", "Alex, what about you."])
+def test_hand_over_phrases_still_work(prev):
+    assert cp.addressed("What is the status of the Jira board?", NAMES, prev=prev) == "name"
