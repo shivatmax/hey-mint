@@ -306,6 +306,7 @@ MAX_LIST_H = 440            # the list scrolls beyond this
 MAX_ROWS = 8                # kept for callers: more rows than this and the list is likely to scroll
 CLOSING_NOTICE = "All handled - closing."
 CLOSE_AFTER = 3.0           # every item done or skipped: the panel closes itself after this many seconds
+CLOSE_EMPTY_AFTER = 8.0     # no items at all: the panel says so and closes itself after this many seconds
 FADE = 0.18                 # seconds: the panel fading in, a finished row fading back
 _open: dict[str, "ReviewWindow"] = {}
 _open_lock = threading.Lock()
@@ -603,12 +604,11 @@ class ReviewWindow:
             b.setKeyEquivalent_("\r")
         return b
 
-    def _subtitle_text(self, rows, hint=None) -> str:
+    def _subtitle_text(self, rows) -> str:
         n = len(rows)
-        more = "  (scroll for more)" if (self._content_height(rows) > MAX_LIST_H if hint is None else hint) else ""
         when = self.model.when_text
-        return f"{when} · {n} action item{'s' if n != 1 else ''}{more}" if when else \
-            f"{self.model.date_text} - {n} action item{'s' if n != 1 else ''}{more}"
+        return f"{when} · {n} action item{'s' if n != 1 else ''}" if when else \
+            f"{self.model.date_text} - {n} action item{'s' if n != 1 else ''}"
 
     def _popup_items(self, row) -> list[tuple[str, str]]:
         popups = self.model.targets()
@@ -650,6 +650,7 @@ class ReviewWindow:
         root.layer().setCornerRadius_(16)
         root.layer().setMasksToBounds_(True)
         self.controls, self.views = {}, {}
+        keep = self._scroll_offset()
         self._build_header(root, rows, height)
         self._rule(root, height - HEAD_H)
         scroll = AppKit.NSScrollView.alloc().initWithFrame_(AppKit.NSMakeRect(0, FOOT_H, W, list_h))
@@ -662,11 +663,22 @@ class ReviewWindow:
         scroll.setDocumentView_(doc)
         root.addSubview_(scroll)
         self.scroll, self.doc = scroll, doc
+        if keep > 0:                                 # a rebuild must not throw the user back to the top
+            clip = scroll.contentView()
+            clip.scrollToPoint_((0, min(keep, max(0, self._content_height(rows) - list_h))))
+            scroll.reflectScrolledClipView_(clip)
         self._rule(root, FOOT_H)
         self._build_footer(root)
         self.panel.setContentView_(root)
         self._sig = self._signature(rows)
         self.update(rows)
+
+    def _scroll_offset(self) -> float:
+        """How far the list is scrolled now (0 when there is no list yet)."""
+        try:
+            return float(self.scroll.contentView().bounds().origin.y) if self.scroll is not None else 0.0
+        except Exception:
+            return 0.0
 
     def _rule(self, root, y):
         line = AppKit.NSBox.alloc().initWithFrame_(AppKit.NSMakeRect(0, y, W, 1))
@@ -702,7 +714,7 @@ class ReviewWindow:
             more.text = f"+{len(people) - len(shown)}"
             root.addSubview_(more)
             x += 21
-        names = ", ".join(("You" if me else name.split()[0]) for name, me in shown[:4])
+        names = ", ".join(("You" if me else (name.split() or ["?"])[0]) for name, me in shown[:4])
         if len(people) > 4:
             names += f" and {len(people) - 4} more"
         if people:
@@ -751,6 +763,7 @@ class ReviewWindow:
         name = self._label(group["name"], 13.5, AppKit.NSFontWeightSemibold)
         name.setFrame_(AppKit.NSMakeRect(58, y + 12, 220, 18))
         name.sizeToFit()
+        name.setFrame_(AppKit.NSMakeRect(58, y + 12, min(name.frame().size.width, 200), 18))   # long names truncate
         doc.addSubview_(name)
         left = sum(1 for r in group["rows"] if r["status"] != "done")
         extra = f"{self.model.me_name}   " if group["name"] == "You" and self.model.me_name else ""
@@ -942,11 +955,13 @@ class ReviewWindow:
         if self._closing or not self._nothing_to_ask():
             return
         self._closing = True
-        self.model.notice = CLOSING_NOTICE
+        empty = not self.model.rows()                # a meeting with no items: say so, stay a little longer
+        if not empty:
+            self.model.notice = CLOSING_NOTICE
         if self.notice_label is not None:
             self.notice_label.setStringValue_(self.model.notice)
         if AppHelper is not None:
-            AppHelper.callLater(CLOSE_AFTER, self._auto_close)
+            AppHelper.callLater(CLOSE_EMPTY_AFTER if empty else CLOSE_AFTER, self._auto_close)
         else:
             self._auto_close()
 

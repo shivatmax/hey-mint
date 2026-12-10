@@ -111,3 +111,45 @@ def test_notes_writer_prompt_names_people(folder, monkeypatch):
     meta = json.loads((folder / "meta.json").read_text())
     meetings.write_notes(folder, "[0:01] **You:** hi", meta)
     assert "The user is Jordan" in seen[0] and "Sam Rivera" in seen[0]
+
+
+# --- audit round: wrong names must never appear ----------------------------------------------------------------
+
+def _turns(*pairs):
+    return [{"t": t, "who": who, "text": text} for t, who, text in pairs]
+
+
+def test_opener_words_are_not_addressees():
+    p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Others"], "okay sure thanks so also")
+    for opener in ("Okay", "Sure", "Thanks", "So", "Also"):
+        turns = _turns((100, "Others", f"{opener}, can you send the deck?"))
+        assert items_store.infer_owner(102, turns, p, "Send the deck")[0] is None, opener
+
+
+def test_ordinary_transcript_words_are_not_people():
+    p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Others"],
+                           "the marketing team will ship by friday on monday")
+    assert p.owner("Marketing") is None and p.owner("Friday") is None and p.owner("Monday") is None
+    assert p.owner("Sam") == "Sam Rivera"
+
+
+def test_a_speaker_label_may_be_an_owner_without_an_invite():
+    p = items_store.People("Jordan Lee", [], ["You", "Casey Ng"], "casey ng spoke")
+    assert p.owner("Casey") == "Casey Ng"
+
+
+def test_a_first_name_shared_by_you_and_an_invitee_is_nobody():
+    p = items_store.People("Sam Lee", ["Sam Chen"], ["You"], "sam")
+    assert p.owner("Sam") is None                         # could be either: never guess
+    assert p.owner("Sam Chen") == "Sam Chen" and p.owner("Sam Lee") == "You" and p.owner("me") == "You"
+    assert items_store.infer_owner(
+        102, _turns((100, "Others", "Sam, can you send the deck?")), p, "Send the deck")[0] is None
+
+
+def test_a_later_item_is_not_credited_to_an_earlier_commitment():
+    p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Others"], "")
+    turns = _turns((100, "You", "I'll send the deck to the board."), (130, "Others", "Anyone for the billing bug?"),
+                   (150, "Others", "We should look at pricing."))
+    assert items_store.infer_owner(100, turns, p, "Send the deck to the board")[0] == "You"
+    assert items_store.infer_owner(150, turns, p, "Look at pricing")[0] is None          # no word in common
+    assert items_store.infer_owner(150, turns, p, "Fix the billing bug")[0] is None      # not the closest commit

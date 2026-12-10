@@ -400,7 +400,7 @@ def parse_notes(notes: str, base: dt.date, people: "People | None" = None) -> li
             if re.fullmatch(r"[A-Z][\w'-]*(?: [A-Z][\w'-]*)?", head.strip()):
                 owner, rest = head.strip(), tail.strip()
         if people is not None:
-            owner = people.owner(owner) or ""
+            owner = people.owner(owner, trusted=True) or ""
         mine = owner.lower() in ("you", "me", "i")
         out.append({"text": rest, "owner": "You" if mine else (owner or None), "due": due,
                     "target": "reminders" if mine or not owner else "note",
@@ -415,6 +415,9 @@ def parse_notes(notes: str, base: dt.date, people: "People | None" = None) -> li
 _TURN = re.compile(r"^\[(?:(\d+):)?(\d{1,2}):(\d{2})\]\s*\*\*(.+?):\*\*\s*(.*)$")
 _NOBODY = {"", "unassigned", "unknown", "nobody", "none", "n/a", "?", "tbd", "null", "someone", "others", "other",
            "everyone", "everybody", "team", "all", "speaker", "voice", "them", "they", "the team"}
+_NOT_NAMES = {"marketing", "sales", "design", "engineering", "finance", "legal", "support", "product", "ops",
+              "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow",
+              "okay", "ok", "sure", "thanks", "so", "also", "yes", "no", "maybe", "customer", "client", "team"}
 _ME = {"you", "me", "i", "myself", "user", "the user", "yourself"}
 _COMMIT = re.compile(r"\b(?:i['’]ll|i will|i can|i['’]m going to|i['’]m gonna|let me|i['’]ve got|i can take|"
                      r"i['’]ll take|will do|on it)\b", re.I)
@@ -476,7 +479,15 @@ class People:
         mine = _folded(self.me)
         if not mine:
             return False
-        return low == mine or low == mine.split()[0] or (" " not in mine and low == mine)
+        if low == mine:
+            return True
+        # a bare first name is the user only when nobody else in the meeting has it
+        return low == mine.split()[0] and not self._others_named(low)
+
+    def _others_named(self, first: str) -> list[str]:
+        """People other than the user whose first name is `first`."""
+        mine = _folded(self.me)
+        return [n for n in self.names if _folded(n) != mine and _folded(n).split()[:1] == [first]]
 
     def _match(self, name: str) -> str:
         """A known full name for a first name or a full name, '' when nobody (or two people) fit."""
@@ -486,11 +497,15 @@ class People:
                 return n
         if not low or " " in low:
             return ""
-        hits = [n for n in self.names if _folded(n).split()[0] == low]
+        hits = [n for n in self.names if _folded(n).split()[:1] == [low]]
+        mine = _folded(self.me).split()[:1]
+        if mine == [low] and hits:                       # the user has this first name too: two people fit
+            return ""
         return hits[0] if len(hits) == 1 else ""
 
-    def owner(self, raw) -> str | None:
-        """What the notes or the model call the owner -> "You", a real name, or None (never a guess)."""
+    def owner(self, raw, trusted: bool = False) -> str | None:
+        """What the notes or the model call the owner -> "You", a real name, or None (never a guess).
+        `trusted`: the notes' own `**Name**` when there is no invite and no named speaker to check it against."""
         name = " ".join(str(raw or "").split())
         name = re.sub(r"\s*\((?:you|me)\)$", "", name, flags=re.I)
         low = _folded(name)
@@ -498,12 +513,14 @@ class People:
             return None
         if self._is_me(name):
             return "You"
+        if self.me and _folded(self.me).split()[:1] == [low]:
+            return None                                  # a first name the user shares with someone else
         found = self._match(name)
         if found:
             return "You" if self._is_me(found) else found
-        # not invited and not a speaker: fine only when the name is really said in the meeting
-        if re.fullmatch(r"[A-Za-z][\w'’.-]*(?: [A-Za-z][\w'’.-]*){0,2}", name) and self.corpus \
-                and re.search(rf"(?<!\w){re.escape(low)}(?!\w)", self.corpus):
+        # an invited person or a speaker label only: a word from the talk ("Marketing", "Friday") is not a person
+        if trusted and not self.names and re.fullmatch(r"[A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?", name) \
+                and low not in _NOT_NAMES:
             return name
         return None
 
@@ -547,34 +564,62 @@ def people_for(folder_or_meta, corpus: str = "") -> People:
     return People(me, attendees, [t["who"] for t in turns], text)
 
 
-def infer_owner(at, turns: list[dict], people: People) -> tuple[str | None, str]:
+_STOP = {"the", "and", "for", "with", "that", "this", "from", "have", "will", "your", "about", "into", "some",
+         "then", "them", "they"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9']+", str(text or "").lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def _overlap(a: str, b: str) -> bool:
+    return bool(_words(a) & _words(b))
+
+
+def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[str | None, str]:
     """Who took the task said around second `at`, from the speaker turns: -> (owner or None, "Who: what was said").
-    "I'll send it" -> the speaker (You, or a named person); "Sam, can you ..." -> Sam; "can you ..." from the others
-    answered by You -> You. Unclear -> (None, the line)."""
+    Only the committing turn closest before the item counts, and only when it shares words with the item:
+    "I'll send the deck" -> the speaker (You, or a named person); "Sam, can you ..." -> Sam (a known person only);
+    "can you ..." from the others answered by You -> You. Unclear -> (None, the line that fits the item best)."""
     if at is None or not turns:
         return None, ""
     window = [t for t in turns if at - 60 <= t["t"] <= at + 5]
     if not window:
         return None, ""
-    shown = f"{window[-1]['who']}: {window[-1]['text']}"[:200]
-    for i in range(len(window) - 1, -1, -1):
-        t = window[i]
-        line = f"{t['who']}: {t['text']}"[:200]
-        if _COMMIT.search(t["text"]):
-            if t["who"] == "Others":
-                return None, line
-            return ("You" if t["who"] == "You" else people.owner(t["who"])), line
-        if _ASK.search(t["text"]):
-            named = re.match(r"\s*(?:hey,?\s*|ok(?:ay)?,?\s*)?([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)[,:]\s", t["text"])
-            if named:
-                who = people.owner(named.group(1))
-                if who:
-                    return who, line
-            if i + 1 < len(window) and window[i + 1]["who"] not in (t["who"], "Others") \
-                    and _YES.search(window[i + 1]["text"]):
-                who = window[i + 1]["who"]
-                return ("You" if who == "You" else people.owner(who)), line
-    return None, shown
+
+    def line(t):
+        return f"{t['who']}: {t['text']}"[:200]
+
+    def who_of(t):
+        return "You" if t["who"] == "You" else people.owner(t["who"])
+
+    fits = [t for t in window if _overlap(text, t["text"])]
+    best = line(fits[-1]) if fits else ""
+    k = next((n for n in range(len(window) - 1, -1, -1)
+              if _COMMIT.search(window[n]["text"]) or _ASK.search(window[n]["text"])), None)
+    if k is None:
+        return None, best
+    t = window[k]
+    if not _ASK.search(t["text"]) or _COMMIT.search(t["text"]):
+        if _overlap(text, t["text"]):
+            return (None if t["who"] == "Others" else who_of(t)), line(t)
+        # "Yes, will do." answers the line before it
+        prev = window[k - 1] if k else None
+        if not (prev and prev["who"] != t["who"] and _ASK.search(prev["text"]) and _overlap(text, prev["text"])
+                and _YES.search(t["text"])):
+            return None, best
+        k, t = k - 1, prev
+    elif not _overlap(text, t["text"]):
+        return None, best
+    named = re.match(r"\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)[,:]\s", t["text"])
+    if named:
+        who = people.owner(named.group(1))
+        if who:
+            return who, line(t)
+    if k + 1 < len(window) and window[k + 1]["who"] not in (t["who"], "Others") \
+            and _YES.search(window[k + 1]["text"]):
+        return who_of(window[k + 1]), line(t)
+    return None, line(t)
 
 
 def _dedupe(rows: list[dict]) -> list[dict]:
@@ -715,11 +760,13 @@ def extract(folder) -> list[dict]:
             if p:
                 r["due"] = r["due"] or p["due"]
                 r["at"] = r["at"] if r["at"] is not None else p["at"]
-                r["owner"] = r["owner"] or p["owner"]
+                r["_notes_owner"] = p["owner"]
     turns = read_turns(folder)
+    own_lines = {id(p) for p in plain}       # rows read straight from the notes' own `**Name**` lines
     for r in rows:                           # names are checked against the meeting; gaps are filled from the talk
-        r["owner"] = people.owner(r.get("owner"))
-        who, line = infer_owner(r.get("at"), turns, people)
+        r["owner"] = people.owner(r.get("owner"), trusted=id(r) in own_lines) or r.pop("_notes_owner", None)
+        r.pop("_notes_owner", None)
+        who, line = infer_owner(r.get("at"), turns, people, r.get("text") or "")
         r["owner"] = r["owner"] or who
         if not r.get("quote") and line:
             r["quote"] = line

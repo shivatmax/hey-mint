@@ -1359,7 +1359,7 @@ def test_panel_list_scrolls_and_holds_every_row(folder, world):
     assert scroll[0].frame().size.height == window.MAX_LIST_H          # ...of which a screenful is in view at once
     assert len(win.views) == 12 and len([v for v in _walk(win.doc) if isinstance(v, ak.NSTextField)
                                          and v.isEditable()]) == 36
-    assert "12 action items" in str(win.subtitle.stringValue()) and "scroll" in str(win.subtitle.stringValue())
+    assert "12 action items" in str(win.subtitle.stringValue())
     assert len(win.model.selected_ids()) == 12                         # what "Do selected" covers = what is in the list
 
 
@@ -1877,3 +1877,69 @@ def test_panel_follows_the_system_look_and_closes_with_cmd_w_and_esc(folder, wor
                 ak.NSEventTypeKeyDown, (0, 0), ak.NSEventModifierFlagCommand, 0, win.panel.windowNumber(), None, "w", "w", False, 13)
             assert win.panel.performKeyEquivalent_(event)
         assert not win.panel.isVisible() and str(folder) not in window._open
+
+
+# --- audit round: scroll, long names, blanks, no unfinished hint, empty meeting -------------------------------------
+
+def test_rebuild_keeps_the_scroll_position(folder, world):
+    _appkit()
+    _many(folder, 30)
+    win = window.ReviewWindow(folder)
+    win.build()
+    clip = win.scroll.contentView()
+    clip.scrollToPoint_((0, 600))
+    win.scroll.reflectScrolledClipView_(clip)
+    review.skip(folder, [2])
+    win.model.refresh()
+    win.render()                                                          # the set of rows changed: a rebuild
+    assert abs(win.scroll.contentView().bounds().origin.y - 600) < 1
+    review.skip(folder, list(range(3, 31)))                               # nearly everything gone: clamped
+    win.model.refresh()
+    win.render()
+    top = win.scroll.contentView().bounds().origin.y
+    assert 0 <= top <= max(0, win.doc.frame().size.height - win.scroll.frame().size.height) + 1
+
+
+def test_a_long_owner_name_keeps_the_count_inside_the_panel(folder, world):
+    ak = _appkit()
+    seed(folder, text="one", owner="Bartholomew Maximilian Fitzgerald-Wolfeschlegelstein")
+    win = window.ReviewWindow(folder)
+    win.build()
+    counts = [v for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and str(v.stringValue()).endswith("to do")]
+    assert counts and all(v.frame().origin.x + 60 <= window.W for v in counts)
+    names = [v for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and str(v.stringValue()).startswith("Bartho")]
+    assert names[0].frame().size.width <= 221
+
+
+def test_blank_attendee_names_do_not_break_the_header(folder, world):
+    _appkit()
+    meta = json.loads((folder / "meta.json").read_text())
+    meta["event"] = {"attendees": [{"name": "  "}, {"name": ""}, {"name": "Sam Rivera"}]}
+    (folder / "meta.json").write_text(json.dumps(meta))
+    seed(folder, text="one")
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert win.panel is not None
+
+
+def test_no_unfinished_scroll_hint(folder, world):
+    _appkit()
+    _many(folder, 12)
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert "scroll" not in str(win.subtitle.stringValue())
+
+
+def test_no_items_stays_open_a_while_and_says_so(folder, world, monkeypatch):
+    ak = _appkit()
+    (folder / "items.json").unlink(missing_ok=True)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append((delay, fn)))
+    win.render()
+    texts = [str(v.stringValue()) for v in _walk(win.doc) if isinstance(v, ak.NSTextField)]
+    assert any("No action items" in t for t in texts)
+    assert win.close_button is not None
+    assert not later or later[0][0] >= 8                                  # not closed after 3 s
+    assert win.model.notice != window.CLOSING_NOTICE
