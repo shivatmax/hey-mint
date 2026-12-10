@@ -38,22 +38,40 @@ SHOW_FOR = 180.0                 # a card nobody touched goes after this many se
 
 def layout(card: dict) -> list[tuple]:
     """What a card shows, top to bottom: [("heading", text), ("question", text), ("label", text), ("answer", text),
-    ("note", text), ("buttons", [(label, action)])]. Pure."""
+    ("note", text), ("buttons", [(label, action)])]. Pure.
+
+    A question card: who asked, the question, a short suggested answer (or "not sure"), where the facts came from, and
+    what was said earlier when that is useful. A tips card (the call's first card): a few short lines and Dismiss."""
+    if card.get("kind") == "tips":
+        title = str(card.get("title") or "").strip()
+        tips: list[tuple] = [("heading", "Tips for this call" + (f": {title}" if title else ""))]
+        tips += [("answer", f"• {t}") for t in card.get("tips") or []]
+        tips.append(("buttons", [("Dismiss", "dismiss")]))
+        return tips
     parts = copilot.card_parts(card.get("user", ""), card.get("asker", ""), card.get("question", ""),
                                card.get("answer", ""))
-    rows: list[tuple] = [("heading", parts["heading"]), ("question", parts["question"]), ("label", "Suggested answer")]
+    rows: list[tuple] = [("heading", parts["heading"]), ("question", parts["question"])]
+    reminder = copilot._clean_line(card.get("reminder"), 160)
+    if card.get("answers") is False:                      # the profile asked for no suggested answers
+        if reminder:
+            rows.append(("note", f"Earlier: {reminder}"))
+        rows.append(("buttons", [("Copy", "copy"), ("Dismiss", "dismiss")]))
+        return rows
+    rows.append(("label", "Suggested answer"))
     if parts["answer"]:
         rows.append(("answer", parts["answer"]))
     elif card.get("status") == "looking":
         rows.append(("answer", "Looking it up…"))
     else:
-        rows.append(("answer", "No suggestion for this one."))
+        rows.append(("answer", "Not sure about this one. You could say you'll check and get back to them."))
     if card.get("status") == "looking" and parts["answer"]:
         rows.append(("note", "Checking for facts…"))
     elif card.get("status") == "unavailable":
         rows.append(("note", "Couldn't look it up"))
     elif card.get("source"):
         rows.append(("note", f"From {card['source']}"))
+    if reminder:
+        rows.append(("note", f"Earlier: {reminder}"))
     rows.append(("buttons", [("Copy", "copy"), ("Dismiss", "dismiss")]))
     return rows
 

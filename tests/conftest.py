@@ -32,6 +32,14 @@ ignore_env_secrets(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import pytest  # noqa: E402
 import system_guard  # noqa: E402
+
+# settings.json: from the very first import (collection loads and migrates it) the run has its own temporary copy, so the
+# checkout's (or the user's) file is never written. Each test then gets a fresh one (_prefs_in_tmp below).
+import tempfile  # noqa: E402
+
+from mint.core import prefs as _session_prefs  # noqa: E402
+
+_session_prefs.PATH = __import__("pathlib").Path(tempfile.mkdtemp(prefix="mint-test-prefs-")) / "settings.json"
 from system_guard import SYSTEM_HITS
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -554,6 +562,21 @@ def _private_lite_dir(monkeypatch):
     monkeypatch.setenv("MINT_LITE_DIR", folder)
     yield
     shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _prefs_in_tmp(monkeypatch, tmp_path):
+    """No test can write the checkout's (or the user's) settings.json: prefs reads and writes a fresh file in the test's own
+    temporary folder, and the cache it keeps is put back afterwards."""
+    from mint.core import prefs
+    saved_values, saved_mtime = dict(prefs._values), prefs._mtime
+    monkeypatch.setattr(prefs, "PATH", tmp_path / "settings.json")
+    prefs._values.clear()
+    prefs._mtime = None
+    yield
+    prefs._values.clear()
+    prefs._values.update(saved_values)
+    prefs._mtime = saved_mtime
 
 
 @pytest.fixture(autouse=True)

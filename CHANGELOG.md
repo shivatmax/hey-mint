@@ -6,6 +6,18 @@
   They stay visible over full-screen Zoom or Meet, open on the display with the call (or the one you are on), and
   come back to the front when you switch desktop. No timer: they listen for Space changes only while on screen
   (`mint/ui/spaces.py`).
+- **Copilot gives fewer, truer cards and knows who you are.** Why it felt random: any sentence that merely began with
+  a question word and contained "you" became a card ("What you see here is..."), the model's own confidence was
+  never used, your voice played back on the call counted as someone asking you, sentences cut between audio slices
+  and words a speech engine invents on noise ("Thanks for watching") were read as questions, and the answer prompt knew
+  neither the meeting nor anything about you. Now a card needs a real question aimed at you, the model must say how
+  sure it is (and that the answer rests on the call, your profile or looked-up facts: otherwise the card says "Not
+  sure about this one"), and the prompt gets your role, what you work on, the meeting title and who is on it.
+- **Copilot setup window.** The first time Copilot is turned on (pill, voice or Settings) it starts at once and a small window (it never holds Copilot back; the running Copilot reads the profile when you save) asks your
+  name, nicknames, role, team or company, what you work on and what you want help with; editable later in Settings >
+  Meetings > Edit Copilot profile.... An optional first card at the start of each Copilot call gives 2-3 short
+  tips (never spoken; `copilot_tips` turns it off). Cards show who asked, the question, a short answer, the source chip
+  and, when useful, what was said earlier.
 
 ## 1.0.3 (2026-12-09)
 
