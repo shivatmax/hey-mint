@@ -29,7 +29,7 @@ TRANSCRIPT = """# Launch sync
 [12:20] **Sam Rivera:** The board wants the deck before the weekend.
 [12:34] **You:** I'll send the deck to the board by Friday.
 [13:50] **You:** Alex, can you book the offsite venue?
-[14:00] **Alex Chen:** Sure, I'll look at a few places.
+[14:00] **Alex Chen:** Sure, will do.
 [15:10] **Others:** Can you share the churn numbers with us?
 [15:20] **You:** Yes, will do.
 [16:05] **Others (2):** I'll fix the billing bug this week.
@@ -265,3 +265,69 @@ def test_an_unnamed_can_you_counts_only_in_a_call_of_two():
     assert items_store.infer_owner(104, two, _p(), "Send the deck")[0] == "You"
     group = two + _turns((110, "Casey Ng", "Hello."))
     assert items_store.infer_owner(104, group, _p(), "Send the deck")[0] is None
+
+
+# --- round 5 ------------------------------------------------------------------------------------------------------
+
+_BAD_YES = ["Yeah, no, I'm out.", "Okay, I'm out of town that week.", "Yes, Dana will.", "Sure, Dana handles it.",
+            "Yeah, the deck is with legal, they send it.", "Okay so which deck do you mean, the old one?",
+            "Yeah I already sent the deck yesterday.", "Okay, let me think."]
+_GOOD_YES = ["Yes.", "Sure thing.", "Okay, I'll do it.", "Consider it done.", "Yeah, I can do that.", "No problem.",
+             "Will do.", "On it.", "Sure, I'll handle it."]
+
+
+@pytest.mark.parametrize("reply", _BAD_YES)
+def test_a_yes_with_any_other_tail_is_not_a_yes(reply):
+    turns = _turns((100, "Others", "Can you send the deck?"), (104, "You", reply))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+    turns = _turns((100, "You", "Alex, can you send the deck?"), (104, "Alex Chen", reply))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+@pytest.mark.parametrize("reply", _GOOD_YES)
+def test_known_affirmations_are_a_yes(reply):
+    turns = _turns((100, "Others", "Can you send the deck?"), (104, "You", reply))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] == "You"
+    turns = _turns((100, "You", "Alex, can you send the deck?"), (104, "Alex Chen", reply))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] == "Alex Chen"
+
+
+def test_an_imperative_is_only_assigned_when_nobody_else_answers():
+    turns = _turns((100, "You", "Alex, send the deck."), (104, "Sam Rivera", "Yes, I'll do it."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+    turns = _turns((100, "You", "Alex, send the deck."), (104, "Alex Chen", "Hmm, which deck?"))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+    turns = _turns((100, "You", "Alex, send the deck."), (104, "You", "Thanks."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] == "Alex Chen"
+
+
+def test_a_rival_commitment_makes_it_nobody():
+    turns = _turns((100, "Casey Ng", "I'll send the deck."), (104, "You", "Actually no, I'll send the deck."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+    turns = _turns((100, "You", "Alex, send the deck."), (104, "Casey Ng", "No, I'll send the deck."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+@pytest.mark.parametrize("said,item,expected", [
+    ("I'll send the deck to legal.", "Send the deck to the board", None),
+    ("I'll send the deck to the board.", "Send the deck to the board", "Casey Ng"),
+    ("I'll send the deck design to the agency.", "Send the deck", None),
+    ("I'll send the deck today.", "Send the deck", "Casey Ng"),
+    ("I'll send the deck to Dana.", "Send the deck", None),
+    ("I'll send the deck or the memo.", "Send the deck", None),
+    ("I'll send the deck once legal signs off.", "Send the deck", None),
+    ("I'll send the deck whenever it is ready.", "Send the deck", None),
+    ("I'll send the deck as long as it is final.", "Send the deck", None),
+    ("I'll send the deck after the review.", "Send the deck", None),
+    ("I'll send the deck?", "Send the deck", None),
+    ("I could send the deck.", "Send the deck", None)])
+def test_rule_a_needs_the_whole_item_and_nothing_extra(said, item, expected):
+    assert items_store.infer_owner(100, _turns((100, "Casey Ng", said)), _p(), item)[0] == expected
+
+
+def test_can_you_all_is_never_one_person():
+    for ask in ("Can you all send the deck?", "Can you guys send the deck?", "Can you both send the deck?"):
+        turns = _turns((100, "Others", ask), (104, "You", "Yes."))
+        assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None, ask
+    turns = _turns((100, "Others", "Everyone, can you send the deck?"), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
