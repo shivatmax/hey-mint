@@ -616,6 +616,7 @@ def levels() -> dict:
 def _drop(rec: dict) -> None:
     """Forget `rec` as the current recording (only if it still is)."""
     global _rec
+    _v2_active_stop(rec)
     with _lock:
         if _rec is rec:
             _rec = {}
@@ -902,6 +903,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
         return f"Could not record: {error}"
     if not rec.get("stopping"):
         _v2_live_start(rec, folder)              # (also while macOS still asks for the recording permission)
+        _v2_active_start(rec, folder)
     if tracks is None:
         return (f"Starting to record '{title}'. macOS may be asking for permission to record the microphone "
                 "or system audio - approve it.")
@@ -932,6 +934,7 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
     global _rec
     _stop_video(rec)
     _v2_live_stop(rec)
+    _v2_active_stop(rec)
     folder = rec["folder"]
     with _lock:
         if _rec is rec:
@@ -1386,10 +1389,10 @@ distant or tinny voices (other participants coming out of the speakers). Silence
 Do not summarise, do not translate, do not add labels.""" + _TIMING.replace("{fields}", "")
 
 _OTHERS_PROMPT = """This is the audio of a video call (the other participants, as the computer played it).
-Transcribe the speech exactly, in the original language. "who": the speaker's name when it is said or clear
-from the conversation (someone introduces themselves, or is addressed by name and answers); otherwise, when
-different voices speak, "Speaker 1", "Speaker 2"... in order of first appearance in this clip; "" when only one
-voice speaks. Ignore notification sounds and music. Silence: return []. Do not summarise, do not
+Transcribe the speech exactly, in the original language. "who": "Speaker 1", "Speaker 2"... for the different voices,
+numbered in order of first appearance in this clip (a voice keeps its number inside the clip); "" when only one voice
+speaks. Never put a person's name in "who": names are worked out later from the whole call. Ignore notification
+sounds and music. Silence: return []. Do not summarise, do not
 translate.""" + _TIMING.replace("{fields}", '"who": "<speaker>", ')
 
 
@@ -1499,6 +1502,22 @@ def _windows(segments: list[tuple[float, float]], longest: float = WINDOW, gap: 
     return [(a, b) for a, b in out]
 
 
+def _stretches(samples) -> list[tuple[float, float]]:
+    """The speech stretches of a track (_windows), none longer than ~1.5 x WINDOW: on the microphone the call
+    often comes back through the speakers without a pause for minutes (one 12-minute stretch was seen), and a row that long
+    has no time to compare with the call track. A long one is cut at the quietest tenth of a second near each limit."""
+    from mint.voice import local_speech
+    out = []
+    for a, b in _windows(speech_segments(samples)):
+        if b - a <= WINDOW * 1.5:
+            out.append((a, b))
+            continue
+        first = int(a * 16000)
+        for i, j in local_speech.pieces(samples[first:int(b * 16000)], WINDOW):
+            out.append((a + i / 16000, a + j / 16000))
+    return out
+
+
 def _samples(wav: Path):
     import wave as wavelib
 
@@ -1508,10 +1527,13 @@ def _samples(wav: Path):
 
 
 def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None) -> list[dict]:
-    """One track on this Mac -> rows {"s", "who", "text", "piece"}: its speech, in stretches up to WINDOW seconds,
-    through the chosen model and Handy's tidy-up; the call track's voices told apart by Sortformer when that helper
-    is downloaded ("Speaker 1"...; the same labels through the whole meeting)."""
+    """One track on this Mac -> rows {"s", "e", "who", "label", "text", "piece"}: its speech, in stretches up to WINDOW
+    seconds, through the chosen model and Handy's tidy-up. On the call track the stretches are cut where Sortformer
+    (when that helper is downloaded) hears the speaker change, so a row is one voice and never ends with somebody
+    else's reply; "label" is the diarizer's number for it (a hint only: meeting_speakers.attribute makes the voices
+    of the whole call from the voiceprints)."""
     from mint.core import prefs
+    from mint.tools import meeting_speakers
     from mint.voice import local_speech, speech_text
     samples = _samples(wav)
     words = speech_text.words_from(prefs.get("dictation_words"))
@@ -1519,31 +1541,38 @@ def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None) -> list[di
     if not local_speech.ready():
         raise FileNotFoundError("no speech model is downloaded (Settings ▸ Dictation)")
     turns = local_speech.diarize(samples) if diarized else []
-    windows = _windows(speech_segments(samples))
+    runs = meeting_speakers.speaker_runs(turns) if turns else []
+    windows = _stretches(samples)
     rows = []
     failures = 0
-    for index, (a, b) in enumerate(windows):
-        begin, end = max(0, int((a - 0.2) * 16000)), min(len(samples), int((b + 0.2) * 16000))
+    for index, (wa, wb) in enumerate(windows):
+        pieces = meeting_speakers.cut_windows([(wa, wb)], runs) if runs else [(wa, wb, None)]
         try:
-            heard = local_speech.transcribe(samples[begin:end], language=language, vocabulary=words)
-        except Exception as error:
-            log.info("local piece at %s: %s", _stamp(a), error)
-            failures += 1
-            if failures == index + 1 and failures >= min(3, len(windows)):
-                raise                           # nothing works (the model, the engine): the caller decides
-            rows.append({"s": a, "who": "", "piece": 0, "failed": True,
-                         "text": f"[{_stamp(a)}-{_stamp(b)} could not be transcribed]"})
-            continue
+            for k, (a, b, label) in enumerate(pieces):
+                lead = 0.2 if k == 0 else 0.0                     # (a cut between two voices takes no padding)
+                tail = 0.2 if k == len(pieces) - 1 else 0.0
+                begin, end = max(0, int((a - lead) * 16000)), min(len(samples), int((b + tail) * 16000))
+                try:
+                    heard = local_speech.transcribe(samples[begin:end], language=language, vocabulary=words)
+                except Exception as error:
+                    log.info("local piece at %s: %s", _stamp(a), error)
+                    failures += 1
+                    if failures == index + 1 and failures >= min(3, len(windows)):
+                        raise                           # nothing works (the model, the engine): the caller decides
+                    rows.append({"s": a, "e": b, "who": "", "piece": 0, "failed": True,
+                                 "text": f"[{_stamp(a)}-{_stamp(b)} could not be transcribed]"})
+                    continue
+                text = speech_text.clean(heard["text"], words, heard.get("language") or
+                                         (language if language != "auto" else ""),
+                                         prefs.get("speech_fillers") is not False)
+                text = " ".join(text.split())                # one line per row (the transcript joins rows into turns)
+                if not text:
+                    continue
+                rows.append({"s": a, "e": b, "who": f"Speaker {label + 1}" if label is not None else "",
+                             "label": label, "text": text, "piece": 0})
         finally:
             if on_piece:
                 on_piece(len(windows))
-        text = speech_text.clean(heard["text"], words, heard.get("language") or
-                                 (language if language != "auto" else ""), prefs.get("speech_fillers") is not False)
-        text = " ".join(text.split())                # one line per row (the transcript joins rows into turns)
-        if not text:
-            continue
-        who = local_speech.speaker_at(turns, a, b) if turns else None
-        rows.append({"s": a, "who": f"Speaker {who + 1}" if who is not None else "", "text": text, "piece": 0})
     return rows
 
 
@@ -1586,64 +1615,11 @@ def _transcribe_track(wav: Path, prompt: str, on_piece=None) -> list[dict]:
     return sorted((r for part in parts for r in part), key=lambda r: r["s"])
 
 
-_NAMES = """Below is a meeting transcript. "You" is the user. Other lines are "<piece>/<label>": labels such as
-"Speaker 1" or "?" were given separately inside each 2-minute piece, so "3/Speaker 1" and "4/Speaker 1" may be
-different people. For each such label, give the person's name ONLY when the conversation makes it clear (they
-introduce themselves, are addressed by name and answer, a name already used for the same voice's lines in the
-same piece...). Return JSON: {{"<piece>/<label>": "<name>"}} - only labels you are sure about; {{}} if none.
-
-{lines}"""
-
-
-def _name_speakers(you: list[dict], others: list[dict]) -> None:
-    """Put names on "Speaker N" labels where the talk makes it clear (one small text call)."""
-    unnamed = {(r["piece"], r["who"] or "?") for r in others if not r["who"] or re.fullmatch(r"Speaker\s*\d+", r["who"], re.I)}
-    if not unnamed or not others:
-        return
-    rows = sorted([dict(r, _you=True) for r in you] + others, key=lambda r: r["s"])
-    lines = "\n".join(f"[{_stamp(r['s'])}] " + ("You" if r.get("_you") else f"{r['piece']}/{r['who'] or '?'}")
-                      + f": {r['text']}" for r in rows)[:200_000]
-    from mint.core import llm
-    names = llm.think(_NAMES.format(lines=lines), NOTES_MODELS, json=True, kind="meeting notes")
-    if not isinstance(names, dict):
-        return
-    for r in others:
-        name = names.get(f"{r['piece']}/{r['who'] or '?'}")
-        if isinstance(name, str) and name.strip() and (not r["who"] or r["who"].lower().startswith("speaker")):
-            if name.strip().lower() not in ("you", "unknown", "?"):
-                r["who"] = name.strip()[:40]
-
-
-def _similar(a: str, b: str) -> float:
-    import difflib  # (only the echo filter needs it; Lite at rest does not load it)
-    return difflib.SequenceMatcher(None, a, b).ratio()
-
-
-def _words(text: str) -> str:
-    return " ".join(re.findall(r"\w+", text.lower()))
-
-
 def _drop_echo(you: list[dict], others: list[dict]) -> list[dict]:
-    """Mic lines that are really the call playing through the speakers: the call track has the
-    same words (or a line containing them) within a few seconds."""
-    kept = []
-    for row in you:
-        mine = _words(row["text"])
-        mine_set = set(mine.split())
-        echo = False
-        for o in others:
-            if abs(o["s"] - row["s"]) > 6 or o["text"].startswith("["):
-                continue
-            theirs = _words(o["text"])
-            if _similar(mine, theirs) >= 0.6:
-                echo = True
-            elif mine_set and len(mine_set & set(theirs.split())) / len(mine_set) >= 0.75 and len(mine_set) <= len(theirs.split()):
-                echo = True     # a fragment of their line ("Hi, yes," of "Hi, yes, loud and clear")
-            if echo:
-                break
-        if not echo or not mine:
-            kept.append(row)
-    return kept
+    """Mic lines that are really the call playing through the speakers (meeting_speakers.drop_echo: by overlap in
+    time and word by word, so a long line is cut rather than kept or dropped whole)."""
+    from mint.tools import meeting_speakers
+    return meeting_speakers.drop_echo(you, others)
 
 
 def _audio_file(folder: Path, name: str) -> Path | None:
@@ -1676,6 +1652,26 @@ def _beyond_limit(wav: Path) -> float:
         return 0.0
 
 
+def _attribute_call(folder, you, others, wav, meta, report) -> list | None:
+    """The call track's rows get their voices and names (meeting_speakers.run). When that fails the rows are plain
+    "Others" and report["voices"] is None, so no speakers.json is written (a file would say the voices are settled)."""
+    try:
+        from mint.tools import meeting_speakers
+        voices = meeting_speakers.run(folder, you, others, wav, meta)
+    except Exception as error:
+        log.info("voices of the call: %s", error)
+        voices = None
+        for r in others:
+            r["speaker"] = "Others"
+        try:
+            meeting_speakers.path(folder).unlink(missing_ok=True)       # an earlier run's file would be stale
+        except Exception:
+            log.debug("stale speakers.json", exc_info=True)
+    if report is not None:
+        report["voices"] = voices
+    return voices
+
+
 def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[dict]:
     """Both tracks -> rows {"s", "speaker", "text"} merged by time. `report` gets "failed_pieces" (pieces
     that could not be transcribed) and "cut_seconds" (audio past the length limit, left out)."""
@@ -1705,7 +1701,7 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
             # On this Mac: one track after the other (one model, one GPU); progress counts stretches, not pieces.
             # Progress counts the stretches of both tracks, known up front (it went backwards per track).
             try:
-                total[0] = sum(len(_windows(speech_segments(_samples(wav)))) for wav in wavs.values()) or 1
+                total[0] = sum(len(_stretches(_samples(wav))) for wav in wavs.values()) or 1
             except Exception:
                 log.debug("counting the stretches", exc_info=True)    # (the estimate above stays)
             tracks, engines = {}, set()
@@ -1732,27 +1728,16 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
                                              _OTHERS_PROMPT, on_piece)
                            for name, wav in wavs.items()}
                 tracks = {name: f.result() for name, f in futures.items()}
+        you, others = tracks.get("you", []), tracks.get("others", [])
+        you = _drop_echo(you, others)
+        _attribute_call(folder, you, others, wavs.get("others"), _read_meta(folder), report)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if report is not None:
         report["failed_pieces"] = sum(1 for part in tracks.values() for r in part if r.get("failed"))
         report["cut_seconds"] = round(cut, 1)
-    you, others = tracks.get("you", []), tracks.get("others", [])
-    you = _drop_echo(you, others)
-    try:
-        _name_speakers(you, others)
-    except Exception as error:
-        log.info("naming speakers: %s", error)
     rows = [{"s": r["s"], "speaker": "You", "text": r["text"]} for r in you]
-    for r in others:
-        who = r.get("who", "")
-        if not who or who.lower() in ("you", "user", "others", "speaker"):
-            speaker = "Others"
-        elif re.fullmatch(r"(?:Speaker|Voice)\s*\d+", who, re.I):
-            speaker = f"Others ({who.split()[-1]})"
-        else:
-            speaker = who
-        rows.append({"s": r["s"], "speaker": speaker, "text": r["text"]})
+    rows += [{"s": r["s"], "speaker": r.get("speaker") or "Others", "text": r["text"]} for r in others]
     return sorted(rows, key=lambda r: (r["s"], r["speaker"] != "You"))
 
 
@@ -1760,7 +1745,7 @@ def transcript_markdown(rows: list[dict], meta: dict) -> str:
     """Rows joined into turns: a new line when the speaker changes or after ~30 s."""
     head = [f"# {meta.get('title') or 'Meeting'}", "",
             f"{_when(meta)} · {_duration(float(meta.get('seconds') or 0))} · "
-            "**You** = your microphone, **Others** = the call audio (numbered voices are per 2-minute piece)", ""]
+            "**You** = your microphone, **Others** = the call audio (a numbered voice is the same person all through the call)", ""]
     lines, speaker, start, words = [], None, 0.0, []
     for row in rows:
         if words and (row["speaker"] != speaker or row["s"] - start > 30):
@@ -1914,6 +1899,12 @@ def process(folder: Path, compress: bool = True) -> dict:
         (folder / "transcript.md").write_text(transcript)
         if report.get("engine"):
             meta["engine"] = report["engine"]
+        if report.get("voices"):
+            try:
+                from mint.tools import meeting_speakers
+                meeting_speakers.save(folder, report["voices"], engine=report.get("engine") or "")
+            except Exception:
+                log.info("speakers.json", exc_info=True)
         named = _v2_name_speakers(folder, meta, report)
         if named:
             transcript = (folder / "transcript.md").read_text()
@@ -2436,6 +2427,14 @@ def _v2_live_start(*args, **kwargs):
 
 def _v2_live_stop(*args, **kwargs):
     return _hooks()._v2_live_stop(*args, **kwargs)
+
+
+def _v2_active_start(*args, **kwargs):
+    return _hooks()._v2_active_start(*args, **kwargs)
+
+
+def _v2_active_stop(*args, **kwargs):
+    return _hooks()._v2_active_stop(*args, **kwargs)
 
 
 def _v2_name_speakers(*args, **kwargs):

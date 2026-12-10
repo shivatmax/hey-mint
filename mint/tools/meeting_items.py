@@ -42,7 +42,7 @@ OPEN_STATUSES = ("suggested", "approved", "running")
 # hub service id -> the targets it offers
 SERVICE_TARGETS = {"linear": ("linear",), "notion": ("notion",), "todoist": ("todoist",), "atlassian": ("jira",),
                    "slack": ("slack",), "google": ("email",)}
-_FIELDS = ("text", "owner", "due", "target", "detail", "quote", "at", "source", "status", "receipt", "error")
+_FIELDS = ("text", "owner", "due", "target", "detail", "quote", "at", "source", "status", "receipt", "error", "voice")
 # kept on the item as they are, outside the cleaned fields: a waiting draft, "hold": "call_end" (approved during the
 # call, done when it ends), "orig": the wording the item was first found with (so extracting again after the user
 # reworded it does not add it a second time)
@@ -155,6 +155,8 @@ def _clean(raw: dict) -> dict:
         out["at"] = None if out["at"] is None else round(float(out["at"]), 1)
     except (TypeError, ValueError):
         out["at"] = None
+    voice = " ".join(str(out["voice"] or "").split())
+    out["voice"] = voice[:30] if re.fullmatch(r"Others \(\d+\)", voice) and not out["owner"] else None
     out["source"] = out["source"] if out["source"] in ("notes", "live", "user") else "notes"
     out["status"] = out["status"] if out["status"] in STATUSES else "suggested"
     out["receipt"] = out["receipt"] or None
@@ -451,12 +453,15 @@ def read_turns(folder) -> list[dict]:
         m = _TURN.match(line.strip())
         if m:
             who = m.group(4).strip()
+            voice = ""
             if re.fullmatch(r"(?:Others|Other|Speaker|Voice)(?:\s*\(?\d+\)?)?", who, re.I):
+                number = re.search(r"(\d+)", who)
+                voice = f"Others ({number.group(1)})" if number else ""     # which of the call's voices said it
                 who = "Others"
             elif who.lower() in _ME:
                 who = "You"
             out.append({"t": int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)), "who": who,
-                        "text": m.group(5).strip()})
+                        "text": m.group(5).strip(), "voice": voice})
     return out
 
 
@@ -712,13 +717,16 @@ def _rival(item: str, sent: str) -> bool:
     return any(w in verbs for w in got) and (not nouns or any(any(_same(n, w) for w in got) for n in nouns))
 
 
-def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[str | None, str]:
+def infer_owner(at, turns: list[dict], people: People, text: str = "", claims: dict | None = None) \
+        -> tuple[str | None, str]:
     """Fallback owner from the speaker turns, only for what is plain; everything else is None ("Someone").
     A. one clean clause "I'll <verb> <the item's nouns>" -> the speaker.
     B. "Name, can you <verb> ..." (or an imperative "Name: <verb> ...") with a plain yes from that person within two
        turns -> that person; an imperative from You with no reply at all -> Name.
     C. "Can you <verb> ..." with no name, in a call of two voices, answered with a plain yes -> who answered.
-    Several different owners found, or none -> (None, the line that fits the item best)."""
+    Several different owners found, or none -> (None, the line that fits the item best).
+    `claims` (optional) is filled with {"Others (2)": line} for rule A said by a numbered voice that has no name: the
+    task is that voice's, so naming the voice later (meeting_speakers.rename_voice) gives the task its owner."""
     if at is None or not turns or not text:
         return None, ""
     idx = [k for k, t in enumerate(turns) if at - 60 <= t["t"] <= at + 5]
@@ -777,6 +785,11 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
                     tail = tail[tail.index(sent) + 1:] if sent in tail else []
                     if stands(k, t["who"], who_of(t["who"]), tail):
                         found[who_of(t["who"])] = line(t)
+                elif t["who"] == "Others" and t.get("voice") and claims is not None:
+                    tail = _SENTENCE.split(t["text"].strip())
+                    tail = tail[tail.index(sent) + 1:] if sent in tail else []
+                    if stands(k, t["who"], None, tail):          # the same checks as for a named speaker
+                        claims[t["voice"]] = line(t)
                 continue
             if vocative:                                                     # B: "Name, can you <verb> ..."
                 asked = people.owner(vocative.group(1))
@@ -967,8 +980,11 @@ def extract(folder) -> list[dict]:
     for r in rows:                           # names are checked against the meeting; gaps are filled from the talk
         r["owner"] = people.owner(r.get("owner"), trusted=id(r) in own_lines) or r.pop("_notes_owner", None)
         r.pop("_notes_owner", None)
-        who, line = infer_owner(r.get("at"), turns, people, r.get("text") or "")
+        claims: dict = {}
+        who, line = infer_owner(r.get("at"), turns, people, r.get("text") or "", claims)
         r["owner"] = r["owner"] or who
+        if not r["owner"] and len(claims) == 1:
+            r["voice"] = next(iter(claims))                   # the numbered voice that took it on (named later)
         if not r.get("quote") and line:
             r["quote"] = line
     rows = _dedupe(rows)[:MAX_ITEMS]

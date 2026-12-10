@@ -188,6 +188,7 @@ DEFAULTS: dict = {
     "copilot_lookups": True,         # may check connected apps (Linear, Slack...) and the web for facts
     "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
+    "meeting_speaker_timeline": True,  # Google Meet in Chrome: note who the call shows speaking, to name voices
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).
     "instant_commands": True,
     # Voice lock: only the enrolled voice reaches Gemini (needs "Train my voice").

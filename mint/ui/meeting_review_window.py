@@ -65,6 +65,7 @@ class ReviewModel:
         self._when = ""
         self._me = ""
         self._people: list[tuple[str, bool]] = []
+        self._voices: list[dict] = []
         self.refresh()
 
     @property
@@ -105,6 +106,28 @@ class ReviewModel:
         with self._lock:
             return list(self._people)
 
+    def unnamed_voices(self) -> list[dict]:
+        """The call's voices nobody has a name for yet: [{"label": "Others (2)", "sample": "first words..."}], from the
+        last refresh. The panel offers "Who is this?" for them."""
+        with self._lock:
+            return list(self._voices)
+
+    def name_voice(self, label: str, name: str) -> tuple[bool, str]:
+        """The user says who a voice is: every line, note mention and task of that voice gets the name
+        (meeting_speakers.rename_voice), and Mint learns the voice when voice profiles are on. File work."""
+        from mint.tools import meeting_speakers
+        done = meeting_speakers.rename_voice(self.folder, label, name)
+        if done["ok"]:
+            try:
+                from mint.tools import meeting_voices
+                if meeting_voices.enabled():
+                    meeting_voices.learn(self.folder, names=[name])
+            except Exception:
+                log.info("learning a named voice", exc_info=True)
+        self.notice = done["message"]
+        self.refresh()
+        return bool(done["ok"]), done["message"]
+
     def targets(self) -> list[tuple[str, str]]:
         """(key, label) for the place popup: connected apps only, plus the built-in places. As of the last refresh
         (the Keychain is read there, on a worker - never while the panel draws)."""
@@ -120,7 +143,14 @@ class ReviewModel:
         title = items_store.meeting_title(self.folder)
         date_text = items_store.meeting_date(self.folder).strftime("%A %-d %B %Y")
         when, me, chips = self._header_info()
+        try:
+            from mint.tools import meeting_speakers
+            voices = meeting_speakers.unnamed(self.folder)
+        except Exception:
+            log.info("unnamed voices", exc_info=True)
+            voices = []
         with self._lock:
+            self._voices = voices
             self._items = fresh
             self._targets, self._title, self._date_text = targets, title, date_text
             self._when, self._me, self._people = when, me, chips
@@ -406,6 +436,12 @@ def _make_controller_class():
         def closePanel_(self, sender):
             self.window.close()
 
+        def whoIsThis_(self, sender):
+            self.window.pick_voice(sender)
+
+        def voicePicked_(self, sender):
+            self.window.ask_name(int(sender.tag()))
+
         def openNotes_(self, sender):
             import subprocess
             subprocess.run(["open", str(self.window.model.notes_path())], capture_output=True, check=False)
@@ -618,7 +654,9 @@ class ReviewWindow:
     def _signature(self, rows) -> tuple:
         ordered = [r for g in self.model.grouped(rows) for r in g["rows"]]
         return (tuple((r["id"], r["owner"] or "") for r in ordered),
-                tuple(tuple(k for k, _l in self._popup_items(r)) for r in ordered))
+                tuple(tuple(k for k, _l in self._popup_items(r)) for r in ordered),
+                tuple(v["label"] for v in self.model.unnamed_voices()),
+                tuple(n for n, _me in self.model.people_chips()))
 
     # sizes
     def _content_height(self, rows) -> int:
@@ -716,10 +754,17 @@ class ReviewWindow:
         names = ", ".join(("You" if me else (name.split() or ["?"])[0]) for name, me in shown[:4])
         if len(people) > 4:
             names += f" and {len(people) - 4} more"
+        unknown = self.model.unnamed_voices()
         if people:
             who = self._label(names, 11.5, dim=True)
-            who.setFrame_(AppKit.NSMakeRect(x + 16, height - 98 + 9, W - x - 36, 16))
+            who.setFrame_(AppKit.NSMakeRect(x + 16, height - 98 + 9, W - x - 36 - (118 if unknown else 0), 16))
             root.addSubview_(who)
+        if unknown:                                    # a voice without a name: the user can say who it is, once
+            ask = self._button("Who is this?", "whoIsThis:", AppKit.NSMakeRect(W - 20 - 112, height - 98 + 5, 112, 24),
+                               "person.crop.circle.badge.questionmark", small=True)
+            ask.setToolTip_("Some voices in the call have no name yet. Say who one is: all their lines and tasks "
+                            "are updated.")
+            root.addSubview_(ask)
 
     def _build_footer(self, root):
         self.notice_label = self._label(self.model.notice[:110], 11, dim=True)
@@ -1030,6 +1075,50 @@ class ReviewWindow:
 
     def _row_base(self, control) -> int:
         return (int(control.tag()) // 10) * 10
+
+    def pick_voice(self, sender):
+        """The "Who is this?" button: a menu of the unnamed voices, each with a few of its words."""
+        voices = self.model.unnamed_voices()
+        if not voices:
+            return
+        menu = AppKit.NSMenu.alloc().init()
+        for k, v in enumerate(voices):
+            sample = v.get("sample") or ""
+            title = f"{v['label']}: \u201c{sample}\u2026\u201d" if sample else v["label"]
+            item = menu.addItemWithTitle_action_keyEquivalent_(title[:80], "voicePicked:", "")
+            item.setTarget_(self.controller)
+            item.setTag_(k)
+        menu.popUpMenuPositioningItem_atLocation_inView_(None, AppKit.NSMakePoint(0, sender.frame().size.height),
+                                                         sender)
+
+    def ask_name(self, index: int):
+        """A small question: the name of that voice. Answered, the work runs on a worker thread."""
+        voices = self.model.unnamed_voices()
+        if not 0 <= index < len(voices):
+            return
+        voice = voices[index]
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(f"Who is {voice['label']}?")
+        sample = voice.get("sample") or ""
+        alert.setInformativeText_((f"They said: \u201c{sample}\u2026\u201d\n" if sample else "")
+                                  + "Their lines and tasks in this meeting will use the name.")
+        field = AppKit.NSTextField.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 240, 24))
+        field.setPlaceholderString_("Name")
+        alert.setAccessoryView_(field)
+        alert.addButtonWithTitle_("Save")
+        alert.addButtonWithTitle_("Cancel")
+        alert.window().setInitialFirstResponder_(field)
+        if int(alert.runModal()) != int(AppKit.NSAlertFirstButtonReturn):
+            return
+        name = str(field.stringValue()).strip()
+        if not name:
+            return
+
+        def work():
+            ok, _msg = self.model.name_voice(voice["label"], name)
+            if not ok:
+                self._to_main(AppKit.NSBeep)
+        self._bg(work)
 
     def on_tick(self, sender):
         self.model.set_checked(self.controls.get(self._row_base(sender), ""), bool(sender.state()))

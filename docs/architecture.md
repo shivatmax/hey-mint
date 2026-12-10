@@ -60,6 +60,21 @@ not the front app. They open on the display with the call window (the front app'
 the mouse. While one is on screen a `SpaceWatcher` listens for Space and display changes (notifications only, no timer;
 registered when the window appears, removed when it goes) and moves it to the display the user is on and to the front.
 
+**Who said what** (`mint.tools.meeting_speakers`, `meeting_active`). Once the call has ended, the notes worker cuts the call
+track where the speaker changes (Sortformer's turns only mark where; `speaker_runs`, `cut_windows`), gives every piece a
+CAM++ voiceprint (the voice lock's model, loaded for the job and freed) and groups the pieces of the whole call into
+voices (`group_voices`: average linkage on the voiceprints, the diarizer's label as a small hint, two labels in one
+2-minute Gemini piece never one voice). A voice is named only by evidence with a confidence (`decide`: noisy-or of the
+sources, a name must beat the runner-up by 0.25 and belong to one voice; below `CONFIDENT` = 0.7 it stays `Others (n)`):
+the Meet window's speaking indicator (`meeting_active.Sampler` reads `[data-participant-id]` tiles in the user's Chrome
+through the CDP bridge while a Meet call records, about 0.2 CDP calls a second, only if Chrome is already allowed;
+`active_evidence` lines it up with the voices and finds the clock offset), a voice Mint knows (`meeting_voices`), the
+only guest on the calendar, a self-introduction, or the voice that answers "Name, ...?" (`talk_evidence`). The result
+is `speakers.json` in the meeting folder (voices, names, how each was proven) and the labels of `transcript.md`; items
+carry `voice` for tasks an unnamed voice took on, so `rename_voice` (the review panel's **Who is this?**, or "Speaker 2
+is Sam") updates lines, notes and tasks together. The microphone's rows that are the call heard through the speakers
+are dropped by `drop_echo` (overlap in time, then word by word, then a fuzzy copy test).
+
 **Mint Copilot** (`mint.tools.copilot`, cards in `mint.ui.copilot_card`) runs only while it is on, as one worker
 process (`python -m mint.tools.copilot`, a flock on `copilot.lock` says whether it lives), started by the voice tool or the
 call pill's button. It reads the call's audio from the meeting recorder's files (`meeting_live.Tail`) or, without a

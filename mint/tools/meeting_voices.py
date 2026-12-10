@@ -417,8 +417,7 @@ def label_meeting(folder, engine: str | None = None) -> int:
     folder = Path(folder)
     if not enabled():
         return 0
-    engine = engine if engine is not None else _meta(folder).get("engine")
-    if engine != "local":
+    if not _stable_labels(folder, engine):
         return 0
     profiles = _load()["profiles"]
     turns = turns_from_transcript(folder, named=False)
@@ -486,7 +485,14 @@ def _confirmed_names(folder: Path) -> set[str]:
 
 
 def _stable_labels(folder: Path, engine: str | None = None) -> bool:
-    """Numbered labels are one voice per label only when the local diarizer made them (meta.json "engine")."""
+    """Numbered labels are one voice per label when the call's voices were made from the whole call (speakers.json,
+    written by meeting_speakers) or the local diarizer made them (meta.json "engine")."""
+    try:
+        from mint.tools import meeting_speakers
+        if meeting_speakers.load(folder):
+            return True
+    except Exception:
+        log.debug("speakers.json", exc_info=True)
     engine = engine if engine is not None else _meta(folder).get("engine")
     return engine == "local"
 
@@ -587,6 +593,18 @@ def rename(meeting: str, speaker: str, name: str) -> str:
     if not found:
         return f"NOT DONE: no meeting matches \"{meeting}\"."
     folder = Path(found[0]["folder"])
+    from mint.tools import meeting_speakers
+    if meeting_speakers.load(folder):
+        done = meeting_speakers.rename_voice(folder, speaker, name)
+        if not done["ok"]:
+            return "NOT DONE: " + done["message"]
+        learned = []
+        if enabled():
+            try:
+                learned = learn(folder, names=[name])
+            except Exception:
+                log.info("learning a renamed voice", exc_info=True)
+        return f"DONE: {done['message']}" + (" I learned their voice for next time." if learned else "")
     path = folder / "transcript.md"
     try:
         lines = path.read_text().split("\n")

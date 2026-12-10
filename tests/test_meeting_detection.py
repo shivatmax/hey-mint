@@ -263,13 +263,12 @@ def test_write_notes_uses_think(monkeypatch):
     assert calls[0][0] == meetings.NOTES_MODELS and calls[0][1]["kind"] == "meeting notes"
 
 
-def test_name_speakers_uses_think_json(monkeypatch):
-    calls = []
-    monkeypatch.setattr(llm, "think", lambda prompt, models=None, **k: calls.append(k) or {"0/Speaker 1": "Asha"})
-    others = [{"piece": 0, "who": "Speaker 1", "s": 1.0, "text": "I am Asha"}]
-    meetings._name_speakers([], others)
-    assert calls[0]["json"] is True and calls[0]["kind"] == "meeting notes"
-    assert others[0]["who"] == "Asha"
+def test_names_are_never_asked_of_a_model_from_the_words_alone(monkeypatch):
+    """A name put on a voice from the words ("Sam, can you ...?") went to the wrong voice: names now come from
+    evidence (meeting_speakers), and the Gemini prompt never asks for one."""
+    assert not hasattr(meetings, "_name_speakers")
+    assert "Never put a person's name" in meetings._OTHERS_PROMPT
+    assert "addressed by name" not in meetings._OTHERS_PROMPT
 
 
 # --- notes structure, ready announcement, resume ----------------------------------------------------------
