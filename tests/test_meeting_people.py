@@ -153,3 +153,63 @@ def test_a_later_item_is_not_credited_to_an_earlier_commitment():
     assert items_store.infer_owner(100, turns, p, "Send the deck to the board")[0] == "You"
     assert items_store.infer_owner(150, turns, p, "Look at pricing")[0] is None          # no word in common
     assert items_store.infer_owner(150, turns, p, "Fix the billing bug")[0] is None      # not the closest commit
+
+
+# --- audit round 3 ------------------------------------------------------------------------------------------------
+
+def test_user_first_name_only_shared_with_an_invitee_is_nobody():
+    p = items_store.People("Sam", ["Sam Rivera"], ["You"], "")
+    assert p.owner("Sam") is None
+    assert p.owner("Sam Rivera") == "Sam Rivera" and p.owner("me") == "You"
+    turns = _turns((100, "Others", "Sam, can you send the deck?"))
+    assert items_store.infer_owner(102, turns, p, "Send the deck")[0] is None
+
+
+@pytest.mark.parametrize("said", [
+    "I can't send the deck, sorry.", "I will not send the deck.", "Let me know about the deck.",
+    "I'll be out Friday, the deck is Sam's.", "I'll ask Sam to send the deck."])
+def test_refusals_and_unrelated_phrases_do_not_credit_the_speaker(said):
+    p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Casey Ng"], "")
+    owner, _line = items_store.infer_owner(100, _turns((100, "Casey Ng", said)), p, "Send the deck")
+    assert owner in (None, "Sam Rivera") and owner != "Casey Ng"
+    if "ask Sam" in said:
+        assert owner == "Sam Rivera"                                   # delegated to a known person
+
+
+def test_a_delegation_to_an_unknown_person_is_nobody():
+    p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Casey Ng"], "")
+    turns = _turns((100, "Casey Ng", "I'll ask Morgan to send the deck."))
+    assert items_store.infer_owner(100, turns, p, "Send the deck")[0] is None
+
+
+def test_a_hedged_or_unrelated_answer_is_not_a_yes():
+    p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Others"], "")
+    turns = _turns((100, "Others", "Can you send the deck?"), (104, "You", "Yeah, I don't think I can, I'm out."))
+    assert items_store.infer_owner(104, turns, p, "Send the deck")[0] is None
+    turns = _turns((100, "Others", "Can you see the deck okay?"), (104, "You", "Yes I see it."))
+    assert items_store.infer_owner(104, turns, p, "Send the deck")[0] is None
+    turns = _turns((100, "Others", "Can you send the deck?"), (104, "You", "Yes, will do."))
+    assert items_store.infer_owner(104, turns, p, "Send the deck")[0] == "You"
+
+
+@pytest.mark.parametrize("head", ["Reminder", "Note", "Priority", "Update", "Action", "Follow-up", "Deadline",
+                                  "Next Steps", "Marketing Team", "Q4 Planning", "Budget", "Todo", "Decision",
+                                  "Blocker", "Owner", "Both", "Anyone", "Everyone Else", "Review", "Send", "Call",
+                                  "Pricing", "December", "March Launch"])
+def test_labels_are_not_owners_in_notes_only_items(head):
+    base = items_store.dt.date(2026, 12, 7)
+    colon = items_store.parse_notes(f"## Action items\n- [ ] {head}: send the deck\n", base,
+                                    items_store.People("", [], [], ""))
+    bold = items_store.parse_notes(f"## Action items\n- [ ] **{head}** - send the deck\n", base,
+                                   items_store.People("", [], [], ""))
+    assert colon[0]["owner"] is None and bold[0]["owner"] is None
+
+
+def test_notes_only_bold_names_and_known_colon_names_still_work():
+    base = items_store.dt.date(2026, 12, 7)
+    none = items_store.People("", [], [], "")
+    assert items_store.parse_notes("## Action items\n- [ ] **Alex Chen** - book it\n", base, none)[0]["owner"] \
+        == "Alex Chen"
+    assert items_store.parse_notes("## Action items\n- [ ] Alex: book it\n", base, none)[0]["owner"] is None
+    known = items_store.People("", ["Alex Chen"], [], "")
+    assert items_store.parse_notes("## Action items\n- [ ] Alex: book it\n", base, known)[0]["owner"] == "Alex Chen"

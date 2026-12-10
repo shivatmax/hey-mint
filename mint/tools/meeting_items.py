@@ -395,9 +395,10 @@ def parse_notes(notes: str, base: dt.date, people: "People | None" = None) -> li
         rest = re.sub(r"^[-–—:]\s*", "", rest).strip()
         if not rest or rest.lower().startswith("none recorded"):
             continue
-        if not owner and ":" in rest[:40]:                # "Sam: send the deck"
+        if not owner and ":" in rest[:40]:                # "Sam: send the deck": only when Sam is a known person
             head, _, tail = rest.partition(":")
-            if re.fullmatch(r"[A-Z][\w'-]*(?: [A-Z][\w'-]*)?", head.strip()):
+            if re.fullmatch(r"[A-Z][\w'-]*(?: [A-Z][\w'-]*)?", head.strip()) \
+                    and (people is None or people.owner(head.strip())):
                 owner, rest = head.strip(), tail.strip()
         if people is not None:
             owner = people.owner(owner, trusted=True) or ""
@@ -417,13 +418,30 @@ _NOBODY = {"", "unassigned", "unknown", "nobody", "none", "n/a", "?", "tbd", "nu
            "everyone", "everybody", "team", "all", "speaker", "voice", "them", "they", "the team"}
 _NOT_NAMES = {"marketing", "sales", "design", "engineering", "finance", "legal", "support", "product", "ops",
               "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow",
-              "okay", "ok", "sure", "thanks", "so", "also", "yes", "no", "maybe", "customer", "client", "team"}
+              "okay", "ok", "sure", "thanks", "so", "also", "yes", "no", "maybe", "customer", "client", "team",
+              "reminder", "note", "notes", "priority", "update", "action", "actions", "follow-up", "followup", "follow",
+              "deadline", "next", "steps", "step", "budget", "todo", "to-do", "decision", "decisions", "blocker",
+              "owner", "both", "anyone", "everyone", "everybody", "else", "review", "send", "call", "pricing",
+              "planning", "launch", "meeting", "item", "task", "open", "question", "questions", "risk", "idea",
+              "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+              "november", "december", "tbd", "unassigned", "someone", "somebody", "nobody", "all", "group",
+              "department", "dept", "other", "others", "key", "summary", "agenda", "goal", "goals", "status"}
 _ME = {"you", "me", "i", "myself", "user", "the user", "yourself"}
 _COMMIT = re.compile(r"\b(?:i['’]ll|i will|i can|i['’]m going to|i['’]m gonna|let me|i['’]ve got|i can take|"
                      r"i['’]ll take|will do|on it)\b", re.I)
 _ASK = re.compile(r"\b(?:can|could|would|will) you\b|\bplease\b|\bdo you mind\b", re.I)
 _YES = re.compile(r"\b(?:sure|yes|yep|yeah|will do|of course|no problem|on it|okay|ok|got it|i['’]ll|i will|can do)\b",
                   re.I)
+_NEGATED = re.compile(r"\b(?:no|not|never|but|cannot|nothing|nope|unfortunately|sorry)\b|n['’]t\b|\blet me know\b", re.I)
+_DELEGATES = re.compile(r"\b(?i:i['’]ll (?:ask|tell|get|have))\s+([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)")
+_VERB_SYNONYMS = {"send": {"send", "email", "mail", "forward", "share", "deliver", "post"},
+                  "email": {"send", "email", "mail", "write", "reply"}, "share": {"send", "share", "forward", "post"},
+                  "book": {"book", "reserve", "schedule", "arrange"}, "schedule": {"book", "schedule", "set", "arrange"},
+                  "fix": {"fix", "solve", "resolve", "repair"}, "review": {"review", "check", "look", "read"},
+                  "look": {"look", "check", "review"}, "check": {"check", "look", "review", "verify"},
+                  "write": {"write", "draft", "prepare"}, "draft": {"draft", "write", "prepare"},
+                  "prepare": {"prepare", "draft", "write", "put"}, "call": {"call", "phone", "ring", "contact"},
+                  "update": {"update", "refresh", "revise"}, "create": {"create", "make", "build", "set"}}
 
 
 def _folded(s: str) -> str:
@@ -480,7 +498,7 @@ class People:
         if not mine:
             return False
         if low == mine:
-            return True
+            return not (" " not in mine and self._others_named(low))      # "Sam" and an invited "Sam Rivera"
         # a bare first name is the user only when nobody else in the meeting has it
         return low == mine.split()[0] and not self._others_named(low)
 
@@ -519,8 +537,8 @@ class People:
         if found:
             return "You" if self._is_me(found) else found
         # an invited person or a speaker label only: a word from the talk ("Marketing", "Friday") is not a person
-        if trusted and not self.names and re.fullmatch(r"[A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?", name) \
-                and low not in _NOT_NAMES:
+        if trusted and not self.names and re.fullmatch(r"[A-Z][a-z'’-]*(?: [A-Z][a-z'’-]*)?", name) \
+                and not any(w in _NOT_NAMES for w in low.split()):
             return name
         return None
 
@@ -576,11 +594,24 @@ def _overlap(a: str, b: str) -> bool:
     return bool(_words(a) & _words(b))
 
 
+def _has_verb(item: str, turn: str) -> bool:
+    """The item's main verb (its first word, or a close synonym) is in the turn."""
+    first = next(iter(re.findall(r"[a-z]+", str(item or "").lower())), "")
+    if first in ("please", "to", "need", "needs"):
+        rest = re.findall(r"[a-z]+", str(item or "").lower())
+        first = next((w for w in rest if w not in ("please", "to", "need", "needs")), "")
+    if not first:
+        return False
+    options = {first} | _VERB_SYNONYMS.get(first, set())
+    return any(w in options or (len(first) >= 4 and w.startswith(first[:4])) for w in re.findall(r"[a-z]+", turn.lower()))
+
+
 def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[str | None, str]:
     """Who took the task said around second `at`, from the speaker turns: -> (owner or None, "Who: what was said").
-    Only the committing turn closest before the item counts, and only when it shares words with the item:
-    "I'll send the deck" -> the speaker (You, or a named person); "Sam, can you ..." -> Sam (a known person only);
-    "can you ..." from the others answered by You -> You. Unclear -> (None, the line that fits the item best)."""
+    Only the committing turn closest before the item counts, it must contain the item's verb and share words with
+    it, and no refusal ("can't", "not", "let me know", "sorry") may be in it: "I'll send the deck" -> the speaker;
+    "I'll ask Sam to send it" -> Sam (a known person only); "Sam, can you ..." -> Sam; "can you ..." from the others
+    answered by a plain yes from You -> You. Unclear -> (None, the line that fits the item best)."""
     if at is None or not turns:
         return None, ""
     window = [t for t in turns if at - 60 <= t["t"] <= at + 5]
@@ -600,16 +631,23 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
     if k is None:
         return None, best
     t = window[k]
+    if _NEGATED.search(t["text"]) and not _DELEGATES.search(t["text"]):
+        return None, best                                   # a refusal, a hedge or "let me know": nobody
     if not _ASK.search(t["text"]) or _COMMIT.search(t["text"]):
-        if _overlap(text, t["text"]):
+        delegate = _DELEGATES.search(t["text"])
+        if delegate:                                         # "I'll ask Sam to send it": Sam, if Sam is a person here
+            if not (_has_verb(text, t["text"]) and _overlap(text, t["text"])):
+                return None, best
+            return people.owner(delegate.group(1)), line(t)
+        if _has_verb(text, t["text"]) and _overlap(text, t["text"]):
             return (None if t["who"] == "Others" else who_of(t)), line(t)
         # "Yes, will do." answers the line before it
         prev = window[k - 1] if k else None
-        if not (prev and prev["who"] != t["who"] and _ASK.search(prev["text"]) and _overlap(text, prev["text"])
-                and _YES.search(t["text"])):
+        if not (prev and prev["who"] != t["who"] and _ASK.search(prev["text"]) and _has_verb(text, prev["text"])
+                and _overlap(text, prev["text"]) and _YES.search(t["text"])):
             return None, best
         k, t = k - 1, prev
-    elif not _overlap(text, t["text"]):
+    elif not (_has_verb(text, t["text"]) and _overlap(text, t["text"])):
         return None, best
     named = re.match(r"\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)[,:]\s", t["text"])
     if named:
@@ -617,7 +655,7 @@ def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[
         if who:
             return who, line(t)
     if k + 1 < len(window) and window[k + 1]["who"] not in (t["who"], "Others") \
-            and _YES.search(window[k + 1]["text"]):
+            and _YES.search(window[k + 1]["text"]) and not _NEGATED.search(window[k + 1]["text"]):
         return who_of(window[k + 1]), line(t)
     return None, line(t)
 
