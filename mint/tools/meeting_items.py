@@ -367,7 +367,7 @@ def _section(notes: str) -> str:
     return m.group(1) if m else ""
 
 
-def parse_notes(notes: str, base: dt.date) -> list[dict]:
+def parse_notes(notes: str, base: dt.date, people: "People | None" = None) -> list[dict]:
     """The `## Action items` lines of notes.md as items (no model). Checked boxes are done work: not listed."""
     out = []
     for line in _section(notes).splitlines():
@@ -395,15 +395,432 @@ def parse_notes(notes: str, base: dt.date) -> list[dict]:
         rest = re.sub(r"^[-–—:]\s*", "", rest).strip()
         if not rest or rest.lower().startswith("none recorded"):
             continue
-        if not owner and ":" in rest[:40]:                # "Sam: send the deck"
+        if not owner and ":" in rest[:40]:                # "Sam: send the deck": only when Sam is a known person
             head, _, tail = rest.partition(":")
-            if re.fullmatch(r"[A-Z][\w'-]*(?: [A-Z][\w'-]*)?", head.strip()):
+            if re.fullmatch(r"[A-Z][\w'-]*(?: [A-Z][\w'-]*)?", head.strip()) \
+                    and (people is None or people.owner(head.strip())):
                 owner, rest = head.strip(), tail.strip()
+        if people is not None:
+            owner = people.owner(owner, trusted=True) or ""
         mine = owner.lower() in ("you", "me", "i")
         out.append({"text": rest, "owner": "You" if mine else (owner or None), "due": due,
                     "target": "reminders" if mine or not owner else "note",
                     "detail": "", "quote": "", "at": at, "source": "notes"})
     return out
+
+
+# --- who is who ------------------------------------------------------------------------------------------------
+# An owner is "You" (the user), a name that really is in this meeting, or nobody (None, shown as "Someone").
+# A wrong name is worse than no name, so a name the model made up is dropped.
+
+_TURN = re.compile(r"^\[(?:(\d+):)?(\d{1,2}):(\d{2})\]\s*\*\*(.+?):\*\*\s*(.*)$")
+_NOBODY = {"", "unassigned", "unknown", "nobody", "none", "n/a", "?", "tbd", "null", "someone", "others", "other",
+           "everyone", "everybody", "team", "all", "speaker", "voice", "them", "they", "the team"}
+_NOT_NAMES = {"marketing", "sales", "design", "engineering", "finance", "legal", "support", "product", "ops",
+              "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow",
+              "okay", "ok", "sure", "thanks", "so", "also", "yes", "no", "maybe", "customer", "client", "team",
+              "reminder", "note", "notes", "priority", "update", "action", "actions", "follow-up", "followup", "follow",
+              "deadline", "next", "steps", "step", "budget", "todo", "to-do", "decision", "decisions", "blocker",
+              "owner", "both", "anyone", "everyone", "everybody", "else", "review", "send", "call", "pricing",
+              "planning", "launch", "meeting", "item", "task", "open", "question", "questions", "risk", "idea",
+              "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+              "november", "december", "tbd", "unassigned", "someone", "somebody", "nobody", "all", "group",
+              "department", "dept", "other", "others", "key", "summary", "agenda", "goal", "goals", "status"}
+_ME = {"you", "me", "i", "myself", "user", "the user", "yourself"}
+def _folded(s: str) -> str:
+    return " ".join(re.sub(r"[^\w\s'-]", " ", str(s or "").lower()).split())
+
+
+def user_name() -> str:
+    """The name from Settings > You ('' when not set)."""
+    try:
+        from mint.core import prefs
+        return " ".join(str(prefs.get("user_name") or "").split())
+    except Exception:
+        return ""
+
+
+def read_turns(folder) -> list[dict]:
+    """transcript.md as [{"t": seconds, "who": "You" | name | "Others", "text": ...}]."""
+    try:
+        text = (Path(folder) / "transcript.md").read_text()
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        m = _TURN.match(line.strip())
+        if m:
+            who = m.group(4).strip()
+            if re.fullmatch(r"(?:Others|Other|Speaker|Voice)(?:\s*\(?\d+\)?)?", who, re.I):
+                who = "Others"
+            elif who.lower() in _ME:
+                who = "You"
+            out.append({"t": int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)), "who": who,
+                        "text": m.group(5).strip()})
+    return out
+
+
+class People:
+    """Who was in a meeting: the user, the invited people, the names that spoke."""
+
+    def __init__(self, me: str = "", attendees=(), speakers=(), corpus: str = ""):
+        self.me = me.strip()
+        self.attendees = [a for a in dict.fromkeys(" ".join(str(a).split()) for a in attendees) if a]
+        self.speakers = [s for s in dict.fromkeys(speakers) if s and s not in ("You", "Others")]
+        self.corpus = _folded(corpus)
+
+    @property
+    def names(self) -> list[str]:
+        return list(dict.fromkeys(self.attendees + self.speakers))
+
+    def _is_me(self, name: str) -> bool:
+        low = _folded(name)
+        if low in _ME:
+            return True
+        mine = _folded(self.me)
+        if not mine:
+            return False
+        if low == mine:
+            return not (" " not in mine and self._others_named(low))      # "Sam" and an invited "Sam Rivera"
+        # a bare first name is the user only when nobody else in the meeting has it
+        return low == mine.split()[0] and not self._others_named(low)
+
+    def _others_named(self, first: str) -> list[str]:
+        """People other than the user whose first name is `first`."""
+        mine = _folded(self.me)
+        return [n for n in self.names if _folded(n) != mine and _folded(n).split()[:1] == [first]]
+
+    def _match(self, name: str) -> str:
+        """A known full name for a first name or a full name, '' when nobody (or two people) fit."""
+        low = _folded(name)
+        for n in self.names:
+            if _folded(n) == low:
+                return n
+        if not low or " " in low:
+            return ""
+        hits = [n for n in self.names if _folded(n).split()[:1] == [low]]
+        mine = _folded(self.me).split()[:1]
+        if mine == [low] and hits:                       # the user has this first name too: two people fit
+            return ""
+        return hits[0] if len(hits) == 1 else ""
+
+    def owner(self, raw, trusted: bool = False) -> str | None:
+        """What the notes or the model call the owner -> "You", a real name, or None (never a guess).
+        `trusted`: the notes' own `**Name**` when there is no invite and no named speaker to check it against."""
+        name = " ".join(str(raw or "").split())
+        name = re.sub(r"\s*\((?:you|me)\)$", "", name, flags=re.I)
+        low = _folded(name)
+        if low in _NOBODY or re.fullmatch(r"(?:others|speaker|voice)\s*\(?\d+\)?", low):
+            return None
+        if self._is_me(name):
+            return "You"
+        if self.me and _folded(self.me).split()[:1] == [low]:
+            return None                                  # a first name the user shares with someone else
+        found = self._match(name)
+        if found:
+            return "You" if self._is_me(found) else found
+        # an invited person or a speaker label only: a word from the talk ("Marketing", "Friday") is not a person
+        if trusted and not self.names and re.fullmatch(r"[A-Z][a-z'’-]*(?: [A-Z][a-z'’-]*)?", name) \
+                and not any(w in _NOT_NAMES for w in low.split()):
+            return name
+        return None
+
+    def block(self) -> str:
+        """The 'who is who' lines for a prompt."""
+        lines = []
+        if self.me:
+            lines.append(f'The user is {self.me} (their microphone: speaker "You").')
+        else:
+            lines.append('The user is the speaker "You" (their microphone); their name is not known.')
+        if self.attendees:
+            lines.append("Invited (calendar): " + ", ".join(self.attendees) + ".")
+        spoke = [s for s in self.speakers if s not in self.attendees]
+        if spoke:
+            lines.append("Named in the transcript: " + ", ".join(spoke) + ".")
+        return "\n".join(lines)
+
+
+def people_for(folder_or_meta, corpus: str = "") -> People:
+    """People for a meeting folder (reads meta.json, transcript.md, notes.md) or a meta dict."""
+    if isinstance(folder_or_meta, dict):
+        meta, turns, notes = folder_or_meta, [], ""
+    else:
+        meta, turns = meeting_meta(folder_or_meta), read_turns(folder_or_meta)
+        try:
+            notes = (Path(folder_or_meta) / "notes.md").read_text()
+        except OSError:
+            notes = ""
+    event = meta.get("event") or {}
+    me = user_name()
+    attendees = []
+    for p in event.get("attendees") or []:
+        name = " ".join(str(p.get("name") or "").split())
+        if not name or "@" in name:
+            continue
+        if p.get("self"):
+            me = me or name
+            continue
+        attendees.append(name)
+    text = (" ".join(t["text"] for t in turns) if turns else notes) + " " + corpus
+    return People(me, attendees, [t["who"] for t in turns], text)
+
+
+_STOP = {"the", "and", "for", "with", "that", "this", "from", "have", "will", "your", "about", "into", "some",
+         "then", "them", "they"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9']+", str(text or "").lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def _overlap(a: str, b: str) -> bool:
+    return bool(_words(a) & _words(b))
+
+
+_VERB_SYNONYMS = {"send": {"send", "email", "mail", "forward", "share"}, "email": {"send", "email", "mail"},
+                  "share": {"send", "share", "forward"}, "book": {"book", "reserve", "schedule"},
+                  "schedule": {"book", "schedule"}, "fix": {"fix", "solve", "resolve"},
+                  "review": {"review", "check"}, "check": {"check", "review", "verify"},
+                  "write": {"write", "draft"}, "draft": {"draft", "write"}, "call": {"call", "phone"},
+                  "update": {"update", "revise"}}
+_PREPS = {"to", "for", "by", "with", "before", "on", "in", "at", "from", "about", "into", "after", "of", "as"}
+_DET = {"the", "a", "an", "our", "my", "your", "this", "that", "those", "these", "some", "all", "any", "and"}
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_LEAD = r"(?:(?:okay|ok|yes|yeah|yep|sure|alright|so|right|well)[,.]?\s+)?"
+_COMMITS = re.compile(r"^" + _LEAD + r"(?:i['’]ll|i will|i can|i['’]m going to|let me)\s+(?P<rest>.+)$", re.I)
+_BLOCK = re.compile(r"\b(?:not|never|if|maybe|might|should|unless|perhaps|probably|know|sorry|but|though|however|"
+                    r"except)\b|n['’]t\b|;|\b(?:ask|tell|get|have)\s+\w+(?: \w+)?\s+to\b", re.I)
+_CLAUSES = re.compile(r"['’]ll\b|\bwill\b|\bcan\b|\bgoing to\b|\blet me\b", re.I)
+_YESW = r"(?:yes|yeah|yep|yup|sure|ok|okay|alright|absolutely|of course)"
+_AFFIRM = (r"(?:will do|i['’]ll do it|i will do it|i['’]ll handle it|i will handle it|on it|i['’]m on it|"
+           r"no problem|sure thing|i can do that|consider it done|can do|got it|i['’]ll take it|i will take it)")
+_PLAIN_YES = re.compile(r"^(?:\s*(?:" + _YESW + "|" + _AFFIRM + r")\b[\s,.!]*)+$", re.I)
+_BLOCK_A = re.compile(r"\b(?:could|or|whenever|once|after|when)\b|as long as", re.I)
+_RIVAL_LEAD = re.compile(r"^\s*(?:(?:no|nope|actually|wait|well|hmm|ok|okay|yes|yeah|so)\b[,.]?\s*)+", re.I)
+_WHOLE_GROUP = re.compile(r"^(?:all|everyone|everybody|guys|folks|both|team|y['’]all)\b", re.I)
+_FILLER = {"please", "just", "then", "now", "also", "really", "definitely", "happy", "ahead", "straight", "away",
+           "right", "back", "soon", "myself", "immediately", "again", "first", "asap", "today", "tomorrow", "tonight",
+           "later", "morning", "afternoon", "evening", "week", "weekend", "next", "end", "day", "monday", "tuesday",
+           "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may",
+           "june", "july", "august", "september", "october", "november", "december", "this", "have", "get", "okay"}
+_VOCATIVE = re.compile(r"^\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)\s*([,:])\s+(?P<rest>.+)$")
+_POLITE = re.compile(r"^(?:(?:can|could|would|will) you(?: please)?|please)\s+", re.I)
+_HEDGE = re.compile(r"\b(?:actually|never ?mind|sorry|no|nope|instead|meant|already|kidding|not|cannot)\b|n['’]t\b",
+                    re.I)
+_TAKES = re.compile(r"\b(?:i['’]ll|i will|let me|i can|i['’]ll take|i['’]ll handle|i['’]ll do it)\b", re.I)
+_CLAUSE_MARK = re.compile(r"\b(?:and|but|or|then|because|unless|if|too|also)\b|;", re.I)
+_OBJ_PRONOUNS = {"me", "us", "it", "him", "her", "them", "you", "'em"}
+_RETRACT = re.compile(r"\b(?:actually|hold off|forget|wait|stop|instead|never ?mind|scratch that)\b", re.I)
+_UNNAMED_ASK = re.compile(r"^" + _LEAD + r"(?:(?:can|could|would|will) you(?: please)?|please)\s+", re.I)
+
+
+def _item_parts(item: str) -> tuple[str, list[str]]:
+    """(the verb, the content nouns before any 'to / for / by ...') of an item text."""
+    words = re.findall(r"[a-z0-9']+", str(item or "").lower())
+    words = [w for w in words if w not in ("please", "need", "needs")]
+    if words and words[0] == "to":
+        words = words[1:]
+    if not words:
+        return "", []
+    nouns = []
+    for w in words[1:]:
+        if w in _PREPS:
+            break
+        if len(w) >= 3 and w not in _DET and w not in _STOP:
+            nouns.append(w)
+    return words[0], nouns
+
+
+def _same(a: str, b: str) -> bool:
+    return a == b or a.rstrip("s") == b.rstrip("s")
+
+
+def _matches(item: str, sentence: str) -> bool:
+    """The item's verb (or a close synonym) AND all its content nouns are in the sentence."""
+    verb, nouns = _item_parts(item)
+    if not verb or not nouns:
+        return False
+    got = re.findall(r"[a-z0-9']+", sentence.lower())
+    verbs = {verb} | _VERB_SYNONYMS.get(verb, set())
+    return any(w in verbs for w in got) and all(any(_same(n, w) for w in got) for n in nouns)
+
+
+def _names_in(sentence: str, people: "People", skip: str = "") -> bool:
+    """Another person's first name is said in the sentence."""
+    low = sentence.lower()
+    skipped = (_folded(skip).split() or [""])[0]
+    for n in people.names + ([people.me] if people.me else []):
+        first = (_folded(n).split() or [""])[0]
+        if first and first != skipped and re.search(rf"(?<!\w){re.escape(first)}(?!\w)", low):
+            return True
+    return False
+
+
+def _starts_with_verb(item: str, core: str) -> bool:
+    """The ask goes straight to the item's verb ("send the deck", "please send ...")."""
+    verb, _nouns = _item_parts(item)
+    words = re.findall(r"[a-z0-9']+", core.lower())
+    return bool(words) and words[0] in ({verb} | _VERB_SYNONYMS.get(verb, set()))
+
+
+def _plain_yes(reply: str, people: "People") -> bool:
+    """The whole reply is a yes-word and/or a known affirmation ("will do", "on it") - nothing else."""
+    return bool(reply.strip(" .,!")) and bool(_PLAIN_YES.match(reply.strip()))
+
+
+def _item_tail(item: str) -> list[str]:
+    """Content words after the first 'to / for / by ...' of an item ("Send the deck to the board" -> board)."""
+    words = re.findall(r"[a-z0-9']+", str(item or "").lower())
+    for n, w in enumerate(words):
+        if w in _PREPS and n:
+            return [x for x in words[n + 1:] if (len(x) >= 3 or x in _OBJ_PRONOUNS) and x not in _DET
+                    and (x not in _STOP or x in _OBJ_PRONOUNS) and x not in _PREPS and x not in _FILLER]
+    return []
+
+
+def _clean_commit(item: str, sent: str, rest: str, people: "People", ask: bool = False) -> bool:
+    """Rule A's extra checks: the whole item (its tail too), nothing it lacks, no unknown capitalised name.
+    `ask`: the sentence is what a person was asked to do (a question mark is fine there)."""
+    if (sent.rstrip().endswith("?") and not ask) or _BLOCK_A.search(sent):
+        return False
+    got = re.findall(r"[a-z0-9']+", sent.lower())
+    if not all(any(_same(t, w) for w in got) for t in _item_tail(item)):
+        return False
+    verb, _nouns = _item_parts(item)
+    known = {w for w in re.findall(r"[a-z0-9']+", str(item or "").lower())} | {verb} | _VERB_SYNONYMS.get(verb, set())
+    for w in re.findall(r"[a-z0-9']+", rest.lower()):
+        if w in _OBJ_PRONOUNS and not any(_same(w, k) for k in known):
+            return False                                    # "me", "us", "it", "him", "them": a recipient it lacks
+        if len(w) >= 3 and w not in _DET and w not in _PREPS and w not in _STOP and w not in _FILLER \
+                and not any(_same(w, k) for k in known) and not w.isdigit():
+            return False                                    # it adds an object or a recipient the item lacks
+    for tok in sent.split()[1:]:
+        w = tok.strip(".,!?;:\"'()")
+        if w[:1].isupper() and w not in ("I", "I'll", "I'm", "I'd", "I've") and w.lower() not in _FILLER:
+            return False                                    # a capitalised name nobody here has
+    return True
+
+
+def _rival(item: str, sent: str) -> bool:
+    """Somebody else-style commitment to the same thing: "No, I'll send the deck" (verb and a noun of the item)."""
+    stripped = _RIVAL_LEAD.sub("", sent, count=1)
+    if not _COMMITS.match(stripped):
+        return False
+    verb, nouns = _item_parts(item)
+    got = re.findall(r"[a-z0-9']+", stripped.lower())
+    verbs = {verb} | _VERB_SYNONYMS.get(verb, set())
+    return any(w in verbs for w in got) and (not nouns or any(any(_same(n, w) for w in got) for n in nouns))
+
+
+def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[str | None, str]:
+    """Fallback owner from the speaker turns, only for what is plain; everything else is None ("Someone").
+    A. one clean clause "I'll <verb> <the item's nouns>" -> the speaker.
+    B. "Name, can you <verb> ..." (or an imperative "Name: <verb> ...") with a plain yes from that person within two
+       turns -> that person; an imperative from You with no reply at all -> Name.
+    C. "Can you <verb> ..." with no name, in a call of two voices, answered with a plain yes -> who answered.
+    Several different owners found, or none -> (None, the line that fits the item best)."""
+    if at is None or not turns or not text:
+        return None, ""
+    idx = [k for k, t in enumerate(turns) if at - 60 <= t["t"] <= at + 5]
+    if not idx:
+        return None, ""
+
+    def line(t):
+        return f"{t['who']}: {t['text']}"[:200]
+
+    def who_of(label):
+        return "You" if label == "You" else people.owner(label)
+
+    fits = [turns[k] for k in idx if _overlap(text, turns[k]["text"])]
+    best = line(fits[-1]) if fits else ""
+    voices = {t["who"] for t in turns}
+    def stands(d, label, owner, rest_of_turn=()):
+        """Nothing after the deciding turn cancels it: within the next 4 turns / 60 s nobody hedges or retracts
+        (actually, never mind, sorry, no, instead, meant, already, not, can't), names another known person, or - a
+        different speaker - commits; and the rest of the deciding turn does none of that either."""
+        skip = people.me if owner == "You" else owner
+        for text_ in rest_of_turn:
+            if _HEDGE.search(text_) or _names_in(text_, people, skip or ""):
+                return False
+        for x in turns[d + 1:d + 5]:
+            if x["t"] - turns[d]["t"] > 60:
+                break
+            if _HEDGE.search(x["text"]) or _names_in(x["text"], people, skip or ""):
+                return False
+            if x["who"] != label and _TAKES.search(x["text"]):
+                return False
+        return True
+
+    found: dict[str, str] = {}
+    rivals: set[str] = set()
+    for k in idx:
+        t = turns[k]
+        for sent in _SENTENCE.split(t["text"].strip()):
+            sent = sent.strip()
+            if sent and _rival(text, sent):
+                rivals.add(who_of(t["who"]) or "?" + t["who"])
+            if not sent or not _matches(text, sent):
+                continue
+            vocative = _VOCATIVE.match(sent)
+            said = sent
+            if vocative and _COMMITS.match(vocative.group("rest")) and people.owner(vocative.group(1)):
+                # "Alex, I'll send it": the speaker's, never Alex's
+                said = vocative.group("rest")
+                vocative = None
+            commit = _COMMITS.match(said)
+            if commit:                                                       # A
+                if _BLOCK.search(said) or len(_CLAUSES.findall(said)) != 1 or _names_in(said, people) \
+                        or not _clean_commit(text, said, commit.group("rest"), people):
+                    continue
+                if t["who"] != "Others" and who_of(t["who"]):
+                    tail = _SENTENCE.split(t["text"].strip())
+                    tail = tail[tail.index(sent) + 1:] if sent in tail else []
+                    if stands(k, t["who"], who_of(t["who"]), tail):
+                        found[who_of(t["who"])] = line(t)
+                continue
+            if vocative:                                                     # B: "Name, can you <verb> ..."
+                asked = people.owner(vocative.group(1))
+                body = vocative.group("rest")
+                opener = _POLITE.match(body)
+                core = body[opener.end():] if opener else ""
+                if not asked or not opener or not _starts_with_verb(text, core) or _BLOCK.search(core) \
+                        or _names_in(body, people, vocative.group(1)) or _WHOLE_GROUP.match(core) \
+                        or not _clean_commit(text, core, core, people, ask=True):
+                    continue
+                answerer = None
+                asked_by = t["who"]
+            elif _UNNAMED_ASK.match(sent) and len(voices) <= 2:              # C: "Can you <verb> ..."
+                core = _UNNAMED_ASK.sub("", sent, count=1)
+                if not _starts_with_verb(text, core) or _BLOCK.search(core) or _WHOLE_GROUP.match(core) \
+                        or _names_in(core, people) or not _clean_commit(text, core, core, people, ask=True):
+                    continue
+                asked = None
+            else:
+                continue
+            # the yes is the VERY NEXT turn, nobody asks or questions anything after this ask, nobody takes it back
+            later = _SENTENCE.split(t["text"].strip())
+            later = later[later.index(sent) + 1:] if sent in later else []
+            if any("?" in x or _UNNAMED_ASK.match(x) or _VOCATIVE.match(x) or _RETRACT.search(x)
+                   or _CLAUSE_MARK.search(x) or _names_in(x, people) for x in later):
+                continue
+            if _RETRACT.search(sent) or k + 1 >= len(turns):
+                continue
+            reply = turns[k + 1]
+            who = who_of(reply["who"])
+            if asked is not None and who != asked:
+                continue
+            if asked is None and (reply["who"] == t["who"] or not who):
+                continue
+            if not _plain_yes(reply["text"], people):
+                continue
+            if any(_RETRACT.search(x["text"]) for x in turns[k + 2:k + 4] if x["who"] == t["who"]):
+                continue
+            if stands(k + 1, reply["who"], who):
+                found[who] = line(t)
+    if len(found) == 1 and not (rivals - set(found)):          # a rival commitment makes it unclear
+        who, quote = next(iter(found.items()))
+        return who, quote
+    return None, best
 
 
 def _dedupe(rows: list[dict]) -> list[dict]:
@@ -417,10 +834,14 @@ def _dedupe(rows: list[dict]) -> list[dict]:
 
 
 _PROMPT = """You list the action items of a meeting for its owner ("You" is the person who recorded it).
+Who is who:
+{people}
 Use ONLY what the notes (and transcript excerpt) say. Rules:
 - one item per concrete task somebody agreed to do; no decisions, no discussion points, no vague wishes.
-- "owner": "You" when the user took it on, the person's name when the notes name who does it, otherwise null.
-  NEVER guess an owner.
+- "owner": "You" when the user took it on (they said "I'll ...", or were asked and agreed), the person's full name
+  (as written in the Who-is-who lines) when the notes or the speakers' turns say who does it, otherwise null.
+  A first name ("Sam") means the invited person with that first name. NEVER guess an owner and never use a name
+  that is not in the meeting; null is better than a wrong name. "Others" is not a person: null.
 - "due": an ISO date (YYYY-MM-DD) only when a day or date was said, worked out from the meeting date {date}
   ({weekday}) - "by Friday" is the next Friday after the meeting day. null when no day was said. NEVER guess.
 - "target": where it should go, one of {targets}. Use "reminders" for the user's own to-dos, "calendar" for
@@ -429,7 +850,7 @@ Use ONLY what the notes (and transcript excerpt) say. Rules:
   "tell / send X a message / email", "agent" for work a coding or research agent can do on the computer, "note" for
   other people's tasks that are only to be remembered.
 - "detail": team / project / channel / recipient if said, else "".
-- "quote": the short words from the notes that this comes from, "at": seconds from the start when a [m:ss] stamp
+- "quote": one short line of what was said, with who said it ("Sam: I'll send the deck by Friday"), "at": seconds from the start when a [m:ss] stamp
   is given, else null. At most {most} items.
 Reply as JSON: {{"items": [{{"text", "owner", "due", "target", "detail", "quote", "at"}}]}}
 
@@ -456,6 +877,7 @@ def _ask_model(folder, notes: str, base: dt.date) -> list[dict] | None:
         pass
     prompt = _PROMPT.format(date=base.isoformat(), weekday=_DAYS[base.weekday()].title(),
                             targets=", ".join(allowed_targets()), most=MAX_ITEMS, title=meeting_title(folder),
+                            people=people_for(folder).block(),
                             notes=notes[:20000], transcript=transcript)
     try:
         data = llm.think(prompt, models or None, json=True, kind="meeting action items")
@@ -528,7 +950,8 @@ def extract(folder) -> list[dict]:
         return load(folder)["items"]
     base = meeting_date(folder)
     rows = _ask_model(folder, notes, base) if _section(notes) or len(notes) > 200 else None
-    plain = parse_notes(notes, base)
+    people = people_for(folder)
+    plain = parse_notes(notes, base, people)
     if rows is None:
         rows = plain
     else:                                    # the model is better at targets; the notes' own words win on facts
@@ -538,7 +961,16 @@ def extract(folder) -> list[dict]:
             if p:
                 r["due"] = r["due"] or p["due"]
                 r["at"] = r["at"] if r["at"] is not None else p["at"]
-                r["owner"] = r["owner"] or p["owner"]
+                r["_notes_owner"] = p["owner"]
+    turns = read_turns(folder)
+    own_lines = {id(p) for p in plain}       # rows read straight from the notes' own `**Name**` lines
+    for r in rows:                           # names are checked against the meeting; gaps are filled from the talk
+        r["owner"] = people.owner(r.get("owner"), trusted=id(r) in own_lines) or r.pop("_notes_owner", None)
+        r.pop("_notes_owner", None)
+        who, line = infer_owner(r.get("at"), turns, people, r.get("text") or "")
+        r["owner"] = r["owner"] or who
+        if not r.get("quote") and line:
+            r["quote"] = line
     rows = _dedupe(rows)[:MAX_ITEMS]
     existing = len(load(folder)["items"])
     room = max(0, MAX_ITEMS - existing)

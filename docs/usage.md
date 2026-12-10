@@ -395,6 +395,15 @@ An in-person recording (no call) only stops when you stop it.
   over or say stop.
 - **Stopped by mistake:** started again under the same title within 15 minutes, it is the same meeting:
   the earlier part's transcript goes into the final notes.
+- **The checklist after the call** is a Mac-style panel (follows light or dark mode): a header with the meeting's
+  title, day, time, length and the people as coloured initials, then one section per person (**You** first, **Someone**
+  for tasks nobody clearly took on), each task a card with a round tick, the owner, the due day (red when overdue,
+  orange for today and tomorrow), a line of what was said, where it goes, and **Done** (you did it yourself) and
+  **Skip** buttons. **Do selected**, **Skip**, **Open notes** and **Close** are at the bottom; Esc or Cmd-W closes it.
+- **Who is who:** a task's owner is "You" when you took it on (your name is Settings > You; the call's "you" track is
+  your microphone), a person's full name when the calendar invite, the transcript's speaker names or the words said
+  ("Sam, can you book the venue?", "I'll send the deck") make it clear, and otherwise nobody. A name the notes writer
+  made up that nobody in the meeting has is dropped, never shown. Due days are kept when said ("by Friday").
 - **Afterwards:** "what did we decide in the Acme call?", "open yesterday's meeting notes", "list my
   meetings" → `meeting action=open/list`.
 
@@ -406,6 +415,25 @@ You, plus any nicknames in `copilot_names`) or ask "you" something clearly aimed
 
 > Alex, Sam asked: What is the status of the login fix? **Suggested answer:** It is in review and should ship today.
 
+- **Set up once, in plain words.** The first time you turn Copilot on (the pill button, "turn on copilot" or the Settings
+  switch) it starts at once with what Mint knows (your name from Settings > You), and a small window opens beside it
+  asking your name, nicknames, role, team or company, what you work on, and what you want help with (suggested answers,
+  quick facts from your apps, reminders of what was said). Save it and the running Copilot uses it within seconds. The
+  window opens once (close it and you are not asked again); change the profile any time in Settings > Meetings >
+  **Edit Copilot profile...** (saved as `copilot_profile`). Mint uses it to know who is being asked and to word the
+  answer for your role.
+- **Tips, never spoken.** When a Copilot call starts, an optional first card gives two or three short tips on what to
+  expect, from the meeting's title and people (Calendar, only if Mint already had access) and your profile. Dismiss it;
+  turn it off with `copilot_tips`.
+- **Fewer, better cards.** A card needs a real question aimed at you: your name or nickname said to you, or "you" on a
+  one-to-one call, where any real question from the other person is for you (in a group, "you" must be clear). Statements that start with a question word ("What you see here is..."),
+  rhetorical questions ("you know what?"), words a speech engine makes up on noise ("Thanks for watching"), a sentence cut
+  in the middle by the audio slices, and your own words played back from the speakers are ignored. Mint also asks the
+  model how sure it is and drops anything it is not sure about. Answers rest on your profile, the call so far and
+  facts it found; when it cannot tell, the card says "Not sure about this one" instead of inventing something.
+- **What a card shows.** Who asked (from the call or the calendar), the question, a one-to-three sentence suggested
+  answer, a "From Linear" chip when facts came from an app or the web, and "Earlier: ..." when something said before
+  matters.
 - **Text only.** Mint never speaks into the call. The card does not take focus and is not in screen shares or
   screenshots. **Copy** puts "Alex, Sam asked: ... Suggested answer: ..." on the clipboard; **Dismiss** closes it (cards
   also go after 3 minutes). At most 3 are shown.

@@ -1839,6 +1839,13 @@ def write_notes(folder: Path, transcript: str, meta: dict) -> tuple[str, str]:
     if template is None:
         prompt = _NOTES.format(title_hint=hint, when=_when(meta) or "unknown",
                                length=_duration(float(meta.get("seconds") or 0))) + transcript[:400_000]
+    try:                                 # who is who: the user's name and the invited people (never invented)
+        from mint.tools import meeting_items
+        prompt = ("Who is who:\n" + meeting_items.people_for(meta).block() + "\nName an action item's owner only "
+                  "from these people or from names said in the transcript; otherwise write Unassigned.\n\n"
+                  + prompt)
+    except Exception:
+        log.info("who is who", exc_info=True)
     text, model = llm.think(prompt, NOTES_MODELS, kind="meeting notes", with_model=True, errors=True)
     text = (text or "").strip()
     if template is not None:

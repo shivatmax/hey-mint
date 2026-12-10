@@ -817,6 +817,27 @@ def skip(folder, refs) -> str:
     return out or "NOT DONE: nothing to skip."
 
 
+def mark_done(folder, refs) -> str:
+    """The user did these themselves: done, with nothing run. A running or finished item is left as it is."""
+    folder = Path(folder)
+    done, bad = [], []
+    with items_store._locked(folder):
+        for ref in refs:
+            item = items_store.find(items_store.load(folder), ref)
+            if item is None:
+                bad.append(str(ref))
+            elif item["status"] in ("done", "running"):
+                bad.append(f"{item['n']} (already {item['status']})")
+            else:
+                items_store.update(folder, item["id"], status="done", receipt="Marked done by you", draft=None,
+                                   error=None, hold=None)
+                done.append(str(item["n"]))
+    out = (f"DONE: marked {', '.join(done)} as done." if done else "")
+    if bad:
+        out += (" " if out else "") + f"NOT DONE: {', '.join(bad)} - no such open item."
+    return out or "NOT DONE: nothing to mark."
+
+
 def unskip(folder, refs) -> str:
     """Bring skipped items back (as "suggested"); they are not done until the user says so."""
     folder = Path(folder)
