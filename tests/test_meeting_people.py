@@ -61,7 +61,7 @@ def test_speaker_turns_name_the_owner_without_a_model(folder):
     got = by_text(folder)
     assert got["Send the deck to the board"]["owner"] == "You"                   # "I'll send ..." said by You
     assert got["Book the offsite venue"]["owner"] == "Alex Chen"                  # "Alex, can you ..." -> invited
-    assert got["Share the churn numbers"]["owner"] == "You"                       # asked by Others, You agreed
+    assert got["Share the churn numbers"]["owner"] is None                        # "Can you" in a group call: unclear
     assert got["Fix the billing bug"]["owner"] is None                            # an unnamed voice: never a name
     assert got["Look at pricing"]["owner"] is None
 
@@ -84,7 +84,7 @@ def test_model_owners_are_checked_against_the_meeting(folder, monkeypatch):
     got = by_text(folder)
     assert got["Send the deck to the board"]["owner"] == "You"        # the user's own first name
     assert got["Book the offsite venue"]["owner"] == "Alex Chen"       # first name -> the invited person
-    assert got["Share the churn numbers"]["owner"] == "You"            # an unknown name falls back to the talk
+    assert got["Share the churn numbers"]["owner"] is None             # an invented name: nobody
     assert got["Fix the billing bug"]["owner"] is None
     assert got["Look at pricing"]["owner"] is None                    # ambiguous first name: no guess
 
@@ -171,9 +171,7 @@ def test_user_first_name_only_shared_with_an_invitee_is_nobody():
 def test_refusals_and_unrelated_phrases_do_not_credit_the_speaker(said):
     p = items_store.People("Jordan Lee", ["Sam Rivera"], ["You", "Casey Ng"], "")
     owner, _line = items_store.infer_owner(100, _turns((100, "Casey Ng", said)), p, "Send the deck")
-    assert owner in (None, "Sam Rivera") and owner != "Casey Ng"
-    if "ask Sam" in said:
-        assert owner == "Sam Rivera"                                   # delegated to a known person
+    assert owner is None                                               # delegation is not simple: nobody
 
 
 def test_a_delegation_to_an_unknown_person_is_nobody():
@@ -213,3 +211,57 @@ def test_notes_only_bold_names_and_known_colon_names_still_work():
     assert items_store.parse_notes("## Action items\n- [ ] Alex: book it\n", base, none)[0]["owner"] is None
     known = items_store.People("", ["Alex Chen"], [], "")
     assert items_store.parse_notes("## Action items\n- [ ] Alex: book it\n", base, known)[0]["owner"] == "Alex Chen"
+
+
+# --- round 4: a few conservative rules; everything else is Someone -------------------------------------------------
+
+def _p():
+    return items_store.People("Jordan Lee", ["Sam Rivera", "Alex Chen"], ["You", "Casey Ng", "Others"], "")
+
+
+@pytest.mark.parametrize("who,said,item", [
+    ("Casey Ng", "I'll send the weekly update.", "Send the monthly update"),
+    ("You", "Casey will send the report and I'll review it.", "Send the report"),
+    ("You", "I'll tell Casey about the venue, and I'll book the venue.", "Book the venue"),
+    ("Casey Ng", "I'll send the deck if you want.", "Send the deck"),
+    ("Casey Ng", "I'll send the deck and Sam will book the venue.", "Send the deck"),
+    ("Casey Ng", "Maybe I'll send the deck.", "Send the deck"),
+    ("Casey Ng", "We should send the deck.", "Send the deck")])
+def test_multi_clause_conditional_and_mismatched_turns_are_nobody(who, said, item):
+    assert items_store.infer_owner(100, _turns((100, who, said)), _p(), item)[0] is None
+
+
+def test_a_clean_single_clause_commitment_is_the_speaker():
+    turns = _turns((100, "Casey Ng", "I'll send the weekly update."))
+    assert items_store.infer_owner(100, turns, _p(), "Send the weekly update")[0] == "Casey Ng"
+    turns = _turns((100, "You", "Okay, I'll book the venue."))
+    assert items_store.infer_owner(100, turns, _p(), "Book the venue")[0] == "You"
+    turns = _turns((100, "Others", "I'll book the venue."))
+    assert items_store.infer_owner(100, turns, _p(), "Book the venue")[0] is None
+
+
+def test_a_yes_from_the_wrong_person_does_not_count():
+    turns = _turns((100, "You", "Alex, can you book the venue?"), (104, "Sam Rivera", "Sure."))
+    assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] is None
+    turns = _turns((100, "Others", "Sam, can you book the venue?"), (104, "You", "Sure."))
+    assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] is None
+    turns = _turns((100, "Others", "Alex, can you book the venue?"), (104, "Alex Chen", "I can't, sorry."))
+    assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] is None
+
+
+def test_a_named_ask_with_a_plain_yes_is_that_person_and_an_imperative_from_you_alone_too():
+    turns = _turns((100, "You", "Alex: book the venue."), (104, "Alex Chen", "Will do."))
+    assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] == "Alex Chen"
+    assert items_store.infer_owner(100, _turns((100, "You", "Alex: book the venue.")), _p(), "Book the venue")[0] \
+        == "Alex Chen"
+    turns = _turns((100, "Sam Rivera", "Jordan, can you book the venue?"), (104, "You", "On it."))
+    assert items_store.infer_owner(104, turns, _p(), "Book the venue")[0] == "You"
+    turns = _turns((100, "Alex Chen", "Jordan: book the venue."))                  # said to you, not by you
+    assert items_store.infer_owner(100, turns, _p(), "Book the venue")[0] is None
+
+
+def test_an_unnamed_can_you_counts_only_in_a_call_of_two():
+    two = _turns((100, "Others", "Can you send the deck?"), (104, "You", "Yes."))
+    assert items_store.infer_owner(104, two, _p(), "Send the deck")[0] == "You"
+    group = two + _turns((110, "Casey Ng", "Hello."))
+    assert items_store.infer_owner(104, group, _p(), "Send the deck")[0] is None

@@ -427,23 +427,6 @@ _NOT_NAMES = {"marketing", "sales", "design", "engineering", "finance", "legal",
               "november", "december", "tbd", "unassigned", "someone", "somebody", "nobody", "all", "group",
               "department", "dept", "other", "others", "key", "summary", "agenda", "goal", "goals", "status"}
 _ME = {"you", "me", "i", "myself", "user", "the user", "yourself"}
-_COMMIT = re.compile(r"\b(?:i['’]ll|i will|i can|i['’]m going to|i['’]m gonna|let me|i['’]ve got|i can take|"
-                     r"i['’]ll take|will do|on it)\b", re.I)
-_ASK = re.compile(r"\b(?:can|could|would|will) you\b|\bplease\b|\bdo you mind\b", re.I)
-_YES = re.compile(r"\b(?:sure|yes|yep|yeah|will do|of course|no problem|on it|okay|ok|got it|i['’]ll|i will|can do)\b",
-                  re.I)
-_NEGATED = re.compile(r"\b(?:no|not|never|but|cannot|nothing|nope|unfortunately|sorry)\b|n['’]t\b|\blet me know\b", re.I)
-_DELEGATES = re.compile(r"\b(?i:i['’]ll (?:ask|tell|get|have))\s+([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)")
-_VERB_SYNONYMS = {"send": {"send", "email", "mail", "forward", "share", "deliver", "post"},
-                  "email": {"send", "email", "mail", "write", "reply"}, "share": {"send", "share", "forward", "post"},
-                  "book": {"book", "reserve", "schedule", "arrange"}, "schedule": {"book", "schedule", "set", "arrange"},
-                  "fix": {"fix", "solve", "resolve", "repair"}, "review": {"review", "check", "look", "read"},
-                  "look": {"look", "check", "review"}, "check": {"check", "look", "review", "verify"},
-                  "write": {"write", "draft", "prepare"}, "draft": {"draft", "write", "prepare"},
-                  "prepare": {"prepare", "draft", "write", "put"}, "call": {"call", "phone", "ring", "contact"},
-                  "update": {"update", "refresh", "revise"}, "create": {"create", "make", "build", "set"}}
-
-
 def _folded(s: str) -> str:
     return " ".join(re.sub(r"[^\w\s'-]", " ", str(s or "").lower()).split())
 
@@ -594,70 +577,136 @@ def _overlap(a: str, b: str) -> bool:
     return bool(_words(a) & _words(b))
 
 
-def _has_verb(item: str, turn: str) -> bool:
-    """The item's main verb (its first word, or a close synonym) is in the turn."""
-    first = next(iter(re.findall(r"[a-z]+", str(item or "").lower())), "")
-    if first in ("please", "to", "need", "needs"):
-        rest = re.findall(r"[a-z]+", str(item or "").lower())
-        first = next((w for w in rest if w not in ("please", "to", "need", "needs")), "")
-    if not first:
+_VERB_SYNONYMS = {"send": {"send", "email", "mail", "forward", "share"}, "email": {"send", "email", "mail"},
+                  "share": {"send", "share", "forward"}, "book": {"book", "reserve", "schedule"},
+                  "schedule": {"book", "schedule"}, "fix": {"fix", "solve", "resolve"},
+                  "review": {"review", "check"}, "check": {"check", "review", "verify"},
+                  "write": {"write", "draft"}, "draft": {"draft", "write"}, "call": {"call", "phone"},
+                  "update": {"update", "revise"}}
+_PREPS = {"to", "for", "by", "with", "before", "on", "in", "at", "from", "about", "into", "after", "of", "as"}
+_DET = {"the", "a", "an", "our", "my", "your", "this", "that", "those", "these", "some", "all", "any", "and"}
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+_LEAD = r"(?:(?:okay|ok|yes|yeah|yep|sure|alright|so|right|well)[,.]?\s+)?"
+_COMMITS = re.compile(r"^" + _LEAD + r"(?:i['’]ll|i will|i can|i['’]m going to|let me)\s+(?P<rest>.+)$", re.I)
+_BLOCK = re.compile(r"\b(?:not|never|if|maybe|might|should|unless|perhaps|probably|know|sorry|but|though|however|"
+                    r"except)\b|n['’]t\b|;|\b(?:ask|tell|get|have)\s+\w+(?: \w+)?\s+to\b", re.I)
+_CLAUSES = re.compile(r"['’]ll\b|\bwill\b|\bcan\b|\bgoing to\b|\blet me\b", re.I)
+_PLAIN_YES = re.compile(r"^\s*(?:okay|ok|yes|yeah|yep|sure|will do|on it|can do|of course|no problem|"
+                        r"i['’]ll take it|i will take it|got it)\b(?P<rest>.*)$", re.I)
+_VOCATIVE = re.compile(r"^\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)\s*([,:])\s+(?P<rest>.+)$")
+_POLITE = re.compile(r"^(?:(?:can|could|would|will) you|please)\s+", re.I)
+_UNNAMED_ASK = re.compile(r"^" + _LEAD + r"(?:(?:can|could|would|will) you|please)\s+", re.I)
+
+
+def _item_parts(item: str) -> tuple[str, list[str]]:
+    """(the verb, the content nouns before any 'to / for / by ...') of an item text."""
+    words = re.findall(r"[a-z0-9']+", str(item or "").lower())
+    words = [w for w in words if w not in ("please", "need", "needs")]
+    if words and words[0] == "to":
+        words = words[1:]
+    if not words:
+        return "", []
+    nouns = []
+    for w in words[1:]:
+        if w in _PREPS:
+            break
+        if len(w) >= 3 and w not in _DET and w not in _STOP:
+            nouns.append(w)
+    return words[0], nouns
+
+
+def _same(a: str, b: str) -> bool:
+    return a == b or a.rstrip("s") == b.rstrip("s")
+
+
+def _matches(item: str, sentence: str) -> bool:
+    """The item's verb (or a close synonym) AND all its content nouns are in the sentence."""
+    verb, nouns = _item_parts(item)
+    if not verb or not nouns:
         return False
-    options = {first} | _VERB_SYNONYMS.get(first, set())
-    return any(w in options or (len(first) >= 4 and w.startswith(first[:4])) for w in re.findall(r"[a-z]+", turn.lower()))
+    got = re.findall(r"[a-z0-9']+", sentence.lower())
+    verbs = {verb} | _VERB_SYNONYMS.get(verb, set())
+    return any(w in verbs for w in got) and all(any(_same(n, w) for w in got) for n in nouns)
+
+
+def _names_in(sentence: str, people: "People", skip: str = "") -> bool:
+    """Another person's first name is said in the sentence."""
+    low = sentence.lower()
+    skipped = (_folded(skip).split() or [""])[0]
+    for n in people.names + ([people.me] if people.me else []):
+        first = (_folded(n).split() or [""])[0]
+        if first and first != skipped and re.search(rf"(?<!\w){re.escape(first)}(?!\w)", low):
+            return True
+    return False
+
+
+def _plain_yes(sentence: str, people: "People") -> bool:
+    m = _PLAIN_YES.match(sentence)
+    return bool(m) and not _BLOCK.search(sentence) and not _names_in(sentence, people)
 
 
 def infer_owner(at, turns: list[dict], people: People, text: str = "") -> tuple[str | None, str]:
-    """Who took the task said around second `at`, from the speaker turns: -> (owner or None, "Who: what was said").
-    Only the committing turn closest before the item counts, it must contain the item's verb and share words with
-    it, and no refusal ("can't", "not", "let me know", "sorry") may be in it: "I'll send the deck" -> the speaker;
-    "I'll ask Sam to send it" -> Sam (a known person only); "Sam, can you ..." -> Sam; "can you ..." from the others
-    answered by a plain yes from You -> You. Unclear -> (None, the line that fits the item best)."""
-    if at is None or not turns:
+    """Fallback owner from the speaker turns, only for what is plain; everything else is None ("Someone").
+    A. one clean clause "I'll <verb> <the item's nouns>" -> the speaker.
+    B. "Name, can you <verb> ..." (or an imperative "Name: <verb> ...") with a plain yes from that person within two
+       turns -> that person; an imperative from You with no reply at all -> Name.
+    C. "Can you <verb> ..." with no name, in a call of two voices, answered with a plain yes -> who answered.
+    Several different owners found, or none -> (None, the line that fits the item best)."""
+    if at is None or not turns or not text:
         return None, ""
-    window = [t for t in turns if at - 60 <= t["t"] <= at + 5]
-    if not window:
+    idx = [k for k, t in enumerate(turns) if at - 60 <= t["t"] <= at + 5]
+    if not idx:
         return None, ""
 
     def line(t):
         return f"{t['who']}: {t['text']}"[:200]
 
-    def who_of(t):
-        return "You" if t["who"] == "You" else people.owner(t["who"])
+    def who_of(label):
+        return "You" if label == "You" else people.owner(label)
 
-    fits = [t for t in window if _overlap(text, t["text"])]
+    fits = [turns[k] for k in idx if _overlap(text, turns[k]["text"])]
     best = line(fits[-1]) if fits else ""
-    k = next((n for n in range(len(window) - 1, -1, -1)
-              if _COMMIT.search(window[n]["text"]) or _ASK.search(window[n]["text"])), None)
-    if k is None:
-        return None, best
-    t = window[k]
-    if _NEGATED.search(t["text"]) and not _DELEGATES.search(t["text"]):
-        return None, best                                   # a refusal, a hedge or "let me know": nobody
-    if not _ASK.search(t["text"]) or _COMMIT.search(t["text"]):
-        delegate = _DELEGATES.search(t["text"])
-        if delegate:                                         # "I'll ask Sam to send it": Sam, if Sam is a person here
-            if not (_has_verb(text, t["text"]) and _overlap(text, t["text"])):
-                return None, best
-            return people.owner(delegate.group(1)), line(t)
-        if _has_verb(text, t["text"]) and _overlap(text, t["text"]):
-            return (None if t["who"] == "Others" else who_of(t)), line(t)
-        # "Yes, will do." answers the line before it
-        prev = window[k - 1] if k else None
-        if not (prev and prev["who"] != t["who"] and _ASK.search(prev["text"]) and _has_verb(text, prev["text"])
-                and _overlap(text, prev["text"]) and _YES.search(t["text"])):
-            return None, best
-        k, t = k - 1, prev
-    elif not (_has_verb(text, t["text"]) and _overlap(text, t["text"])):
-        return None, best
-    named = re.match(r"\s*([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)[,:]\s", t["text"])
-    if named:
-        who = people.owner(named.group(1))
-        if who:
-            return who, line(t)
-    if k + 1 < len(window) and window[k + 1]["who"] not in (t["who"], "Others") \
-            and _YES.search(window[k + 1]["text"]) and not _NEGATED.search(window[k + 1]["text"]):
-        return who_of(window[k + 1]), line(t)
-    return None, line(t)
+    voices = {t["who"] for t in turns}
+    found: dict[str, str] = {}
+    for k in idx:
+        t = turns[k]
+        for sent in _SENTENCE.split(t["text"].strip()):
+            sent = sent.strip()
+            if not sent or not _matches(text, sent):
+                continue
+            commit = _COMMITS.match(sent)
+            vocative = _VOCATIVE.match(sent)
+            if commit:                                                       # A
+                if _BLOCK.search(sent) or len(_CLAUSES.findall(sent)) != 1 or _names_in(sent, people):
+                    continue
+                if t["who"] != "Others" and who_of(t["who"]):
+                    found[who_of(t["who"])] = line(t)
+            elif vocative:                                                   # B
+                asked = people.owner(vocative.group(1))
+                body = vocative.group("rest")
+                if not asked or _BLOCK.search(body) or _names_in(body, people, vocative.group(1)):
+                    continue
+                imperative = not _POLITE.match(body)
+                replied = False
+                for r in turns[k + 1:k + 3]:
+                    who = who_of(r["who"])
+                    if who == asked and _plain_yes(_SENTENCE.split(r["text"].strip())[0], people):
+                        found[asked] = line(t)
+                        replied = True
+                        break
+                if not replied and imperative and t["who"] == "You" and asked != "You":
+                    found[asked] = line(t)
+            elif _UNNAMED_ASK.match(sent) and len(voices) <= 2 and not _BLOCK.search(sent):   # C
+                for r in turns[k + 1:k + 3]:
+                    if r["who"] != t["who"]:
+                        who = who_of(r["who"])
+                        if who and _plain_yes(_SENTENCE.split(r["text"].strip())[0], people):
+                            found[who] = line(t)
+                        break
+    if len(found) == 1:
+        who, quote = next(iter(found.items()))
+        return who, quote
+    return None, best
 
 
 def _dedupe(rows: list[dict]) -> list[dict]:
