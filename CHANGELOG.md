@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+- **Tests never reach this Mac's apps or Keychain.** `make ci` could ask your Chrome for its tabs while you were in
+  a call (a meeting lookup that outlived its test) and showed "Keychain Not Found" dialogs (headless Chrome under
+  the empty test home). The meeting detection's readings of the Mac are faked for the whole run, a test's Chrome runs
+  with its own profile and `--use-mock-keychain` (Mint's PDF rendering now too: its throwaway profile needs no
+  Keychain), the installed recorder is off limits, and a guard hit names the thread that made it.
+- **Fixed: Mint's reply sometimes showed on screen but made no sound.** When the audio engine had to be rebuilt as
+  Mint started to speak (common after a hold-to-talk request with a long tool call), the fresh engine could stop
+  itself a moment later and the whole reply went into it unheard. A stopped engine no longer counts as "speaking":
+  it is started again and the part of the reply not yet played is played then; a start or rebuild in the middle of
+  a reply keeps the rest of it instead of cutting it; and a reply that makes no progress for about 2 s is noticed,
+  the engine started again (at most three fruitless tries in 30 s, so an engine that keeps stopping is not
+  restarted every second, while a slow speaker that needs one start per reply is never cut off), and - if it still will not play - said in the log and the console instead of dropped silently. A call
+  taking the speaker mid-reply no longer leaves a piece of the reply to play after the call.
+- **The screen operator uses apps behind your windows, without taking your pointer.** It works in the app you name -
+  even when your own window covers it or it is on another desktop - pressing controls and typing through
+  Accessibility, with Mint's own background pointer next and your real pointer only as a last resort (put back where
+  you had it). When a step really needs the app in front and you are typing elsewhere, it waits for a pause, borrows
+  the front for that one step and gives it back; it never switches your desktop or full-screen app without asking.
+  New: a short plan shown on the notch, a check (`verify`) before it says done, close-ups for tiny controls, several
+  simple steps in one go, selecting text and scrolling controls into view from behind, a reviewer for steps that may
+  commit something ("Place order", "Approve"), per-app rules, a yes that continues where it paused, and a memory of
+  what worked in each app (control names only). Settings ▸ General ▸ "Use apps by itself" (off by default).
+  `scripts/operator_bench.py` measures it on real apps.
+- **Drawn cards: Mint explains anything with a hand-drawn sketch, drawn stroke by stroke while it speaks.** Science,
+  maths, how tech works or where to click: "explain distance, speed and time" draws Distance = Speed × Time and the
+  formula triangle; "how does HTTPS work?" draws the handshake as messages between Browser and Server; a life cycle
+  goes round in a circle, a classification branches as a tree, "where do I click to share?" draws a sketched window
+  with the button ringed. Boxes lay themselves out from their arrows, arrows bend round what they don't join, and
+  their words never sit on a box. A bigger topic becomes a short series of cards drawn one after another as Mint
+  talks; what doesn't fit one card moves to the next, and a second drawing asked for while the first is still
+  being said comes after it, not on top of it. Arrow words are kept whole (two lines when long). The other ways
+  models write a drawing are understood too (`visuals` for steps, `{"formula": "..."}`, `"arrow": "from client
+  to server"`, an arrow naming a box by its label); a call that draws nothing says which key was wrong. Each step's strokes take about as long as the line Mint says
+  for it (Reduce Motion: each card finished at once). Cards open in the middle of the screen you're on, larger, never
+  under the menu bar or the notch; up to three stay open, side by side or cascaded. Drag a card anywhere; the small x
+  that shows on hover closes it; it stays while the pointer is on it and frees everything when it goes. New
+  `draw_card` tool (found through find_tools, so the everyday prompt does not grow); what the model sends is checked
+  first, and unknown pieces are left out. Uses the hand fonts that ship with macOS.
+- **use_tool takes a group's name for its tool.** A toolkit heading ("drawn sketches") called as a tool now runs the
+  group's only tool (or names the group's tools); the headings also say which names to call.
+- **Composio as an optional connection, with your own key.** Settings ▸ Connectors ▸ Composio (optional): paste your
+  Composio project API key into Mint's own form (checked with Composio, kept encrypted in the connector vault), then
+  Add an app… (or "connect HubSpot through Composio"). Mint makes a Composio session for that one app, opens
+  Composio's sign-in in the browser if the app isn't connected there yet, and adds it ("HubSpot (via Composio)")
+  only after its tools list and one read-only call work through Mint's own MCP client; failures are said in plain
+  words and nothing is added. Its tools reach the model per request like any connector's (find_tools / use_tool),
+  never in the always-on prompt. App sign-ins live in Composio's cloud; Mint keeps only the key. Mail, Calendar,
+  Notes, Reminders, Messages and Finder never go through Composio, and apps Mint connects itself (Notion, Linear,
+  Slack...) only do when you say "through Composio". No key, no Composio: nothing runs and nothing is
+  sent (`mint.tools.composio`, `mint.ui.composio_setup`).
+- **Screen memory: ask "what was that page I saw this morning?"** Off until you turn it on (Settings ▸ Permissions &
+  Privacy ▸ Screen memory, or "remember what I see on screen"). When something changes on screen (you switch app, a
+  page's title changes, you stop typing or scrolling, you copy something) Mint notes the front window's text, its
+  title and the page address, on this Mac only: never a frame-by-frame recording, never what you type key by key.
+  The text comes from the app itself; reading apps that share almost no text from their picture (Apple's on-device
+  text recognition) is a second switch, off by default because it keeps Mint about 30 MB bigger. Page addresses are
+  kept without their query, and browsers Mint can't ask about private windows are left out. Password fields, password managers,
+  private windows, Safari pages (Safari can't say which windows are private) and the apps you list are never kept,
+  and passwords, keys, card numbers and one-time codes are replaced by •••. It rests in Low Power Mode, on battery below 20 %, when the Mac
+  is hot and while the screen is locked. Text is kept 14 days, small pictures 2 days, 300 MB at most. Say "what did
+  I do today?", "stop remembering", "forget the last hour" or "never remember Slack".
+
 ## 1.1.1 (2026-12-10)
 
 - **Action items go to the right person: voices are the same person all through the call, and a name is only

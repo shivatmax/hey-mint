@@ -26,7 +26,7 @@ TOOL_WORDS = {
     "screenshot": "Looking at the screen", "look": "Looking at the screen", "read_window": "Reading the window",
     "recall": "Remembering", "recall_history": "Remembering", "background_task": "Working in the background",
     "plan_task": "Planning", "task": "Working", "ask_apps": "Asking your apps", "copilot": "Preparing a card",
-    "make_image": "Drawing a picture", "edit_video": "Editing a video", "translate_screen": "Translating the screen",
+    "make_image": "Drawing a picture", "draw_card": "Drawing a sketch", "edit_video": "Editing a video", "translate_screen": "Translating the screen",
     "run_applescript": "Controlling an app", "claude_mode": "Working with Claude Code",
 }
 

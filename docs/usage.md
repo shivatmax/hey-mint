@@ -101,6 +101,28 @@ Electron apps (ChatGPT, ZCode, Slack, VS Code, Claude, Notion) are unlocked
 (`AXManualAccessibility`) before Mint works in them, so their full control tree is
 visible.
 
+### More apps through Composio (optional)
+
+For apps Mint has no connection of its own for (Jira, HubSpot, Salesforce, Microsoft Teams, ClickUp, Google
+Docs...), Mint can use [Composio](https://composio.dev) with **your own** Composio account. It is off until you add a
+key, and Mint sends nothing to Composio before that.
+
+1. Get your project API key from Composio (Settings ▸ Project Settings ▸ API Keys; it starts with `ak_`, not
+   `uak_`).
+2. Settings ▸ Connectors ▸ **Composio (optional)** ▸ **Add your key…** (or say "set up Composio"). Paste the key into
+   Mint's form, never into the chat. Mint checks it with Composio, then keeps it encrypted in the connector vault.
+3. **Add an app…** (or say "connect HubSpot through Composio"). If the app isn't connected in your Composio account
+   yet, your browser opens Composio's sign-in for it once. Mint then lists the app's tools and runs one read-only
+   call; only if that works does the app appear under Connected, as "HubSpot (via Composio)". If not, Mint says why
+   in plain words and adds nothing.
+
+Your app sign-ins are kept in your Composio account (Composio's cloud), not on this Mac. Using an added app works
+like any connector: "what are my open HubSpot deals?" reads at once; anything that changes, sends or deletes needs
+you to ask for it. Mail, Calendar, Notes, Reminders, Messages and Finder always stay on your Mac and are never sent
+through Composio. Apps Mint connects by itself (Notion, Linear, Slack, Jira...) keep using Mint's own connection
+unless you say "through Composio". **Remove** on an app takes it out of Mint (its sign-in stays in Composio until you remove it
+there); **Remove key** takes Composio out of Mint completely.
+
 ## 5. Clicking, typing and reading the screen
 
 | Say | Tool | How |
@@ -604,6 +626,25 @@ click it to open the chat.
 
 - `show_card` (`mint/tools/cards.py`): the island shows a count as a big number or a short list (files with their
   own icons and click-to-open, emails, events, results). The automations and trackers lists show theirs.
+- `draw_card` (`mint/tools/drawn.py`): when a picture explains it better, Mint draws a hand-drawn card while it
+  talks, like a whiteboard sketch - for any subject, not only apps: "explain distance, speed and time" (Distance =
+  Speed × Time and the formula triangle), "how does HTTPS work?" (Browser and Server, the handshake's messages one
+  under another), "explain a frog's life cycle" (round in a circle), "where do I click to share this?" (a sketched
+  window, the button ringed, an arrow pointing at it), "what's left on the release?" (a checklist with a progress
+  bar). Boxes lay themselves out from their arrows: a chain reads left to right, arrows that go round make a cycle,
+  one box branching makes a tree, two or three boxes with messages back and forth make a sequence; arrows bend round
+  boxes they don't join and their words go where nothing else is. A bigger topic is a short series of cards, drawn
+  one after another as Mint talks; what doesn't fit one card moves on to the next, and a drawing asked for while
+  the last one is still being said follows it. The instructions ask for one draw_card call, not a step-by-step plan,
+  for drawing or explaining. Each step of the drawing is timed
+  to the line Mint says for it (about 15 characters a second); with Reduce Motion on, each card shows finished. Cards
+  open in the middle of the screen you are on, drawn larger to be read (never under the menu bar or the notch); up
+  to three stay open, side by side or cascaded (a fourth closes the oldest). Drag a card anywhere by its body; a
+  click only brings it to the front, and the small x that shows while the pointer is on it closes it (a click to
+  close would throw a card away on every missed drag). A card stays a few seconds after Mint has finished, longer
+  while the pointer is on it. Pieces: box, arrow (with words), formula, triangle, numbered, check, note, window,
+  button, ring, underline, group; anything else the model sends is left out. Fonts: the hand fonts that ship with
+  macOS (Noteworthy, then Chalkboard SE).
 - `translate_screen` now writes translations over the original: Vision finds each line's box, Gemini
   groups and translates by line number, the background and text colours are sampled from the screenshot,
   and `marks.cover` paints the cover and fits the text (never under ~80% of the original size; the cover
@@ -669,6 +710,14 @@ click it to open the chat.
   - Work that only starts (the screen operator, a background job) answers "STARTED, not finished". Mint says it is
     on it; the outcome is said only when the finish message arrives ("FINISHED" or "FAILED: ...").
   - If the voice model says "done" while work is still running, Mint tells it at once that this was not true.
+  - The screen operator ("Use apps by itself" in Settings ▸ General, off by default) works in the app the request
+    names, in that app's own window, while the user keeps working: Accessibility presses and typing, Mint's
+    background pointer, and the real pointer only when nothing else works (it goes back where the user had it).
+    When a step needs the app in front and the user is busy, it waits for a pause, borrows the front for that step
+    and gives it back; when the app is on another desktop or behind a full-screen app it asks first. A yes (or an
+    answer) to its question continues the same run. Per-app rules: prefs `operator_apps` {"App": "never" | "ask"}.
+    What worked is kept per app (control names only) in `~/Library/Application Support/Mint/operator-what-worked.json`.
+    The notch shows the app and the plan step it is on.
   - The operator always writes its steps: one INFO line per step in `~/Library/Logs/Mint/tools.log`
     (`operate:step N`, `operate:result`) and a `report.md` under `~/Library/Application Support/Mint/Operator/logs/`
     (the newest 30), with or without `report=true` (which also saves the screenshots).
@@ -835,6 +884,12 @@ misc.
 | "what was that site you found last week?", "what did Astra find on Monday?" | `recall_history` |
 | "remember what I work on" | `set_preference activity_timeline on` (the timeline, below) |
 | "what was I working on yesterday afternoon?", "how long was I in Slack today?" | `recall_history` with the timeline |
+| "remember what I see on screen" | `set_preference screen_memory on` (screen memory, below) |
+| "what was that page I saw this morning about pricing?" | `screen_memory action=search` (query, when) |
+| "what did I do today?" (on screen) | `screen_memory action=day` |
+| "stop remembering", "stop remembering for 30 minutes", "resume screen memory" | `screen_memory action=pause` (minutes; a pause is only ever made longer) / `resume` |
+| "forget the last hour", "forget today", "forget everything you saw" | `screen_memory action=forget span=hour / today / all` |
+| "never remember Slack" | `screen_memory action=skip_app app=Slack` |
 
 Only fixed memories and a group index go into the prompt; everything else is recalled on demand,
 which keeps sessions small. Facts are also extracted automatically from conversation summaries.
@@ -864,6 +919,29 @@ Passwords, keys and card numbers are refused.
   - Safari: Safari can't tell its private windows apart, so its pages are never recorded, only that
     Safari was in front.
   - Where it's kept: `timeline.jsonl`, on this Mac only, for 14 days. "Delete my timeline" erases it.
+- **Screen memory** (`mint/knowledge/screen_memory.py`, off until you turn it on: Settings ▸ Permissions &
+  Privacy ▸ Screen memory, or "remember what I see on screen"). Lets you ask "what was that page I saw this
+  morning?".
+  - What it keeps: the text of the window in front, with its app, title and (in a browser) page address, and a
+    small picture of it. Read when something changes: you switch app, the window's title changes, you stop typing
+    or scrolling, or you copy something; and once every 5 minutes at most while you work without any of these.
+    Never a recording, never what you type key by key. The text comes from the app itself (Accessibility). A second
+    switch, "Also read text from pictures" (off by default), lets it read apps that share almost no text from the
+    window's picture on this Mac (Apple's text recognition), only when the picture changed; it keeps Mint about
+    30 MB bigger once used. Page addresses are kept without what follows `?` or `#`.
+  - What it skips: password fields (nothing at all while one is focused), password managers and Keychain Access,
+    private and incognito windows (Safari can't say which windows are private, so no Safari page is kept; nor is any
+    page of a browser Mint can't ask, such as Vivaldi or Chrome Canary), Mint itself, apps you list under "Never
+    remember". Passwords, keys, card numbers and one-time codes are replaced by ••• (the words around them stay
+    searchable; no picture is kept for those looks). A secret with no label or recognisable shape, or written in
+    words, can still be kept: turn screen memory off or pause it while you handle such things.
+  - Only you can turn it on, start it again after "stop remembering" ("resume screen memory"), let a skipped app
+    back in ("stop skipping Slack") or make it forget more than the last hour: Mint does these only when your own
+    words ask, never from a background job's text.
+  - When it rests: in Low Power Mode, on battery below 20 %, when the Mac is hot, while the screen is locked or the
+    display asleep, and while you said "stop remembering".
+  - Where it's kept: `screen-memory/` in Mint's folder, on this Mac only. Text 14 days, pictures 2 days, at most
+    300 MB in all. "Forget the last hour / today / everything" erases it (Settings has a button too).
 
 **Chat housekeeping:** "summarise and compact the session" (a Flash summary, then
 a fresh session from it), "clear the chat", "start a new session".
@@ -1054,6 +1132,7 @@ and if anything hangs Mint exits anyway after 15 seconds.
 | `tasks.json` | plans and their steps, open and recently finished |
 | `automations.json`, `automations-next` | automations; when the next one is due (read by Mint Ear) |
 | `timeline.jsonl` | the activity timeline, when it is on (14 days) |
+| `screen-memory/` | screen memory, when it is on: `memory.db` (text, 14 days) and `thumbs/` (pictures, 2 days) |
 | `Meetings/`, `Spreadsheets/`, `Documents/`, `Videos/`, `Agents/` in the storage folder | what Mint makes (Settings ▸ Storage & Privacy; default `~/Documents/Mint`) |
 | `~/Library/Application Support/Mint/tidy/` | journals of folder tidy-ups, for undo |
 | `memory/changes.jsonl` | what the daily memory tidy changed, with the old text |

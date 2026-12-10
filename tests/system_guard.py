@@ -60,6 +60,13 @@ def _forbidden_argv(args, shell=False):
     if i >= len(argv):
         return ""
     name = argv[i].rsplit("/", 1)[-1]
+    chrome = _chrome_without_test_flags(argv[i:])
+    if chrome:
+        return chrome
+    if any(argv[i].startswith(app) for app in INSTALLED_APPS):
+        # The installed Hey Mint's helpers act for real: MintRecorder `record` opens the microphone, `meeting-status`
+        # reads who holds it. Tests use fakes (or MINT_RECORDER pointing at one).
+        return " ".join(argv)[:160]
     if name in ("sh", "bash", "zsh") and "-c" in argv[i + 1:]:
         j = argv.index("-c", i + 1)
         return _forbidden_argv(argv[j + 1], shell=True) if j + 1 < len(argv) else ""
@@ -72,7 +79,46 @@ def _forbidden_argv(args, shell=False):
     return ""
 
 
+# Google Chrome started by a test (a headless one on local pages: test_webgoal, test_meet_call) runs with a profile of
+# its own AND --use-mock-keychain. Without the flag Chrome reads (or creates) its "Chrome Safe Storage" Keychain item:
+# with make ci's empty home folder there is no login keychain, and macOS put up "Keychain Not Found - A keychain cannot
+# be found to store 'Chrome'" on the user's screen, nine times in one run (11 Dec). No profile = the user's own.
+CHROME_NAMES = ("Google Chrome", "Google Chrome Canary", "Google Chrome for Testing", "Chromium")
+CHROME_TEST_FLAGS = ("--use-mock-keychain",)
+_REAL_HOME = os.path.expanduser("~")
+INSTALLED_APPS = ("/Applications/Hey Mint.app/", os.path.join(_REAL_HOME, "Applications", "Hey Mint.app") + "/")
+
+
+def _chrome_without_test_flags(argv) -> str:
+    if not argv or os.fsdecode(argv[0]).rsplit("/", 1)[-1] not in CHROME_NAMES:
+        return ""
+    words = [os.fsdecode(a) for a in argv]
+    if all(flag in words for flag in CHROME_TEST_FLAGS) and any(w.startswith("--user-data-dir=") for w in words):
+        return ""
+    return "Chrome without --use-mock-keychain and its own --user-data-dir: " + " ".join(words)[:120]
+
+
+def check_spawn(args) -> None:
+    """For launchers that bypass subprocess (meet_call.spawn: posix_spawn through ctypes)."""
+    bad = _forbidden_argv(list(args))
+    if bad:
+        _blocked("posix_spawn", bad)
+
+
+def _where() -> str:
+    """Who really ran it: the thread (a background thread outlives its test, and the hit is then put on whichever test
+    runs at that moment) and the innermost frames of Mint's code and the tests."""
+    import threading
+    import traceback
+    frames = [f for f in traceback.extract_stack() if ("/mint/" in f.filename or "/tests/" in f.filename)
+              and not f.filename.endswith("system_guard.py")]
+    path = " < ".join(f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno} {f.name}" for f in reversed(frames[-4:]))
+    thread = threading.current_thread()
+    return f" [thread {thread.name}{'' if thread is threading.main_thread() else ' (not the test)'}: {path}]"
+
+
 def _blocked(what: str, cmd: str):
+    cmd = " ".join(cmd.split()) + _where()             # one line: the report reads one hit per line
     SYSTEM_HITS.append((_current_test(), f"{what}: {cmd}"))
     log = os.environ.get("MINT_GUARD_LOG")
     if log:

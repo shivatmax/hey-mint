@@ -56,6 +56,7 @@ OUTSIDE: dict[str, frozenset | None] = {
     "app_data": None,
     "ask_apps": None,
     "meeting": frozenset({"so_far", "list"}),
+    "screen_memory": frozenset({"search", "day", "summary", "today"}),
     "safari": frozenset({"current", "bookmarks"}),
     "run_applescript": None,         # reads Mail, Notes, Messages... (the background prompt says to read with it)
     "run_shell": None,               # command output: files, pages fetched with curl

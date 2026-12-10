@@ -343,3 +343,36 @@ def test_ci_annotations_a_run_that_fails_without_results_still_says_so():
     out = module.annotations("ImportError while loading conftest\nE   ImportError: boom\n", status=4)
     assert out == ["::error title=pytest::pytest exited 4 with no failed test listed; last line: E   ImportError: boom"]
     assert module.annotations("all good\n", status=0) == []
+
+
+def test_dev_install_opens_the_app_only_after_the_old_one_has_quit(tmp_path):
+    """Live (11 Dec): `open` while the old app was still quitting went to the dying app, and Mint never came back."""
+    env = _stubs(tmp_path)
+    runtime = tmp_path / "home/Library/Application Support/Hey Mint/mint"
+    runtime.mkdir(parents=True)
+    log = tmp_path / "calls.log"
+    # The old app answers pgrep for its first 5 checks (still quitting), then is gone; after `open`, the new one runs.
+    (tmp_path / "bin/pgrep").write_text(f"""#!/bin/sh
+echo pgrep >> "{log}"
+if grep -q open "{log}"; then echo 999; exit 0; fi
+n=$(grep -c pgrep "{log}")
+if [ "$n" -le 5 ]; then echo 111; exit 0; fi
+exit 1
+""")
+    (tmp_path / "bin/open").write_text(f'#!/bin/sh\necho open >> "{log}"\n')
+    (tmp_path / "bin/kill").write_text("#!/bin/sh\nexit 0\n")
+    for name in ("pgrep", "open", "kill"):
+        (tmp_path / "bin" / name).chmod(0o755)
+    done = subprocess.run([str(ROOT / "scripts/dev_install.sh")], env=env, capture_output=True, text=True)
+    calls = log.read_text().split()
+    assert done.returncode == 0 and "Restarted Hey Mint." in done.stdout
+    first_open = calls.index("open")
+    assert calls[:first_open].count("pgrep") > 5            # it waited for the old app to be gone first
+
+
+def test_dev_install_says_so_when_the_app_does_not_come_back(tmp_path):
+    env = _stubs(tmp_path)
+    (tmp_path / "home/Library/Application Support/Hey Mint/mint").mkdir(parents=True)
+    (tmp_path / "bin/pgrep").write_text("#!/bin/sh\nexit 1\n")       # nothing running, and nothing ever starts
+    done = subprocess.run([str(ROOT / "scripts/dev_install.sh")], env=env, capture_output=True, text=True)
+    assert done.returncode != 0 and "did not start" in done.stderr

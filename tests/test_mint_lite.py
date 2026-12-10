@@ -108,6 +108,14 @@ try:
 except ImportError:
     from mint import file_panel          # (the panel: loaded on its first ⌃⌥F, here to be counted)
 after_init = sorted(sys.modules)
+# The meeting detector runs for real below, in a process without the tests' system guard: it must not read this Mac
+# (who holds the mic) nor, in a call, ask the user's browser for its tabs or start the installed recorder.
+from mint.tools import meetings
+from mint.voice import devices
+devices.mic_users = lambda exclude_pids=None: []
+devices.output_bundles = lambda: set()
+meetings._read_tabs = lambda name: []
+meetings._recorder_json = lambda *args, timeout=5: {}
 helper.start_background()                       # the watcher, the meeting detector, the heartbeat, the settings watch
 time.sleep(2.5)
 rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576

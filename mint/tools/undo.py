@@ -610,7 +610,7 @@ def _clipboard(spec: dict):
 
 SETTINGS = {"spoken_replies": "voice", "microphone": "mic", "face": "face", "effects": "cursor_effects",
             "word_animation": "word_animation", "listen_while_working": "listen_while_working",
-            "activity_timeline": "timeline", "instant_commands": "instant_commands",
+            "activity_timeline": "timeline", "screen_memory": "screen_memory", "instant_commands": "instant_commands",
             "storage_folder": "storage_folder", "screenshot_to": "screenshot_to", "theme": "theme",
             "position": "position"}
 _seen: dict = {}
@@ -655,6 +655,10 @@ def after_preference(args: dict, result: str) -> None:
 def _prefs(spec: dict):
     from mint.core import prefs
     values = spec.get("values") or {}
+    if values.get("screen_memory") and not prefs.get("screen_memory"):
+        from mint.knowledge import screen_memory
+        if not screen_memory.user_asked("on"):        # never widened by an undo alone: the user's own words only
+            return screen_memory.REFUSED.format(what="turn screen memory on"), None
     now = {key: prefs.get(key) for key in values}
     for key, value in values.items():
         prefs.set(key, value)

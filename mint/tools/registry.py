@@ -250,7 +250,7 @@ def declarations() -> list[types.FunctionDeclaration]:
             "-> theme; 'move to the bottom left' -> position; also the orb's face, the on-screen "
             "effects, word-by-word captions, whether you listen while you work, and the activity "
             "timeline ('remember what I work on' -> activity_timeline on; 'delete my timeline' -> "
-            "activity_timeline clear), where Mint saves what it makes ('save everything in my Dropbox' -> "
+            "activity_timeline clear; 'remember what I see on screen' -> screen_memory on), where Mint saves what it makes ('save everything in my Dropbox' -> "
             "storage_folder = that folder's path, e.g. ~/Dropbox/Mint; 'default' resets it), instant "
             "simple commands, and where screenshots go ('whenever I say screenshot, just put it on the clipboard' -> "
             "screenshot_to = clipboard; file; both), and the language you answer in ('always answer in Hindi' -> "
@@ -258,10 +258,11 @@ def declarations() -> list[types.FunctionDeclaration]:
             "briefly what you changed.",
             {"setting": {**STRING, "enum": ["spoken_replies", "microphone", "theme", "position",
                                             "face", "effects", "word_animation", "listen_while_working",
-                                            "activity_timeline", "storage_folder", "instant_commands",
+                                            "activity_timeline", "screen_memory", "storage_folder",
+                                            "instant_commands",
                                             "screenshot_to", "reply_language"]},
              "value": {**STRING, "description":
-                       "on/off for switches (activity_timeline also: clear); theme: mint (green), blue, aurora (teal/violet), sunset "
+                       "on/off for switches (activity_timeline, screen_memory also: clear); theme: mint (green), blue, aurora (teal/violet), sunset "
                        "(orange), rose (pink), mono (white); position: top-right, "
                        "top-left, top-center, bottom-right, bottom-left."}},
             ["setting", "value"]),
@@ -753,6 +754,7 @@ def _power_modules():
         connector_maker,
         convert,
         copilot,
+        drawn,
         file_ops,
         handoff,
         hub,
@@ -788,7 +790,7 @@ def _power_modules():
     from mint.voice import dictation
     return (rewrite, sheets, tidy, teach, tutor, meetings, briefing, apple_shortcuts, screenshots, translate,
             mailtriage, macctl, screenrec, trackers, cards, dictation, video_edit, video_download, convert, notifications, undo, updater, agentapps, calc, merge, imagegen, shortcut_maker, apple_apps, connector_maker, hub, connector_agent, app_map, music, handoff, notch_agents, meet_call, file_ops, screen_operator,
-            meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer, copilot)
+            meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer, copilot, drawn)
 
 
 def tools() -> list[types.Tool]:  # noqa: F811
@@ -808,7 +810,7 @@ def _power(name: str):
 _SYNC.update({name: _power(name) for name in ("edit_selection", "make_spreadsheet", "edit_spreadsheet", "tidy", "teach",
                                                   "tutor", "meeting", "briefing", "weather", "web_answer", "shortcut",
                                                   "find_screenshot", "translate_screen", "mail", "mac",
-                                                  "screen_record", "track", "show_card", "notifications", "undo", "update", "calculate", "merge_folders", "make_image", "make_shortcut", "connector", "apps", "app_data", "ask_apps", "music", "notes", "reminders_manage", "contacts", "calendar_manage", "maps", "safari", "photos", "iwork", "agent_app", "hand_to_app", "claude_mode", "google_meet",
+                                                  "screen_record", "track", "show_card", "draw_card", "notifications", "undo", "update", "calculate", "merge_folders", "make_image", "make_shortcut", "connector", "apps", "app_data", "ask_apps", "music", "notes", "reminders_manage", "contacts", "calendar_manage", "maps", "safari", "photos", "iwork", "agent_app", "hand_to_app", "claude_mode", "google_meet",
                                                   "dictation", "edit_video", "video_info", "download_video", "ocr_copy",
                                                   "data_to_sheet", "convert_document", "transform_file", "operate",
                                                   "meeting_rules", "meeting_review", "meeting_search", "meeting_live",
@@ -836,6 +838,19 @@ def tools() -> list[types.Tool]:  # noqa: F811
 
 
 _SYNC["recall_history"] = lambda a: __import__("mint.knowledge.journal", fromlist=["HANDLERS"]).HANDLERS["recall_history"](a)
+
+
+# --- Screen memory: what was on screen earlier (screen_memory.py; off unless the user turned it on) ---------------
+
+_tools_before_screen_memory = tools
+
+
+def tools() -> list[types.Tool]:  # noqa: F811
+    from mint.knowledge import screen_memory
+    return _tools_before_screen_memory() + [types.Tool(function_declarations=screen_memory.declarations())]
+
+
+_SYNC["screen_memory"] = lambda a: __import__("mint.knowledge.screen_memory", fromlist=["tool"]).tool(a)
 
 
 # --- Automations: schedules and triggers (automations.py) ---------------------------

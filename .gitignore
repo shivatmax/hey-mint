@@ -72,6 +72,7 @@ node_modules/
 /providers.json
 /update.json
 /timeline.jsonl
+/screen-memory/
 /wake/
 /ear/
 /extras/

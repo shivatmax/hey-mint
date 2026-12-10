@@ -27,11 +27,11 @@ to **agents** that run in the background and report back.
 |---|---|---|
 | `mint.app` | Startup, the Live session, lifecycle | `main` (entry point, flags), `session` (audio in/out, tool calls, wake/sleep, reconnects), `autopilot` (finishing multi-part requests), `control` (stop), `power` (quit, login item), `ear` (hand-over to the low-memory listener), `tasks` (plans that survive restarts: sub-steps, replanning, resuming), `instant` (simple voice commands run locally), `pending_work` (no "done" before the outcome: STARTED results, finish messages, corrections, the line said during a long read), `telegram` (remote control from your own Telegram bot: pairing, live mirror, buttons, voice notes), `updater` (in-place updates from GitHub releases), `report` (Report a problem) |
 | `mint.core` | Shared configuration and services | `config` (keys, models, the system instruction), `prefs` (settings.json), `custom` (custom.json), `jev`, `llm` (Gemini requests for background jobs, with retries across models), `pools` (autorelease pools for Mint's own threads: a thread that calls AppKit wraps each pass in `with pools.pool():`, or its objects are never freed), `logs` (capped append-only logs for child processes), `hotkeys`; `hotkeys` also reports key release and watches single modifier keys (`ModifierHold`), `usage` (tokens per model per day), `recent` (short-term working context: the folder just listed or opened and the last result, handed to the model and the router for follow-ups) |
-| `mint.voice` | Listening and speaking | `engine` (AVAudioEngine with voice processing; rebuilt rarely: resting only stops it, a "setup changed" notice rebuilds only if the devices or format really changed, and nothing automatic rebuilds it while Mint speaks), `wake` + `features` (the "Hey Mint" detector), `voicelock` + `enroll` (speaker verification), `hearing` + `vocab` (words it gets wrong), `voices`, `dictation` (hold a key, talk, clean text pasted at the cursor), `wake_train` (train a custom wake phrase on this Mac) |
-| `mint.knowledge` | What Mint knows | `conversation` (history and rolling summary), `memory` (one fact per block; Jev or Gemini recall; keeps earlier values; daily tidy), `journal` (what happened when: `recall_history`), `timeline` (the opt-in activity timeline), `teach` (skills from one demonstration), `skills` (Markdown how-tos by category), `learner` (writes skills from experience) |
-| `mint.tools` | Everything Gemini can call | `registry` (declarations and dispatch), `harness` (files, web, browser, menus, scrolling, AppleScript), `everyday` (calendar, reminders, notes, mail drafts), `clipboard` (clipboard history, pins, Keychain secrets, screenshots), `apps`, `browser_choice`, `workspace`, `work` (long tasks), `video` (watching videos: captions or transcription, keyframes, digest), `automations` (schedules and triggers), `meetings` (meeting recording and notes, with the `MintRecorder` helper), `rewrite` (editing selected text), `sheets` (documents to .xlsx), `tidy` (folder clean-up with undo), `mac` (brightness, keep awake, Do Not Disturb, window layouts, music, Night Shift), `screenrec` (screen recordings, with the `MintScreen` helper), `extra` (skills, memory, expressions, marks, moving the orb), `trackers` ("let me know when it's done"), `cards` (answers as island cards), `convert` (OCR to clipboard, tables to .xlsx, documents translated and converted), `video_edit` (voice video editing with QA), `agentapps` (drive the ChatGPT and Claude apps), `notifications` (read and act on Notification Center), `undo` (the undo journal), `accounts` (Google through Internet Accounts) |
-| `mint.screen` | Seeing and acting on the screen | `axkit` (Accessibility), `ground` (finding the control you meant), `ocr` (on-device text recognition), `vision` (screenshots for the model), `pointer` (finding words and marking them) |
-| `mint.ui` | Everything drawn | `presence` (menu bar and wiring), `hud` + `orb` (the orb, its face and morphs), `chat`, `settings`, `brain` (skills and memory window), `effects` + `flourishes`, `emotes`, `motion` (60 fps paths and tricks), `marks`, `critters` (agents as creatures), `labels` (pure, no AppKit: tool ids to plain words, fenced outside text removed, counts "9+", "+N more" caps for the notch, bar and agents lists), `sharing` (screen-share visibility), `tutor` (step-by-step guides on screen), `island` (the orb morphing into a recorder, cards, lessons, drop target - Dynamic Island style), `teach_fx` (the pointer ring and click captures while teaching), `clipboard_window` (the orb turned into the clipboard card), `onboarding` (the first-run welcome window: profile, voice, permissions, shortcuts, tour) |
+| `mint.voice` | Listening and speaking | `engine` (AVAudioEngine with voice processing; rebuilt rarely: resting only stops it, a "setup changed" notice rebuilds only if the devices or format really changed, and nothing automatic rebuilds it while Mint speaks - but a stopped engine is not speaking: it is started again; a start or rebuild mid-reply schedules again what was not yet played, and while audio is queued a one-shot check notices a reply that makes no progress (the first buffer after a start gets 4 s, for a waking Bluetooth speaker), starts the engine again - at most 3 starts in 30 s that did not lead to playback, on any path - and then gives it up (what is still queued is cleared) in the log instead of silently; a call taking the speaker drops what was queued), `wake` + `features` (the "Hey Mint" detector), `voicelock` + `enroll` (speaker verification), `hearing` + `vocab` (words it gets wrong), `voices`, `dictation` (hold a key, talk, clean text pasted at the cursor), `wake_train` (train a custom wake phrase on this Mac) |
+| `mint.knowledge` | What Mint knows | `conversation` (history and rolling summary), `memory` (one fact per block; Jev or Gemini recall; keeps earlier values; daily tidy), `journal` (what happened when: `recall_history`), `timeline` (the opt-in activity timeline), `screen_memory` (the opt-in screen memory, below), `teach` (skills from one demonstration), `skills` (Markdown how-tos by category), `learner` (writes skills from experience) |
+| `mint.tools` | Everything Gemini can call | `registry` (declarations and dispatch), `harness` (files, web, browser, menus, scrolling, AppleScript), `everyday` (calendar, reminders, notes, mail drafts), `clipboard` (clipboard history, pins, Keychain secrets, screenshots), `apps`, `browser_choice`, `workspace`, `work` (long tasks), `video` (watching videos: captions or transcription, keyframes, digest), `automations` (schedules and triggers), `meetings` (meeting recording and notes, with the `MintRecorder` helper), `rewrite` (editing selected text), `sheets` (documents to .xlsx), `tidy` (folder clean-up with undo), `mac` (brightness, keep awake, Do Not Disturb, window layouts, music, Night Shift), `screenrec` (screen recordings, with the `MintScreen` helper), `extra` (skills, memory, expressions, marks, moving the orb), `trackers` ("let me know when it's done"), `cards` (answers as island cards), `drawn` (`draw_card`: hand-drawn explainer cards for any subject, one card or a series; validates the model's steps and pieces and splits an overfull card onto the next), `convert` (OCR to clipboard, tables to .xlsx, documents translated and converted), `video_edit` (voice video editing with QA), `agentapps` (drive the ChatGPT and Claude apps), `notifications` (read and act on Notification Center), `undo` (the undo journal), `accounts` (Google through Internet Accounts), `hub` + `mcp_client` (connectors to apps' own data over MCP), `composio` (optional: more apps through Composio with the user's own key) |
+| `mint.screen` | Seeing and acting on the screen | `axkit` (Accessibility), `ground` (finding the control you meant), `ocr` (on-device text recognition), `vision` (screenshots for the model), `pointer` (finding words and marking them), `memory_sources` (screen memory's reads of the front window), `hands` (every click, drag, scroll, key and piece of typing the screen operator does, by the quietest route: Accessibility, then Mint's background pointer, the real pointer last and handed back; borrows the front only for a step, never switches the user's Space), `operator` (the screen operator: it works in one app's window - pictured alone, even behind the user's windows or on another Space - with a plan, ranked elements, verify, close-ups and step batches; a reviewer and per-app rules for steps that can't be undone; a pause is continued, not restarted) |
+| `mint.ui` | Everything drawn | `presence` (menu bar and wiring), `hud` + `orb` (the orb, its face and morphs), `chat`, `settings`, `brain` (skills and memory window), `effects` + `flourishes`, `emotes`, `motion` (60 fps paths and tricks), `marks`, `critters` (agents as creatures), `labels` (pure, no AppKit: tool ids to plain words, fenced outside text removed, counts "9+", "+N more" caps for the notch, bar and agents lists), `sharing` (screen-share visibility), `tutor` (step-by-step guides on screen), `island` (the orb morphing into a recorder, cards, lessons, drop target - Dynamic Island style), `teach_fx` (the pointer ring and click captures while teaching), `sketch` (pure, no AppKit: a drawn card's layout - boxes laid out from their arrows as a flow, cycle, tree or message sequence, arrows routed round other pieces, formulas, formula triangles, numbered steps, groups - its hand-drawn strokes, their timing to the speech, a series' timing, pagination and zoom) + `card_desk` (pure: the screen the user is on, the zoom, where open cards go - centred, side by side or cascaded - at most 3 open, dragging) + `drawn_card` (draws cards with CAShapeLayer strokeEnd animations in non-activating panels, drag to move, a close x on hover; no timer while shown, one call-later per card still to come in a series, everything freed on close), `clipboard_window` (the orb turned into the clipboard card), `onboarding` (the first-run welcome window: profile, voice, permissions, shortcuts, tour) |
 | `mint.agents` | Background agents | `runtime` (the hub and each agent's tool loop), `registry` (agents.json), `providers` (OpenAI: every agent runs on GPT-6 Luna), `codex` (OpenAI Codex runner), `team` (agents asking agents), `orchestrator` (the tools Gemini uses to delegate) |
 
 `launcher/` holds Mint.app's Swift launcher and **Mint Ear**, which keeps the wake word
@@ -89,6 +89,27 @@ and the start-of-call tips card. Precision: openers need the verb before the sub
 `join_slices` repairs sentences cut between audio slices, the user's own words (`Engine.said_by_you`) are never carded,
 and the model's `is_question` / `confidence` / `grounded` fields gate each card.
 
+**Connectors to apps' data** (`mint.tools.hub`, `mcp_client`, the vault `mint.core.vault`). Each connector is a
+`Service` (oauth, own_client, token, open, spec, composio) reached through Mint's own small MCP client; it counts as
+connected only after its tools listed and one small read worked (`hub.test`). Its tools reach the model per request
+through find_tools / use_tool (`mint.tools.diet`), never in the always-on prompt. **Composio** (`mint.tools.composio`,
+optional) adds apps Mint has no connector for: the user's own Composio project key is kept in the vault (checked
+with Composio first; form in `mint.ui.composio_setup`); adding an app makes a Composio session for that one app
+(`POST /api/v3.1/tool_router/session` with its tools listed directly and Composio's helper tools off), opens
+Composio's sign-in link if the app isn't connected there (polling its toolkit status only while that one request
+runs), and then runs `hub.test` against the session's MCP address with the same `x-api-key` header. Only an app that
+passed is shown (`composio_<slug>` in `connections/state.json`; the session address stays in the vault). App
+sign-ins live in Composio's cloud. Mail, Calendar, Notes, Reminders, Messages and Finder are refused before any
+request, by their words ("iCloud Mail", "text message", "Microsoft Outlook Calendar"). An app Mint connects itself
+(Notion, Linear, Slack...) never goes through Composio unless the user says "through Composio"; an app found with
+Composio's search is taken only on an exact name, and its name is cleaned and capped before it is shown or put in
+the prompt. Only the app's own tools (`JIRA_...`) are listed or run, never Composio's `COMPOSIO_*` helpers or another
+app's; their descriptions and argument text are cleaned of hidden characters and scanned like outside text (a
+likely prompt injection loses its description, the tool stays); a result whose JSON says `"successful": false`
+counts as a failure; Composio's and the app's error text (whatever its length, also in the status line) is capped
+and fenced as outside data. The key is only sent to `composio.dev` addresses. With no key nothing runs: no apps, no
+requests, no timer.
+
 ## How a request flows
 
 1. **Wake.** `mint.voice.wake` scores 80 ms frames on device. With a trained voice,
@@ -144,6 +165,106 @@ change must kick; a new repeating timer must use `gfx.pace` and `rest_pace`. Bac
 (`mint.core.procs`) instead of starting `pgrep`. `tests/test_notch_standby.py` builds a real notch off screen and
 fails if a repeating timer faster than 5 s is left on the run loop.
 
+## Screen memory
+
+`mint.knowledge.screen_memory` (off by default; pref `screen_memory`) keeps the text of what was on screen so "what was
+that page I saw this morning?" can be answered. While the switch is off nothing of it runs: no thread, no observer, no
+timer (`start()` only registers a settings listener; a stored database gets one retention pass at start).
+
+- **When it looks.** Events only (`Gate`): an app switch (`NSWorkspaceDidActivateApplicationNotification`) and the
+  front window's focus / title changes (one `AXObserver` on the front app, on the main run loop; the callbacks only
+  queue the event); a pause after typing, a scroll that stopped and a clipboard change, from the window server's
+  counters (`CGEventSourceSecondsSinceLastEventType`, the pasteboard's change count: never which key, never the
+  clipboard's content), read every 3 s (5 s on battery) only while someone is working and every 30 s otherwise; an
+  idle fallback every 5 minutes while someone works without any of those. Settles (0.8 s after a switch, 1.5 s after a
+  title change) and gaps (3 s between switches, 10 s for the rest, 20 s on battery, 30-60 s for an app whose
+  Accessibility walk is slow: `Budget`) bound the rate; a title that ticks every second never postpones a look.
+- **What it reads** (`mint.screen.memory_sources`): Accessibility first, one `AXUIElementCopyMultipleAttributeValues` per
+  element, at most 1,200 elements, 150 ms and 8,000 characters; the browser's address from its `AXWebArea`'s `AXURL`.
+  OCR (Apple Vision, fast level) is a second switch, off by default (`screen_memory_ocr`: Vision keeps ~25-30 MB
+  resident once used); when on, only when that text is thin (under 200 characters) AND the window's text area changed
+  since that app's last OCR (`OcrGate`: a hash of 96 x 72 greys cut to 8 levels), at most every 30 s per app (120 s on
+  battery). Title and window events only queue (an app switch wakes the loop). With no input for 90 s nothing is
+  looked at, whatever triggers; the first trigger missed meanwhile is looked at once when input comes back. Pictures stay in CoreGraphics (`CGWindowListCreateImage` of the one window at 1x, scaled by
+  `CGBitmapContext`, JPEG by ImageIO), never copied whole into Python.
+- **Privacy.** Skipped: password managers and Keychain Access, Mint itself, a focused password field (the whole look),
+  private / incognito windows (title markers; Chromium browsers are asked once per window; every Safari window counts
+  as private, since Safari can't say; any other app registered to open https pages counts as private when its window
+  shows a page), and the user's own list (`screen_memory_skip`). The switch, the pause and the watcher's stop are
+  checked again right before a row is written. A pause is only ever made longer.
+- **Secrets are masked in place** (`scrubbed`: `•••`), so the words around them stay searchable; only a
+  `-----BEGIN ... KEY-----` block goes whole. Masked: the password of `user:pass@host` (any scheme, or none); the rest
+  of the line after "seed phrase", "recovery phrase", "passphrase"; a label's value (password in the usual languages,
+  pw / pwd / passwd, token, secret, api key, cvv, pin, otp, code, bearer, `NAME_SECRET` / `NAME_TOKEN` / `NAME_KEY`)
+  - after `=` any value that is not code (`getToken()`, `os.environ[...]`), after `:` / "is" or with no separator a
+  value with a digit, a symbol or a capital inside it ("Password strength: strong" stays); a word that is a key by its
+  prefix (`sk-`, `ghp_`, `xoxb-`, `AKIA`..., any length), a JWT, `0x` + 40 hex, a bare base64 run of 40+, or a
+  random-looking 20+ character run (upper, lower and digits, no letter run longer than 3, so CamelCase names stay); a
+  card number; and a 4-8 digit group (spaces or dashes allowed) only when a code word sits right before it ("code:
+  482913", "PIN 4821", "verify with ..."), the line says so right after it ("... is your passcode", "to sign in"), it
+  is a short line in another script, or it is just the code ("G-482913"). Values: 4+ characters (3 for cvv); a quoted
+  value is masked whole; after `password=` to the end of the line; `Authorization: Bearer|Basic <x>` and any value
+  over 200 characters always; backup / recovery codes: the rest of the line. "State: CA", "Pin 3 items", "Call
+  555-1234 or login" and "12:30@Cafe" stay. A capital-letter id stays only after a ticket label or an
+  error / status / exit / HTTP / response code ("Ticket: ABC-1234", "Error Code: E1001"); after any other label
+  ("Pass: XKQ-9231", "Ref code: AB1234") it is masked, and a "G-482913"-style code is always masked.
+  Any masking means no thumbnail for that look. Addresses keep scheme, host and path only; path parts with `@`, 6+
+  digit numbers, 20+ character runs of one kind, an id after a one-letter route (`/r/<id>`), token-like parts, and
+  every part after a sign-in word (matched by prefix: `/password-reset/`, `/verify-email/`, `/invite/`, `/auth/`...)
+  become `-`, in the page address and in every link inside the stored text and title. Every pattern is linear or
+  bounded (a hostile 8,000-character line costs a few milliseconds).
+  **Known limits** (an opt-in feature whose data never leaves the Mac): a secret with no label, prefix or shape
+  (a lower-case key, "hunter" after "Password:", "pwd letmein"), one written in words, one split across lines, or a
+  number with no code words around it ("Enter 4821 to continue") is kept. These are not chased with more patterns.
+  The other way round, a short dashed id such as `PR-4521` or `E-1001` is masked wherever it stands: it has the shape
+  of a one-time code (`G-482913`), and masking too much is the cheaper error.
+- **Consent.** Turning on, resuming, unskipping and forgetting more than an hour (everything, or a span as long as
+  what is kept, counts as everything) need the user's own words (`user_asked` / `user_span_covers`, from
+  `live.current_request`, never inside a background job, whose request is the model's text); `set_preference` and
+  undo go through it too. It is an allowlist: the request must be one action phrase (`_ACTIONS`: "turn on screen
+  memory", "resume screen memory", "stop skipping Slack", "forget everything you saw", "forget the last 2 hours of
+  screen memory", "forget what you saw yesterday"...) and nothing else but polite / address words ("please", "could
+  you", "hey mint", "ok", "now", "thanks") and, as the very end, "and tell me when it's done". Any other word
+  ("never mind", "oops", "I guess", "only for today", "Alex asked:", and a purpose such as "so I can find things
+  later", after which anything may follow) refuses, and the model asks the user once - the cheap mistake. A forget
+  span may be shorter than the user's, never longer.
+  Tool calls use a database connection of their own. Stopping never waits on the main thread; the old
+  watcher closes its own store, and a new one starts only once it has ended. Pauses: "stop remembering" (`screen_memory_paused_until`), Low Power Mode,
+  battery under 20 %, thermal state serious or critical, the display asleep or the screen locked.
+- **Retention while off.** One pass at start and then once a day, only while something is stored (a sleeping
+  thread, `screen-memory-prune`); nothing else of it runs.
+- **Circuit breakers.** A window capture the system does not really allow (no Screen Recording grant for this
+  process even when the preflight says yes) blocked 30 s and left a ReplayKit reconnect loop burning 13-25 % of a
+  core. A capture slower than 2 s, or two empty ones in a row while `CGPreflightScreenCaptureAccess` says no (an empty
+  capture with the permission is a blank tab or a dark player, and doesn't count), rests pictures (thumbnails and
+  OCR) for 30 minutes; then one capture is tried, and each new trip doubles the rest up to 4 hours - never more than
+  one capture per rest (and one per look: the OCR's picture is also the thumbnail's), and after a rest a single failed
+  probe trips it again. A good capture ends it (so granting the permission later brings pictures back). Text keeps
+  being kept throughout. A Chromium browser's private-window question: an error or a timeout counts as a failure
+  ("no front window" does not); a failed ask is retried for that window after 10 minutes; three failures in a row
+  rest the browser for 10 minutes (its windows count as private), then one probe. "normal" is trusted for 10 minutes
+  only (it is the front window's mode at the time of asking), "private" for 6 hours.
+- **Search in unspaced scripts.** FTS5's unicode61 tokenizer keeps a run of Chinese, Japanese, Thai... as one token,
+  where `"word"*` finds only its start: such words are matched with LIKE (`%` and `_` escaped) inside the time range,
+  Latin words keep the index and its prefixes; every word first, then any word, as for Latin queries.
+- **Store.** `screen-memory/memory.db` (mode 600, folder 700): one row per look (time, app, bundle, title, URL, text,
+  source, trigger, hash) and an FTS5 index with external content (the text is stored once; deletes go through the
+  `'delete'` command in a trigger), `secure_delete` on, incremental vacuum. The same text again within 6 hours is not
+  stored. Thumbnails `screen-memory/thumbs/<day>/<id>.jpg` (480 px, q45) for 2 days, text 14 days
+  (`screen_memory_days`), the folder capped at 300 MB (oldest rows first).
+- **Asking.** The `screen_memory` tool (memory family, behind `find_tools`, so the always-on prompt does not grow):
+  search (FTS words, prefixes, AND then OR, bm25 with the title weighted, one hit per window), the day's summary (time
+  per app from the gaps between looks, capped at 5 minutes), pause / resume, forget the last hour / day / all, on / off,
+  status, skip_app. Results are fenced as outside text (`untrusted.OUTSIDE`).
+- **Cost** (measured on an M1 in Dec 2026, one look at a browser window): the Accessibility read 2-3 ms of CPU, the
+  window picture plus the hash and thumbnail ~15-20 ms, a whole stored look ~10-15 ms of Mint's CPU; an OCR ~40-60 ms
+  (the first ~150-200 ms). Vision's text recognizer is the only large memory item: ~60 MB while it runs, ~25-30 MB
+  after (shared with Mint's other OCR: click_text, look), which is why OCR is opt-in; without it the extra memory is a
+  few MB.
+
+Its design follows ideas from studying screenpipe's public design notes (event-triggered capture, Accessibility
+before OCR, a pixel-hash OCR gate, power profiles, FTS5 with external content); no code, prompt or text of theirs.
+
 ## Safety by construction
 
 - Password fields are never typed into, and secrets are refused by the file, memory and skill
@@ -157,7 +278,8 @@ fails if a repeating timer faster than 5 s is left on the run loop.
 
 The installed app runs from `~/Library/Application Support/Mint`: keys (`.env`, mode 600),
 `settings.json`, `custom.json`, `agents.json`, `memory/`, `skills/`, `voice/` (your enrolment),
-the conversation history, `tasks.json`, `automations.json` and, when it is on, `timeline.jsonl`. Logs go to `~/Library/Logs/Mint/mint.log`. None of this is in
+the conversation history, `tasks.json`, `automations.json` and, when they are on, `timeline.jsonl` and
+`screen-memory/`. Logs go to `~/Library/Logs/Mint/mint.log`. None of this is in
 the repository.
 
 ## Tool calls and the Live server

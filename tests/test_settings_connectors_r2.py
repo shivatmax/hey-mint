@@ -304,3 +304,26 @@ def test_clean_drops_other_apps_and_shared_status():
         "✓ Brave works: Brave is installed."
     assert "Chrome" in settings_connectors._clean({"name": "Google Chrome"}, "Google Chrome is installed")
     assert connectors.BY_ID["chrome"].bundles                                   # (the shared connector is real)
+
+
+def _quiet_window():
+    """A window whose page never starts the background app scan (deep_refresh): it counts as already running."""
+    win = _window()
+    win._connectors_ui = {"desc": "", "plan": None, "status": "", "msgs": {}, "deep_at": 0.0, "deep_busy": True,
+                          "all": False, "planning": False, "creating": False}
+    return win
+
+
+def test_composio_is_optional_and_says_where_sign_ins_live(fresh_prefs, theme, monkeypatch):
+    import threading
+    before = set(threading.enumerate())
+    for has_key, button in ((False, "Add your key"), (True, "Add an app")):
+        data = {"snap": {"custom": []}, "groups": {}, "real": [], "failed": {}, "composio_key": has_key}
+        monkeypatch.setattr(settings_window.SettingsWindow, "_facts_connectors", lambda self, d=data: d)
+        page = _build(_quiet_window(), data)
+        words, titles = " ".join(_texts(page.doc)), _titles(page.doc)
+        assert "Composio (optional)" in words and "Composio's cloud" in words
+        assert "Mail, Calendar, Notes, Reminders, Messages and Finder always stay on your Mac" in words
+        assert button in titles and ("Remove key" in titles) == has_key
+    new = [t for t in threading.enumerate() if t not in before and t.name.startswith("settings-")]
+    assert new == []                                                   # no background scan from this test

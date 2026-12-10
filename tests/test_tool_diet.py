@@ -469,3 +469,40 @@ def test_use_tool_takes_a_python_style_dict_and_names_the_arguments_otherwise(fu
     assert problem.startswith("NOT RUN") and "not valid JSON" in problem
     assert "instruction (required)" in problem and '"instruction"' in problem        # the names, and an example
     assert len(problem) < 700
+
+
+# --- a family's name is not a tool (11 Dec live: use_tool name="drawn sketches", the pack's heading) -----------------
+
+def test_use_tool_with_a_family_name_runs_its_only_tool(full):
+    tool_diet.live_tools(full)
+    tool_diet.find("draw a sketch")
+    args = {"title": "Sign-up", "steps": [{"say": "Sign up", "pieces": [{"type": "box", "label": "Sign up"}]}]}
+    for said in ("drawn sketches", "Drawn Sketches", "drawn cards: explaining with a hand-drawn sketch"):
+        name, inner, problem = tool_diet.unwrap("use_tool", {"name": said, "args": json.dumps(args)})
+        assert (name, problem) == ("draw_card", ""), (said, problem)
+        assert inner == args
+
+
+def test_use_tool_with_a_family_name_of_several_tools_names_them(full):
+    tool_diet.live_tools(full)
+    name, _, problem = tool_diet.unwrap("use_tool", {"name": "files", "args": "{}"})
+    assert name == "use_tool"
+    assert "'files' is a group of tools, not a tool" in problem
+    assert "read_file" in problem and "find_files" in problem
+
+
+def test_the_toolkit_heading_names_the_tools_to_call(full):
+    tool_diet.live_tools(full)
+    family = tool_diet.family_of("draw_card")
+    text = tool_diet.pack([family], "draw how sign-up works", budget=900)
+    heading = next(line for line in text.splitlines() if line.startswith("## "))
+    assert "draw_card" in heading and "use_tool name" in heading, heading
+
+
+def test_the_plan_rule_says_a_drawing_is_one_draw_card_call():
+    try:
+        from mint.core import config
+    except ImportError:
+        from mint import config
+    rule = next(line for line in config.SYSTEM_INSTRUCTION.split("\n\n") if "plan_task first" in line)
+    assert "one draw_card call" in rule and "no plan" in rule

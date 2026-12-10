@@ -17,6 +17,9 @@ How each service connects (SERVICES, best first):
                 wants (in its own header when it says so)
     open        an MCP server that needs no sign-in at all (one the user added by its address)
     spec        a connector the AI builder made from the app's API docs (hub_builder.py, api_spec.py)
+    composio    an app reached through Composio's hosted MCP server with the user's own Composio key, added only
+                after its live check passed (composio.py: "Jira (via Composio)"; never Mail, Calendar, Notes,
+                Reminders, Messages or Finder)
 
 A connector counts as connected only after a live read worked (`test`). Sign-ins are kept encrypted (vault.py);
 what is not secret (state, the tool list) is in ~/Library/Application Support/Mint/connections/state.json.
@@ -58,7 +61,7 @@ class Service:
     id: str
     name: str
     what: str                               # one line: what Mint can do with it
-    kind: str                               # oauth | own_client | token | spec
+    kind: str                               # oauth | own_client | token | spec | composio
     servers: tuple = ()                     # ((sub id, MCP URL), ...); tool names are "<sub>.<tool>"
     slug: str = ""                          # brands.py logo
     examples: tuple = ()
@@ -253,7 +256,14 @@ def _spec(cid: str) -> dict:
 
 def services() -> list[Service]:
     own = {s.id for s in SERVICES}
-    return list(SERVICES) + [s for s in built() if s.id not in own]
+    out = list(SERVICES) + [s for s in built() if s.id not in own]
+    try:                                         # apps added through Composio (state only: no network, no Keychain)
+        from mint.tools import composio
+        taken = {s.id for s in out}
+        out += [s for s in composio.services() if s.id not in taken]
+    except Exception:
+        log.debug("composio apps", exc_info=True)
+    return out
 
 
 def _norm(text: str) -> str:
@@ -343,10 +353,18 @@ def status(s: Service) -> str:
     return "off"
 
 
+def _vault_entry(s: Service, data: dict) -> dict:
+    """The vault entry that holds `s`'s sign-in: its own, or the Composio key for an app added through Composio."""
+    return (data.get("composio") if s.kind == "composio" else data.get(s.id)) or {}
+
+
 def _kept(s: Service, entry: dict) -> bool:
     """Whether a vault entry ({"auth": ..., "pasted": ...}) holds what `s` needs to read: a token for a token
-    connector (or a spec one that takes a key), an access or refresh token for a browser sign-in."""
+    connector (or a spec one that takes a key), an access or refresh token for a browser sign-in, the Composio
+    key for an app added through Composio (its entry is the "composio" one: _vault_entry)."""
     pasted = entry.get("pasted") or {}
+    if s.kind == "composio":
+        return bool(pasted.get("api_key"))
     if s.kind == "token" or (s.kind == "spec" and "token" in s.fields):
         return bool(pasted.get("token"))
     if s.kind in ("oauth", "own_client"):
@@ -362,7 +380,7 @@ def _sign_in_kept(s: Service) -> bool | None:
         data = vault._cache
         if data is None or vault._mtime() != vault._cache_at:
             return None
-        return _kept(s, data.get(s.id) or {})
+        return _kept(s, _vault_entry(s, data))
     except Exception:
         return None
 
@@ -448,6 +466,16 @@ def client(s: Service, sub: str = ""):
         pasted = vault.secrets(s.id) if s.fields else {}
         return api_spec.Client(_spec(s.id), pasted.get("token", ""), pasted.get("account", ""))
     sub = sub or s.servers[0][0]
+    if s.kind == "composio":                     # its MCP address comes from a Composio session (composio.py)
+        from mint.tools import composio
+        with _lock:
+            found = _clients.get((s.id, sub))
+            if found and time.time() - found[1] < IDLE_CLOSE:
+                _clients[(s.id, sub)] = (found[0], time.time())
+                return found[0]
+            made = composio.Client(sub)
+            _clients[(s.id, sub)] = (made, time.time())
+            return made
     url = dict(s.servers).get(sub)
     if not url:
         raise mcp_client.McpError(f"{s.name} has no part called '{sub}'")
@@ -477,6 +505,9 @@ def connect(name: str, say=None, opener=None, again: bool = False) -> str:
     if s is None:
         return (f"NOT DONE: no ready connector for '{name}'. connector action=build name={name} researches the app "
                 "and makes one.")
+    if s.kind == "composio":                     # its sign-in lives in Composio: the same path that added it
+        from mint.tools import composio
+        return composio.connect(s.servers[0][0], say=say, opener=opener)
     say = say or (lambda _t: None)
     if s.fields and not _pasted_ok(s):
         return (f"NOT DONE: {s.name} needs a one-time setup first. connector action=setup name={s.id} shows the "
@@ -595,10 +626,11 @@ def _in_time(jobs: dict, ends: float) -> dict:
     return dict(out)
 
 
-def test(name: str) -> tuple[bool, str]:
+def test(name, guide: bool = True) -> tuple[bool, str]:
     """List the tools of every part (all at once) and run one small read, within TEST_CAP seconds in all. Saves
-    the state either way."""
-    s = get(name)
+    the state either way. `name`: a connector's name, or the Service itself (one not listed yet: composio.py).
+    `guide`: start its guide (connector_guide) when it passed - composio.py does that itself, after its own check."""
+    s = name if isinstance(name, Service) else get(name)
     if s is None:
         return False, f"no connector called '{name}'"
     found, notes, broken = {}, [], {}
@@ -648,16 +680,22 @@ def test(name: str) -> tuple[bool, str]:
         _update(s.id, connected=True, signed_out=False, failing=False, tested_at=time.time(), last_error="",
                 tools={sub: [{k: v for k, v in t.items() if k != "raw"} for t in ts] for sub, ts in found.items()})
         try:                                     # its guide (connector_guide.py): made once, in the background
-            from mint.tools import connector_guide
-            connector_guide.ensure_later(s.id)
+            if guide:
+                from mint.tools import connector_guide
+                connector_guide.ensure_later(s.id)
         except Exception:
             log.debug("guide", exc_info=True)
         return True, f"{total} things it can do. " + " ".join(notes)
     except mcp_client.AuthNeeded as error:
         _update(s.id, signed_out=True, last_error=str(error)[:300])
+        if s.kind == "composio":                 # the Composio key, not an app sign-in: composio.py's own words
+            return False, str(error)
         return False, "the sign-in is missing or expired - connect it again"
     except mcp_client.McpError as error:
         _update(s.id, last_error=str(error)[:300], **({"failing": True} if state(s.id).get("connected") else {}))
+        if s.kind == "composio":                 # the server's words fenced; Mint's own Composio words as they are
+            from mint.tools import composio
+            return False, composio.error_words(error)
         return False, str(error)
     except vault.VaultError:
         return False, KEYCHAIN_WORDS
@@ -689,7 +727,7 @@ def reverify(live: bool = False, budget: float = RECHECK_BUDGET) -> dict[str, st
             _update(s.id, failing=True, last_error=KEYCHAIN_WORDS)
         return {s.id: status(s) for s in marked}
     for s in marked:
-        if not _kept(s, data.get(s.id) or {}):
+        if not _kept(s, _vault_entry(s, data)):
             _forget_clients(s.id)
             _update(s.id, signed_out=True, last_error=GONE_WORDS)
     if live:
@@ -740,6 +778,9 @@ def disconnect(name: str) -> str:
     s = get(name)
     if s is None:
         return f"NOT DONE: no connector called '{name}'."
+    if s.kind == "composio":                     # removed from Mint; its sign-in is in the user's Composio account
+        from mint.tools import composio
+        return composio.remove(s.id)
     if not vault.available():                    # nothing revoked at the app if Mint can't also delete it here
         return f"NOT DONE: {s.name} is still connected: {KEYCHAIN_WORDS}."
     try:
@@ -1054,22 +1095,35 @@ def call(full: str, args: dict | None = None) -> str:
     s = get(t["service"])
     try:
         result = client(s, t["sub"]).call(t["name"], args)
-    except mcp_client.AuthNeeded:
+    except mcp_client.AuthNeeded as error:
         _update(s.id, signed_out=True)
+        if s.kind == "composio":
+            return f"FAILED: {s.name}: {error}."
         return f"FAILED: the {s.name} sign-in expired. Ask the user to say 'connect {s.name}' (it opens the browser)."
     except mcp_client.McpError as error:
         if "not found" in str(error).lower() or "unknown tool" in str(error).lower():
             test(s.id)                          # the app changed its tools: read them again
-        return f"FAILED: {s.name} · {t['name']}: {_outside(str(error))}"
+        return f"FAILED: {s.name} · {t['name']}: {_server_words(s, error)}"
     except vault.VaultError:
         return f"FAILED: {s.name}: {KEYCHAIN_WORDS}."
     except (ValueError, OSError) as error:
-        return f"FAILED: {s.name} · {t['name']}: {_outside(str(error))}"
+        return f"FAILED: {s.name} · {t['name']}: {_server_words(s, error)}"
     text = result.text[:RESULT_MAX] or "(no text)"
     if result.is_error:
-        return f"FAILED: {s.name} · {t['name']}: {_outside(text[:1500])}"
+        return f"FAILED: {s.name} · {t['name']}: {_server_words(s, text[:1500])}"
     worked(s.id)
     return f"{s.name} · {t['name']}:\n{text}"
+
+
+def _server_words(s: Service, said) -> str:
+    """An app's error for the model: fenced as outside data (Composio apps: whatever its length, and Mint's own
+    Composio errors as they are - composio.error_words)."""
+    if s.kind == "composio":
+        from mint.tools import composio
+        if isinstance(said, BaseException):
+            return composio.error_words(said)
+        return composio.fenced(said, cap=1500)
+    return _outside(str(said))
 
 
 def worked(cid: str) -> None:
@@ -1138,7 +1192,11 @@ def status_text(name: str) -> str:
     if info.get("tools"):
         extra = f" {sum(len(v) for v in info['tools'].values())} tools."
     if info.get("last_error") and st != "connected":
-        extra += f" Last problem: {info['last_error'][:160]}"
+        if s.kind == "composio":                 # the server's words: fenced (Mint's own fixed words plain)
+            from mint.tools import composio
+            extra += f" Last problem: {composio.problem_words(info['last_error'])}"
+        else:
+            extra += f" Last problem: {info['last_error'][:160]}"
     return f"{s.name}: {words}. {s.what}{extra}"
 
 
@@ -1163,8 +1221,11 @@ action=connect name=<app> (e.g. "connect my Zepto", "add the Swiggy MCP"): Mint'
 finds the app's official MCP server and checks it; the user presses Connect there. Using a \
 connected app: find_tools with the app and the job, then use_tool with the tool's full name (e.g. \
 linear.list_issues). Reading runs at once; anything that changes, sends or deletes needs the user's request to \
-ask for it - otherwise say what it would do and ask. action=disconnect only when the user asks. The apps on this \
-Mac and how Mint drives their windows are a different thing: the apps tool."""
+ask for it - otherwise say what it would do and ask. action=disconnect only when the user asks. Composio (optional, \
+the user's own key; apps Mint has no connector for, e.g. HubSpot, Salesforce): action=setup name=composio opens \
+Mint's key form; then action=connect name="<app> through Composio". Mail, Calendar, Notes, Reminders, Messages \
+and Finder always stay local. The apps on this Mac and how Mint drives their windows are a different thing: the \
+apps tool."""
 
 
 def declarations():
@@ -1202,12 +1263,19 @@ def tool(args: dict) -> str:
         if action == "status":
             return status_text(name) if name else list_text()
         if action == "connect":
+            if name and not _exactly(name):
+                from mint.tools import composio
+                if composio.wants(name):         # "through Composio", or a Composio app with the user's key set
+                    return composio.connect_in_background(name)
             if name and not _exactly(name):      # not one of Mint's: the finder (official MCP server, by research)
                 opened = _open_finder(name)
                 if opened:
                     return opened
             return _connect_in_background(name)
         if action == "setup":
+            if _norm(name) == "composio":
+                from mint.ui import composio_setup
+                return composio_setup.start()
             from mint.ui import hub_setup
             return hub_setup.start(name)
         if action == "test":

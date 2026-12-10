@@ -331,6 +331,36 @@ def _no_addon_downloads(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _stop_switch_cleared():
+    """A test that says "stop" (session.stop_everything) leaves control.stopped() on - in the app it stays on until
+    the next request starts. A test is a new request: the switch is cleared after each one, so verify and the screen
+    operator in the same process are not told "STOPPED by the user" (11 Dec, a parallel CI run)."""
+    yield
+    try:
+        from mint.app import control
+    except ImportError:
+        return
+    control.resume()
+
+
+@pytest.fixture(autouse=True)
+def _conversation_offline(monkeypatch):
+    """The shared conversation memory never summarises in the background during a test (a summary is a Gemini call
+    in a thread, landing in whichever test runs then: 11 Dec, test_tool_storm's sessions, then test_never_silent
+    with its fake keys, hit the network guard), and what one test's sessions said is not pending in the next.
+    Tests of summarising make their own Memory() with their own HISTORY."""
+    try:
+        from mint.knowledge.conversation import memory
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(memory, "summarize_in_background", lambda: None)
+    yield
+    with memory._lock:
+        memory._pending, memory._pending_chars = [], 0.0
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_real_app_scan():
     """Building the Connectors page starts a deep scan that runs `sdef` (10 s timeout) on every app installed on
@@ -345,6 +375,51 @@ def _no_real_app_scan():
         return
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(connectors, "scripting_definition", lambda path: None)
+        yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_meeting_state():
+    """Meeting detection never reads this Mac for real: who holds the microphone and plays sound (CoreAudio), the
+    browsers' tabs (an Apple Event to the user's Chrome), the calendar, and the installed MintRecorder's
+    `meeting-status`. With real readings the run depended on the Mac: while the user was in a Google Meet, a lookup
+    whose test had ended (its fake undone) asked the real Chrome for its tabs - three guard hits put on
+    test_mint_lite_stability on CI-like `make ci` (11 Dec). Whole session, so a thread that outlives its test is
+    covered too. Tests of these readers fake what is under them (subprocess, _read_tabs...) themselves."""
+    try:
+        from mint.tools import meetings
+        from mint.voice import devices
+    except ImportError:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(devices, "mic_users", lambda exclude_pids=None: [])
+        mp.setattr(devices, "output_bundles", lambda: set())
+        mp.setattr(meetings, "_read_tabs", lambda name: [])
+        mp.setattr(meetings, "_calendar_title", lambda: "")
+        mp.setattr(meetings, "_recorder_json", lambda *args, timeout=5: {})
+        yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _chrome_spawn_guarded():
+    """meet_call.spawn starts Chrome with posix_spawn through ctypes, past the subprocess guard: the same check here
+    (a Chrome of a test needs --use-mock-keychain and its own profile, see system_guard.CHROME_TEST_FLAGS). Mint's own
+    web Chrome (cdp) gets the flag for the whole run."""
+    try:
+        from mint.app import meet_call
+        from mint.tools import cdp
+    except ImportError:
+        yield
+        return
+    real = meet_call.spawn
+
+    def spawn(args, fds=None):
+        system_guard.check_spawn(args)
+        return real(args, fds)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(meet_call, "spawn", spawn)
+        mp.setattr(cdp, "EXTRA_FLAGS", list(system_guard.CHROME_TEST_FLAGS))
         yield
 
 

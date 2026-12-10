@@ -5,6 +5,7 @@ press real keys: the hands, the screen and the brain are faked; what is checked 
 pixels to the screen, acting by element, the stop rules, the risky-step pause, the guards, Gemini's translation."""
 import threading
 import time
+import types
 
 import pytest
 
@@ -17,6 +18,7 @@ except ImportError:                      # the private layout
 def _shot(w=1280, h=800, scale=1.125, origin=(0.0, 0.0), elements=None):
     from PIL import Image
     shot = op.Shot(1, Image.new("RGB", (w, h), (200, 200, 200)), origin, scale, (w, h), 0, "Finder", "Done")
+    shot.pid = 4242                                         # the app it works in
     shot.elements = elements or []
     return shot
 
@@ -89,9 +91,9 @@ class FakeBrain:
 @pytest.fixture
 def rig(monkeypatch):
     done = []
-    monkeypatch.setattr(op, "capture", lambda display=None, desktop_only=False: _shot(
+    monkeypatch.setattr(op, "capture", lambda display=None, desktop_only=False, **k: _shot(
         elements=[(1, "button", "Delete", (10, 10), {}), (2, "button", "OK", (20, 20), {})]))
-    monkeypatch.setattr(op, "read_elements", lambda shot: None)
+    monkeypatch.setattr(op, "read_elements", lambda shot, **k: None)
     monkeypatch.setattr(op, "act", lambda a, shot: done.append(a) or f"did {a['action']}")
     monkeypatch.setattr(op, "SETTLE", 0)
     control = __import__(op.__name__.rsplit(".", 2)[0] + (".app.control" if ".screen." in op.__name__
@@ -113,6 +115,7 @@ def rig(monkeypatch):
 
 def test_runs_until_done(rig):
     r, done, _ = rig([{"action": "click", "x": 1, "y": 1}, {"action": "type", "text": "hi"},
+                      {"action": "done", "answer": "Typed it."},          # asked to check it first, once
                       {"action": "done", "answer": "Typed it."}])
     assert r.state == "done" and r.answer == "Typed it." and [a["action"] for a in done] == ["click", "type"]
 
@@ -186,7 +189,8 @@ def test_never_types_into_a_password_field(monkeypatch):
                                                            else ".fastinput"), fromlist=["type_unicode"])
     typed = []
     monkeypatch.setattr(fastinput, "type_unicode", lambda text, **k: typed.append(text))
-    monkeypatch.setattr(op, "_password_focused", lambda: True)
+    hands = __import__(op.__name__.rsplit(".", 1)[0] + ".hands", fromlist=["password_focused"])
+    monkeypatch.setattr(hands, "password_focused", lambda pid=None: True)
     said = op.act({"action": "type", "text": "hunter2"}, _shot())
     assert said.startswith("NOT TYPED") and typed == []
 
@@ -208,6 +212,9 @@ def test_wont_hide_or_quit_other_apps_unless_asked(monkeypatch):
 @pytest.fixture(autouse=True)
 def _on(monkeypatch):
     monkeypatch.setattr(op, "enabled", lambda: True)
+    hands = __import__(op.__name__.rsplit(".", 1)[0] + ".hands", fromlist=["front_pid"])
+    monkeypatch.setattr(hands, "front_pid", lambda: 4242)       # the app it works in is in front ...
+    monkeypatch.setattr(hands, "_hands_idle", lambda: 30.0)     # ... and nobody types on this Mac meanwhile
 
 
 def test_off_by_default_offers_nothing(monkeypatch):
@@ -331,8 +338,8 @@ def _control():
 def test_stop_said_while_thinking_is_kept(rig, monkeypatch):
     control = _control()
     monkeypatch.undo()                                       # the real stop switch, not the rig's
-    monkeypatch.setattr(op, "capture", lambda display=None, desktop_only=False: _shot())
-    monkeypatch.setattr(op, "read_elements", lambda shot: None)
+    monkeypatch.setattr(op, "capture", lambda display=None, desktop_only=False, **k: _shot())
+    monkeypatch.setattr(op, "read_elements", lambda shot, **k: None)
     done = []
     monkeypatch.setattr(op, "act", lambda a, shot: done.append(a) or "did")
     monkeypatch.setattr(op, "enabled", lambda: True)
@@ -372,7 +379,7 @@ def test_operate_stop_during_thinking_stops_before_acting(rig, monkeypatch):
     {"action": "menu", "path": "Chrome > Quit Google Chrome"},
     {"action": "drag", "element": 2, "to_x": 10, "to_y": 10}])  # onto Delete
 def test_risky_steps_pause_whatever_the_route(rig, monkeypatch, action):
-    def shot_with_boxes(display=None, desktop_only=False):
+    def shot_with_boxes(display=None, desktop_only=False, **k):
         return _shot(elements=[(1, "button", "Delete", (10, 10), {"box": (0, 0, 22.5, 22.5)}),
                                (2, "button", "OK", (100, 100), {"box": (100, 100, 20, 20)})])
     monkeypatch.setattr(op, "capture", shot_with_boxes)
@@ -469,7 +476,7 @@ def test_invalid_action_tells_the_model_why():
 def test_app_that_wont_open_counts_as_failed(monkeypatch):
     macos = __import__(op.__name__.rsplit(".", 2)[0] + (".tools.macos" if ".screen." in op.__name__ else ".macos"),
                        fromlist=["open_app"])
-    monkeypatch.setattr(macos, "open_app", lambda name: f"Could not open {name}.")
+    monkeypatch.setattr(macos, "open_app", lambda name, background=False: f"Could not open {name}.")
     monkeypatch.setattr(op.time, "sleep", lambda s: None)
     with pytest.raises(ValueError):
         op.act({"action": "open_app", "name": "Nope"}, _shot())
@@ -836,3 +843,440 @@ def test_round_10_browsers_and_chat_apps(app, title):
     shot = _shot()
     shot.app, shot.title = app, title
     assert "send" in op._risk_words({"action": "key", "keys": "return"}, shot)
+
+
+# --- T6: a pause is continued, a reviewer for steps that may commit something, per-app rules --------------------------
+
+def test_a_yes_continues_the_paused_run_with_what_it_knew(rig, monkeypatch):
+    llm = __import__("mint.core.llm", fromlist=["think"])
+    monkeypatch.setattr(llm, "think", lambda *a, **k: {"irreversible": True})
+    r, done, brain = rig([{"action": "type", "text": "hi"},
+                          {"action": "click", "element": 1, "thought": "press Delete"}])
+    assert r.state == "needs_user" and op._parked.get("brain") is brain and op._parked.get("run") is r
+    brain.actions = [{"action": "click", "element": 1, "thought": "press Delete"},
+                     {"action": "done", "answer": "Deleted it."}]
+    fastinput = __import__("mint.tools.fastinput", fromlist=["has_accessibility"])
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(op.threading, "Thread", lambda target, **k: types.SimpleNamespace(start=target))
+    monkeypatch.setattr(op, "_finish", lambda run: None)
+    monkeypatch.setattr(op, "_run", None)
+    op.start("", confirm="yes")
+    assert r.state == "done" and [a["action"] for a in done] == ["type", "click"] and not op._parked
+
+
+def test_an_answer_to_its_question_reaches_the_same_brain(rig, monkeypatch):
+    r, _, brain = rig([{"action": "ask", "question": "Which folder?"}])
+    recorded = []
+    brain.record = recorded.append
+    brain.actions = [{"action": "done", "answer": "Saved in Work."}]
+    fastinput = __import__("mint.tools.fastinput", fromlist=["has_accessibility"])
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(op.threading, "Thread", lambda target, **k: types.SimpleNamespace(start=target))
+    monkeypatch.setattr(op, "_finish", lambda run: None)
+    monkeypatch.setattr(op, "_run", None)
+    op.start("", confirm="the Work folder")
+    assert r.state == "done" and recorded[0] == "The user answered: the Work folder"
+
+
+def test_a_new_request_doesnt_continue_an_old_pause(rig):
+    rig([{"action": "ask", "question": "Which folder?"}])
+    assert op._resumable("open Safari", "yes") is None and op._resumable("", "") is None
+
+
+def _review_shot(label):
+    s = _shot(elements=[(1, "button", label, (10, 10), {})])
+    s.app, s.title = "Shop", "Cart"
+    return s
+
+
+@pytest.mark.parametrize("verdict,pauses", [({"irreversible": False}, False), ({"irreversible": True}, True),
+                                            (None, True)])        # no clear answer: fails closed
+def test_a_step_that_may_commit_something_is_reviewed(monkeypatch, verdict, pauses):
+    llm = __import__("mint.core.llm", fromlist=["think"])
+    asked = []
+    monkeypatch.setattr(llm, "think", lambda prompt, **k: asked.append(prompt) or verdict)
+    words = op._review({"action": "click", "element": 1}, _review_shot("Place your order"), op.Run("buy socks"))
+    assert bool(words) is pauses and "Place your order" in asked[0] and "buy socks" in asked[0]
+
+
+def test_the_reviewer_is_asked_only_about_steps_that_sound_like_committing(monkeypatch):
+    llm = __import__("mint.core.llm", fromlist=["think"])
+    monkeypatch.setattr(llm, "think", lambda *a, **k: pytest.fail("asked about a harmless step"))
+    assert op._review({"action": "click", "element": 1}, _review_shot("Bold"), op.Run("bold it")) == set()
+
+
+def test_a_never_app_stops_the_run_and_an_ask_app_asks_once(rig, monkeypatch):
+    prefs = __import__("mint.core.prefs", fromlist=["get"])
+    monkeypatch.setattr(prefs, "get", lambda key, *a: {"Finder": "never"} if key == "operator_apps" else None)
+    r, done, _ = rig([{"action": "type", "text": "hi"}])
+    assert r.state == "failed" and "doesn't let" in r.answer and not done
+    monkeypatch.setattr(prefs, "get", lambda key, *a: {"Finder": "ask"} if key == "operator_apps" else None)
+    r, done, _ = rig([{"action": "type", "text": "hi"}])
+    assert r.state == "needs_user" and not done
+    run = op.Run("x")
+    run.approved_step = (frozenset({"work in Finder"}), "anything")
+    assert op._approved(run, {"work in Finder"}, "type|...") and "Finder" in run.apps_ok
+
+
+# --- T5: a plan the user can see, and what worked per app --------------------------------------------------------
+
+def test_the_plan_and_its_step_show_on_the_notch(rig, monkeypatch):
+    seen = {}
+
+    def act(a, shot):
+        seen["snap"] = op.snapshot()
+        return "ok"
+    monkeypatch.setattr(op, "act", act)
+    r = op.Run("make a list")
+    r.target_pid = None
+    brain = FakeBrain([{"action": "click", "x": 1, "y": 1, "plan": ["Open Notes", "New note", "Type the list"],
+                        "plan_step": 2}, {"action": "done", "answer": "ok"}])
+    monkeypatch.setattr(op, "_brain", lambda goal: brain)
+    monkeypatch.setattr(op, "_run", r)
+    op._loop(r)
+    snap = seen["snap"]
+    assert snap["plan"] == ["Open Notes", "New note", "Type the list"] and snap["plan_at"] == 2
+    assert snap["step"] == "New note"
+
+
+def test_what_worked_is_remembered_per_app_without_what_was_typed(monkeypatch, tmp_path):
+    monkeypatch.setattr(op, "_memory_file", lambda: tmp_path / "what-worked.json")
+    monkeypatch.setattr(op, "_app_name", lambda pid: "Notes")
+    r = op.Run("make a shopping list")
+    r.steps = ["1. new note -> click -> clicked “New Note” (accessibility; confirmed)",
+               "2. the list -> type -> typed 14 characters (accessibility; confirmed)",
+               "3. check -> verify -> CHECKED: yes - “milk” shows"]
+    op._remember_run(r)
+    saved = (tmp_path / "what-worked.json").read_text()
+    assert "New Note" in saved and "typed into the field" in saved and "14 characters" not in saved
+    goal = op._goal_with_memory(op.Run("make a todo list"))
+    assert goal.startswith("make a todo list") and "Earlier in Notes" in goal and "New Note" in goal
+
+
+def test_the_memory_keeps_a_few_runs_per_app_and_drops_old_apps(monkeypatch, tmp_path):
+    monkeypatch.setattr(op, "_memory_file", lambda: tmp_path / "what-worked.json")
+    monkeypatch.setattr(op, "MEMORY_APPS", 3)
+    for i in range(6):
+        monkeypatch.setattr(op, "_app_name", lambda pid, i=i: f"App{i % 4}")
+        r = op.Run(f"job {i}")
+        r.steps = [f"1. x -> click -> clicked “B{i}” (accessibility)"]
+        op._remember_run(r)
+    data = op._load_memory()
+    assert len(data) == 3 and all(len(v) <= op.MEMORY_PER_APP for v in data.values())
+
+
+def test_the_memory_never_keeps_what_a_field_holds(monkeypatch, tmp_path):
+    monkeypatch.setattr(op, "_memory_file", lambda: tmp_path / "m.json")
+    monkeypatch.setattr(op, "_app_name", lambda pid: "Notes")
+    r = op.Run("add jam")
+    r.steps = ["1. x -> steps -> 1. click: clicked “Dear Alex, the salary figures are 120k” (accessibility) | 2. ..."]
+    op._remember_run(r)
+    saved = (tmp_path / "m.json").read_text()
+    assert "salary" not in saved and "a field" in saved
+
+
+def test_done_after_changing_something_is_checked_first_once(rig):
+    r, done, brain = rig([{"action": "type", "text": "buy stamps"}, {"action": "done", "answer": "Added it."},
+                          {"action": "verify", "text": "buy stamps"}, {"action": "done", "answer": "Added it."}])
+    assert r.state == "done" and [a["action"] for a in done] == ["type", "verify"]
+    assert any("before saying done" in n for n in brain.notes)
+
+
+def test_a_second_done_is_taken_when_it_cant_check(rig):
+    r, done, _ = rig([{"action": "type", "text": "x"}, {"action": "done", "answer": "a"},
+                      {"action": "done", "answer": "Typed; it can't be checked from here."}])
+    assert r.state == "done" and r.answer.startswith("Typed")
+
+
+def test_typing_after_a_check_in_a_batch_still_needs_a_check(rig, monkeypatch):
+    calls = iter(["1. verify: CHECKED: yes - “a” shows | 2. type: typed 1 characters", "CHECKED: yes - ok"])
+    monkeypatch.setattr(op, "_act_steps", lambda a, shot, run, gen: next(calls))
+    r, _, brain = rig([{"action": "steps", "steps": [{"action": "verify", "text": "a"},
+                                                     {"action": "type", "text": "b"}]},
+                       {"action": "done", "answer": "ok"}, {"action": "done", "answer": "ok"}])
+    assert any("before saying done" in n for n in brain.notes)
+
+
+def test_a_look_between_two_tries_keeps_the_retry_a_retry(rig, monkeypatch):
+    hands = __import__(op.__name__.rsplit(".", 1)[0] + ".hands", fromlist=["new_step"])
+    cleared = []
+    monkeypatch.setattr(hands, "new_step", lambda pid: cleared.append(pid))
+    rig([{"action": "click", "x": 1, "y": 1}, {"action": "verify", "text": "sent"},
+         {"action": "click", "x": 1, "y": 1}])
+    assert cleared == []                           # clicks never clear it; the verify doesn't either
+
+
+def test_a_check_quoting_a_bar_still_counts():
+    import re
+    result = "1. type: typed 3 characters | 2. verify: CHECKED: yes - “a | b” shows (in the picture)"
+    last = re.split(r" \| (?=\d+\. \w+: )", result)[-1]
+    assert re.match(r"(?:\d+\. verify: )?CHECKED: yes", last)
+
+
+def test_a_retry_a_little_off_or_by_element_is_still_a_retry(rig, monkeypatch):
+    hands = __import__(op.__name__.rsplit(".", 1)[0] + ".hands", fromlist=["new_step"])
+    cleared = []
+    monkeypatch.setattr(hands, "new_step", lambda pid: cleared.append(pid))
+    rig([{"action": "click", "x": 500, "y": 300}, {"action": "click", "x": 502, "y": 301},
+         {"action": "click", "element": 1}])
+    assert cleared == []                           # hands decides by the place; nothing cleared between clicks
+    rig([{"action": "click", "x": 500, "y": 300}, {"action": "type", "text": "hi"}])
+    assert cleared == [4242]                       # typing in between: a later click there is a new one
+
+
+# --- 10 Dec: an app on another desktop is asked about first; saved data decides a check --------------------------
+
+def test_an_app_out_of_reach_on_another_desktop_is_asked_about_first(rig, monkeypatch):
+    monkeypatch.setattr(op, "_out_of_reach", lambda pid: True)
+    monkeypatch.setattr(op, "_app_name", lambda pid: "Notes")
+    r, done, _ = rig([{"action": "click", "x": 1, "y": 1}])
+    assert r.state == "needs_user" and "another desktop" in r.answer and not done and op._parked.get("why") == "space"
+
+
+@pytest.mark.parametrize("answer,forwarded,state", [("yes", True, "done"), ("no thanks", False, "stopped")])
+def test_the_answer_about_another_desktop(rig, monkeypatch, answer, forwarded, state):
+    monkeypatch.setattr(op, "_out_of_reach", lambda pid: True)
+    monkeypatch.setattr(op, "_app_name", lambda pid: "Notes")
+    r, done, brain = rig([{"action": "click", "x": 1, "y": 1}])
+    hands = __import__(op.__name__.rsplit(".", 1)[0] + ".hands", fromlist=["_forward"])
+    came = []
+    monkeypatch.setattr(hands, "_forward", lambda pid: came.append(pid) or True)
+    monkeypatch.setattr(op, "_out_of_reach", lambda pid: False)       # in front now
+    brain.actions = [{"action": "done", "answer": "Made it."}]
+    fastinput = __import__("mint.tools.fastinput", fromlist=["has_accessibility"])
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(op.threading, "Thread", lambda target, **k: types.SimpleNamespace(start=target))
+    monkeypatch.setattr(op, "_finish", lambda run: None)
+    monkeypatch.setattr(op, "_run", None)
+    op.start("", confirm=answer)
+    assert bool(came) is forwarded and r.state == state
+
+
+def test_a_reminder_only_typed_is_not_checked_as_saved(monkeypatch):
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"label": "title", "value": "buy stamps"}]}       # typed in the window, not saved
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: False)
+    assert op._verify({"text": "buy stamps"}, shot).startswith("CHECKED: no")
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: True)
+    assert op._verify({"text": "buy stamps"}, shot).startswith("CHECKED: yes")
+
+
+# --- T9: guided walkthroughs - Mint points, the user does it -------------------------------------------------------
+
+def test_show_me_how_points_at_each_step_and_never_acts(rig, monkeypatch):
+    shown, waited = [], []
+    monkeypatch.setattr(op, "_show_step", lambda a, shot, thought: shown.append((a["action"], thought)) or "SHOWN.")
+    monkeypatch.setattr(op, "_wait_for_user", lambda run, gen, **k: waited.append(1) or "The user did something.")
+    r = op.Run("show me how to turn on dark mode")
+    r.guide = bool(op._GUIDE_WORDS.search(r.goal))
+    brain = FakeBrain([{"action": "click", "x": 1, "y": 1, "thought": "Click Appearance"},
+                       {"action": "click", "element": 1, "thought": "Click Delete"},           # risky - but only shown
+                       {"action": "done", "answer": "That's it."}])
+    monkeypatch.setattr(op, "_brain", lambda goal: brain)
+    done = []
+    monkeypatch.setattr(op, "act", lambda a, shot: done.append(a) or "did")
+    op._loop(r)
+    assert r.guide and r.state == "done" and done == [] and len(waited) == 2
+    assert shown == [("click", "Click Appearance"), ("click", "Click Delete")]
+
+
+def test_waiting_for_the_user_ends_after_they_act_and_pause():
+    seq = iter([5.0, 0.1, 0.2, 0.8, 1.5])          # idle, they click, keep going, then pause
+    clock = iter(range(0, 1000))
+    said = op._wait_for_user(op.Run("x"), __import__("mint.app.control", fromlist=["generation"]).generation(),
+                             idle=lambda: next(seq), sleep=lambda s: None, clock=lambda: next(clock))
+    assert said.startswith("The user did something")
+
+
+@pytest.mark.parametrize("answer", ["ok what does that mean?", "sure, why do you need it", "fine but only for a second"])
+def test_a_yes_that_isnt_plain_asks_again_about_another_desktop(rig, monkeypatch, answer):
+    monkeypatch.setattr(op, "_out_of_reach", lambda pid: True)
+    monkeypatch.setattr(op, "_app_name", lambda pid: "Notes")
+    r, _, _ = rig([{"action": "click", "x": 1, "y": 1}])
+    hands = __import__(op.__name__.rsplit(".", 1)[0] + ".hands", fromlist=["_forward"])
+    monkeypatch.setattr(hands, "_forward", lambda pid: pytest.fail("brought forward without a plain yes"))
+    fastinput = __import__("mint.tools.fastinput", fromlist=["has_accessibility"])
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(op, "_run", None)
+    said = op.start("", confirm=answer)
+    assert "yes or no" in said and op._parked.get("why") == "space"
+
+
+def test_a_guided_step_takes_its_box_down_when_it_ends(rig, monkeypatch):
+    cleared = []
+    monkeypatch.setattr(op, "_show_step", lambda a, shot, thought: "SHOWN.")
+    monkeypatch.setattr(op, "_wait_for_user", lambda run, gen, **k: "The user did something.")
+    monkeypatch.setattr(op, "_clear_guide", lambda: cleared.append(1))
+    r = op.Run("show me how")
+    r.guide = True
+    monkeypatch.setattr(op, "_brain", lambda goal: FakeBrain([{"action": "click", "x": 1, "y": 1},
+                                                              {"action": "click", "x": 2, "y": 2}]))
+    op._loop(r)
+    assert len(cleared) == 2
+
+
+def test_a_window_label_in_reminders_is_checked_in_the_window_not_the_saved_data(monkeypatch):
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"role": "AXStaticText", "label": "Completed", "value": ""}]}
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: False)         # no reminder is called "Completed"
+    assert op._verify({"text": "Completed"}, shot).startswith("CHECKED: yes")
+
+
+def test_a_typed_reminder_field_is_still_not_saved(monkeypatch):
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"role": "AXTextField", "label": "", "value": "buy stamps"}]}
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: False)
+    assert op._verify({"text": "buy stamps"}, shot).startswith("CHECKED: no")
+
+
+def test_gone_is_judged_by_the_window_when_the_saved_data_has_nothing(monkeypatch):
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"role": "AXStaticText", "label": "Today", "value": ""}]}
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: True)
+    assert op._verify({"text": "buy stamps", "gone": True}, shot).startswith("CHECKED: no")
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: False)
+    assert op._verify({"text": "buy stamps", "gone": True}, shot).startswith("CHECKED: yes")
+    shot.inv = {"elements": [{"role": "AXStaticText", "label": "Today", "value": ""},
+                             {"role": "AXStaticText", "label": "buy stamps", "value": ""}]}
+    assert op._verify({"text": "buy stamps", "gone": True}, shot).startswith("CHECKED: no")
+
+
+def test_an_old_runs_cleanup_never_removes_the_next_runs_escape_monitor(monkeypatch):
+    import sys
+    queue, monitors = [], []
+    fake_appkit = types.SimpleNamespace(NSEventMaskKeyDown=1, NSEvent=types.SimpleNamespace(
+        addGlobalMonitorForEventsMatchingMask_handler_=lambda mask, h: monitors.append("m") or f"m{len(monitors)}",
+        removeMonitor_=lambda m: monitors.remove("m")))
+    monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)
+    helper = types.SimpleNamespace(callAfter=lambda f, *a: queue.append((f, a)))
+    monkeypatch.setitem(sys.modules, "PyObjCTools.AppHelper", helper)
+    monkeypatch.setattr(sys.modules["PyObjCTools"], "AppHelper", helper, raising=False)
+    monkeypatch.setattr(op, "_escape", [None, None])
+    one, two = op.Run("a"), op.Run("b")
+    op._escape_stops(True, one)
+    op._escape_stops(True, two)          # the user stopped run one and started run two at once
+    op._escape_stops(False, one)         # run one's thread finishes late
+    for f, a in queue:
+        f(*a)
+    assert monitors == ["m"]             # run two still has its Escape
+    queue.clear()
+    op._escape_stops(False, two)
+    for f, a in queue:
+        f(*a)
+    assert monitors == []
+
+
+def test_a_step_with_nothing_to_point_at_says_so(monkeypatch):
+    from mint.ui import effects
+    monkeypatch.setattr(effects.fx, "highlight_focused", lambda **k: False)
+    shot = _shot()
+    assert "words only" in op._show_step({"action": "type", "text": "hi"}, shot, "Type hi")
+
+
+def test_a_completed_reminder_counts_as_saved_but_as_gone_from_the_open_list(monkeypatch):
+    asked = []
+
+    def run(cmd, **k):
+        asked.append(cmd[-1])
+        return types.SimpleNamespace(returncode=0, stdout="" if "completed is false" in cmd[-1] else "buy stamps\n")
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", run)
+    assert op._saved_in_app("Reminders", "buy stamps") is True                   # done, but saved
+    assert op._saved_in_app("Reminders", "buy stamps", gone=True) is False       # no longer on the open list
+
+
+def test_a_long_typed_reminder_cut_short_in_the_field_is_still_not_saved(monkeypatch):
+    title = "call the plumber about the kitchen sink leak before the weekend and ask for a quote please"
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"role": "AXTextField", "label": "", "value": title[:80]}]}     # the tree keeps 80
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: False)
+    monkeypatch.setattr(op, "_read_picture", lambda shot: [title])
+    assert op._verify({"text": title}, shot).startswith("CHECKED: no")
+
+
+def test_saved_data_counts_only_whole_words(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: types.SimpleNamespace(returncode=0,
+                                                                                    stdout="payment due, unpaid bill\n"))
+    assert op._saved_in_app("Reminders", "pay") is False                 # "pay" only inside other words
+    assert op._saved_in_app("Reminders", "payment due") is True
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: types.SimpleNamespace(returncode=0, stdout="\n"))
+    assert op._saved_in_app("Notes", "milk") is False
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: types.SimpleNamespace(returncode=1, stdout=""))
+    assert op._saved_in_app("Notes", "milk") is None
+
+
+def test_the_saved_data_is_asked_with_the_text_tidied(monkeypatch):
+    import subprocess
+    asked = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: asked.append(cmd[-1]) or
+                        types.SimpleNamespace(returncode=0, stdout="buy milk\n"))
+    assert op._saved_in_app("Reminders", " buy  milk \n") is True
+    assert 'contains "buy milk"' in asked[0]
+
+
+def test_a_typed_field_is_not_checked_as_done_when_the_saved_data_cannot_be_asked(monkeypatch):
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"role": "AXTextField", "label": "", "value": "buy milk", "focused": True}]}
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: None)
+    said = op._verify({"text": "buy milk"}, shot)
+    assert not said.startswith("CHECKED: yes") and "saved" in said
+    shot.app = "TextEdit"                                   # no saved data to ask: the window decides as before
+    assert op._verify({"text": "buy milk"}, shot).startswith("CHECKED: yes")
+
+
+def test_words_in_scripts_without_spaces_are_found_inside_longer_text(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: types.SimpleNamespace(returncode=0, stdout="买牛奶\n"))
+    assert op._saved_in_app("Reminders", "牛奶") is True
+    shot = _shot()
+    shot.app = "Preview"
+    shot.inv = {"elements": [{"role": "AXStaticText", "label": "买牛奶", "value": ""}]}
+    assert op._verify({"text": "牛奶"}, shot).startswith("CHECKED: yes")
+
+
+def test_a_saved_reminder_row_still_checks_yes_when_reminders_cannot_be_asked(monkeypatch):
+    shot = _shot()
+    shot.app = "Reminders"
+    shot.inv = {"elements": [{"role": "AXTextField", "label": "", "value": "buy milk", "focused": False}]}
+    monkeypatch.setattr(op, "_saved_in_app", lambda app, text, gone=False: None)
+    assert op._verify({"text": "buy milk"}, shot).startswith("CHECKED: yes")          # a row in the list
+    shot.inv["elements"][0]["focused"] = True                                         # still being typed
+    said = op._verify({"text": "buy milk"}, shot)
+    assert said.startswith("CHECKED: unsure") and "Return" not in said
+
+
+def test_done_after_an_unsure_check_says_it_could_not_confirm(rig, monkeypatch):
+    monkeypatch.setattr(op, "act", lambda a, shot: "CHECKED: unsure - couldn't be asked" if a["action"] == "verify"
+                        else f"did {a['action']}")
+    r, _, _ = rig([{"action": "type", "text": "buy milk", "thought": "type it"},
+                   {"action": "verify", "text": "buy milk"},
+                   {"action": "done", "answer": "Added buy milk."},
+                   {"action": "verify", "text": "buy milk"},
+                   {"action": "done", "answer": "Added buy milk."}])
+    assert r.state == "done" and "confirm" in r.answer.lower()
+
+
+def test_whole_words_hold_for_accented_and_cyrillic_text():
+    assert not op._whole("оплата").search("неоплата")
+    assert not op._whole("café").search("cafés")
+    assert op._whole("牛奶").search("买牛奶")
+
+
+def test_whole_words_never_miss_korean_arabic_or_hindi_text():
+    assert op._whole(op._norm("우유")).search(op._norm("우유를 사기"))
+    assert op._whole(op._norm("حليب")).search(op._norm("الحليب"))
+    assert op._whole(op._norm("की")).search(op._norm("कीमत की"))
+
+
+def test_decomposed_accents_match_precomposed_ones():
+    import unicodedata
+    screen = unicodedata.normalize("NFD", "Café menu")
+    assert op._whole(op._norm("café")).search(op._norm(screen))
+    assert not op._whole(op._norm("café")).search(op._norm(unicodedata.normalize("NFD", "cafés")))

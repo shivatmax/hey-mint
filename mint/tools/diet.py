@@ -107,10 +107,10 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("undo", "calc")},
     "memory: remembering, changing and forgetting facts, and what happened before": {
         "label": "remembering and the past",
-        "tools": ("remember", "update_memory", "forget", "recall_history"),
+        "tools": ("remember", "update_memory", "forget", "recall_history", "screen_memory"),
         "words": "remember forget memory memories know about me my name wife manager prefer changed wrong "
-                 "yesterday last week earlier before history what did we",
-        "prompts": ("guides.MEMORY", "journal")},
+                 "yesterday last week earlier before history what did we saw seen remembering",
+        "prompts": ("guides.MEMORY", "journal", "screen_memory")},
     "multi-step tasks: changing the plan, pausing, resuming": {
         "label": "changing a plan",
         "tools": ("task",),
@@ -225,7 +225,8 @@ FAMILIES: dict[str, dict] = {
         "tools": ("ask_apps", "connector", "app_data"),
         "words": ("connector connect integration integrate service account sign in linear notion jira confluence "
                   "todoist airtable sentry canva google gmail drive docs sheets calendar slack github build "
-                  "issues tickets progress blocked backlog sprint project status workspace relearn"),
+                  "issues tickets progress blocked backlog sprint project status workspace relearn composio hubspot "
+                  "salesforce clickup"),
         "prompts": ("connector_agent", "hub")},
     "apps on this Mac (the app map)": {
         "label": "apps",
@@ -273,6 +274,13 @@ FAMILIES: dict[str, dict] = {
                  "screen share hide visible speak talk chat mic microphone theme color pink purple position "
                  "language reply hindi setting preference spoken",
         "prompts": ("guides.SETTINGS", "extra_tools.SHOWING", "extra_tools.EXPRESSIVE", "cards")},
+    "drawn cards: explaining with a hand-drawn sketch": {
+        "label": "drawn sketches",
+        "hint": "explain visually: a sketch of where to click, a small flow diagram, a checklist with progress",
+        "tools": ("draw_card",),
+        "words": "draw drawn sketch diagram flowchart flow whiteboard explain explainer illustrate visually picture "
+                 "walk through steps process how works checklist progress job card",
+        "prompts": ("drawn",)},
     "rewriting selected text": {
         "label": "rewriting text",
         "tools": ("edit_selection",),
@@ -523,7 +531,7 @@ def _sources() -> dict:
     from mint.agents import orchestrator
     from mint.app import meet_call, tasks
     from mint.core import guides
-    from mint.knowledge import journal, teach
+    from mint.knowledge import journal, screen_memory, teach
     from mint.screen import operator as screen_operator
     from mint.tools import (
         agentapps,
@@ -537,6 +545,7 @@ def _sources() -> dict:
         connector_maker,
         convert,
         copilot,
+        drawn,
         file_ops,
         handoff,
         hub,
@@ -964,7 +973,9 @@ def pack(groups: list[str], about: str = "", budget: int = PACK_BUDGET, again: b
         info = FAMILIES[family]
         share = (budget - used) // (len(groups) - i)
         spent = 0
-        title = f"\n## {info.get('label') or family}"
+        callable_ = [n for n in info["tools"] if n in _all() and not (enabled() and n in CORE)]
+        title = f"\n## {info.get('label') or family}" + (
+            f" (a group, not a tool - use_tool name: {', '.join(callable_[:6])})" if callable_ else "")
         out.append(title)
         spent += len(title)
         text = guide(family)
@@ -1098,6 +1109,13 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
         app_tool = _connected_call(inner, raw)
         if app_tool is not None:
             return app_tool
+    if inner not in known and (family := _family_named(inner)):
+        tools_of = [n for n in FAMILIES[family]["tools"] if n in known and n not in BRIDGE]
+        if len(tools_of) != 1:
+            return name, args, (f"'{inner}' is a group of tools, not a tool. Call one of them by its name: "
+                                f"{', '.join(tools_of) or 'find_tools with the job in a few words'}.")
+        log.info("use_tool %r taken for %s (its group's name)", inner, tools_of[0])
+        inner = tools_of[0]
     if inner not in known:
         near = difflib.get_close_matches(inner, list(known), n=3, cutoff=0.6)
         return name, args, (f"There is no tool called '{inner}'."
@@ -1131,6 +1149,16 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
         _after[inner] = f"\n[How {inner} is used, for next time: {guide(family)[:GUIDE_MAX]}]"
     _remember(inner)
     return inner, inner_args, ""
+
+
+def _family_named(text: str) -> str:
+    """The family a use_tool `name` names by its label or its full name ("drawn sketches", the toolkit's heading,
+    11 Dec live), '' when it names none."""
+    said = " ".join(text.lower().replace("_", " ").split()).strip(" .:#")
+    for family, info in FAMILIES.items():
+        if said and said in (family.lower(), str(info.get("label") or "").lower()):
+            return family
+    return ""
 
 
 READ_FIRST = {"meetings and Google Meet calls"}

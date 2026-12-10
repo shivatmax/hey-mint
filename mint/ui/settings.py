@@ -256,7 +256,8 @@ SEARCH = [
     ("storage", "permissions", "Permissions & Privacy ▸ Permissions", "permission permissions accessibility "
                                                                        "screen recording microphone allow"),
     ("storage", "", "Permissions & Privacy ▸ Mint folder, clipboard, timeline", "folder storage clipboard "
-                                                                                 "timeline privacy screenshots"),
+                                                                                 "timeline privacy screenshots "
+                                                                                 "screen memory remember"),
     ("usage", "", "Usage", "usage tokens limits cost"),
     ("help", "", "Updates & Help", "update updates version help log report"),
 ]
@@ -1470,6 +1471,9 @@ class SettingsWindow:
         self._row_switch(page, "menubar_icon", f"{name} in the menu bar",
                          "A small icon that shows it is running, even while it rests. Its menu opens Settings, "
                          "the clipboard and File actions, and quits.")
+        self._row_switch(page, "operator_enabled", "Use apps by itself",
+                         f"Ask {name} to do something in an app and it clicks and types there itself - behind your "
+                         "windows, without taking your pointer. It asks before anything that can't be undone.")
         self._rare(page, "More behaviour options", SettingsWindow._behaviour_rows,
                    hint="Screen sharing, how long it keeps listening, asking before changes, memory.")
         page.end()
@@ -3274,8 +3278,15 @@ class SettingsWindow:
         self._row_switch(page, "timeline", "Activity timeline",
                          "Notes the app, window and web page in front (text only, 14 days). Never screenshots or "
                          "typing; private windows and password managers are skipped.")
+        self._row_switch(page, "screen_memory", "Screen memory",
+                         "Remembers the text of what you look at, so you can ask “what was that page I saw this "
+                         "morning?”. Kept on this Mac for 14 days. Never passwords, password managers or private "
+                         "windows. Say “stop remembering” to pause it.")
+        self._row_switch(page, "screen_memory_ocr", "Also read text from pictures",
+                         "For apps that don't share their text, screen memory can read it from the window's picture "
+                         "on this Mac. Off by default: it keeps Mint about 30 MB bigger once used.")
         self._rare(page, "Clipboard, screenshots and history", SettingsWindow._privacy_rows,
-                   hint="Where screenshots go, clearing the clipboard history, deleting the timeline.")
+                   hint="Where screenshots go, clearing the clipboard history, deleting the timeline or screen memory.")
         page.end()
 
     def _folder_rows(self, page, facts: dict) -> None:
@@ -3327,6 +3338,14 @@ class SettingsWindow:
             self._background("timeline-clear", timeline.clear)
         self._row_buttons(page, "Timeline history", [("Delete the timeline", 160, forget_timeline)],
                           hint="Forgets everything the timeline has noted so far.")
+
+        def forget_screen() -> None:
+            from mint.knowledge import screen_memory
+            self._background("screen-memory-clear", lambda: screen_memory.forget("all"))
+        self._row_buttons(page, "Screen memory", [("Forget everything", 150, forget_screen)],
+                          hint="Deletes all the text and pictures screen memory has kept.")
+        self._row_text(page, "screen_memory_skip", "Never remember", "Slack, Messages",
+                       hint="Apps screen memory always leaves out, separated by commas.")
 
     MEETING_TINT = (0.2, 0.75, 0.4)
     # The apps shown as tiles at first (the rest: More…), and each one's little picture.

@@ -16,6 +16,8 @@ import threading
 _stopped = threading.Event()
 _generation = 0          # bumped by every stop; long background waits compare it
 _stopped_at = 0.0        # time.monotonic() of the last stop
+_floor = 0               # bumped when the user takes the floor (the session: stop, talking over Mint)
+_floor_lock = threading.Lock()
 
 
 def stop() -> None:
@@ -24,6 +26,18 @@ def stop() -> None:
     _generation += 1
     _stopped_at = time.monotonic()
     _stopped.set()
+
+
+def take_floor() -> None:
+    """Any thread: the user said stop or talked over Mint. What Mint was about to show for what it was saying
+    (a drawn series still to come, a drawing queued but not yet started) is stale: it compares floor()."""
+    global _floor
+    with _floor_lock:
+        _floor += 1
+
+
+def floor() -> int:
+    return _floor
 
 
 def stopped_at() -> float:
