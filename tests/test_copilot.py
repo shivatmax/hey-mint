@@ -83,8 +83,9 @@ def test_names_drop_honorifics_and_fold_case():
 
 
 def test_find_candidates_waits_for_finished_sentence():
-    text = "Thanks for that. Alex can you tell us the status of the"
+    text = "Thanks for that. Alex can you tell us the status of the login"
     assert cp.find_candidates(text, NAMES, complete=False) == []
+    assert cp.find_candidates(text + " on", NAMES, complete=True) == []        # cut on "on": never a card, even after a pause
     found = cp.find_candidates(text, NAMES, complete=True)
     assert len(found) == 1 and found[0].kind == "name"
     done = cp.find_candidates("Alex, what is the status of the login fix?", NAMES, complete=False)

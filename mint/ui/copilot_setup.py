@@ -74,7 +74,7 @@ def layout_rows(tips_height: float) -> tuple[list[tuple[str, float]], float]:
     return rows, sum(h for _n, h in rows)
 
 
-class _Target(AppKit.NSObject):
+class CopilotSetupTarget(AppKit.NSObject):
     """Buttons, the window's close, and the "come to the front" notification."""
 
     def save_(self, _sender):
@@ -223,7 +223,7 @@ def build_window(values: dict, tips_text: str, on_done, appearance: str = ""):
         elif name == "footer":
             note = _label("", MARGIN, y + 40, inner, 16, 11, dim=True)
             view.addSubview_(note)
-            target = _Target.alloc().init()
+            target = CopilotSetupTarget.alloc().init()
             _KEEP.append(target)                                  # the window's delegate is not retained
             target.window, target.on_done = window, on_done
 

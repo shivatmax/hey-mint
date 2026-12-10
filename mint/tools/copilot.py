@@ -161,7 +161,31 @@ def vocative(sentence: str, names: list[str]) -> str:
             best = ""
     if not best and s.rstrip("?.! ") in names:
         best = "exact"                                    # the bare name, alone
+    if not best:
+        best = _starts_with_name(s, names)
     return best
+
+
+def _starts_with_name(s: str, names: list[str]) -> str:
+    """The folded sentence opens with a full name or surname ("alex rivera, ...", "rivera, ...") said to the user."""
+    s = re.sub("^" + _FILLER, "", s)
+    for name in sorted((n for n in names if " " in n or len(n) >= 3), key=len, reverse=True):
+        m = re.match(re.escape(name) + r"(\s*[,:?!]|\s+(?=" + _AUX + r"\b))", s)
+        if m and (m.group(1).strip() or name not in COMMON_WORDS):
+            return "exact"
+    return ""
+
+
+def turned_to_you(prev: str, names: list[str]) -> bool:
+    """The sentence just before the question was said TO the user - their name first or alone ("Alex, over to you.", "Okay
+    Alex, over to you.", "Alex?") - so the question after it is theirs too. Short sentences only."""
+    s = " ".join(str(prev or "").split())
+    if not s or len(s.split()) > 8:
+        return False
+    if bare_vocative(s, names):
+        return True
+    folded = re.sub("^" + _FILLER, "", fold(s))                   # "Alex is out today." is about Alex; "Alex, over to you." is to Alex
+    return any(re.match(re.escape(n) + r"\s*[,:]", folded) and n not in COMMON_WORDS for n in names)
 
 
 def bare_vocative(sentence: str, names: list[str]) -> bool:
@@ -178,7 +202,7 @@ def mentions_name(text: str, names: list[str]) -> bool:
 
 # --- questions ---------------------------------------------------------------------------------------------------
 
-_OPENERS = r"^(?:(?:so|and|okay|ok|but|well|now|alright|right|also|then|hey|hi)[, ]+)*(?:\w+,\s+)?"
+_OPENERS = r"^(?:(?:so|and|okay|ok|but|well|now|alright|right|also|then|hey|hi)[, ]+)*(?:\w+(?: \w+)?,\s+)?"
 _AUXILIARY = (r"(?:do|does|did|is|are|was|were|can|could|would|will|should|shall|have|has|had|may|might|am|"
               r"isn't|aren't|don't|doesn't|didn't|can't|couldn't|won't|wouldn't)")
 _PRONOUNS = {"you", "we", "i", "they", "he", "she", "it", "that", "this", "these", "those", "there", "your", "our",
@@ -189,7 +213,8 @@ _PRONOUNS = {"you", "we", "i", "they", "he", "she", "it", "that", "this", "these
 _WH_START = re.compile(_OPENERS + r"(?:what|why|how|when|where|who|which|whose)\s+((?:[\w'-]+\s+){0,5}?)(" +
                        _AUXILIARY + r")\b", re.IGNORECASE)
 _WH_CONTRACTED = re.compile(_OPENERS + r"(?:what's|whats|how's|where's|who's|when's|why's)\s+(\w+)", re.IGNORECASE)
-_WH_ABOUT = re.compile(_OPENERS + r"(?:what|how) about\b|" + _OPENERS + r"how (?:many|much|long|often|soon|far|late)\b|" + _OPENERS + r"why not\b|" + _OPENERS + r"(?:what|who|which) (?:happened|changed|else)\b",
+_WH_ABOUT = re.compile(_OPENERS + r"any (?:blockers?|updates?|news|thoughts|concerns|risks|issues|progress)\b|"
+                       + _OPENERS + r"(?:what|how) about\b|" + _OPENERS + r"how (?:many|much|long|often|soon|far|late)\b|" + _OPENERS + r"why not\b|" + _OPENERS + r"(?:what|who|which) (?:happened|changed|else)\b",
                        re.IGNORECASE)
 _AUX_START = re.compile(_OPENERS + r"(do|does|did|is|are|am|was|were|have|has|had|should|shall|can|could|would|will|may|"
                         r"might|isn't|aren't|don't|doesn't|didn't|can't|couldn't|won't|wouldn't|shouldn't|haven't|"
@@ -203,6 +228,13 @@ _Q_PHRASE = re.compile(
     r"do you know|let us know|let me know|your take|your view|your opinion|status of|status on|where are we on|"
     r"where do we stand|how long (?:will|would|until|before)|when (?:can|will|could|would) you)\b", re.IGNORECASE)
 _LOGISTICS = [re.compile(p, re.IGNORECASE) for p in (
+    r"(?:do you want|would you like|shall i|should i|want) (?:me )?to (?:share|present|show) (?:my|the|your) "
+    r"(?:screen|slides?|window|deck)",
+    r"(?:do you want|would you like|shall we|should we|wanna|want) to (?:grab|get|go for|have) (?:some |a )?"
+    r"(?:lunch|coffee|dinner|a drink|food|a bite|breakfast)(?: (?:later|after|together|tomorrow|today))?",
+    r"is my (?:audio|video|mic|microphone|sound|screen|camera|connection) (?:ok|okay|good|fine|clear|working|better)"
+    r"(?: now)?",
+    r"(?:are|were) you able to (?:see|hear)(?: (?:me|us|the|my|this|that|it)){1,2}(?: \w+){0,2}",
     r"(?:can|could|do|did|will) you (?:hear|see) (?:me|us|my screen|the screen|my slides?|this|that|it|anything)"
     r"(?: (?:ok|okay|fine|clearly|properly|alright|now|yet))*",
     r"(?:are|is) (?:you|we|everyone|everybody) (?:still )?(?:there|here|on|muted|frozen|good|ready|set|with me)",
@@ -320,7 +352,7 @@ def is_question(sentence: str) -> bool:
         return False
     if s.endswith("?"):
         return True
-    if len(words) >= 4 and _opens_a_question(s):
+    if len(words) >= (3 if re.match(r"^[^\W\d_][\w' -]*,\s", s) else 4) and _opens_a_question(s):
         return True
     return False
 
@@ -333,7 +365,7 @@ def addressed(question: str, names: list[str], prev: str = "", nxt: str = "") ->
     or alone in the sentence just before / after it ("Alex?" ... "Where are we on the budget?"); "you" - it says "you"
     (or a near-miss of their name opens it) and nothing decides, so the model must; "" - not aimed at them."""
     hit = vocative(question, names)
-    if hit == "exact" or bare_vocative(prev, names) or bare_vocative(nxt, names):
+    if hit == "exact" or turned_to_you(prev, names) or bare_vocative(nxt, names):
         return "name"
     if hit == "fuzzy" or _YOU.search(question):
         return "you"
@@ -368,8 +400,8 @@ def find_candidates(text: str, names: list[str], at: float = 0.0, complete: bool
     found: list[Candidate] = []
     for i, sentence in enumerate(sentences):
         last = i == len(sentences) - 1
-        if i < skip or (last and _open(sentence, complete)):
-            continue
+        if i < skip or (last and (_open(sentence, complete) or ends_unfinished(sentence))):
+            continue                                     # (a sentence that stops on "the"/"on"/"to" is cut, even after a pause)
         if not is_question(sentence):
             continue
         prev = sentences[i - 1] if i else ""
@@ -821,13 +853,15 @@ class Copilot:
         if meeting:
             self.set_meeting(meeting)
 
-    def apply_profile(self, profile: dict | None, names: list[str] | None = None) -> None:
+    def apply_profile(self, profile: dict | None, names: list[str] | None = None, user: str | None = None) -> None:
         """Use a profile (at start, or when the user saves it while Copilot runs): who "you" are, the role / work text of
         the prompt, which kinds of help are wanted."""
         from mint.tools import copilot_profile as prof
         self.profile = prof.normalize(profile) if profile is not None else None
         if names is not None:
             self.engine.names = names
+        if user is not None:
+            self.user = user
         if not self.user and self.profile:
             self.user = self.profile["name"]
         self.about = prof.profile_text(self.profile, self.base_about) if self.profile is not None else self.base_about
@@ -1696,6 +1730,7 @@ def run_worker() -> int:
             AppHelper.callAfter(AppHelper.stopEventLoop)
 
     ticks = [0]
+    seen_profile = [(profile, str(prefs.get("user_name") or ""), tuple(prefs.get("copilot_names") or []))]
 
     def stay_on() -> None:
         # Every second: a SIGTERM that arrived (Python runs its handler when this timer calls in, so stopping is
@@ -1705,9 +1740,10 @@ def run_worker() -> int:
             with contextlib.suppress(Exception):
                 prefs.check_file()                       # one stat; a profile saved in the setup window is read here
                 saved = prof.load()
-                if saved != copilot.profile:
-                    copilot.apply_profile(saved, prof.names(saved, str(prefs.get("user_name") or ""),
-                                                            prefs.get("copilot_names") or []))
+                key = (saved, str(prefs.get("user_name") or ""), tuple(prefs.get("copilot_names") or []))
+                if key != seen_profile[0]:                # the profile, your name in Settings, or the nicknames changed
+                    seen_profile[0] = key
+                    copilot.apply_profile(saved, prof.names(saved, key[1], list(key[2])), key[1] or saved["name"])
                     log.info("copilot: profile updated")
         if loop.stop_event.is_set() or (ticks[0] % 5 == 0 and prefs.get("copilot") is False):
             if not done.is_set():

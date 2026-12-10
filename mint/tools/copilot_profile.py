@@ -60,6 +60,7 @@ def save(data: dict) -> dict:
     """Store the profile as finished. The name also goes to Settings > You when that is still empty."""
     from mint.core import prefs
     profile = normalize({**normalize(data), "done": True})
+    prefs.check_file()           # this process may be long open: re-read the file first, or its old copy overwrites changes
     prefs.set("copilot_profile", profile)
     if profile["name"] and not str(prefs.get("user_name") or "").strip():
         prefs.set("user_name", profile["name"])

@@ -383,3 +383,80 @@ def test_profile_save_marks_done_and_fills_settings_you(monkeypatch):
     monkeypatch.setattr(prefs, "get", lambda k: store.get(k, ""))
     out = prof.save({"name": "Alex Rivera", "role": "PM"})
     assert store["copilot_profile"]["done"] is True and store["user_name"] == "Alex Rivera" and out["role"] == "PM"
+
+
+# --- final audit ------------------------------------------------------------------------------------------------------
+
+def test_saving_the_profile_does_not_revert_settings_changed_meanwhile():
+    import json
+    import os
+
+    from mint.core import prefs
+    prefs.set("copilot", True)
+    assert prefs.get("copilot") is True                            # this (setup) process has loaded the file
+    data = json.loads(prefs.PATH.read_text())
+    data["copilot"] = False                                        # the user turned Copilot off in Settings meanwhile
+    prefs.PATH.write_text(json.dumps(data))
+    later = prefs.PATH.stat().st_mtime + 5
+    os.utime(prefs.PATH, (later, later))
+    prof.save({"name": "Alex Rivera"})
+    assert json.loads(prefs.PATH.read_text())["copilot"] is False
+    assert json.loads(prefs.PATH.read_text())["copilot_profile"]["done"] is True
+
+
+def test_tests_never_write_the_real_settings_file():
+    from mint.core import config, prefs
+    assert prefs.PATH != config.PROJECT_ROOT / "settings.json"
+
+
+@pytest.mark.parametrize("prev,q", [
+    ("Alex, over to you.", "What is the status of the login fix?"),
+    ("Okay Alex, over to you.", "What's the status of the login fix?"),
+    ("Alex?", "What is the status of the login fix?"),
+])
+def test_a_name_in_the_sentence_before_makes_the_question_yours(prev, q):
+    assert cp.addressed(q, NAMES, prev=prev) == "name"
+    c, ui = make(lambda p: draft())
+    c.hear("Them", f"{prev} {q}", 0.0)
+    assert len(ui.shown) == 1
+
+
+def test_a_name_in_the_sentence_before_is_not_enough_when_it_is_only_about_you():
+    assert cp.addressed("What is the status of the login fix?", NAMES, prev="Alex is out today.") == ""
+
+
+@pytest.mark.parametrize("text", ["Alex Rivera, any blockers", "Alex Rivera, what is the status?",
+                                  "Rivera, any blockers", "Rivera, what is the plan for Friday"])
+def test_full_names_and_surnames_are_vocatives(text):
+    assert cp.addressed(text, NAMES) == "name"
+    assert cp.find_candidates(text, NAMES)
+
+
+@pytest.mark.parametrize("text", ["Alex what's the status on", "Can you walk us through the", "Alex, can you tell us about"])
+def test_cut_sentences_are_not_carded_even_after_a_pause(text):
+    assert cp.find_candidates(text, NAMES, complete=True) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Do you want to grab lunch?", "Do you want me to share my screen?", "Is my audio okay?",
+    "Are you able to see the slides?", "Do you want to get coffee later?",
+])
+def test_small_talk_and_logistics_in_a_one_to_one_make_no_card(text):
+    assert cp.is_question(text) is False
+    c, ui = make(lambda p: draft(), meeting={"title": "Catch up", "attendees": ["Sam Lee"]})
+    c.hear("Them", text, 0.0)
+    assert ui.shown == []
+
+
+def test_real_requests_that_look_a_bit_like_logistics_still_count():
+    assert cp.is_question("Do you want me to share the numbers with the board?") is True
+    assert cp.is_question("Are you able to take the migration next sprint?") is True
+
+
+def test_the_worker_reloads_when_your_name_or_nicknames_change():
+    c, ui = make(lambda p: draft(), profile=None)
+    c.apply_profile(prof.normalize({"name": "Alex", "done": True}), prof.names({"name": "Alex"}, "Sasha Petrov", ["Sash"]),
+                    "Sasha Petrov")
+    assert c.user == "Sasha Petrov"
+    c.hear("Them", "Sash, what is the status of the login fix?", 0.0)
+    assert len(ui.shown) == 1
