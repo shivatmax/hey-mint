@@ -400,6 +400,13 @@ An in-person recording (no call) only stops when you stop it.
   for tasks nobody clearly took on), each task a card with a round tick, the owner, the due day (red when overdue,
   orange for today and tomorrow), a line of what was said, where it goes, and **Done** (you did it yourself) and
   **Skip** buttons. **Do selected**, **Skip**, **Open notes** and **Close** are at the bottom; Esc or Cmd-W closes it.
+- **Names of the other people:** after the call Mint works out which voices are the same person all through the
+  call (`Others (1)`, `Others (2)`...) and puts a name on one only when it is proven: who lit up in the Google Meet
+  window while that voice spoke (Chrome, while recording), a voice Mint already knows, the only guest on the calendar,
+  "this is Sam", or the person who answers when someone says "Sam, can you ...?". Anything less stays a number and its
+  tasks are Someone's. If a voice has no name, the checklist shows **Who is this?**: pick the voice (it shows a few of its
+  words), type the name once, and every line, the notes and the tasks of that voice use it. Settings:
+  `meeting_speaker_timeline` (default on) turns the Meet speaking-indicator reading off.
 - **Who is who:** a task's owner is "You" when you took it on (your name is Settings > You; the call's "you" track is
   your microphone), a person's full name when the calendar invite, the transcript's speaker names or the words said
   ("Sam, can you book the venue?", "I'll send the deck") make it clear, and otherwise nobody. A name the notes writer

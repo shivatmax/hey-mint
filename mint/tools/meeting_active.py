@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
+"""meeting_active: who is speaking, according to the call window itself (Google Meet in the user's own Chrome).
+
+While Mint records a Google Meet call it can read which participant's tile shows the "speaking" indicator, and write
+one line to `active.jsonl` in the meeting folder each time that changes: {"t": seconds from the recording's start,
+"names": [who is speaking]}. After the call `meeting_speakers` lines this up with the voices it found in the call audio,
+and a voice gets the name of the tile that lit up while it spoke. Nothing is guessed: if the indicator is missing or
+mixed up, the two do not line up and no name is given.
+
+Cost and consent
+- Only while a Meet call is being recorded, and only when Chrome is already allowed to be controlled by Mint (the
+  bridge holds the connection the user allowed). It never makes Chrome ask "Allow remote debugging?" for this; with no
+  connection there is simply no timeline.
+- Event-driven inside the page: a 500 ms check that only writes when the set of speakers changes. Mint reads what
+  piled up every few seconds with one call (about 0.2 a second). When the recording ends the page script is removed.
+- Names stay in the meeting folder on this Mac, like the transcript.
+Zoom and Teams are not read (no stable, cheap way to read their active speaker).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+log = logging.getLogger("mint.tools.meeting_active")
+
+FILE = "active.jsonl"
+POLL = 4.0                  # seconds between reads of what the page noted (one CDP call each)
+RETRY = 20.0                # seconds between tries to find and attach to the call's tab
+MEET_URL = re.compile(r"^https://meet\.google\.com/[a-z]{3,4}-[a-z]{3,4}-[a-z]{3,4}", re.I)
+
+# Runs in the call's page. Participant tiles carry data-participant-id; the speaking indicator is an animated element
+# inside the tile (the bars) - found by its running CSS animation, not by a class name that Meet renames. The user's
+# own tile ("You") is skipped: the microphone track already is the user.
+SCRIPT = r"""(() => {
+  if (window.__mintSpk) return 1;
+  const log = []; window.__mintSpk = log; let last = null;
+  const nameOf = (t) => {
+    let s = '';
+    const c = t.querySelector('[data-self-name]'); if (c) s = c.textContent || '';
+    if (!s) { const n = t.querySelector('.notranslate'); if (n) s = n.textContent || ''; }
+    if (!s) s = t.getAttribute('aria-label') || '';
+    return s.replace(/\s+/g, ' ').trim().slice(0, 40);
+  };
+  const speaking = (t) => {
+    for (const el of t.querySelectorAll('*')) {
+      const tag = el.tagName;
+      if (tag === 'VIDEO' || tag === 'IMG' || tag === 'CANVAS') continue;
+      const a = getComputedStyle(el).animationName;
+      if (a && a !== 'none') return true;
+    }
+    return false;
+  };
+  const sample = () => {
+    const now = [];
+    for (const t of document.querySelectorAll('[data-participant-id]')) {
+      const n = nameOf(t);
+      if (!n || /\(you\)$/i.test(n) || /^you$/i.test(n)) continue;
+      if (speaking(t)) now.push(n);
+    }
+    now.sort();
+    const key = now.join('|');
+    if (key !== last) { last = key; log.push([Date.now(), now]); if (log.length > 5000) log.splice(0, 1000); }
+  };
+  window.__mintSpkTimer = setInterval(sample, 500);
+  return 1;
+})()"""
+DRAIN = "(() => { const l = window.__mintSpk; return l ? JSON.stringify(l.splice(0)) : null; })()"
+REMOVE = "(() => { clearInterval(window.__mintSpkTimer); delete window.__mintSpk; return 1; })()"
+
+
+def path(folder) -> Path:
+    return Path(folder) / FILE
+
+
+def read(folder) -> list[tuple[float, float, frozenset[str]]]:
+    """active.jsonl -> [(start, end, {names speaking})] in recording seconds: each line holds until the next one (the
+    last until an "end" line, or 5 s). [] when there is no file."""
+    try:
+        lines = [json.loads(x) for x in path(folder).read_text().splitlines() if x.strip()]
+    except (OSError, ValueError):
+        return []
+    points = sorted((float(x["t"]), [str(n) for n in x.get("names") or []], bool(x.get("end")))
+                    for x in lines if isinstance(x, dict) and "t" in x)
+    out = []
+    for k, (t, names, _end) in enumerate(points):
+        if not names:
+            continue
+        stop = points[k + 1][0] if k + 1 < len(points) else t + 5.0
+        if stop > t:
+            out.append((t, stop, frozenset(names)))
+    return out
+
+
+def _append(folder, rows) -> None:
+    if not rows:
+        return
+    fd = os.open(str(path(folder)), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a") as handle:
+        for row in rows:
+            handle.write(json.dumps(row) + "\n")
+
+
+def _attach(hint_url: str = ""):
+    """(browser, tab) for the call's tab in the user's Chrome, without ever making Chrome ask for permission; None
+    when that is not possible now."""
+    from mint.tools import cdp
+    if cdp.needs_allow():
+        return None
+    browser = cdp.get("chrome")
+    infos = browser.call("Target.getTargets").get("targetInfos", [])
+    pages = [i for i in infos if i.get("type") == "page" and MEET_URL.match(str(i.get("url") or ""))]
+    if not pages:
+        return None
+    pick = next((i for i in pages if hint_url and str(i["url"])[:36] == hint_url[:36]), pages[0])
+    session = browser.call("Target.attachToTarget", {"targetId": pick["targetId"], "flatten": True})["sessionId"]
+    return browser, cdp.Tab(browser, pick["targetId"], session)
+
+
+class Sampler:
+    """Reads the speaking indicator of a Meet call into active.jsonl until stop(). `started` is time.time() when the
+    recording's clock began; `attach` (tests) replaces the way the tab is found."""
+
+    def __init__(self, folder, started: float, hint_url: str = "", attach=None) -> None:
+        self.folder, self.started, self.hint = Path(folder), float(started), hint_url
+        self._attach = attach or _attach
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.tab = None
+        self.browser = None
+        self.lines = 0
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True, name="meeting-active")
+        self._thread.start()
+
+    def stop(self, wait: float = 3.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(wait)
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set():
+                if self.tab is None:
+                    self._connect()
+                    if self.tab is None:
+                        self._stop.wait(RETRY)
+                        continue
+                if not self.poll():
+                    self._drop()
+                self._stop.wait(POLL)
+        except Exception:
+            log.info("speaker timeline stopped", exc_info=True)
+        finally:
+            self._finish()
+
+    def _connect(self) -> None:
+        try:
+            found = self._attach(self.hint)
+            if not found:
+                return
+            self.browser, tab = found
+            tab.call("Runtime.evaluate", {"expression": SCRIPT, "returnByValue": True}, timeout=5)
+            self.tab = tab
+        except Exception:
+            log.debug("no call tab to read", exc_info=True)
+            self.tab = None
+
+    def poll(self) -> bool:
+        """Read what the page noted since last time and write it down. False when the page is gone."""
+        try:
+            answer = self.tab.call("Runtime.evaluate", {"expression": DRAIN, "returnByValue": True}, timeout=5)
+            value = (answer.get("result") or {}).get("value")
+        except Exception:
+            return False
+        if value is None:
+            return False                                    # the page was reloaded: its script is gone
+        rows = []
+        for ms, names in json.loads(value):
+            rows.append({"t": round(float(ms) / 1000 - self.started, 2), "names": [str(n)[:40] for n in names[:6]]})
+        try:
+            _append(self.folder, rows)
+            self.lines += len(rows)
+        except OSError:
+            log.debug("active.jsonl", exc_info=True)
+        return True
+
+    def _drop(self) -> None:
+        tab, self.tab = self.tab, None
+        try:
+            if tab is not None:
+                self.browser.call("Target.detachFromTarget", {"sessionId": tab.session})
+        except Exception:
+            pass
+
+    def _finish(self) -> None:
+        if self.tab is not None:
+            self.poll()
+            try:
+                self.tab.call("Runtime.evaluate", {"expression": REMOVE, "returnByValue": True}, timeout=3)
+            except Exception:
+                pass
+        self._drop()
+        if self.lines:
+            try:
+                _append(self.folder, [{"t": round(time.time() - self.started, 2), "names": [], "end": True}])
+            except OSError:
+                pass
+
+
+def wanted(call: dict) -> bool:
+    """True when the call being recorded is a Google Meet call in Chrome (the call's app key is "<browser>:<site>")."""
+    key = str((call or {}).get("app") or "").lower()
+    return key.startswith("com.google.chrome:") and "meet.google.com" in key

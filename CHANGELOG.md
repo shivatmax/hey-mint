@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Action items go to the right person: voices are the same person all through the call, and a name is only
+  put on a voice when something proves it.** Root causes (found on a real Google Meet call): the call's voices were
+  numbered again in every 2-minute piece (or limited to four by the speaker model) and then **named by a model from the
+  words alone**, so "Sam, can you ...?" gave Sam's name to the voice that asked or to the next one to speak, and
+  every task shifted one person along; a stretch of speech that held a question and its reply came out as one line;
+  and the microphone, hearing the call from the speakers, wrote other people's words as "You" (a 12-minute stretch
+  was one line, and the old echo check only compared start times within 6 seconds and dropped or kept a whole line).
+  Now (after the call, in the notes worker): speech is cut where the speaker changes; every piece gets a voiceprint
+  (the voice lock's model) and the whole call is grouped into stable voices (`Others (1)`, `Others (2)`...), which also
+  finds a fifth voice where the four-voice speaker model had merged two; a voice is named only from evidence with a
+  confidence (who lit up in the Google Meet window while it spoke, a voice Mint knows, the only guest on the
+  calendar, "this is Sam", or the voice that **answers** "Sam, ...?"), never below 70 %: otherwise it stays
+  `Others (n)` and its tasks are "Someone's". The microphone's copy of the call is dropped by overlap in time and
+  word by word (a long line is cut, not kept or dropped whole; muffled, mis-heard copies are caught too).
+  **Who is this?** in the review panel names a voice once and updates every line, the notes and the tasks that were
+  that voice's. For Google Meet in Chrome, while recording, Mint notes whose tile shows the speaking indicator
+  (`active.jsonl` in the meeting folder; only when Chrome already allows Mint, never a new prompt; turn off with
+  `meeting_speaker_timeline`). The model that asks for names from the words is gone (`_name_speakers`).
+
 ## 1.1.0 (2026-12-10)
 
 - **The recording pill, the "On a call?" offer, the Copilot cards and the notes review now show on every desktop.**

@@ -384,7 +384,6 @@ def test_local_meetings_fall_back_and_count_progress_forward(monkeypatch, tmp_pa
             w.setframerate(rate)
             w.writeframes(track.tobytes())
     monkeypatch.setattr(local_speech, "diarize", lambda pcm: [])
-    monkeypatch.setattr(meetings, "_name_speakers", lambda you, others: None)
     monkeypatch.setattr(meetings, "_drop_echo", lambda you, others: you)
     monkeypatch.setattr(local_speech, "transcribe", lambda pcm, **k: (_ for _ in ()).throw(RuntimeError("metal")))
     gemini = []

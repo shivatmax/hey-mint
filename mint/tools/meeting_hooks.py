@@ -134,6 +134,30 @@ def _v2_live_start(rec: dict, folder: Path) -> None:
         M.log.info("live suggestions", exc_info=True)
 
 
+def _v2_active_start(rec: dict, folder: Path) -> None:
+    """Google Meet in Chrome: note who the call window shows speaking (meeting_active), for naming voices afterwards."""
+    if _v2_pref("meeting_speaker_timeline", True) is False:
+        return
+    try:
+        active = _v2("meeting_active")
+        if active is None or not active.wanted(M.on_call()):
+            return
+        sampler = active.Sampler(folder, rec.get("started") or time.time())
+        rec["active"] = sampler
+        sampler.start()
+    except Exception:
+        M.log.info("speaker timeline", exc_info=True)
+
+
+def _v2_active_stop(rec: dict) -> None:
+    sampler = rec.pop("active", None)
+    if sampler is not None:
+        try:
+            sampler.stop()
+        except Exception:
+            M.log.info("speaker timeline", exc_info=True)
+
+
 def _v2_live_stop(rec: dict) -> None:
     proc = rec.pop("live_proc", None)
     try:
@@ -151,6 +175,8 @@ def _v2_name_speakers(folder: Path, meta: dict, report: dict) -> bool:
     """Before the notes: voices Mint knows (stable labels of a local transcript only), then the calendar's attendees
     where the talk makes it clear - never a guess. True when transcript.md changed."""
     changed = False
+    if _v2("meeting_speakers").load(folder):
+        return False             # the voices of the whole call were named from evidence while transcribing
     voices = _v2("meeting_voices") if _v2_pref("meeting_voice_profiles", True) is not False else None
     if voices is not None:
         try:
