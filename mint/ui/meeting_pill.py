@@ -21,6 +21,8 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
+from mint.ui import spaces
+
 log = logging.getLogger("mint.ui.meeting_pill")
 
 H = 34.0
@@ -126,6 +128,7 @@ class Pill:
         self.visible = False
         self.later_at = 0.0
         self.names: list[str] = []
+        self.watcher = spaces.SpaceWatcher(self.reshow)    # (registered only while the pill is on screen)
 
     # --- any thread ---------------------------------------------------------------------------------------------------
 
@@ -162,6 +165,7 @@ class Pill:
             self._place()
             self.panel.orderFrontRegardless()
             self.visible = True
+            self.watcher.start()
         self._ticking(state.get("mode") == "recording")           # (only a clock needs a timer)
         if state.get("mode") != "done":
             self.later_at = 0.0                                   # (a later "Notes ready" is folded away again)
@@ -179,7 +183,15 @@ class Pill:
             self.timer.invalidate()
             self.timer = None
 
+    def reshow(self) -> None:
+        """The user switched Space (or the displays changed): bring the pill to the display they are on and to the front."""
+        if self.panel is None or not self.visible:
+            return
+        self._place()
+        self.panel.orderFrontRegardless()
+
     def _hide(self) -> None:
+        self.watcher.stop()
         self._ticking(False)
         self.later_at = 0.0
         if self.panel is not None and self.visible:
@@ -188,7 +200,7 @@ class Pill:
         self.signature = None
 
     def _place(self) -> None:
-        screen = AppKit.NSScreen.mainScreen() or (AppKit.NSScreen.screens() or [None])[0]
+        screen = spaces.target_screen()
         if screen is None:
             return
         area = screen.visibleFrame()
@@ -210,12 +222,7 @@ class Pill:
             panel.setOpaque_(False)
             panel.setBackgroundColor_(AppKit.NSColor.clearColor())
             panel.setHasShadow_(True)
-            panel.setLevel_(AppKit.NSStatusWindowLevel + 1)
-            panel.setHidesOnDeactivate_(False)
-            panel.setReleasedWhenClosed_(False)
-            panel.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-                                         | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
-                                         | AppKit.NSWindowCollectionBehaviorStationary)
+            spaces.configure(panel)                                     # every Space, over full-screen calls, never hidden
             panel.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
             panel.setSharingType_(AppKit.NSWindowSharingNone)           # out of screenshots and the shared screen
             self.panel = panel

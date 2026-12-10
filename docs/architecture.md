@@ -53,6 +53,13 @@ to two 16 kHz WAV files on one clock. `mint.tools.meetings` starts it when you c
 meeting, stops it, and transcribes both tracks in parallel. On-Mac speech detection sets the
 times, and Gemini writes the notes.
 
+**Meeting windows on every Space.** The meeting pill ("On a call?", the recording, "Notes ready"), the Copilot cards
+and the notes review panel are configured by `mint.ui.spaces.configure`: on every desktop and over full-screen apps
+(`CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`), status level plus one, never hidden when Mint is
+not the front app. They open on the display with the call window (the front app's biggest window), else the one under
+the mouse. While one is on screen a `SpaceWatcher` listens for Space and display changes (notifications only, no timer;
+registered when the window appears, removed when it goes) and moves it to the display the user is on and to the front.
+
 **Mint Copilot** (`mint.tools.copilot`, cards in `mint.ui.copilot_card`) runs only while it is on, as one worker
 process (`python -m mint.tools.copilot`, a flock on `copilot.lock` says whether it lives), started by the voice tool or the
 call pill's button. It reads the call's audio from the meeting recorder's files (`meeting_live.Tail`) or, without a

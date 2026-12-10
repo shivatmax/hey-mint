@@ -22,6 +22,7 @@ import objc
 from PyObjCTools import AppHelper
 
 from mint.tools import copilot
+from mint.ui import spaces
 
 log = logging.getLogger("mint.ui.copilot_card")
 
@@ -109,6 +110,7 @@ class CardStack:
         self.on_dismiss = None
         self.closed: set[int] = set()            # gone for good: a late update must not bring a card back
         self._tag = 0
+        self.watcher = spaces.SpaceWatcher(self.reshow)      # registered only while a card is on screen
 
     # -- any thread
     def show(self, card: dict) -> None:
@@ -133,6 +135,7 @@ class CardStack:
             self._fill(card, panel)
             self._place()
             panel.orderFrontRegardless()
+            self.watcher.start()
             if fresh:
                 AppHelper.callLater(SHOW_FOR, self._expire, card["id"])
         except Exception:
@@ -146,12 +149,7 @@ class CardStack:
         panel.setOpaque_(False)
         panel.setBackgroundColor_(AppKit.NSColor.clearColor())
         panel.setHasShadow_(True)
-        panel.setLevel_(AppKit.NSStatusWindowLevel + 1)
-        panel.setHidesOnDeactivate_(False)
-        panel.setReleasedWhenClosed_(False)
-        panel.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-                                     | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
-                                     | AppKit.NSWindowCollectionBehaviorStationary)
+        spaces.configure(panel)                                     # every Space, over full-screen calls, never hidden
         panel.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
         panel.setSharingType_(AppKit.NSWindowSharingNone)           # private: not in the shared screen or screenshots
         return panel
@@ -213,8 +211,16 @@ class CardStack:
         panel.setContentView_(root)
         panel.setContentSize_(AppKit.NSMakeSize(W, total))
 
+    def reshow(self) -> None:
+        """The user switched Space or display: the cards follow to the display they are on, in front."""
+        if not self.panels:
+            return
+        self._place()
+        for panel in self.panels.values():
+            panel.orderFrontRegardless()
+
     def _place(self) -> None:
-        screen = AppKit.NSScreen.mainScreen() or (AppKit.NSScreen.screens() or [None])[0]
+        screen = spaces.target_screen()
         if screen is None:
             return
         area = screen.visibleFrame()
@@ -242,6 +248,8 @@ class CardStack:
         if panel is not None:
             panel.orderOut_(None)
             self._place()
+        if not self.panels:
+            self.watcher.stop()
 
     def press(self, tag: int) -> None:
         card_id, action = self.actions.get(tag, (0, ""))

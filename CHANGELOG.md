@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The recording pill, the "On a call?" offer, the Copilot cards and the notes review now show on every desktop.**
+  They stay visible over full-screen Zoom or Meet, open on the display with the call (or the one you are on), and
+  come back to the front when you switch desktop. No timer: they listen for Space changes only while on screen
+  (`mint/ui/spaces.py`).
+
 ## 1.0.3 (2026-12-09)
 
 - **A cleaner notch with many agents and web searches.** A background job now reads "Searching the web" instead of

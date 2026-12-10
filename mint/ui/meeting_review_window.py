@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from mint.tools import meeting_items as items_store
+from mint.ui import spaces
 
 log = logging.getLogger("mint.ui.meeting_review_window")
 
@@ -311,6 +312,7 @@ class ReviewWindow:
         self._last_commit = (None, 0.0)          # (tag, value) of the last field edit, to drop a doubled one
         self._last_thread = None
         self._retries = 0
+        self.watcher = spaces.SpaceWatcher(self.reshow)    # registered only while the panel is open
         self._retry_pending = False              # one retry at a time while a field is being edited
 
     # -- building --------------------------------------------------------------------------------------------
@@ -333,11 +335,7 @@ class ReviewWindow:
         panel.setOpaque_(False)
         panel.setBackgroundColor_(AppKit.NSColor.clearColor())
         panel.setHasShadow_(True)
-        panel.setLevel_(AppKit.NSStatusWindowLevel)
-        panel.setHidesOnDeactivate_(False)
-        panel.setReleasedWhenClosed_(False)
-        panel.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-                                     | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)
+        spaces.configure(panel, 0)                  # every Space, over full-screen apps, never hidden
         panel.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
         try:
             from mint.ui.effects import SHARING
@@ -633,13 +631,31 @@ class ReviewWindow:
         """Read the files again (on a worker) and show them (on the main thread)."""
         self._bg(lambda: None)
 
+    def place(self):
+        """Top right of the display the user is on now (not where the panel was built)."""
+        screen = spaces.target_screen()
+        if screen is None or self.panel is None:
+            return
+        area, frame = screen.visibleFrame(), self.panel.frame()
+        self.panel.setFrameOrigin_(AppKit.NSMakePoint(area.origin.x + area.size.width - frame.size.width - 24,
+                                                      area.origin.y + area.size.height - frame.size.height - 40))
+
     def show(self):
         if self.panel is None:
             self.build()
+        self.place()
         self.panel.orderFrontRegardless()
         self.panel.makeKeyWindow()
+        self.watcher.start()
+
+    def reshow(self):
+        """A Space or display change while the panel is open: it comes along."""
+        if self.panel is not None and self.panel.isVisible():
+            self.place()
+            self.panel.orderFrontRegardless()
 
     def close(self):
+        self.watcher.stop()
         if self.panel is not None:
             self.panel.orderOut_(None)
         with _open_lock:
