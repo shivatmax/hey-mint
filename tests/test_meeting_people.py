@@ -398,3 +398,50 @@ def test_c_is_strict_too():
     assert items_store.infer_owner(104, retract, p, "Send the deck")[0] is None
     ok = _turns((100, "Others", "Can you send the deck to the board?"), (104, "You", "Yes."))
     assert items_store.infer_owner(104, ok, p, "Send the deck to the board")[0] == "You"
+
+
+# --- round 7: anything after the decision that cancels it -----------------------------------------------------------
+
+@pytest.mark.parametrize("after", [
+    (104, "You", "No, I'll do it."), (104, "Sam Rivera", "Let me take that one."),
+    (104, "Sam Rivera", "I'll handle it."), (104, "Casey Ng", "Actually never mind, I can't."),
+    (104, "Casey Ng", "Actually, Sam will send the deck."), (104, "Alex Chen", "Sam can do that."),
+    (110, "Casey Ng", "Sorry, I won't be able to."), (120, "You", "Oh, Sam already has it."),
+    (130, "Others", "We said instead the board would.")])
+def test_a_commitment_taken_back_or_taken_over_is_nobody(after):
+    turns = _turns((100, "Casey Ng", "I'll send the deck."), after)
+    assert items_store.infer_owner(100, turns, _p(), "Send the deck")[0] is None
+
+
+def test_a_commitment_stands_when_nothing_follows_within_the_window():
+    turns = _turns((100, "Casey Ng", "I'll send the deck."), (104, "You", "Great, thanks."),
+                   (230, "Sam Rivera", "Actually I'll handle the venue."))
+    assert items_store.infer_owner(100, turns, _p(), "Send the deck")[0] == "Casey Ng"
+
+
+@pytest.mark.parametrize("after", [
+    (106, "Alex Chen", "Sorry, actually Sam should take it."), (106, "You", "No, I meant Sam."),
+    (106, "You", "Oh, Sam already has it."), (106, "Casey Ng", "I'll take it."),
+    (106, "Alex Chen", "Never mind, I can't."), (106, "Sam Rivera", "Let me do it.")])
+def test_b_after_the_yes_anything_that_cancels_it_gives_nobody(after):
+    turns = _turns((100, "You", "Alex, can you send the deck?"), (104, "Alex Chen", "Sure."), after)
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+def test_c_after_the_yes_anything_that_cancels_it_gives_nobody():
+    turns = _turns((100, "Others", "Can you send the deck?"), (104, "You", "Yes."),
+                   (108, "Others", "Oh no, Sam already has it."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+@pytest.mark.parametrize("ask", ["Alex, can you send the deck? Sam, too.", "Alex, can you send the deck? And book "
+                                 "the venue.", "Alex, can you send the deck? But only if legal agrees."])
+def test_b_a_trailing_sentence_with_a_name_or_a_clause_marker_rejects_it(ask):
+    turns = _turns((100, "You", ask), (104, "Alex Chen", "Sure."))
+    assert items_store.infer_owner(104, turns, _p(), "Send the deck")[0] is None
+
+
+@pytest.mark.parametrize("said", ["I'll send the deck to me.", "I'll send the deck to us.", "I'll send it to him.",
+                                  "I'll send the deck to them."])
+def test_a_short_pronoun_object_is_an_extra_recipient(said):
+    assert items_store.infer_owner(100, _turns((100, "Casey Ng", said)), _p(), "Send the deck")[0] is None
