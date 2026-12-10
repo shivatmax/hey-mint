@@ -9,7 +9,7 @@
   neither the meeting nor anything about you. Now a card needs a real question aimed at you, the model must say how
   sure it is (and that the answer rests on the call, your profile or looked-up facts: otherwise the card says "Not
   sure about this one"), and the prompt gets your role, what you work on, the meeting title and who is on it.
-- **Copilot setup window.** The first time Copilot is turned on (pill, voice or Settings) a small window asks your
+- **Copilot setup window.** The first time Copilot is turned on (pill, voice or Settings) it starts at once and a small window (it never holds Copilot back; the running Copilot reads the profile when you save) asks your
   name, nicknames, role, team or company, what you work on and what you want help with; editable later in Settings >
   Meetings > Edit Copilot profile.... An optional first card at the start of each Copilot call gives 2-3 short
   tips (never spoken; `copilot_tips` turns it off). Cards show who asked, the question, a short answer, the source chip

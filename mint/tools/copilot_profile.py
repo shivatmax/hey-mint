@@ -15,6 +15,7 @@ voice tool or the Settings switch), and editable any time from Settings > Meetin
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -165,27 +166,44 @@ def tips(profile: dict, title: str = "", attendees=(), limit: int = 3) -> list[s
 
 # --- the first-time flow ----------------------------------------------------------------------------------------------
 
-def spawn_setup(start_after: bool = False) -> bool:
-    """Open the setup window (its own small process: any caller, any thread). It stays single: a second ask while it is
+def spawn_setup() -> bool:
+    """Open the setup window (its own small process: any caller, any thread). It stays single: asking again while it is
     open only brings it to the front. True when it was launched."""
     try:
         from mint.core import config
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
-        args = [sys.executable, "-m", SETUP_MODULE] + (["--start"] if start_after else [])
-        subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
-                         cwd=str(config.PROJECT_ROOT), start_new_session=True)
+        subprocess.Popen([sys.executable, "-m", SETUP_MODULE], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, env=env, cwd=str(config.PROJECT_ROOT), start_new_session=True)
         return True
     except Exception:
         return False
 
 
-def gate(start, spawn=None, profile: dict | None = None) -> str:
-    """Turn Copilot on, but the first time ask who you are: with no finished profile open the setup window (which starts
-    Copilot when you save it) and return its note instead of starting. -> text for the user."""
+def ask_once(profile: dict | None = None, asked: bool | None = None, mark=None, spawn=None) -> bool:
+    """Without a finished profile, open the setup window once (a user who closes it is not asked again at every start;
+    Settings > Edit Copilot profile... is always there). Never blocks anything: Copilot runs with what is known (your name
+    from Settings > You) and reads the profile when it is saved. -> True when the window was opened."""
     if not needs_setup(profile):
-        return start()
-    ok = (spawn or spawn_setup)(True)
-    if ok:
-        return ("Copilot needs a quick setup first: a small window opened to ask your name and what you do. "
-                "Save it and Copilot starts.")
-    return "Copilot could not open its setup window. Open Settings, Meetings, Copilot profile."
+        return False
+    if asked is None:
+        from mint.core import prefs
+        asked = bool(prefs.get("copilot_setup_asked"))
+    if asked:
+        return False
+    if not (spawn or spawn_setup)():
+        return False
+    if mark is not None:
+        mark()
+    else:
+        with contextlib.suppress(Exception):
+            from mint.core import prefs
+            prefs.set("copilot_setup_asked", True)
+    return True
+
+
+def gate(start, spawn=None, profile: dict | None = None, asked: bool | None = None, mark=None, ok=None) -> str:
+    """Turn Copilot on at once, and the first time also open the setup window (non-blocking). -> text for the user."""
+    text = start()
+    if (ok() if ok is not None else True) and ask_once(profile, asked, mark, spawn):
+        text += " A short setup window opened to tell it who you are; Copilot picks it up when you save."
+    return text

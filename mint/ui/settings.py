@@ -961,13 +961,12 @@ class SettingsWindow:
         prefs.set("copilot", on)
         if on:
             from mint.tools import copilot_profile
-            if copilot_profile.needs_setup():
-                copilot_profile.spawn_setup(False)
+            copilot_profile.ask_once()
 
     @staticmethod
     def _edit_copilot_profile() -> None:
         from mint.tools import copilot_profile
-        copilot_profile.spawn_setup(False)
+        copilot_profile.spawn_setup()
 
     def _row_slider(self, page, key, title, lo, hi, hint="", w=200, on_release=None):
         card, top, x, h = page.row(title, hint, control_w=w)
