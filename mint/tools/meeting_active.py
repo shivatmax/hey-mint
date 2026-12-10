@@ -152,9 +152,9 @@ def hint_for(tabs, known_urls=()) -> tuple[str, str]:
     """(url, title) of the tab that is this call, or ("", "") when that is not certain: the only Meet tab open, or the
     one whose meeting code is a code known for the recording (the calendar event's link). `tabs`: [(url, title)]."""
     meet = [(u, t) for u, t in tabs if MEET_URL.match(str(u or ""))]
-    if len(meet) == 1:
-        return meet[0]
     codes = {_code(u) for u in known_urls if _code(u)}
+    if len(meet) == 1 and (not codes or _code(meet[0][0]) in codes):
+        return meet[0]
     same = [(u, t) for u, t in meet if _code(u) in codes]
     return same[0] if len(same) == 1 else ("", "")
 

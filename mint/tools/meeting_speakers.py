@@ -282,6 +282,22 @@ def _is_content(word: str) -> bool:
     return word not in _SMALL and len(word) >= 2
 
 
+SAME_MOMENT = 2.0           # seconds: the call's words and the microphone's copy of them are this close in time
+
+
+def _same_moment(a: float, b: float, n: int, i: int, size: int, cs: float, ce: float, m: int, j: int) -> bool:
+    """A run of `size` words at word `i` of an `n`-word microphone row (a..b seconds) and at word `j` of an `m`-word
+    call row (cs..ce): with every word's time estimated by spreading the row's words evenly over its seconds, the
+    run's first and last words are within SAME_MOMENT of each other. The speakers' sound arrives within the network
+    delay; the same words said a few seconds apart are two sayings."""
+    def mic(k):
+        return a + (b - a) * (k + 0.5) / n
+
+    def call(k):
+        return cs + (ce - cs) * (k + 0.5) / m
+    return all(abs(mic(i + d) - call(j + d)) <= SAME_MOMENT for d in (0, size - 1))
+
+
 def drop_echo(you, others, slack: float = 1.5) -> list[dict]:
     """The microphone's rows without what the call's speakers played into it, by one rule. For each microphone row,
     the call rows that overlap it in time (within `slack` seconds) are lined up with it word by word (difflib). A shared
@@ -290,6 +306,7 @@ def drop_echo(you, others, slack: float = 1.5) -> list[dict]:
       began no later than a second after the microphone row: people say "I think we need to" too), or
     - 3 words and at least 60 % of the row, or
     - the whole row, when the row is 4 words or fewer and sits contiguously inside one overlapping call row.
+    Every run must also be at the same moment: the words' times (spread evenly over each row) within `SAME_MOMENT`.
     The marked words are removed. What is left is kept when at least two content words remain (as separate rows when it
     is not contiguous), otherwise the row goes. Separately, a row of 6 or more words that is a muffled, mis-heard copy
     of the call as a whole (`_garbled_copy`) goes. Failed pieces ("[... could not be transcribed]") are never echo."""
@@ -318,6 +335,8 @@ def drop_echo(you, others, slack: float = 1.5) -> list[dict]:
                 size, n = block.size, len(mine)
                 if size < 1:
                     continue
+                if not _same_moment(a, b, n, block.a, size, float(o["s"]), float(o["e"]), len(theirs), block.b):
+                    continue                              # the call said these words at another moment
                 whole = n <= 4 and size == n
                 counts = size >= 4 or (size >= 3 and size / n >= 0.6) or whole
                 if counts and block.a == 0 and size < 6 and float(o["s"]) > a + 1.0:

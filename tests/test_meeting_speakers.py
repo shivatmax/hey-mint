@@ -220,7 +220,7 @@ def test_no_chrome_connection_means_no_timeline_and_no_prompt(tmp_path, monkeypa
 # --- 4. echo: the call heard again by the microphone -------------------------------------------------------------
 
 def test_a_long_mic_line_that_opens_with_the_calls_words_is_cut_not_kept_or_dropped():
-    you = [row(0, 20, "we shipped the banner on friday and moved it to qa so the sanity can start now I will review "
+    you = [row(0, 10, "we shipped the banner on friday and moved it to qa so the sanity can start now I will review "
                       "it tonight")]
     others = [row(0.2, 9, "we shipped the banner on friday and moved it to qa so the sanity can start", "Speaker 1")]
     kept = sp.drop_echo(you, others)
@@ -525,7 +525,7 @@ def test_one_alignment_rule_cuts_the_calls_words_wherever_they_are_and_keeps_the
     call = [row(0, 5, "thanks everyone for joining today", "Speaker 1")]
     assert [r["text"] for r in sp.drop_echo(you, call)] == ["then I will share the plan"]
     # a seven-word bleed prefix is under half of a long row and still goes
-    you = [row(0, 20, "we are going to ship the new build on friday and then I will write the release notes tonight")]
+    you = [row(0, 12, "we are going to ship the new build on friday and then I will write the release notes tonight")]
     call = [row(0, 6, "we are going to ship the new build", "Speaker 1")]
     assert sp.drop_echo(you, call)[0]["text"] == "on friday and then I will write the release notes tonight"
     # a run in the middle: what is left on both sides is kept as separate rows when it is not contiguous
@@ -538,8 +538,8 @@ def test_one_alignment_rule_cuts_the_calls_words_wherever_they_are_and_keeps_the
 
 def test_short_pieces_of_the_calls_sound_go_and_the_same_words_elsewhere_stay():
     call = [row(28, 36, "that was a lot better than expected for everyone and it dropped again", "Speaker 1")]
-    for text in ("than expected", "dropped again"):
-        assert sp.drop_echo([row(30, 32, text)], call) == []
+    for text, start in (("than expected", 30), ("dropped again", 34.5)):      # the moment the call row said them
+        assert sp.drop_echo([row(start, start + 2, text)], call) == []
     # "thank you" said by the user while the call says something else, or not in one piece, or before the call row
     assert sp.drop_echo([row(30, 32, "than a lot")], call) != []
     assert sp.drop_echo([row(60, 62, "than expected")], call) != []                     # not at the same time
@@ -621,3 +621,36 @@ def test_a_failed_attribution_writes_no_speakers_file_and_removes_an_old_one(tmp
     report = {}
     assert meetings._attribute_call(tmp_path, [], [{"s": 0.0, "text": "hi"}], None, {}, report) is None
     assert report["voices"] is None and sp.load(tmp_path) == {} and not sp.path(tmp_path).exists()
+
+
+# --- third audit round: a shared run is echo only when it happened at about the same time -------------------------
+
+def test_the_same_words_at_another_moment_of_the_call_row_are_not_echo():
+    # "sounds good" said by the user at 14-16 s; the call row (8-20 s) said it near its start (~10 s)
+    call = [row(8, 20, "ok so sounds good to everyone here and now we move on to the next item please", "Speaker 1")]
+    assert sp.drop_echo([row(14, 16, "sounds good")], call) != []
+    # a closing "thank you" at 18 s against the call's opening "thank you" at ~0 s
+    call = [row(0, 20, "thank you everyone for coming today we have a lot to cover in this meeting", "Speaker 1")]
+    assert sp.drop_echo([row(17, 19, "thank you")], call) != []
+    # the stock phrase in the middle of a long mic row (~27 s) against the call's phrase at ~15 s
+    mine = [row(10, 30, "so about the migration plan that we talked about last week and yesterday I think we need to "
+                        "finish it before friday")]
+    call = [row(12, 20, "so I think we need to talk about the budget", "Speaker 1")]
+    assert sp.drop_echo(mine, call) == mine
+    # ... and the same words at the same moment are still the call's
+    call = [row(8, 20, "ok so sounds good to everyone here and now we move on", "Speaker 1")]
+    assert sp.drop_echo([row(9, 11, "sounds good")], call) == []
+
+
+def test_short_user_lines_are_not_dropped_for_sharing_words_with_the_call():
+    for text in ("thank you", "sounds good", "ship Friday", "works for me"):
+        call = [row(8, 20, f"so we need to wrap this up and the last thing is {text}", "Speaker 1")]
+        assert sp.drop_echo([row(9, 11, text)], call) != [], text            # the call said it at the other end
+    assert sp.drop_echo([row(10, 12, "thank you")], [row(40, 43, "thank you", "Speaker 1")]) != []
+
+
+def test_a_lone_tab_that_is_not_the_recordings_call_gets_no_hint():
+    a = "https://meet.google.com/abc-defg-hij"
+    assert active.hint_for([(a, "A")], ["https://meet.google.com/zzz-zzzz-zzz"]) == ("", "")
+    assert active.hint_for([(a, "A")], [a]) == (a, "A")
+    assert active.hint_for([(a, "A")], [""]) == (a, "A")
