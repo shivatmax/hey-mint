@@ -135,25 +135,62 @@ def _v2_live_start(rec: dict, folder: Path) -> None:
 
 
 def _v2_active_start(rec: dict, folder: Path) -> None:
-    """Google Meet in Chrome: note who the call window shows speaking (meeting_active), for naming voices afterwards."""
-    if _v2_pref("meeting_speaker_timeline", True) is False:
-        return
+    """Who the call window shows speaking, for naming voices afterwards: Google Meet in Chrome (meeting_active,
+    `meeting_speaker_timeline`) or the Zoom, Teams and Webex apps (meeting_ax, the preview `meeting_speaker_timeline_apps`).
+    Each switch is its own."""
     try:
-        active = _v2("meeting_active")
-        if active is None or not active.wanted(M.on_call()):
+        active = _v2("meeting_active") if _v2_pref("meeting_speaker_timeline", True) is not False else None
+        if active is not None and active.wanted(M.on_call()):
+            try:
+                tabs = M._read_tabs("Google Chrome")
+                known = [str(((M._read_meta(folder).get("event") or {}).get("url")) or "")]
+                hint_url, hint_title = active.hint_for(tabs, known)
+            except Exception:
+                hint_url = hint_title = ""
+            sampler = active.Sampler(folder, rec.get("started") or time.time(), hint_url=hint_url,
+                                     hint_title=hint_title)
+            rec["active"] = sampler
+            sampler.start()
+            _v2_stopped_meanwhile(rec, sampler)
             return
-        try:
-            tabs = M._read_tabs("Google Chrome")
-            known = [str(((M._read_meta(folder).get("event") or {}).get("url")) or "")]
-            hint_url, hint_title = active.hint_for(tabs, known)
-        except Exception:
-            hint_url = hint_title = ""
-        sampler = active.Sampler(folder, rec.get("started") or time.time(), hint_url=hint_url,
-                                 hint_title=hint_title)
-        rec["active"] = sampler
-        sampler.start()
+        _v2_ax_start(rec, folder)
     except Exception:
         M.log.info("speaker timeline", exc_info=True)
+
+
+def _v2_stopped_meanwhile(rec: dict, sampler) -> None:
+    """The recording was stopped between the check that started this reader and its start: nobody else would stop it."""
+    if rec.get("stopping"):
+        rec.pop("active", None)
+        sampler.stop()
+
+
+def _v2_ax_start(rec: dict, folder: Path) -> None:
+    """Zoom, Teams or Webex app: note who the call window shows speaking (meeting_ax, Accessibility). Nothing starts
+    unless Mint already has the permission; it is never asked for during a call."""
+    if _v2_pref("meeting_speaker_timeline_apps", False) is not True:
+        return                                  # a preview, off until the user turns it on: nothing runs
+    try:
+        ax = _v2("meeting_ax")
+        if ax is None:
+            return
+        try:
+            from mint.core import prefs
+            pref_name = str(prefs.get("user_name") or "")
+        except Exception:
+            pref_name = ""
+        try:
+            meta = M._read_meta(folder)
+        except Exception:
+            meta = {}
+        mine = ax.own_names(prefs_name=pref_name, meta=meta)
+        sampler = ax.sampler_for(M.on_call(), folder, rec.get("started") or time.time(), my_names=mine)
+        if sampler is not None:
+            rec["active"] = sampler
+            sampler.start()
+            _v2_stopped_meanwhile(rec, sampler)
+    except Exception:
+        M.log.info("native speaker timeline", exc_info=True)
 
 
 def _v2_active_stop(rec: dict) -> None:

@@ -436,11 +436,14 @@ An in-person recording (no call) only stops when you stop it.
   **Skip** buttons. **Do selected**, **Skip**, **Open notes** and **Close** are at the bottom; Esc or Cmd-W closes it.
 - **Names of the other people:** after the call Mint works out which voices are the same person all through the
   call (`Others (1)`, `Others (2)`...) and puts a name on one only when it is proven: who lit up in the Google Meet
-  window while that voice spoke (Chrome, while recording), a voice Mint already knows, the only guest on the calendar,
+  window (Chrome) while that voice spoke (while recording), a voice Mint already knows, the only guest on the calendar,
   "this is Sam", or the person who answers when someone says "Sam, can you ...?". Anything less stays a number and its
   tasks are Someone's. If a voice has no name, the checklist shows **Who is this?**: pick the voice (it shows a few of its
   words), type the name once, and every line, the notes and the tasks of that voice use it. Settings:
   `meeting_speaker_timeline` (default on) turns the Meet speaking-indicator reading off.
+  *Preview, off by default:* the same speaking-indicator reading for the Zoom, Microsoft Teams and Webex apps
+  (`meeting_speaker_timeline_apps`). It has not been tried on the real apps yet, and it needs Mint to have Accessibility
+  access already (Mint never asks for it during a call). It writes nothing when it cannot tell which tile is yours.
 - **In-person meetings (preview, off by default):** switch on Settings ▸ Meetings ▸ "Tell people apart in in-person
   meetings (preview)" (`meeting_room_voices`). It has not been tried on real recordings yet, so it is yours to try.
   When several people sit around your Mac with no call app (under about 10 % of the words came from the call's sound,

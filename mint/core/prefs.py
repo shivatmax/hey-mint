@@ -199,6 +199,7 @@ DEFAULTS: dict = {
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
     "meeting_room_voices": False,   # preview: tell the people of an in-person meeting apart on the microphone ("Person (1)")
     "meeting_speaker_timeline": True,  # Google Meet in Chrome: note who the call shows speaking, to name voices
+    "meeting_speaker_timeline_apps": False,  # PREVIEW: the same for the Zoom, Teams and Webex apps (needs Accessibility)
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).
     "instant_commands": True,
     # Voice lock: only the enrolled voice reaches Gemini (needs "Train my voice").

@@ -1429,11 +1429,28 @@ def _process_one(folder: Path) -> dict:
         return {"title": folder.name, "status": "failed", "error": str(error)[:300], "folder": str(folder)}
 
 
+# Where meeting_ax notes the Teams switches it turned on (the same file as meeting_ax.STATE_FILE; a test checks).
+NATIVE_NOTE = Path.home() / "Library" / "Application Support" / "Mint" / "teams-tree-ask.json"
+
+
+def _native_recovery() -> None:
+    """(The Zoom/Teams/Webex timeline preview only.) Undo Teams switches an earlier Mint left on, whatever the preview
+    setting is now. Without a note nothing is imported or done."""
+    try:
+        if not NATIVE_NOTE.exists():
+            return
+        from mint.tools import meeting_ax
+        meeting_ax.start_recovery()
+    except Exception:
+        log.debug("native timeline recovery", exc_info=True)
+
+
 def resume_pending(min_age: float = RESUME_AFTER) -> list[str]:
     """Meetings left unfinished (Mint quit or crashed while recording or writing the notes): folders whose
     meta says recording/recorded/transcribing, untouched for `min_age` seconds, with no recorder writing
     them. Their transcript and notes are written in the background, one after another, then Mint is told.
     -> the folder names taken."""
+    _native_recovery()
     if lite_owns():
         return []                                # Lite picks them up (and starts their workers)
     try:
