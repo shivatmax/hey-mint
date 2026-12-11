@@ -23,6 +23,12 @@
 - **Names are spelled right in meeting transcripts and notes.** The invited people, their companies, the calendar
   title, your "Words to spell exactly" list and Mint's vocabulary (up to 100 terms) are given to the speech model and
   to the notes writer.
+- **Ask your meetings.** "What did Sam say about the launch date last week?" Mint now searches every past transcript
+  and set of notes by the words and by the meaning, and answers from the best pieces with numbered sources (a meeting,
+  a line and a time each). Spoken, the answer has no numbers; "open the first one" opens that meeting in the Notes
+  window on that line. The Notes window has an **Ask** button next to the search box. Meaning search uses Gemini
+  embeddings with your own key, made after a meeting's notes are written and when you ask (never while Mint is idle);
+  turn it off with `meeting_ask_embeddings` for words only.
 
 ## 1.2.0 (2026-12-11)
 

@@ -238,6 +238,12 @@ def _v2_after_notes(folder: Path, meta: dict) -> None:
             minutes.update_day(dt.date.fromisoformat(str(meta.get("started") or "")[:10]))
         except Exception:
             M.log.info("minutes", exc_info=True)
+    ask = _v2("meeting_ask")        # last: embeddings are a slow, optional nicety (time-boxed) - never before the minutes
+    if ask is not None:
+        try:
+            ask.embed_in_background(folder)     # a thread: "Notes ready", the review and the lock never wait for it
+        except Exception:
+            M.log.info("meeting_ask.embed_meeting", exc_info=True)
 
 
 def _v2_has_items(folder: Path, held: bool = False) -> bool:
