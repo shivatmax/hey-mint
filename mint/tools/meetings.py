@@ -585,7 +585,8 @@ def is_recording() -> bool:
         return bool(remote_state().get("recording"))
     with _lock:
         proc = _rec.get("proc")
-        return proc is not None and proc.poll() is None and not _rec.get("stopping")
+        return (proc is not None and (proc.poll() is None or bool(_rec.get("restarting")))
+                and not _rec.get("stopping"))
 
 
 def elapsed() -> float:
@@ -626,19 +627,33 @@ def _drop(rec: dict) -> None:
 
 
 def _has_audio(folder: Path) -> bool:
-    """At least a second of sound on disk (a WAV header alone is 44 bytes)."""
-    for name, _label in TRACKS:
-        for ext, least in ((".wav", 44 + 32000), (".m4a", 1000)):
-            try:
-                if (folder / f"{name}{ext}").stat().st_size > least:
-                    return True
-            except OSError:
-                pass
+    """At least a second of sound on disk (a WAV header alone is 44 bytes) - in the folder, or in a later part of a
+    recording the recorder restarted (folder/parts/N)."""
+    places = [folder]
+    try:
+        places += [p for p in (folder / "parts").iterdir() if p.is_dir()]
+    except OSError:
+        pass
+    for place in places:
+        for name, _label in TRACKS:
+            for ext, least in ((".wav", 44 + 32000), (".m4a", 1000)):
+                try:
+                    if (place / f"{name}{ext}").stat().st_size > least:
+                        return True
+                except OSError:
+                    pass
     return False
 
 
-def _reader(rec: dict, started: threading.Event) -> None:
-    proc = rec["proc"]
+RESTART_WINDOW = 120.0           # the recorder dying twice inside this many seconds is a crash loop: give up (yogurt's rule)
+RESTART_MAX = 2                  # restarts allowed inside RESTART_WINDOW (a long call may see a few unrelated crashes)
+RESTART_BACKOFF = (1.0, 3.0)     # seconds to wait before restart number 1, 2 inside the window
+MAX_PARTS = 20                   # parts of one recording, however far apart the crashes
+
+
+def _read_events(rec: dict, proc, started: threading.Event) -> dict:
+    """Read the recorder's JSON lines until it closes stdout. -> which of "stopped" / "error" it said."""
+    said = {"stopped": False, "error": False}
     for line in proc.stdout:
         try:
             event = json.loads(line)
@@ -647,24 +662,122 @@ def _reader(rec: dict, started: threading.Event) -> None:
         kind = event.get("event")
         with _lock:
             if kind == "started":
-                rec["tracks"] = {"others": bool(event.get("system_audio")), "you": bool(event.get("mic"))}
-                rec["input_device"] = event.get("input_device", "")
+                now = {"others": bool(event.get("system_audio")), "you": bool(event.get("mic"))}
+                before = rec.get("tracks") or {}
+                rec["tracks"] = {k: bool(now[k] or before.get(k)) for k in now}      # (a later part may lack one)
+                rec["input_device"] = event.get("input_device", "") or rec.get("input_device", "")
+                # Each recorder's audio clock starts when IT is going (after setup, maybe a permission prompt), not
+                # when it was launched: a part sits at the gap between its "started" and part 1's.
+                heard = time.time()
+                if rec.get("audio_started") is None:
+                    rec["audio_started"] = heard
+                elif rec.get("part", 1) > 1:
+                    rec["part_offset"] = heard - rec["audio_started"]
+                    try:
+                        from mint.tools import meeting_parts
+                        meeting_parts.write_offset(meeting_parts.part_folder(rec["folder"], rec["part"]),
+                                                   rec["part_offset"])
+                    except OSError:
+                        log.info("part offset", exc_info=True)
                 started.set()
             elif kind == "level":
                 rec["levels"] = {k: event.get(k) for k in ("others", "you", "seconds")}
+                if rec.get("part", 1) > 1 and rec["levels"].get("seconds") is not None:
+                    rec["levels"]["seconds"] = int(rec["levels"]["seconds"] + rec.get("part_offset", 0))
             elif kind == "warning":
                 rec.setdefault("warnings", []).append(str(event.get("message", "")))
             elif kind == "error":
                 rec["error"] = str(event.get("message", ""))
+                said["error"] = True
                 started.set()
             elif kind == "stopped":
+                said["stopped"] = True
                 rec["seconds"] = float(event.get("seconds") or 0)
                 rec["why"] = str(event.get("why") or "")
-                rec["had_sound"] = {k: event.get(f"{k}_had_sound") for k in ("others", "you")}
-    started.set()
+                rec["had_sound"] = {k: bool(event.get(f"{k}_had_sound") or (rec.get("had_sound") or {}).get(k))
+                                    for k in ("others", "you")}
+    return said
+
+
+def _pause(rec: dict, seconds: float) -> bool:
+    """Wait `seconds` (the recording being stopped by hand ends the wait). -> True when it was stopped."""
+    end = time.time() + seconds
+    while time.time() < end:
+        with _lock:
+            if rec.get("stopping") or _rec is not rec:
+                return True
+        time.sleep(min(0.2, max(0.0, end - time.time())))
+    with _lock:
+        return bool(rec.get("stopping")) or _rec is not rec
+
+
+def _restart_recorder(rec: dict):
+    """The recorder died mid-call (no "stopped" line): start it again as the next part of the same recording, in
+    folder/parts/N, on the same clock (part.json says when it began; meeting_parts.join puts the parts together in
+    the after-call pipeline, with silence over the gap). Bounded: a third death inside RESTART_WINDOW, MAX_PARTS parts,
+    or less than a minute left of the time limit gives up. -> the new process, or None (finish the recording)."""
+    from mint.tools import meeting_parts
+    now = time.time()
+    with _lock:
+        recent = [t for t in rec.get("crashes", []) if now - t < RESTART_WINDOW]
+        number = rec.get("part", 1) + 1
+        left = MAX_RECORDING - (now - rec["started"])
+        if (len(recent) >= RESTART_MAX or number > MAX_PARTS or left < 60 or rec.get("binary") is None
+                or rec.get("stopping") or _rec is not rec):
+            return None
+        rec["crashes"] = recent + [now]
+    delay = RESTART_BACKOFF[min(len(recent), len(RESTART_BACKOFF) - 1)]
+    try:
+        if _pause(rec, delay):
+            return None
+        offset = time.time() - (rec.get("audio_started") or rec["started"])    # (provisional: see _read_events)
+        folder = meeting_parts.part_folder(rec["folder"], number)
+        meeting_parts.write_offset(folder, offset)
+        with _lock:
+            if rec.get("stopping") or _rec is not rec:
+                return None
+            proc = subprocess.Popen([str(rec["binary"]), "record", "--out", str(folder), "--seconds",
+                                     str(int(left))] + ([] if rec.get("mic", True) else ["--no-mic"]),
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    text=True, bufsize=1)
+            rec.update(proc=proc, part=number, part_offset=offset)
+            rec.pop("restarting", None)
+            rec.setdefault("warnings", []).append(
+                f"the recorder stopped by itself and was started again at {_stamp(offset)}; a few seconds around "
+                "then may be missing")
+        log.warning("recorder died: restarted as part %d at %s", number, _stamp(offset))
+        return proc
+    except OSError:
+        log.warning("recorder could not be restarted", exc_info=True)
+        return None
+
+
+def _reader(rec: dict, started: threading.Event) -> None:
+    proc = rec["proc"]
+    while True:
+        said = _read_events(rec, proc, started)
+        started.set()
+        with _lock:
+            alive = _rec is rec and not rec.get("stopping")
+            crashed = alive and not said["stopped"] and not said["error"] and rec.get("tracks") is not None
+            if crashed:
+                rec["restarting"] = True        # from this moment a stop is a stop of a recording, not "none running"
+        if crashed:
+            proc.wait()
+            for pipe in (proc.stdin, proc.stdout):          # (a dead recorder's pipes are not left open)
+                try:
+                    pipe.close()
+                except (OSError, ValueError, AttributeError):
+                    pass
+            nxt = _restart_recorder(rec)
+            if nxt is not None:
+                proc = nxt
+                continue
+        break
     rec["eof"].set()
     proc.wait()
     with _lock:
+        rec.pop("restarting", None)
         if _rec is not rec or rec.get("stopping"):
             return
         rec["stopping"] = True          # this thread finishes it
@@ -696,21 +809,52 @@ ENDED_TAB = re.compile(r"you left|left the meeting|meeting ended|call ended|has 
 BROWSER_MUTED_MAX = 20 * 60    # a browser call that let go of the mic (muted) counts this long on its sound alone
 
 
+WINDOW_GONE = 8.0              # a Zoom call whose meeting window has been gone this long is over, though Zoom keeps the mic
+MEETING_WINDOW = re.compile(r"zoom meeting|zoom webinar", re.I)
+
+
+def _same_call(info: dict, state: dict) -> bool:
+    """A native call app holds the mic. Is it THIS recording's call? The recording binds to the call app that held
+    the mic first (state["app"]). It stays the same call while that app is among the apps on the mic (the recorder's
+    "call_app" is only the FIRST holder and can flip between two apps; "call_apps" lists them all). When the bound app
+    has no process on the mic any more (it let go, or only its mic helper left) and another call app holds it, that
+    is another call: not this one (the end grace then stops the recording as usual). A Zoom call whose meeting window
+    - once seen - has been gone for WINDOW_GONE seconds is over even while Zoom keeps the mic (state["window_gone"]);
+    a minimised window or one on another desktop is still listed, and a list with no readable title (no Screen
+    Recording permission, the list failed) says nothing: neither seen nor gone."""
+    now = time.time()
+    app = str(info.get("call_app") or "")
+    on_mic = info.get("call_apps")
+    on_mic = set(on_mic) if isinstance(on_mic, dict) else ({app} if app else set())
+    if not state.get("app"):
+        state["app"] = app
+    elif state["app"] not in on_mic:
+        return False
+    titles = info.get("call_windows")
+    if state["app"] == "Zoom" and app == "Zoom" and isinstance(titles, list) and any(str(t).strip() for t in titles):
+        if any(MEETING_WINDOW.search(str(t)) for t in titles):
+            state["window_seen"], state["window_at"] = True, now
+        elif state.get("window_seen") and now - state.get("window_at", now) >= WINDOW_GONE:
+            state["window_gone"] = True
+            return False
+    return True
+
+
 def _call_active(recorder_pid: int, state: dict | None = None) -> bool | None:
     """Is the call still on? A native call app on the mic or playing sound, or a browser holding the mic while one
     of its tabs is a meeting. None when the recorder cannot tell."""
     info = _recorder_json("meeting-status", "--ignore", f"{os.getpid()},{recorder_pid}")
     if not info:
         return None
+    state = state if state is not None else {}
     if info.get("call_likely"):
-        return True
+        return _same_call(info, state)
     outputs = [str(b) for b in info.get("audio_output_users") or []]
     if any(b.startswith(MEETING_BUNDLES) for b in outputs):
         return True
     # A browser: holding the mic with a meeting tab is the call. Muted (mic released) while its sound plays still
     # counts - but only on a tab that doesn't say the call is over, and for BROWSER_MUTED_MAX after the browser
     # last held the mic in this recording, so a forgotten tab next to a video can't keep recording for hours.
-    state = state if state is not None else {}
     now = time.time()
     state.setdefault("since", now)
     on_mic = bool(info.get("browser_on_mic"))
@@ -745,15 +889,18 @@ def _watch_call(rec: dict) -> None:
     """Stop the recording like a meeting app does: once the call app / meeting tab has let go of the mic AND
     stopped playing sound for prefs "meeting_end_grace" seconds, the notes are written in the background. Only
     after a call was seen at all - an in-person recording (just the mic) is stopped by hand."""
-    proc = rec["proc"]
     seen, quiet_since, state = False, time.time(), {}
     while not rec["eof"].wait(AUTO_STOP_POLL):
         with _lock:
-            if _rec is not rec or rec.get("stopping") or proc.poll() is not None:
+            if _rec is not rec or rec.get("stopping"):
                 return
+            proc = rec["proc"]              # (a recorder that died is started again: a new process)
         with pools.pool():                  # (this thread has no autorelease pool: CoreAudio / AppKit calls leaked)
             active = _call_active(proc.pid, state)
         now = time.time()
+        if state.pop("window_gone", None):           # the call's window is gone: the call is over, whatever Zoom holds
+            _stop_call_over(rec, WINDOW_GONE, "its meeting window closed")
+            return
         over = rec.get("call_over_at")          # the call app let go of the mic (call_ended)
         if rec.get("in_call") and not seen:      # a call noticed after the recording began belongs to it too: it
             seen, quiet_since = True, now        # is quiet from now, not from when the watcher started
@@ -772,8 +919,14 @@ def _watch_call(rec: dict) -> None:
             return
 
 
-def _stop_call_over(rec: dict, quiet: float) -> None:
+def _stop_call_over(rec: dict, quiet: float, why: str = "") -> None:
     log.info("no call for %d s: stopping the recording", quiet)
+    if why:
+        text = _stop(rec, reason="the call ended")
+        if text.startswith("Stopped"):
+            _notify(f"(Meeting notes) The call is over ({why}), so I stopped recording '{rec['title']}'. Writing "
+                    "the transcript and notes now. (Tell the user briefly.)")
+        return
     text = _stop(rec, reason="the call ended")
     if text.startswith("Stopped"):
         _notify(f"(Meeting notes) The call is over, so I stopped recording '{rec['title']}' - nothing has "
@@ -876,7 +1029,7 @@ def start(title: str = "", video: bool = False, mic: bool = True) -> str:
     with _lock:
         rec.pop("starting", None)
         rec.update(proc=proc, folder=folder, title=title, started=time.time(), warnings=[], levels={},
-                   eof=threading.Event(), in_call=bool(_call.get("app")))
+                   eof=threading.Event(), in_call=bool(_call.get("app")), binary=binary, mic=bool(mic), part=1)
     mark_recording_here(True)
     changed()
     threading.Thread(target=_reader, args=(rec, started), daemon=True, name="meeting-recorder").start()
@@ -946,6 +1099,8 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
     changed()
     meta = _read_meta(folder)
     seconds = rec.get("seconds") or (time.time() - rec["started"])
+    if rec.get("part", 1) > 1:
+        seconds = time.time() - rec["started"]          # the last part's clock starts late: the whole call's is the wall
     meta.update(title=rec["title"], seconds=round(seconds, 1), status="recorded",
                 ended=dt.datetime.now().isoformat(timespec="seconds"), warnings=rec.get("warnings", []),
                 tracks=rec.get("tracks") or {}, had_sound=rec.get("had_sound") or {},
@@ -1022,7 +1177,7 @@ def _stop(rec: dict | None, reason: str = "") -> str:
             return "The recording is still starting - try again in a moment."
         if rec.get("stopping"):
             return f"Already stopping '{rec['title']}'."
-        if proc is None or proc.poll() is not None or _rec is not rec:
+        if proc is None or (proc.poll() is not None and not rec.get("restarting")) or _rec is not rec:
             return "No meeting is being recorded."
         rec["stopping"] = True
         nudge.poke()
@@ -1117,6 +1272,9 @@ def _snapshot(folder: Path, scratch: Path) -> float:
     """Copies of the tracks being recorded, with WAV headers that match what is written so far.
     -> seconds recorded."""
     import struct
+    from mint.tools import meeting_parts
+    if meeting_parts.has_parts(folder):             # the recorder was restarted: all the parts, in time
+        return meeting_parts.snapshot(folder, scratch)
     longest = 0
     for name, _label in TRACKS:
         source = folder / f"{name}.wav"
@@ -1206,7 +1364,8 @@ def _recorder_folders() -> set[str]:
     out = set()
     for line in done.stdout.splitlines():
         if "MintRecorder" in line and " record --out " in line:
-            out.add(re.sub(r"(?: --(?:seconds \S+|no-mic|no-system))+$", "", line.split(" record --out ", 1)[1]))
+            folder = re.sub(r"(?: --(?:seconds \S+|no-mic|no-system))+$", "", line.split(" record --out ", 1)[1])
+            out.add(re.sub(r"/parts/\d+$", "", folder))          # (a restarted recorder writes folder/parts/N)
     return out
 
 
@@ -1309,7 +1468,7 @@ def sweep_audio(window: float = RETRY_WINDOW) -> list[str]:
         if meta.get("status") not in ("failed", "partial"):
             continue
         wavs = [folder / f"{n}.wav" for n, _l in TRACKS if (folder / f"{n}.wav").exists()]
-        if not wavs:
+        if not wavs or (folder / "parts").exists():          # (parts not joined yet: never touch the audio)
             continue
         try:
             newest = max(p.stat().st_mtime for p in wavs + [folder / "meta.json"] if p.exists())
@@ -1476,7 +1635,7 @@ def local_transcriber() -> bool:
     """Meetings transcribed on this Mac (local_speech.py): setting meeting_transcriber "local", or "auto" (default)
     once a speech model is downloaded. Gemini otherwise."""
     from mint.core import prefs
-    from mint.voice import local_speech
+    from mint.voice import local_speech, speech_text
     choice = str(prefs.get("meeting_transcriber") or "auto")
     if choice == "local":
         return True                     # chosen: the call audio never goes to Gemini
@@ -1506,7 +1665,7 @@ def _stretches(samples) -> list[tuple[float, float]]:
     """The speech stretches of a track (_windows), none longer than ~1.5 x WINDOW: on the microphone the call
     often comes back through the speakers without a pause for minutes (one 12-minute stretch was seen), and a row that long
     has no time to compare with the call track. A long one is cut at the quietest tenth of a second near each limit."""
-    from mint.voice import local_speech
+    from mint.voice import local_speech, speech_text
     out = []
     for a, b in _windows(speech_segments(samples)):
         if b - a <= WINDOW * 1.5:
@@ -1526,17 +1685,19 @@ def _samples(wav: Path):
         return np.frombuffer(w.readframes(w.getnframes()), np.int16)
 
 
-def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None) -> list[dict]:
+def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None, terms: list[str] | None = None) -> list[dict]:
     """One track on this Mac -> rows {"s", "e", "who", "label", "text", "piece"}: its speech, in stretches up to WINDOW
     seconds, through the chosen model and Handy's tidy-up. On the call track the stretches are cut where Sortformer
     (when that helper is downloaded) hears the speaker change, so a row is one voice and never ends with somebody
     else's reply; "label" is the diarizer's number for it (a hint only: meeting_speakers.attribute makes the voices
-    of the whole call from the voiceprints)."""
+    of the whole call from the voiceprints). `terms`: the names and jargon to bias the model towards (the meeting's
+    own, see meeting_words; default Settings' words)."""
     from mint.core import prefs
-    from mint.tools import meeting_speakers
+    from mint.tools import meeting_speakers, meeting_words
     from mint.voice import local_speech, speech_text
     samples = _samples(wav)
-    words = speech_text.words_from(prefs.get("dictation_words"))
+    hints = terms if terms is not None else meeting_words.meeting_terms({})      # for the model (titles, companies too)
+    words = speech_text.words_from(prefs.get("dictation_words"))                 # the user's own: these rewrite the text
     language = str(prefs.get("speech_language") or "auto")
     if not local_speech.ready():
         raise FileNotFoundError("no speech model is downloaded (Settings ▸ Dictation)")
@@ -1553,7 +1714,7 @@ def _transcribe_track_local(wav: Path, diarized: bool, on_piece=None) -> list[di
                 tail = 0.2 if k == len(pieces) - 1 else 0.0
                 begin, end = max(0, int((a - lead) * 16000)), min(len(samples), int((b + tail) * 16000))
                 try:
-                    heard = local_speech.transcribe(samples[begin:end], language=language, vocabulary=words)
+                    heard = local_speech.transcribe(samples[begin:end], language=language, vocabulary=hints)
                 except Exception as error:
                     log.info("local piece at %s: %s", _stamp(a), error)
                     failures += 1
@@ -1699,6 +1860,15 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
             if progress:
                 progress(done[0], total[0])
 
+    from mint.tools import meeting_words
+    try:
+        terms = meeting_words.meeting_terms(_read_meta(folder))
+    except Exception:
+        log.info("meeting words", exc_info=True)
+        terms = []
+    spelling = meeting_words.spelling_line(terms)
+    prompts = {"you": _YOU_PROMPT + ("\n" + spelling if spelling else ""),
+               "others": _OTHERS_PROMPT + ("\n" + spelling if spelling else "")}
     local = local_transcriber()
     for name, _label, path in todo:
         total[0] += max(1, int((path.stat().st_size - 44) / 32000 / 120) + 1) if path.suffix == ".wav" else 1
@@ -1719,7 +1889,8 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
             tracks, engines = {}, set()
             for name, wav in wavs.items():
                 try:
-                    tracks[name] = _transcribe_track_local(wav, diarized=(name == "others"), on_piece=on_piece)
+                    tracks[name] = _transcribe_track_local(wav, diarized=(name == "others"), on_piece=on_piece,
+                                                            terms=terms)
                     engines.add("local")
                 except Exception as error:
                     if _local_only():
@@ -1729,15 +1900,13 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
                         continue
                     log.info("local transcription of %s failed (%s): Gemini", name, error)
                     total[0] += max(1, int((wav.stat().st_size - 44) / 32000 / 120) + 1)
-                    tracks[name] = _transcribe_track(wav, _YOU_PROMPT if name == "you" else _OTHERS_PROMPT,
-                                                     on_piece)
+                    tracks[name] = _transcribe_track(wav, prompts[name], on_piece)
                     engines.add("gemini")
             if report is not None:
                 report["engine"] = "+".join(sorted(engines)) or "local"
         else:
             with ThreadPoolExecutor(2) as pool:
-                futures = {name: pool.submit(_transcribe_track, wav, _YOU_PROMPT if name == "you" else
-                                             _OTHERS_PROMPT, on_piece)
+                futures = {name: pool.submit(_transcribe_track, wav, prompts[name], on_piece)
                            for name, wav in wavs.items()}
                 tracks = {name: f.result() for name, f in futures.items()}
         you, others = tracks.get("you", []), tracks.get("others", [])
@@ -1839,9 +2008,11 @@ def write_notes(folder: Path, transcript: str, meta: dict) -> tuple[str, str]:
                                length=_duration(float(meta.get("seconds") or 0))) + transcript[:400_000]
     try:                                 # who is who: the user's name and the invited people (never invented)
         from mint.tools import meeting_items
+        from mint.tools import meeting_words
+        spelling = meeting_words.spelling_line(meeting_words.meeting_terms(meta))
         prompt = ("Who is who:\n" + meeting_items.people_for(meta).block() + "\nName an action item's owner only "
-                  "from these people or from names said in the transcript; otherwise write Unassigned.\n\n"
-                  + prompt)
+                  "from these people or from names said in the transcript; otherwise write Unassigned.\n"
+                  + (spelling + "\n" if spelling else "") + "\n" + prompt)
     except Exception:
         log.info("who is who", exc_info=True)
     text, model = llm.think(prompt, NOTES_MODELS, kind="meeting notes", with_model=True, errors=True)
@@ -1862,6 +2033,9 @@ def _compress(folder: Path) -> None:
     """WAV (about 115 MB an hour a track) -> AAC .m4a (about 14 MB), once transcribed."""
     if KEEP_WAV:
         return
+    from mint.tools import meeting_parts
+    if meeting_parts.has_parts(folder):
+        return                       # the parts are not joined yet: every file stays until a join succeeds
     try:
         from mint.core import prefs
         keep = prefs.get("meeting_keep_audio")
@@ -1902,6 +2076,9 @@ def process(folder: Path, compress: bool = True) -> dict:
         _write_meta(folder, meta)
         t0 = time.time()
         report: dict = {}
+        from mint.tools import meeting_parts
+        if meeting_parts.has_parts(folder):          # the recorder died mid-call and went on in parts: one file again
+            meeting_parts.join(folder)
         rows = transcribe(folder, progress, report)
         meta["transcribe_seconds"] = round(time.time() - t0, 1)
         failed, cut = report.get("failed_pieces", 0), report.get("cut_seconds", 0)

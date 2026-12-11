@@ -15,6 +15,14 @@
   notes are written. Say "show the live transcript" to open it. It reuses the 45-second live listening that already
   ran for action suggestions (same switch, same budget), saved to `live.jsonl` in the meeting folder; nothing new runs
   when no call is recording, and the window only refreshes while you can see it.
+- **Meetings end and survive more reliably.** A Zoom recording stops at once when its meeting window has been closed
+  for 8 seconds, even if Zoom keeps the microphone. A recording is tied to the processes that held the microphone for
+  its call, so a second call in another app is not merged into it. If the recorder dies in the middle of a call it
+  is started again as the next part (two restarts per two minutes at most) and the parts are joined in order, with
+  silence over the gap, before the transcript is made.
+- **Names are spelled right in meeting transcripts and notes.** The invited people, their companies, the calendar
+  title, your "Words to spell exactly" list and Mint's vocabulary (up to 100 terms) are given to the speech model and
+  to the notes writer.
 
 ## 1.2.0 (2026-12-11)
 

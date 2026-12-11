@@ -1259,7 +1259,9 @@ def recording_folder(root: Path | None, meta_of=None) -> Path | None:
             meta = (meta_of or _meta)(d)
             if str(meta.get("status") or "").lower() != "recording":
                 continue
-            newest = max((d / n).stat().st_mtime for n in ("you.wav", "others.wav") if (d / n).exists())
+            from mint.tools import meeting_parts
+            newest = max(meeting_parts.current_track(d / n).stat().st_mtime for n in ("you.wav", "others.wav")
+                         if (d / n).exists())
         except (OSError, ValueError):
             continue
         if time.time() - newest < 20:
