@@ -73,7 +73,18 @@ only guest on the calendar, a self-introduction, or the voice that answers "Name
 is `speakers.json` in the meeting folder (voices, names, how each was proven) and the labels of `transcript.md`; items
 carry `voice` for tasks an unnamed voice took on, so `rename_voice` (the review panel's **Who is this?**, or "Speaker 2
 is Sam") updates lines, notes and tasks together. The microphone's rows that are the call heard through the speakers
-are dropped by `drop_echo` (overlap in time, then word by word, then a fuzzy copy test).
+are dropped in two steps. First `meeting_echo` decides from the audio (`meetings._drop_leaked`, before the word check):
+each track's WAV is streamed in 30 s chunks into a loudness curve (RMS per 10 ms; about 3 MB an hour of call); in 2 s
+windows where both tracks have sound the microphone's curve is matched to the call's at lags of -0.2..2 s, and only when
+a good share of the windows follow at one steady lag is there evidence of a leak (`find_leak`; none with headphones,
+so nothing is dropped); the leak is then predicted (call curve at that lag times the gain, read from the same windows)
+and a mic line is echo when the microphone stays within it, follows its shape and the call has sound
+(`Leak.is_echo`), while a line with more than a sixth of its sound above the prediction (double talk), one where the call is quiet,
+or one too short is kept. Then `drop_echo` (overlap in time, then word by word, then a fuzzy copy test) runs as the safety
+net. It is a detector, not an echo canceller: the audio is not changed and the speech model reads the original mic
+track (AEC3 / WebRTC would need a native build, and Apple's voice processing changed the mic's sound in the recorder).
+Idea adapted from Yogurt's `echoDetect.ts` (see `THIRD_PARTY.md`); the report gets `echo_found`, `echo_lag`,
+`echo_gain` and `echo_dropped`.
 
 **Mint Copilot** (`mint.tools.copilot`, cards in `mint.ui.copilot_card`) runs only while it is on, as one worker
 process (`python -m mint.tools.copilot`, a flock on `copilot.lock` says whether it lives), started by the voice tool or the
