@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.1 (2026-12-11)
+
 - **New repository address:** the project lives at github.com/shivatmax/heymint. Links in the app, the guide, the
   install script and the docs now point there directly (the old `hey-mint` address still redirects).
 - **Tests:** a connect flow in a test no longer leaves a background thread that calls Gemini during a later test, and
