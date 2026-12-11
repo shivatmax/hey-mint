@@ -417,6 +417,11 @@ An in-person recording (no call) only stops when you stop it.
   summary" → `meeting action=so_far`: a transcript and notes of what is recorded up to now (`notes so
   far.md` in the meeting folder), and the recording goes on. Mint stops only when you say the meeting is
   over or say stop.
+- **Live transcript:** while a call records (and "live suggestions" is on in Settings ▸ Meetings), say "show the
+  live transcript" or open Notes: the call's **Transcript** tab fills with what You and Them say, a line or two
+  every half minute, marked "Live, rough - the full transcript comes after the call." It follows the newest line
+  unless you scroll up. It is written to `live.jsonl` in the meeting folder (bounded, about 400 KB). The real
+  transcript made after the call replaces it. Switching live suggestions off switches this off too.
 - **Stopped by mistake:** started again under the same title within 15 minutes, it is the same meeting:
   the earlier part's transcript goes into the final notes.
 - **The checklist after the call** is a Mac-style panel (follows light or dark mode): a header with the meeting's

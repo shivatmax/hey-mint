@@ -86,6 +86,21 @@ track (AEC3 / WebRTC would need a native build, and Apple's voice processing cha
 Idea adapted from Yogurt's `echoDetect.ts` (see `THIRD_PARTY.md`); the report gets `echo_found`, `echo_lag`,
 `echo_gain` and `echo_dropped`.
 
+**Live transcript** (`mint.tools.meeting_live_log`, shown by `mint.ui.meeting_notes_window`). There is no second
+transcription loop: the live session of `meeting_live` already transcribes the new audio of `you.wav` / `others.wav`
+every `meeting_live_every` seconds (local model or Gemini within `meeting_live_budget`), and each tick now also appends
+that text as short lines to `live.jsonl` in the meeting folder (`{"t": seconds into the call, "who": "You"|"Them",
+"text"}`; one `write` per batch on an `O_APPEND` descriptor, so a crash leaves at most one cut-off line, which readers
+skip and the next append ends; above 400 KB the file is atomically rewritten with its newest half). With `meeting_live`
+off, paused, or in Low Power Mode nothing is transcribed or written. The Notes window opens a recording meeting on its
+Transcript tab: while no `transcript.md` exists and the recorder really works on that folder (the one recording, or whose notes are being written; never a meeting that only `meta.json` says is recording after a crash) and `meeting_live` is on, that tab is the live view ("Live, rough - the full transcript comes
+after the call."). A 2-second `NSTimer` exists only while that page is on screen; each tick does nothing when the
+window is hidden, minimised or covered, and otherwise reads `meta.json` and the file's size/mtime and, only if they
+changed, swaps the page's text in with one `evaluateJavaScript` call that keeps the reader's place (scrolls to the end
+only when they were within ~48 px of it). When `transcript.md` appears the page is redrawn from it and the timer
+stops. A slice that had speech but gave no text (budget used up, model error) is logged as "(not transcribed)"; each line carries `e`, the end of its audio chunk, so a restarted worker resumes after it instead of logging the same minute again. The recorder counts as working on a folder while it records, while it is being stopped, and while its notes are written; a live page also survives 30 s without that (the stop window) before it drops back. `meeting_notes action=live` passes the recording folder to `open_notes(key=...)`, so that meeting is selected even if Notes was open on another one, and it says DONE only if it was found. The page's script returns whether it found the page (acks carry a page generation, so a late answer of an older page is ignored), and the first scroll-to-end is retried until it did. The after-call transcript never reads `live.jsonl`; the voice tool `meeting_notes action=live` opens the window
+on the call. Pure parts (split, bounds, reader, page text, model, script) are tested without AppKit.
+
 **Mint Copilot** (`mint.tools.copilot`, cards in `mint.ui.copilot_card`) runs only while it is on, as one worker
 process (`python -m mint.tools.copilot`, a flock on `copilot.lock` says whether it lives), started by the voice tool or the
 call pill's button. It reads the call's audio from the meeting recorder's files (`meeting_live.Tail`) or, without a

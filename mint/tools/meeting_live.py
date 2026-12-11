@@ -15,6 +15,9 @@ end of the call (or at once with run_now).
     last_suggestion() / approve_last() / dismiss_last() / pause() / resume() / status()
     suggest_hook                                 replaceable: fn(text, item)
 
+Each tick's text is also appended to the meeting folder's live.jsonl (meeting_live_log.py) for the Notes window's
+live transcript; the after-call transcript never reads it.
+
 Everything is failure tolerant: nothing here can stop a recording; errors are logged and the loop backs off.
 Prefs: meeting_live (True), meeting_live_every (45 s), meeting_live_budget (Gemini calls per minute, 4).
 """
@@ -70,6 +73,12 @@ class Tail:
         self.offset = 0                 # data bytes consumed
         self._ident: tuple | None = None
         self._start = HEADER
+        self.last_start = 0.0           # seconds into the track where the last read_new() chunk began
+        self.last_seconds = 0.0         # and how long it was
+
+    def resume_at(self, seconds: float) -> None:
+        """Start after this many seconds of the track (a restarted worker: what live.jsonl holds is not read again)."""
+        self.offset = max(0, int(float(seconds) * RATE)) * FRAME
 
     def _stat(self):
         try:
@@ -111,6 +120,8 @@ class Tail:
                 begin = self.offset + new - take
                 f.seek(start + begin)
                 data = f.read(take)
+                self.last_start = begin / (RATE * FRAME)
+                self.last_seconds = len(data) / (RATE * FRAME)
                 self.offset += new if len(data) == take else begin + len(data) - (len(data) % FRAME)
                 return data[:len(data) - (len(data) % FRAME)]
         except OSError as error:
@@ -185,6 +196,9 @@ def _gemini_allowed(now: float) -> bool:
         return True
 
 
+_refused = threading.local()    # set when transcribe_pcm skipped speech because the Gemini budget was used up
+
+
 def transcribe_pcm(pcm: bytes, who: str) -> str:
     """Text of 16 kHz int16 mono bytes: local model when one is ready (nothing leaves the Mac), else Gemini within
     a per-minute budget ("" when over it). Silence costs nothing. Replaceable."""
@@ -204,6 +218,7 @@ def transcribe_pcm(pcm: bytes, who: str) -> str:
         return " ".join(str(heard.get("text") or "").split())
     if not _gemini_allowed(_clock()):
         log.info("live: Gemini budget used up this minute; slice skipped")
+        _refused.flag = True
         return ""
     from google.genai import types
 
@@ -465,7 +480,20 @@ class Session:
         self.ticks = 0
         self.model_error = False                # the last tick's model call raised (offline): back off
         self.over_ticks = 0                     # consecutive ticks the recording looked finished
+        self.gaps: set[str] = set()             # sides whose last slice had speech but gave no text
+        self._resume()
         self.seen_wav = any((self.folder / n).exists() for n in ("you.wav", "others.wav"))
+
+    def _resume(self) -> None:
+        """A worker restarted mid-call: continue after what live.jsonl already holds."""
+        try:
+            from mint.tools import meeting_live_log
+            for who, tail in (("You", self.you), ("Them", self.them)):
+                end = meeting_live_log.last_ends(self.folder).get(who)
+                if end:
+                    tail.resume_at(end)
+        except Exception:
+            log.info("live: could not read the live text kept so far", exc_info=True)
 
     # -- the loop
     def every(self) -> float:
@@ -527,10 +555,17 @@ class Session:
         now = self.clock()
         mine = self._text(self.you, "You")
         theirs = self._text(self.them, "Them")
+        spans = {"You": (self.you.last_start, self.you.last_seconds),
+                 "Them": (self.them.last_start, self.them.last_seconds)}
         if self.stopped:
             return None
         if mine and theirs and _echo(mine, theirs):
             mine = ""                          # the call playing through the speakers into the microphone
+        from mint.tools.meeting_live_log import GAP
+        chunks = []
+        for who, text in (("Them", theirs), ("You", mine)):
+            chunks.append((who, text or (GAP if who in self.gaps else "")))
+        self._log(spans, chunks)
         for who, text in (("Them", theirs), ("You", mine)):
             if text:
                 self.window.append((now, who, text))
@@ -541,15 +576,35 @@ class Session:
             return None
         return self.suggest(now)
 
+    def _log(self, spans: dict, chunks) -> None:
+        """Keep this tick's text for the live view (live.jsonl; see meeting_live_log). Never raises."""
+        try:
+            from mint.tools import meeting_live_log
+            for who, text in chunks:
+                if text:
+                    with self.gate:
+                        if self.stopped:
+                            return
+                        start, seconds = spans.get(who, (0.0, 0.0))
+                        meeting_live_log.append(self.folder, who, start, text, seconds)
+        except Exception:
+            log.info("live: could not keep the live text", exc_info=True)
+
     def _text(self, tail: Tail, who: str) -> str:
+        self.gaps.discard(who)
         pcm = tail.read_new()
         if not pcm:
             return ""
+        _refused.flag = False
         try:
-            return transcribe_pcm(pcm, who).strip()
+            text = transcribe_pcm(pcm, who).strip()
+            failed = False
         except Exception:
             log.info("live transcribe %s failed", who, exc_info=True)
-            return ""
+            text, failed = "", True
+        if not text and (failed or getattr(_refused, "flag", False)) and has_speech(pcm):
+            self.gaps.add(who)                  # a marker in the live view, not a silent hole
+        return text
 
     # -- suggesting
     def window_text(self) -> str:
