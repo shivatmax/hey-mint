@@ -31,6 +31,9 @@ prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agent
 of [yogurt](https://github.com/frigadehq/yogurt) (MIT).
 
 **Ideas, not code**, from these open-source projects (all MIT or BSD):
+- **In-person voices** (`mint/tools/meeting_speakers.py`, `attribute_room`): number the voices on the microphone only for a room
+  heard on one microphone (under 10 % of the words from the call track), never on a call, follows
+  [yogurt](https://github.com/frigadehq/yogurt)'s `app/src/shared/micVoice.ts` and `app/src/main/voices/index.ts` (MIT).
 - **ChatGPT and Claude app control** (`mint/tools/agentapps.py`): driving the apps through native accessibility - the Stop button and Claude's "Running …" sidebar rows as the busy signal, "Show N more" paging, and checking the pasted prompt before sending - follows
   [m'kay](https://github.com/maxipesfix/mkay)'s `multi-agent-cli` (BSD-2).
 - **Echo detection in meetings** (`mint/tools/meeting_echo.py`): finding the call's leak into the microphone by matching

@@ -137,6 +137,36 @@ only when they were within ~48 px of it). When `transcript.md` appears the page 
 stops. A slice that had speech but gave no text (budget used up, model error) is logged as "(not transcribed)"; each line carries `e`, the end of its audio chunk, so a restarted worker resumes after it instead of logging the same minute again. The recorder counts as working on a folder while it records, while it is being stopped, and while its notes are written; a live page also survives 30 s without that (the stop window) before it drops back. `meeting_notes action=live` passes the recording folder to `open_notes(key=...)`, so that meeting is selected even if Notes was open on another one, and it says DONE only if it was found. The page's script returns whether it found the page (acks carry a page generation, so a late answer of an older page is ignored), and the first scroll-to-end is retried until it did. The after-call transcript never reads `live.jsonl`; the voice tool `meeting_notes action=live` opens the window
 on the call. Pure parts (split, bounds, reader, page text, model, script) are tested without AppKit.
 
+**In-person meetings** (preview, off by default: pref `meeting_room_voices`, Settings ▸ Meetings ▸ "Tell people apart in
+in-person meetings (preview)"; `meeting_speakers.in_room`, `attribute_room`, `run_room`; `meetings._attribute_room`).
+With the switch off nothing runs (no probe, no model load), the output is exactly what it was, and an existing room `speakers.json` with its names is left alone. The `Person` label aliases (`meeting_speakers.is_room`: `meta.json` says `room`, which every run sets or clears, so an old `speakers.json` does not count) apply to room meetings only, so a participant really called "Person" is a name everywhere else. A call is never
+touched by this code: `attribute`, `group_voices` and `_Embedder` are unchanged, and a test compares a call's output
+with the 1.2.0 function row by row. With no call app, everyone is on the microphone track and the call track is silent.
+Main labels every mic line `You`, and this path must never be worse for the user's own words, so it does nothing unless
+all of these hold: the switch is on, under 10 % of all the words came from the call track (`ROOM_SHARE`, yogurt's rule),
+`meta.json` shows no call (`meetings._a_call`: no `app` and no `call_seen` in `meta.json`, which the recorder writes at the stop when a call app held
+the mic at the start or was noticed later; no call link on the event; no failed call-track transcription; and the
+system-audio tap worked: `meta["tracks"]["others"]` is not False and there is no "system audio" warning, since without
+the tap the call's voices could be on the microphone. A silent call track, or an older meta without those keys, says
+nothing. When unsure it is a call, so an in-person recording whose tap failed is simply not numbered), Mint has the user's voiceprint (the voice lock's processed and plain profiles), at least 4 lines of
+1.4 s or more, and a probe of 8 lines spread over the meeting finds more than one voice (so a voice memo costs 8
+voiceprints and the model is not loaded for a few lines). Then the mic rows get voiceprints and are grouped like a call
+(`_group_rows`; more than `MAX_ROWS` = 600 voiceprinted lines are grouped on 600 spread evenly over the meeting, so a
+late joiner is in the sample, and the rest join the nearest group: `_group_bounded`). `pick_mine` takes the voice closest
+to the user's print (cosine >= 0.45) plus every voice that sounds like it (>= 0.30 to it and >= 0.45 to the print: one
+person split into two clusters). The room is left alone (every line `You`) when no voice sounds like the user, when a
+different voice is just as close (within 0.10), or when any other voice scores 0.10 or more against the print
+(`CLEAR_GAP`: it might be the user far from the mic) unless at least 30 % of that voice's speech is at the same time as the user's own lines (`OVERLAP_SHARE`; one overlapping pair proves nothing). In practice that exception cannot fire today: the microphone's lines are consecutive speech stretches that never overlap in time (`_stretches`; Gemini rows end where the next begins), so a doubtful voice (0.10 or more to the print) is never numbered and the room is left alone, which is the safe outcome. Otherwise the user's
+voices, and any line that sounds more like the user than like its own voice, are `You`; the other voices are
+`Person (1)`, `Person (2)`... by first appearance; a line with no voice of its own (too short to tell) stays `You`: no
+borrowing from a neighbour, no bare `Person`. Names are never guessed: only `rename_voice` (**Who is this?**) names a
+Person. `speakers.json` gets `room: true` and `"room": true` on those voices, `meta.json` gets `room: true`; a
+reprocessed meeting that is decided not to be a room loses the old room file, one whose try failed keeps it
+(`run_room` raises on failure). A room meeting is never matched or learned against `others.wav`, whoever named a Person
+(`meeting_voices.learn` returns at once when `is_room`). `_RoomEmbedder` (room only) stops when the model cannot load or after three failed
+pieces in a row. One pass over the mic track after the meeting, nothing while recording. The mic track is not diarized
+first, so two people talking in one stretch of speech without a pause share a voiceprint.
+
 **Mint Copilot** (`mint.tools.copilot`, cards in `mint.ui.copilot_card`) runs only while it is on, as one worker
 process (`python -m mint.tools.copilot`, a flock on `copilot.lock` says whether it lives), started by the voice tool or the
 call pill's button. It reads the call's audio from the meeting recorder's files (`meeting_live.Tail`) or, without a

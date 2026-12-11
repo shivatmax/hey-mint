@@ -738,6 +738,16 @@ def remember(folder) -> int:
 # --- who spoke -------------------------------------------------------------------------------------------
 
 _UNNAMED = re.compile(r"^(Others(?: \(\d+\))?|Speaker\s*\d+)$", re.IGNORECASE)
+_UNNAMED_ROOM = re.compile(r"^(Others(?: \(\d+\))?|Person(?: \(\d+\))?|Speaker\s*\d+)$", re.IGNORECASE)
+
+
+def _unnamed(folder):
+    """The labels that stand for nobody yet: "Person (n)" only in an in-person meeting, where Mint made it."""
+    try:
+        from mint.tools import meeting_speakers
+        return _UNNAMED_ROOM if meeting_speakers.is_room(folder) else _UNNAMED
+    except Exception:
+        return _UNNAMED
 _TURN = re.compile(r"^\[(\d+:\d{2}(?::\d{2})?)\] \*\*(.+?):\*\* (.*)$")
 
 _NAME_PROMPT = """A meeting transcript. The people invited: {people}.
@@ -776,7 +786,8 @@ def name_speakers(folder) -> int:
     lines = text.split("\n")
     turns = {i: _TURN.match(ln) for i, ln in enumerate(lines)}
     turns = {i: m for i, m in turns.items() if m}
-    if not any(_UNNAMED.match(m.group(2)) for m in turns.values()):
+    unnamed = _unnamed(folder)
+    if not any(unnamed.match(m.group(2)) for m in turns.values()):
         return 0
     shown = "\n".join(f"{i}. [{m.group(1)}] {m.group(2)}: {m.group(3)[:400]}" for i, m in turns.items())[:150_000]
     try:
@@ -796,7 +807,7 @@ def name_speakers(folder) -> int:
         except ValueError:
             continue
         m = turns.get(i)
-        if not m or not _UNNAMED.match(m.group(2)) or not isinstance(name, str):
+        if not m or not unnamed.match(m.group(2)) or not isinstance(name, str):
             continue
         who = _canonical(name, attendees)
         if who:

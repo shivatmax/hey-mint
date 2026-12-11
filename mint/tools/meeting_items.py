@@ -156,7 +156,7 @@ def _clean(raw: dict) -> dict:
     except (TypeError, ValueError):
         out["at"] = None
     voice = " ".join(str(out["voice"] or "").split())
-    out["voice"] = voice[:30] if re.fullmatch(r"Others \(\d+\)", voice) and not out["owner"] else None
+    out["voice"] = voice[:30] if re.fullmatch(r"(?:Others|Person) \(\d+\)", voice) and not out["owner"] else None
     out["source"] = out["source"] if out["source"] in ("notes", "live", "user") else "notes"
     out["status"] = out["status"] if out["status"] in STATUSES else "suggested"
     out["receipt"] = out["receipt"] or None
@@ -448,15 +448,21 @@ def read_turns(folder) -> list[dict]:
         text = (Path(folder) / "transcript.md").read_text()
     except OSError:
         return []
+    try:
+        from mint.tools import meeting_speakers
+        room = meeting_speakers.is_room(folder)             # ("Person (n)" is a label only in an in-person meeting)
+    except Exception:
+        room = False
     out = []
     for line in text.splitlines():
         m = _TURN.match(line.strip())
         if m:
             who = m.group(4).strip()
             voice = ""
-            if re.fullmatch(r"(?:Others|Other|Speaker|Voice)(?:\s*\(?\d+\)?)?", who, re.I):
+            if re.fullmatch(r"(?:Others|Other|Speaker|Voice" + ("|Person" if room else "") + r")(?:\s*\(?\d+\)?)?", who, re.I):
                 number = re.search(r"(\d+)", who)
-                voice = f"Others ({number.group(1)})" if number else ""     # which of the call's voices said it
+                kind = "Person" if who.lower().startswith("person") else "Others"   # (a voice of the room, or of the call)
+                voice = f"{kind} ({number.group(1)})" if number else ""     # which voice said it
                 who = "Others"
             elif who.lower() in _ME:
                 who = "You"
