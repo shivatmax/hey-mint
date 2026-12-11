@@ -2022,16 +2022,17 @@ class SettingsWindow:
         connected. (Their usage limits are read by the Usage page.)"""
         from mint.tools import agent_hooks, agent_watch
         here = dict(agent_watch.installed())
-        mcp = {}
+        mcp, meetings = {}, {}
         try:
-            from mint.tools import agent_mcp
+            from mint.tools import agent_mcp, meetings_mcp
             for app in ("claude", "codex"):
                 if here.get(app) and agent_mcp.available(app):
                     mcp[app] = bool(agent_mcp.connected(app))
+                    meetings[app] = bool(meetings_mcp.connected(app))
         except Exception:
             log.debug("mcp status", exc_info=True)
         return {"here": here, "hooks": agent_hooks.installed(), "statusline": agent_hooks.statusline_installed(),
-                "limits": {}, "mcp": mcp}
+                "limits": {}, "mcp": mcp, "mcp_meetings": meetings}
 
     def _page_looks(self, page, facts: dict) -> None:
         """Appearance & Sound: View and Sounds - the few things most people change. Face and animation, the notch's
@@ -2082,6 +2083,8 @@ class SettingsWindow:
         here = facts.get("here") or {}
         mcp = facts.get("mcp") or {}
         self._mcp_state = dict(mcp)
+        meet = facts.get("mcp_meetings") or {}
+        self._mcp_meetings_state = dict(meet)
         self._anchor(page, "claude_code")            # the setup guide's "connect Claude Code"
         page.section("Your coding apps", icon=("hammer.fill", APPS_TINT))
         if not any(here.values()):
@@ -2102,6 +2105,11 @@ class SettingsWindow:
                 card, top, x, h = page.row("Let it ask Mint", "It can check its own work with Mint before it "
                                            "says it is done (read-only).", control_w=38)
                 self._switch(card, x, top + (h - 22) / 2, bool(mcp["claude"]), lambda on: self._toggle_mcp("claude"))
+            if "claude" in meet:
+                card, top, x, h = page.row("Let it read my meetings", "Notes, action items and transcripts of the "
+                                           "meetings Mint recorded (read-only).", control_w=38)
+                self._switch(card, x, top + (h - 22) / 2, bool(meet["claude"]),
+                             lambda on: self._toggle_mcp("claude", meetings=True))
             if hooks or facts.get("statusline"):
                 card, top, x, h = page.row("Its context size in the notch", "Claude Code's status line passes each "
                                            "session's context size to Mint.", control_w=38)
@@ -2121,6 +2129,11 @@ class SettingsWindow:
                                   ("Connected: it can ask Mint to check its work. " if on else
                                    "Your own Codex. Mint already follows it (pop-ups when it asks or finishes); "
                                    "Connect also lets it ask Mint to check its work."), icon="openai")
+                if "codex" in meet:
+                    card, top, x, h = page.row("Let it read my meetings", "Notes, action items and transcripts of "
+                                               "the meetings Mint recorded (read-only).", control_w=38)
+                    self._switch(card, x, top + (h - 22) / 2, bool(meet["codex"]),
+                                 lambda on: self._toggle_mcp("codex", meetings=True))
             else:
                 self._row_badge(page, "Codex", "Followed", tone="ok",
                                 hint="Nothing to connect: Mint follows its sessions and pops up when it asks you "
@@ -3831,28 +3844,31 @@ class SettingsWindow:
     def _mcp_title(self, app: str, on) -> str:
         return f"{'Disconnect' if on else 'Connect'} {MCP_NAMES[app]}"
 
-    def _toggle_mcp(self, app: str) -> None:
-        from mint.tools import agent_mcp
-        on = bool(getattr(self, "_mcp_state", {}).get(app))
+    def _toggle_mcp(self, app: str, meetings: bool = False) -> None:
+        from mint.tools import agent_mcp, meetings_mcp
+        server = meetings_mcp if meetings else agent_mcp
+        states = "_mcp_meetings_state" if meetings else "_mcp_state"
+        on = bool(getattr(self, states, {}).get(app))
+        what = "read your meetings" if meetings else "ask Mint"
         alert = AppKit.NSAlert.alloc().init()
-        alert.setMessageText_(f"Stop letting {MCP_NAMES[app]} ask Mint?" if on else f"Let {MCP_NAMES[app]} ask Mint?")
-        alert.setInformativeText_(agent_mcp.preview(app, not on))
+        alert.setMessageText_(f"Stop letting {MCP_NAMES[app]} {what}?" if on else f"Let {MCP_NAMES[app]} {what}?")
+        alert.setInformativeText_(server.preview(app, not on))
         alert.addButtonWithTitle_("Disconnect" if on else "Connect")
         alert.addButtonWithTitle_("Cancel")
         if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
             AppHelper.callAfter(lambda: self.refresh(keep_scroll=True))      # a switch that was flipped goes back
             return
-        button = getattr(self, "_mcp_buttons", {}).get(app)
+        button = None if meetings else getattr(self, "_mcp_buttons", {}).get(app)
         if button is not None:
             button.setEnabled_(False)
 
         def work():
-            said = agent_mcp.disconnect(app) if on else agent_mcp.connect(app)
-            return said, bool(agent_mcp.connected(app))
+            said = server.disconnect(app) if on else server.connect(app)
+            return said, bool(server.connected(app))
 
         def done(result):
             said, now = result if isinstance(result, tuple) else (str(result), on)
-            self._mcp_state = {**getattr(self, "_mcp_state", {}), app: now}
+            setattr(self, states, {**getattr(self, states, {}), app: now})
             if button is not None:
                 button.setTitle_(self._mcp_title(app, now))
                 button.setEnabled_(True)
@@ -3862,9 +3878,10 @@ class SettingsWindow:
             note.runModal()
             cached = _FACTS_CACHE.get("coding")
             if cached is not None and cached[1][0]:            # the card shows the new state at once
-                self._put_facts("coding", {**cached[1][1], "mcp": dict(self._mcp_state)})
+                key = "mcp_meetings" if meetings else "mcp"
+                self._put_facts("coding", {**cached[1][1], key: dict(getattr(self, states))})
             self.refresh(keep_scroll=True)
-        self._background(f"mcp-{app}", work, done)
+        self._background(f"mcp-{'meetings-' if meetings else ''}{app}", work, done)
 
     def _toggle_limits(self) -> None:
         from mint.tools import agent_hooks

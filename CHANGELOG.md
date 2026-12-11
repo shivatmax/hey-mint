@@ -29,6 +29,12 @@
   window on that line. The Notes window has an **Ask** button next to the search box. Meaning search uses Gemini
   embeddings with your own key, made after a meeting's notes are written and when you ask (never while Mint is idle);
   turn it off with `meeting_ask_embeddings` for words only.
+- **Other AI apps can read your meetings (read-only).** Claude Desktop, Claude Code, Codex and Cursor can list your
+  Mint meetings, read a meeting's notes, attendees and action items, read its transcript a page at a time and search
+  them all (`python -m mint.tools.meetings_mcp`). It never writes or deletes anything and never hands out the
+  recordings. It is off until you connect it: Settings ▸ Models & agents ▸ *Let it read my meetings* for Claude Code
+  and Codex, or paste the block from `--desktop-config` into Claude Desktop or Cursor. It runs only when that app
+  starts it and imports nothing heavy. Tool names follow yogurt's MCP server (MIT).
 
 ## 1.2.0 (2026-12-11)
 

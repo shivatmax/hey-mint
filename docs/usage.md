@@ -458,6 +458,25 @@ An in-person recording (no call) only stops when you stop it.
   notes (about 700 characters each, once each) and your questions are sent to Google (Gemini, your own key) to be
   embedded; off = words only and nothing is sent for embedding. A deleted meeting leaves the index at once. The index is `meeting_chunks.db` in Mint's support folder and can be deleted.
 
+### Let other AI apps read your meetings (read-only)
+
+Claude Desktop, Claude Code, Codex, Cursor and any other MCP app can read the meetings Mint recorded. Nothing is
+shared until you connect it, and nothing runs until that app starts it (Mint need not be open).
+
+- **Claude Code / Codex, one click:** Settings ▸ Models & agents ▸ Your coding apps ▸ *Let it read my meetings*.
+  Mint shows the command first. Or by hand: `python -m mint.tools.meetings_mcp --config` (Mint's own Python) prints
+  the entry; `claude mcp add-json mint-meetings '<entry>'`.
+- **Claude Desktop / Cursor:** `python -m mint.tools.meetings_mcp --desktop-config` prints a block for
+  `claude_desktop_config.json` (Claude Desktop ▸ Settings ▸ Developer ▸ Edit Config) or Cursor's `mcp.json`. Paste it
+  under `mcpServers` and restart the app.
+
+Tools, all read-only: `list_meetings` (query, since/until dates, paging), `get_meeting` (attendees, notes and action items, in pages when long),
+`get_transcript` (turns, optional start/end time, paged), `search_meetings` (paged too; words over titles, notes and
+transcripts, with the matching lines and times). A search over very many meetings stops after a few seconds and
+says so; its `resume_after` carries on from there. A meeting whose files can't be read is skipped and counted
+(`skipped`), never failing the rest. It reads the Meetings folder (Settings ▸ Storage) and never writes
+there; no tool returns audio, video, settings or keys. Ask, for example: "What did Sam say about the Acme budget?"
+
 ### Copilot: suggested answers on a call
 
 On a call, whether or not it is being recorded, say "Hey Mint, turn on copilot" or press **Copilot** on the call pill.
