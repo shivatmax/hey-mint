@@ -879,3 +879,230 @@ def test_a_long_request_is_kept_whole_up_to_the_new_limit(world):
     got = minutes.requests_of(dt.date(2026, 12, 5))
     assert got[0]["text"] == " ".join(long.split()) or got[0]["text"].endswith("…")
     assert len(got[0]["text"]) > 200
+
+
+# --- the live transcript in the Notes window ---------------------------------------------------------------------
+
+REAL_ACTIVE_NAMES = nw.active_names
+REAL_RECORDING_NAME = getattr(nw, "recording_name", None)
+ACTIVE = set()           # folder names the (faked) recorder is working on right now
+LIVE_ON = [True]
+
+
+@pytest.fixture(autouse=True)
+def _live_env(monkeypatch):
+    ACTIVE.clear()
+    LIVE_ON[:] = [True]
+    monkeypatch.setattr(nw, "active_names", lambda: set(ACTIVE), raising=False)
+    monkeypatch.setattr(nw, "live_on", lambda: LIVE_ON[0], raising=False)
+
+
+def live_world(world, status="recording", transcript="", lines=("Hello there.",), active=True):
+    from mint.tools import meeting_live_log as ll
+    folder = make_meeting(world, "2026-12-05 14.00", "Acme call", status=status, transcript=transcript)
+    if active:
+        ACTIVE.add(folder.name)
+    for i, text in enumerate(lines):
+        ll.append(folder, "Them" if i % 2 == 0 else "You", i * 20.0, text)
+    listing = [{"name": folder.name, "title": "Acme call", "folder": str(folder), "started": "2026-12-05T14:00:00",
+                "seconds": 0, "status": status}]
+    model = nw.NotesModel(nw.load_rows(lambda limit: listing, [], world["tmp"]), NOW, 30)
+    return model, folder
+
+
+def test_a_recording_meeting_opens_on_the_live_transcript_marked_rough(world):
+    model, _f = live_world(world)
+    model.select_first()
+    assert model.tab == "transcript" and model.live_showing()
+    text = model.markdown()
+    assert text.startswith("> Live, rough - the full transcript comes after the call.") and "Hello there." in text
+
+
+def test_live_poll_returns_text_only_when_something_changed(world):
+    from mint.tools import meeting_live_log as ll
+    model, folder = live_world(world)
+    model.select_first()
+    assert "Hello there." in model.live_poll()
+    assert model.live_poll() is None                       # nothing new: no redraw
+    ll.append(folder, "You", 70.0, "Second line.")
+    assert "Second line." in model.live_poll() and model.live_poll() is None
+    model.live_reset()
+    assert model.live_poll() is not None                   # a fresh page always gets its first paint
+
+
+def test_live_poll_follows_the_meeting_status_and_the_final_transcript(world):
+    model, folder = live_world(world)
+    model.select_first()
+    model.live_poll()
+    (folder / "meta.json").write_text(json.dumps({"title": "Acme call", "status": "transcribing"}))
+    text = model.live_poll()
+    assert "being written" in text and "comes after the call" not in text
+    (folder / "transcript.md").write_text("# t\n[0:05] **You:** the real words")
+    assert not model.live_showing() and model.live_poll() is None
+    assert "the real words" in model.markdown() and "Live" not in model.markdown()
+
+
+def test_a_finished_meeting_with_a_transcript_never_shows_live_text(world):
+    model, _f = live_world(world, status="done", transcript="# t\nfull transcript")
+    model.select_first()
+    model.set_tab("transcript")
+    assert not model.live_showing() and model.markdown() == "full transcript" and model.live_poll() is None
+
+
+def test_other_meetings_and_tabs_have_no_live_refresh(world):
+    model = model_for(world)
+    model.select_first()
+    assert not model.live_showing() and model.live_poll() is None
+    model2, _f = live_world(world)
+    model2.select_first()
+    model2.set_tab("notes")
+    assert not model2.live_showing() and model2.live_poll() is None     # nothing to refresh on the Notes tab
+
+
+def test_before_the_first_words_the_page_says_so(world):
+    from mint.tools import meeting_live_log as ll
+    model, folder = live_world(world, lines=())
+    assert not ll.exists(folder)
+    model.select_first()
+    assert model.tab == "transcript" and model.live_showing()
+    assert "Words appear here" in model.markdown() and "Live, rough" in model.markdown()
+    ll.append(folder, "Them", 1, "First words.")
+    assert "First words." in model.live_poll()
+
+
+def test_the_live_script_swaps_the_text_and_keeps_the_readers_place():
+    js = nw.live_script("> Live, rough\n\n**You** `0:05`  hi </script> \"quoted\"", force=False)
+    assert "scrollTo" in js and "<48" in js.replace(" ", "") and js.rstrip().endswith(",false)")
+    assert "&lt;/script&gt;" in js and nw.live_script("x", force=True).rstrip().endswith(",true)")
+    assert nw.live_script("", False).count("(function(h,force)") == 1
+
+
+def test_the_live_tool_needs_a_recording_and_the_pref(world, monkeypatch):
+    meetings = _real("meetings", "mint.tools.meetings")
+    monkeypatch.setattr(nw, "recording_name", lambda: None)
+    assert mw.tool({"action": "live"}).startswith("NOT DONE: no call is being recorded")
+    monkeypatch.setattr(nw, "recording_name", lambda: "2026-12-05 14.00 Acme call")
+    world["values"]["meeting_live"] = False
+    assert "switched off" in mw.tool({"action": "live"})
+    world["values"]["meeting_live"] = True
+    seen = []
+    monkeypatch.setattr(nw, "open_notes", lambda q=None, d=None, key=None: seen.append(key) or "Acme call")
+    text = mw.tool({"action": "live"})
+    assert text.startswith("DONE") and "live transcript" in text and "rough" in text
+    assert seen == ["2026-12-05 14.00 Acme call"]               # it asked for THAT meeting, not "the newest"
+    monkeypatch.setattr(nw, "open_notes", lambda q=None, d=None, key=None: False)
+    assert mw.tool({"action": "live"}).startswith("NOT DONE")   # not selected: not reported as done
+    assert meetings
+
+
+@pytest.mark.parametrize("status", ["failed", "partial", "done", "unknown", "stopping"])
+def test_a_finished_meeting_without_a_transcript_does_not_show_live_text_or_run_a_timer(world, status):
+    model, _f = live_world(world, status=status, active=False)
+    model.select_first()
+    model.set_tab("transcript")
+    assert not model.live_showing() and model.live_poll() is None
+    assert model.markdown() == "There is no transcript for this meeting."
+
+
+def test_an_interrupted_recording_is_not_live_even_though_meta_says_recording(world):
+    model, _f = live_world(world, status="recording", active=False)      # the recorder is not on this folder
+    model.select_first()
+    assert model.tab == "notes" and not model.live_recording() and not model.live_showing()
+    assert "No notes yet" in model.markdown()
+    model.set_tab("transcript")
+    assert not model.live_showing() and model.live_poll() is None
+
+
+def test_a_stale_transcribing_status_with_no_notes_worker_is_not_live(world):
+    model, _f = live_world(world, status="transcribing", active=False)
+    model.select_first()
+    model.set_tab("transcript")
+    assert not model.live_showing()
+
+
+def test_live_text_switched_off_means_no_forced_tab_and_no_waiting_text(world):
+    LIVE_ON[0] = False
+    model, folder = live_world(world, lines=())
+    (folder / "you.wav").write_bytes(b"RIFF")
+    model.select_first()
+    assert model.tab == "notes" and not model.live_showing()
+    model.set_tab("transcript")
+    assert "Words appear here" not in model.markdown() and not model.live_showing()
+
+
+def test_the_first_paint_is_resent_until_the_page_confirms_it(world):
+    model, _f = live_world(world)
+    model.select_first()
+    assert model.live_poll() is not None and model.live_first
+    model.live_ack(False)                                  # the page had not loaded: nothing was drawn
+    assert model.live_first and model.live_poll() is not None
+    model.live_ack(True)
+    assert not model.live_first and model.live_poll() is None
+
+
+def test_the_script_reports_whether_it_found_the_page():
+    js = nw.live_script("hi", True)
+    assert "return false" in js and "return true" in js
+
+
+def fake_recorder(monkeypatch, folder, **rec):
+    meetings = _real("meetings", "mint.tools.meetings")
+    monkeypatch.setattr(meetings, "lite_owns", lambda: False)
+    monkeypatch.setattr(meetings, "_rec", {"folder": folder, "proc": None, **rec})
+    monkeypatch.setattr(meetings, "_processing", {})
+
+
+def test_a_recording_that_is_being_stopped_still_counts_as_active(world, monkeypatch):
+    folder = world["meetings"] / "2026-12-05 14.00 Acme call"
+    fake_recorder(monkeypatch, folder, stopping=True)               # is_recording() is False now
+    assert REAL_ACTIVE_NAMES() == {folder.name}
+    assert REAL_RECORDING_NAME() == folder.name
+    fake_recorder(monkeypatch, folder)                              # not recording, not stopping: gone
+    assert REAL_ACTIVE_NAMES() == set()
+
+
+def test_a_moment_without_the_folder_does_not_tear_the_live_page_down(world):
+    model, folder = live_world(world)
+    now = [100.0]
+    model.clock = lambda: now[0]
+    model.select_first()
+    assert model.live_mode() == "recording"
+    ACTIVE.clear()                                    # the stop window: neither recording nor processing yet
+    now[0] += 5
+    assert model.live_mode() == "recording" and model.live_showing()
+    ACTIVE.add(folder.name)
+    (folder / "meta.json").write_text(json.dumps({"title": "Acme call", "status": "transcribing"}))
+    model.live_poll()
+    assert model.live_mode() == "after"               # and the "being written" view does appear
+    ACTIVE.clear()
+    now[0] += 3600                                    # a real, lasting loss (a crash): the page does go back
+    assert model.live_mode() == "" and not model.live_showing()
+
+
+def test_open_notes_can_select_a_given_meeting(world):
+    model = model_for(world)
+    assert nw.resolve_open(model, None, None, key="2026-12-04 15.30 Acme demo") == "Acme demo"
+    assert model.selected == "2026-12-04 15.30 Acme demo"
+    model.select_first()
+    first = model.selected
+    assert nw.resolve_open(model, None, None, key="no such meeting") is False and model.selected == first
+
+
+def test_a_live_meeting_picked_by_key_opens_on_its_live_tab(world):
+    model, folder = live_world(world)
+    model.select("something else")
+    assert nw.resolve_open(model, None, None, key=folder.name) == "Acme call"
+    assert model.tab == "transcript" and model.live_showing()
+
+
+def test_an_ack_from_the_previous_page_does_not_count_for_the_new_one(world):
+    model, _f = live_world(world)
+    model.select_first()
+    model.live_poll()
+    old_page = model.live_gen
+    model.live_reset()                                # the page was reloaded meanwhile
+    model.live_poll()
+    model.live_ack(True, old_page)                    # the late answer of the old page
+    assert model.live_first
+    model.live_ack(True, model.live_gen)
+    assert not model.live_first

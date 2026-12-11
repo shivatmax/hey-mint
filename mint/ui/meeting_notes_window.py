@@ -18,6 +18,11 @@ Not in screenshots (sharingType none, as Mint's other windows).
 
 open_notes(query=None, date=None) opens it from any thread -> the title shown, "" (just opened) or False (the
 query / date matched nothing; the window still opens).
+
+While a call is being recorded, the Transcript tab of that meeting is the LIVE transcript (live.jsonl, written by
+meeting_live.py; see meeting_live_log.py): "Live, rough - the full transcript comes after the call." It refreshes
+every few seconds, only while the window is visible and that page is showing, and follows the newest line unless
+the user scrolled up. The transcript written after the call replaces it and stays the source of truth.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import json
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +50,8 @@ AUDIO_NAMES = ("audio.m4a", "others.m4a", "you.m4a", "audio.wav", "others.wav", 
 
 # --- rows --------------------------------------------------------------------------------------------------------
 
+LIVE_GRACE = 30.0                    # seconds a live page survives the recorder not naming its folder (stop window)
+LIVE_EVERY = 2.0                     # seconds between live-transcript refreshes (only while it is on screen)
 SEARCH_DELAY = 0.25                  # seconds of quiet after a keystroke before the search runs
 
 
@@ -280,6 +288,93 @@ def audio_file(folder: Path) -> Path | None:
     return None
 
 
+def meeting_status(folder: Path) -> str:
+    try:
+        data = json.loads((Path(folder) / "meta.json").read_text())
+        return str(data.get("status") or "") if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def live_on() -> bool:
+    """Live text is switched on (the same switch as the live suggestions)."""
+    try:
+        from mint.core import prefs
+        return prefs.get("meeting_live") is not False
+    except Exception:
+        return False
+
+
+def _recorder() -> tuple[str, set[str]]:
+    """(the folder name being recorded - or stopped, until its notes start - "" if none, names whose notes are being
+    written), from the recorder itself (here or in Mint Lite), never from meta.json."""
+    recording, writing = "", set()
+    try:
+        from mint.tools import meetings
+        if meetings.lite_owns():
+            state = meetings.remote_state()
+            if state.get("folder") and (state.get("recording") or state.get("phase") == "stopping"):
+                recording = Path(str(state["folder"])).name
+            writing = {Path(str(k)).name for k in (state.get("processing") or {})}
+        else:
+            with meetings._lock:
+                folder = meetings._rec.get("folder")
+                if folder and (meetings.is_recording() or meetings._rec.get("stopping")):
+                    recording = Path(str(folder)).name              # stopping: not yet in _processing
+                writing = {Path(k).name for k in meetings._processing}
+    except Exception:
+        log.debug("active meetings", exc_info=True)
+    return recording, writing
+
+
+def active_names() -> set[str]:
+    """Names of the meeting folders the recorder is working on right now: the one recording (or being stopped) and
+    those whose notes are being written. Meetings whose meta.json only says so (a crash) are not in it."""
+    recording, writing = _recorder()
+    return writing | ({recording} if recording else set())
+
+
+def recording_name() -> str:
+    """The folder name of the call being recorded now ("" when none)."""
+    return _recorder()[0]
+
+
+def live_available(folder: Path) -> bool:
+    """live.jsonl has text."""
+    from mint.tools import meeting_live_log
+    return meeting_live_log.exists(folder)
+
+
+def live_signature(folder: Path) -> tuple:
+    from mint.tools import meeting_live_log
+    try:
+        st = meeting_live_log.path(folder).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def live_markdown(row: Row, recording: bool = True) -> str:
+    from mint.tools import meeting_live_log
+    return meeting_live_log.markdown(meeting_live_log.read(row.path), recording=recording)
+
+
+def live_script(markdown: str, force: bool = False) -> str:
+    """JavaScript for the open live page: swap everything under the title for the new text, then scroll to the end -
+    unless the reader scrolled up (within ~48 px of the end counts as at the end). `force` always scrolls (first
+    paint). The text is escaped by data_view (no markup survives) and passed as a JSON string."""
+    from mint.ui import data_view
+    body = data_view.markdown_html(markdown or "", ())
+    return ("(function(h,force){var m=document.querySelector('main');if(!m)return false;"
+            "var s=document.scrollingElement||document.documentElement;"
+            "var end=s.scrollHeight-s.scrollTop-s.clientHeight<48;"
+            "var t=m.querySelector('h1');"
+            "if(t){while(t.nextSibling)m.removeChild(t.nextSibling);t.insertAdjacentHTML('afterend',h);}"
+            "else{m.innerHTML=h;}"
+            "if(force||end)window.scrollTo(0,s.scrollHeight);return true;})("
+            + json.dumps(body) + "," + ("true" if force else "false") + ")")
+
+
 def page_html(title: str, markdown: str) -> str:
     """The page for the right pane (Mint's answer-page look; no script, nothing may load)."""
     from mint.ui import data_view
@@ -320,6 +415,11 @@ class NotesModel:
         self.selected: str | None = None
         self.tab = "notes"
         self._hits: set[str] | None = None
+        self._live_sig: tuple | None = None
+        self.live_first = True
+        self.live_gen = 0                              # which page the pending first paint belongs to
+        self.clock = time.monotonic
+        self._seen: dict[str, float] = {}              # folder name -> when the recorder was last seen on it
 
     # time and window
     def now(self) -> dt.datetime:
@@ -384,15 +484,18 @@ class NotesModel:
     # selection
     def select(self, key: str | None) -> None:
         self.selected = key
+        self.live_reset()
         if self.current() is not None and self.current().kind == "minutes":
             self.tab = "notes"
+        elif self.live_recording():
+            self.tab = "transcript"                        # a call in progress: the live words are what there is
 
     def current(self) -> Row | None:
         return self.row(self.selected)
 
     def select_first(self) -> Row | None:
         rows = self.flat()
-        self.selected = rows[0].key if rows else None
+        self.select(rows[0].key if rows else None)
         return rows[0] if rows else None
 
     def select_day(self, day: dt.date) -> Row | None:
@@ -431,6 +534,8 @@ class NotesModel:
             return _read(row.path) or "No minutes for this day."
         if self.tab == "transcript":
             text = strip_title(_read(row.path / "transcript.md"))[1]
+            if not text and self.live_mode(row):
+                return live_markdown(row, self.live_mode(row) == "recording")
             return text or "There is no transcript for this meeting."
         if self.tab == "items":
             return items_markdown(read_items(row.path))
@@ -438,6 +543,70 @@ class NotesModel:
         if not text:
             return f"No notes yet ({row.status or 'unknown state'})."
         return strip_title(text)[1]
+
+    # live transcript
+    def live_mode(self, row: Row | None = None) -> str:
+        """"recording": this meeting is being recorded right now and live text is on; "after": its notes are being
+        written and live text was kept; "": no live view (a finished, failed or interrupted meeting - whatever
+        meta.json still says - and live text switched off). The recorder's real state decides, not the file."""
+        row = row or self.current()
+        if not (row and row.kind == "meeting") or not live_on():
+            return ""
+        now = self.clock()
+        if row.key in active_names():
+            self._seen[row.key] = now
+        elif now - self._seen.get(row.key, -1e9) > LIVE_GRACE:
+            return ""                                  # (a short gap - the stop window - is not the end of the call)
+        if strip_title(_read(row.path / "transcript.md"))[1]:
+            return ""
+        if row.status == "recording":
+            return "recording"
+        if row.status in ("recorded", "transcribing") and live_available(row.path):
+            return "after"
+        return ""
+
+    def live_recording(self) -> bool:
+        """The selected meeting is recording now with live text on: open it on the live Transcript tab."""
+        return self.live_mode() == "recording"
+
+    def live_showing(self) -> bool:
+        """True while the Transcript tab shows live text, i.e. the page that needs refreshing."""
+        row = self.current()
+        return bool(row and self.tab == "transcript" and self.live_mode(row))
+
+    def live_reset(self) -> None:
+        """The next page is a new one: its next poll sends everything and scrolls to the end."""
+        self._live_sig = None
+        self.live_first = True
+        self.live_gen += 1
+
+    def live_ack(self, ok: bool, gen: int | None = None) -> None:
+        """The page said whether the update landed (False: it had not loaded yet): until it did, send it again. An
+        answer from an older page (`gen` is not the current one) is ignored."""
+        if gen is not None and gen != self.live_gen:
+            return
+        if ok:
+            self.live_first = False
+        else:
+            self._live_sig = None
+
+    def live_poll(self) -> str | None:
+        """The live page's new markdown when something changed since the last call (or None). Reads two small files:
+        for the refresh timer, which runs only while the window is visible and live text is on screen."""
+        row = self.current()
+        if row is None:
+            return None
+        status = meeting_status(row.path)
+        if status and status != row.status:
+            row.status = status
+        mode = self.live_mode(row) if self.tab == "transcript" else ""
+        if not mode:
+            return None
+        sig = (mode, row.status, live_signature(row.path))
+        if sig == self._live_sig:
+            return None
+        self._live_sig = sig
+        return live_markdown(row, mode == "recording")
 
     def tabs_visible(self) -> bool:
         """A day's "Minutes" row has no transcript or action items of its own: the tabs are hidden there (a meeting shows
@@ -549,13 +718,21 @@ def _parse_date(value) -> dt.date | None:
         return None
 
 
-def resolve_open(model: NotesModel, query=None, date=None) -> str | bool:
+def resolve_open(model: NotesModel, query=None, date=None, key=None) -> str | bool:
     """Point the model at a query and / or day. -> the heading shown, "" when nothing was asked, False when the
     query / day matched nothing (the model then shows its list)."""
-    if not query and not date:
+    if not query and not date and not key:
         model.search("")
         model.select_first()
         return ""
+    if key and not query and not date:
+        model.search("")
+        if model.row(key) is None:
+            model.select_first()
+            return False
+        model.show_older = model.show_older or model.group_hidden(model.row(key))
+        model.select(key)
+        return model.heading()
     day = _parse_date(date)
     if date and day is None and not query:
         query = str(date)
@@ -586,37 +763,45 @@ def resolve_open(model: NotesModel, query=None, date=None) -> str | bool:
 _state: dict = {"window": None}
 
 
-def open_notes(query=None, date=None):
+def open_notes(query=None, date=None, key=None):
     """Open the Notes window from any thread. -> see the module doc."""
     model = NotesModel()
     try:
         model.set_rows(load_rows())
     except Exception:
         log.exception("reading the meetings")
-    result = resolve_open(model, query, date)
+    result = resolve_open(model, query, date, key)
     try:
         from PyObjCTools import AppHelper
-        AppHelper.callAfter(_show, query, date)
+        AppHelper.callAfter(_show, query, date, key)
     except Exception:
         log.exception("Notes window")
         raise
     return result
 
 
-def _show(query, date) -> None:
+def _show(query, date, key=None) -> None:
     try:
         window = _state["window"]
         if window is None:
             window = _state["window"] = _make_window()
-        window.show(query, date)
+        window.show(query, date, key)
     except Exception:
         log.exception("Notes window")
 
 
 def _make_window():
     import AppKit
+    import Foundation
     import objc
     from Foundation import NSObject
+    try:                                     # tell PyObjC the shape of WebKit's completion block (as data_view does)
+        objc.registerMetaDataForSelector(
+            b"WKWebView", b"evaluateJavaScript:completionHandler:",
+            {"arguments": {3: {"callable": {"retval": {"type": b"v"},
+                                            "arguments": {0: {"type": b"^v"}, 1: {"type": b"@"}, 2: {"type": b"@"}}}}}})
+    except Exception:
+        log.debug("javascript block metadata", exc_info=True)
     W, H = 1020, 700
     LIST_W = 300
 
@@ -652,7 +837,11 @@ def _make_window():
         def act_(self, sender):
             self.owner.button(str(sender.identifier() or ""))
 
+        def live_(self, timer):
+            self.owner.live_tick()
+
         def windowWillClose_(self, note):
+            self.owner.live_stop()
             _state["window"] = None
 
     class NotesWindow:
@@ -662,6 +851,7 @@ def _make_window():
             self.gate = ReloadGate()
             self._pending: tuple | None = None
             self._search_later = Debouncer(self._search_work)
+            self._live_timer = None
             self._build()
 
         # --- building
@@ -761,8 +951,8 @@ def _make_window():
             return b
 
         # --- showing
-        def show(self, query, date) -> None:
-            self._pending = (query, date)
+        def show(self, query, date, key=None) -> None:
+            self._pending = (query, date, key)
             self.search_field.setStringValue_(str(query or ""))
             AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
             self.win.makeKeyAndOrderFront_(None)
@@ -783,10 +973,10 @@ def _make_window():
             if again:
                 self.reload()                           # something changed meanwhile (a delete): read it fresh
             self.model.set_rows(rows)
-            query, date = self._pending or (None, None)
+            query, date, key = self._pending or (None, None, None)
             self._pending = None
-            if query or date:
-                resolve_open(self.model, query, date)
+            if query or date or key:
+                resolve_open(self.model, query, date, key)
             elif self.model.selected is None:
                 self.model.select_first()
             self.render()
@@ -820,6 +1010,46 @@ def _make_window():
             for ident, on in model.buttons().items():
                 self.buttons[ident].setEnabled_(on)
             self.web.loadHTMLString_baseURL_(page_html(model.heading(), model.markdown()), None)
+            model.live_reset()
+            self.live_sync()
+
+        # --- the live transcript: a refresh timer that exists only while live text is on screen
+        def live_sync(self) -> None:
+            if self.model.live_showing():
+                if self._live_timer is None:
+                    self._live_timer = Foundation.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                        LIVE_EVERY, self.target, b"live:", None, True)
+            else:
+                self.live_stop()
+
+        def live_stop(self) -> None:
+            if self._live_timer is not None:
+                self._live_timer.invalidate()
+                self._live_timer = None
+
+        def _on_screen(self) -> bool:
+            try:
+                return bool(self.win.isVisible() and not self.win.isMiniaturized()
+                            and int(self.win.occlusionState()) & int(AppKit.NSWindowOcclusionStateVisible))
+            except Exception:
+                return bool(self.win.isVisible())
+
+        def live_tick(self) -> None:
+            if not self._on_screen():
+                return                                  # hidden / minimised / covered: nothing to draw
+            try:
+                markdown = self.model.live_poll()
+                if markdown is None:
+                    if not self.model.live_showing():   # the real transcript has arrived (or another page is up)
+                        self.render_page()
+                        self.reload()
+                    return
+                gen = self.model.live_gen
+                self.web.evaluateJavaScript_completionHandler_(
+                    live_script(markdown, force=self.model.live_first),
+                    lambda result, error: self.model.live_ack(error is None and bool(result), gen))
+            except Exception:
+                log.debug("live refresh", exc_info=True)
 
         # --- actions
         def picked(self, index: int) -> None:

@@ -286,8 +286,32 @@ def _minutes_tool(date: str) -> str:
     return f"DONE: minutes for {day.isoformat()} (saved in {minutes.day_file(day)}):\n\n{text[:6000]}"
 
 
+def _live_tool() -> str:
+    """Open Notes on the call being recorded - that meeting selected, whatever Notes showed before - on its
+    Transcript tab, which is the live (rough) transcript."""
+    try:
+        from mint.core import prefs
+        from mint.ui import meeting_notes_window as win
+        name = win.recording_name()
+        if not name:
+            return "NOT DONE: no call is being recorded right now."
+        if prefs.get("meeting_live") is False:
+            return ("NOT DONE: live text is switched off (Settings > Meetings > live suggestions); "
+                    "the transcript comes after the call.")
+        shown = win.open_notes(None, None, key=name)
+    except Exception as error:
+        log.exception("live transcript")
+        return f"FAILED: could not open the live transcript: {error}"
+    if shown is False:
+        return "NOT DONE: the call being recorded is not in Notes yet; try again in a moment."
+    return ("DONE: opened Notes on the live transcript of this call (rough; the full transcript comes after "
+            "the call).")
+
+
 def tool(args: dict) -> str:
     action = str(args.get("action") or "open").lower()
+    if action == "live":
+        return _live_tool()
     if action == "window":
         return _window_tool(args.get("days"))
     if action == "minutes":
@@ -299,7 +323,8 @@ def tool(args: dict) -> str:
 
 
 PROMPT = """Notes (Mint's own meeting notes and minutes - NOT Apple Notes unless the user says Apple Notes / the Notes \
-app): "open notes", "show my notes", "open my notes from Tuesday's standup", "notes about pricing" -> meeting_notes \
+app): "show the live transcript" / "what are they saying" during a call -> action=live (opens Notes on the call's rough \
+live text); "open notes", "show my notes", "open my notes from Tuesday's standup", "notes about pricing" -> meeting_notes \
 action=open (query= the words, date= YYYY-MM-DD when they gave a day); it opens the Notes window, newest meetings \
 first, with Minutes of each day. "Show today's minutes", "minutes for yesterday" -> action=minutes (date=). "Take \
 minutes", "record this room / this conversation" (no call) -> action=take_minutes mode=start; "stop taking \
@@ -316,9 +341,10 @@ def declarations():
         description=("Mint's meeting Notes window and daily Minutes (not Apple Notes). open: show the Notes window, "
                      "optionally on a search (query) or a day (date YYYY-MM-DD); minutes: the day's minutes "
                      "(meetings, important requests to Mint, open items); take_minutes: start / stop recording the "
-                     "room for minutes; window: keep meetings 15 or 30 days (older audio is deleted, notes stay)."),
+                     "room for minutes; window: keep meetings 15 or 30 days (older audio is deleted, notes stay); live: during a "
+                     "recorded call, show its rough live transcript."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
-            "action": types.Schema(type=S, enum=["open", "minutes", "take_minutes", "window"]),
+            "action": types.Schema(type=S, enum=["open", "minutes", "take_minutes", "window", "live"]),
             "query": types.Schema(type=S, description="open: words to search the notes for ('pricing', 'standup')"),
             "date": types.Schema(type=S, description="open / minutes: YYYY-MM-DD, today or yesterday"),
             "mode": types.Schema(type=S, enum=["start", "stop"], description="take_minutes: start or stop"),

@@ -9,6 +9,12 @@
   little late and quieter, again and again at the same delay, the call is leaking, and the lines that are only that
   leak are dropped. Your own voice stays, also when you talk over the others, and with headphones (no leak found)
   nothing is dropped. The word check still runs afterwards as a safety net. Nothing runs while no call is recorded.
+- **Read the call as it happens.** While a call records, the Notes window's Transcript tab for that meeting is a live
+  transcript (You and Them, with times), marked "Live, rough - the full transcript comes after the call." It updates
+  every few seconds, follows the newest line unless you scroll up, and is replaced by the real transcript when the
+  notes are written. Say "show the live transcript" to open it. It reuses the 45-second live listening that already
+  ran for action suggestions (same switch, same budget), saved to `live.jsonl` in the meeting folder; nothing new runs
+  when no call is recording, and the window only refreshes while you can see it.
 
 ## 1.2.0 (2026-12-11)
 
