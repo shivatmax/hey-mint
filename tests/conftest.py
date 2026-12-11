@@ -206,6 +206,34 @@ def _no_live_codex(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_teams_note(tmp_path, monkeypatch):
+    """The note of the Teams switches the speaker timeline turned on: a test never reads or writes the real one (a
+    leftover file there would make resume_pending run real Accessibility calls)."""
+    from mint.tools import meeting_ax, meetings
+    note = tmp_path / "teams-tree-ask.json"
+    monkeypatch.setattr(meetings, "NATIVE_NOTE", note)
+    monkeypatch.setattr(meeting_ax, "STATE_FILE", note)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_accessibility(monkeypatch):
+    """Whether Mint may read other apps' windows: never asked of this Mac in a test (it would import
+    ApplicationServices and call AXIsProcessTrusted). A test that needs "allowed" sets it itself."""
+    from mint.tools import meeting_ax
+    monkeypatch.setattr(meeting_ax, "trusted", lambda: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_account_name(monkeypatch):
+    """The Mac account's full name (the speaker timeline's own-name lookup): never this Mac's."""
+    from mint.tools import meeting_ax
+    monkeypatch.setattr(meeting_ax, "_account_full_name", lambda: "")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_chatgpt(tmp_path, monkeypatch):
     """The ChatGPT plan brain (agents/codex_plan.py): a test never starts the real Codex CLI (it is inside the
     ChatGPT app) and never writes its folders under the real Mint folder. Tests that want a CLI bring a fake."""

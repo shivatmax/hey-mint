@@ -46,6 +46,14 @@
   not saved for later meetings. One pass after the meeting with the voice model Mint already uses (a few voiceprints
   first to see if there is more than one voice; long meetings are grouped on a sample of 600 pieces), nothing while
   recording. The idea (numbering in a room only, never on a call) follows yogurt (MIT).
+- **Preview: names of the other people on Zoom, Microsoft Teams and Webex calls.** Off by default
+  (`meeting_speaker_timeline_apps`), because it has not been tried on the real apps yet. When turned on, and only if
+  Mint already has Accessibility permission (it never asks during a call), Mint reads whose tile shows the speaking
+  mark in the app's window while it records, as it does for Google Meet, and uses that after the call to name voices
+  (still only when proven). It writes nothing for a reading where it cannot tell which tile is yours. With the
+  switch off nothing new runs, except that a Teams setting left on by an earlier preview run is still put back. One change also reaches Google Meet, with or without the preview: if a recording is
+  stopped at the very moment its speaker reader is starting, the reader is now stopped too instead of being left
+  running.
 
 ## 1.2.0 (2026-12-11)
 

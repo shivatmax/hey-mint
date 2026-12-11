@@ -30,6 +30,11 @@ and tidies the answer's `[n]` citations (unknown numbers dropped, runs merged, a
 prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agentPrompt.ts` and `app/src/shared/citations.ts`
 of [yogurt](https://github.com/frigadehq/yogurt) (MIT).
 
+**Adapted:** the reading rules of `mint/tools/meeting_ax.py` (Zoom's tile and participant words in ten languages, the
+Teams tile and talking-mark rules, the Webex roster rows) are ported from `app/src/main/callNames/parse.ts` in
+[yogurt](https://github.com/frigadehq/yogurt) (MIT, Copyright (c) Frigade); the bounded tree copy follows its
+`call-watch` helper (`app/native/yogurt-mac/main.swift`).
+
 **Ideas, not code**, from these open-source projects (all MIT or BSD):
 - **In-person voices** (`mint/tools/meeting_speakers.py`, `attribute_room`): number the voices on the microphone only for a room
   heard on one microphone (under 10 % of the words from the call track), never on a call, follows
