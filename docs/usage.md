@@ -403,7 +403,9 @@ An in-person recording (no call) only stops when you stop it.
 - **Works with:** Google Meet in any browser, Zoom, Teams, Slack huddles, FaceTime, Webex.
 - **Two tracks:** the call's audio (a Core Audio tap: macOS's "System Audio Recording Only" permission,
   no screen recording, no virtual driver) and your microphone. The mic is "You"; the call is everyone
-  else, with names filled in when the conversation makes them clear.
+  else, with names filled in when the conversation makes them clear. Without headphones your microphone also
+  hears the call from the speakers; after the call Mint compares the sound of both tracks and leaves that copy
+  out of "You" (your own words stay, also when you talk over someone).
 - **At the end:** Gemini writes a timestamped transcript and the notes: summary, decisions, action
   items (who, by when), open questions and key quotes. Times are aligned on the Mac, not guessed.
 - **Where:** `Meetings/<date time> <title>/` in the storage folder, with `transcript.md`, `notes.md` and

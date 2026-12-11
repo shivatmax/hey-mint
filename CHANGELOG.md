@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Other people's words are no longer written as "You" when the call comes out of your speakers.** The old check only
+  compared words, so a copy the speech model wrote differently (muffled, another engine, a different cut) stayed in your
+  lines. After the call, in the notes worker, Mint now also compares how loud your microphone and the call are over
+  time (a loudness curve for each, read in chunks, a few MB for a two-hour call): when the microphone follows the call a
+  little late and quieter, again and again at the same delay, the call is leaking, and the lines that are only that
+  leak are dropped. Your own voice stays, also when you talk over the others, and with headphones (no leak found)
+  nothing is dropped. The word check still runs afterwards as a safety net. Nothing runs while no call is recorded.
+
 ## 1.2.0 (2026-12-11)
 
 - **Tests never reach this Mac's apps or Keychain.** `make ci` could ask your Chrome for its tabs while you were in

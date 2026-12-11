@@ -1622,6 +1622,18 @@ def _drop_echo(you: list[dict], others: list[dict]) -> list[dict]:
     return meeting_speakers.drop_echo(you, others)
 
 
+def _drop_leaked(you: list[dict], wavs: dict, report: dict | None = None) -> list[dict]:
+    """Mic lines that the audio shows to be the call's leak (meeting_echo: loudness curves of both tracks, only when the
+    microphone follows the call at a steady delay). Runs before the word check, which stays as the safety net."""
+    if "you" not in wavs or "others" not in wavs:
+        return you
+    from mint.tools import meeting_echo
+    kept, found = meeting_echo.drop_leaked(you, wavs["you"], wavs["others"])
+    if report is not None:
+        report.update(found)
+    return kept
+
+
 def _audio_file(folder: Path, name: str) -> Path | None:
     for ext in (".wav", ".m4a"):
         if (folder / f"{name}{ext}").exists():
@@ -1729,6 +1741,7 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
                            for name, wav in wavs.items()}
                 tracks = {name: f.result() for name, f in futures.items()}
         you, others = tracks.get("you", []), tracks.get("others", [])
+        you = _drop_leaked(you, wavs, report)
         you = _drop_echo(you, others)
         _attribute_call(folder, you, others, wavs.get("others"), _read_meta(folder), report)
     finally:
