@@ -5,7 +5,7 @@ Hey Mint can see your screen, press keys and read files, so security reports mat
 ## Reporting a vulnerability
 
 Please **do not open a public issue**. Report it privately:
-[Security ▸ Report a vulnerability](https://github.com/shivatmax/hey-mint/security/advisories/new).
+[Security ▸ Report a vulnerability](https://github.com/shivatmax/heymint/security/advisories/new).
 Include what an attacker could do, how to reproduce it, and the version you tested (Settings ▸ Updates & Help
 shows it, or the commit for a build from source).
 You will get a reply within a week.

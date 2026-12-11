@@ -2,7 +2,7 @@
 
 # Hey Mint
 
-**An open-source, Jarvis-style voice assistant for macOS.**
+**An open-source, Jarvis-style AI voice assistant and computer-use agent for macOS.**
 Say “Hey Mint” and it talks back, clicks and types in your apps, browses, manages files,
 marks things on your screen, and hands long jobs to a family of background agents.
 
@@ -14,7 +14,7 @@ marks things on your screen, and hands long jobs to a family of background agent
 [Development](#development) ·
 [Contributing](CONTRIBUTING.md)
 
-[![CI](https://github.com/shivatmax/hey-mint/actions/workflows/ci.yml/badge.svg)](https://github.com/shivatmax/hey-mint/actions/workflows/ci.yml)
+[![CI](https://github.com/shivatmax/heymint/actions/workflows/ci.yml/badge.svg)](https://github.com/shivatmax/heymint/actions/workflows/ci.yml)
 ![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-2EC4B6)
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-172033)
 ![Python](https://img.shields.io/badge/python-3.11%2B-8B7CFF)
@@ -151,7 +151,7 @@ Optional extras, each unlocking one thing:
 
 **Way 1: download the app (no Terminal).**
 
-1. Download the latest **Hey-Mint-…-arm64.dmg** from [Releases](https://github.com/shivatmax/hey-mint/releases/latest).
+1. Download the latest **Hey-Mint-…-arm64.dmg** from [Releases](https://github.com/shivatmax/heymint/releases/latest).
    Everything it needs is inside: no Python, Homebrew or Xcode.
 2. Open the DMG and drag **Hey Mint** onto **Applications**. (If you open it straight from the DMG or your
    Downloads folder, Hey Mint offers to move itself into Applications: click **Move to Applications**.)
@@ -168,7 +168,7 @@ Optional extras, each unlocking one thing:
 **Way 2: one line in Terminal (no question from macOS at all).** Open Terminal, paste this and press Return:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/shivatmax/heymint/main/packaging/install.sh | bash
 ```
 
 It downloads the latest release, checks its checksum, puts Hey Mint in Applications, approves it with macOS (it
@@ -216,8 +216,8 @@ Requirements: a recent macOS on Apple silicon or Intel, Python 3.11+ (`python3`)
 (`xcode-select --install`), and a [Gemini API key](https://aistudio.google.com/apikey).
 
 ```sh
-git clone https://github.com/shivatmax/hey-mint.git
-cd hey-mint
+git clone https://github.com/shivatmax/heymint.git
+cd heymint
 ./set-key.sh          # paste your Gemini key (stored in .env, readable only by you)
 ./install.sh          # builds ~/Applications/Mint.app
 open ~/Applications/Mint.app
@@ -330,7 +330,7 @@ where new code goes, tests, the guide, building the Mac app, and releasing.
 ### Get going
 
 ```sh
-git clone https://github.com/shivatmax/hey-mint.git && cd hey-mint
+git clone https://github.com/shivatmax/heymint.git && cd heymint
 make setup      # .venv with the dependencies, pytest and ruff
 ./set-key.sh    # your Gemini key, saved in .env (never committed)
 make demo       # the animation tour, no API key needed
@@ -380,7 +380,7 @@ git push origin main v0.2.0
 ```
 
 GitHub Actions builds the app on an Apple silicon runner and publishes it on the
-[Releases](https://github.com/shivatmax/hey-mint/releases) page with install steps, in about
+[Releases](https://github.com/shivatmax/heymint/releases) page with install steps, in about
 five minutes.
 
 | Workflow | Runs on | Does |
@@ -396,14 +396,14 @@ What's planned next, roughly in order:
 - **Mint's hooks as a Claude Code plugin,** installable with `/plugin`.
 - **A wider accuracy suite:** recorded examples for routing and the guard, next to the test-reading one.
 
-Want one of these sooner, or something else? [Open an issue](https://github.com/shivatmax/hey-mint/issues/new/choose).
+Want one of these sooner, or something else? [Open an issue](https://github.com/shivatmax/heymint/issues/new/choose).
 
 ## Contributing
 
 Issues, ideas and pull requests are welcome, and every change, the maintainer's too, goes through a pull
 request. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md); the
-[good first issues](https://github.com/shivatmax/hey-mint/labels/good%20first%20issue) are a friendly start,
-and [Discussions](https://github.com/shivatmax/hey-mint/discussions) are the place for questions and ideas.
+[good first issues](https://github.com/shivatmax/heymint/labels/good%20first%20issue) are a friendly start,
+and [Discussions](https://github.com/shivatmax/heymint/discussions) are the place for questions and ideas.
 See the [code of conduct](CODE_OF_CONDUCT.md). Security issues: report them privately
 ([SECURITY.md](SECURITY.md)). Using an AI coding agent? It should read [AGENTS.md](AGENTS.md).
 

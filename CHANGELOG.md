@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **New repository address:** the project lives at github.com/shivatmax/heymint. Links in the app, the guide, the
+  install script and the docs now point there directly (the old `hey-mint` address still redirects).
+- **Tests:** a connect flow in a test no longer leaves a background thread that calls Gemini during a later test, and
+  the process-list test accepts a venv's Python under either of its names. A meetings test no longer leaves a meeting
+  marked as being processed for the tests after it.
 - **Other people's words are no longer written as "You" when the call comes out of your speakers.** The old check only
   compared words, so a copy the speech model wrote differently (muffled, another engine, a different cut) stayed in your
   lines. After the call, in the notes worker, Mint now also compares how loud your microphone and the call are over

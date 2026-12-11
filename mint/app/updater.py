@@ -53,7 +53,7 @@ from pathlib import Path
 
 log = logging.getLogger("mint.app.updater")
 
-REPO = "shivatmax/hey-mint"
+REPO = "shivatmax/heymint"
 API = f"https://api.github.com/repos/{REPO}"
 IDENTIFIER = "io.github.shivatmax.heymint"
 APP_NAME = "Hey Mint.app"

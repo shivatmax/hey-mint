@@ -104,9 +104,9 @@ raises("release: latest.json for another version", "latest.json says",
 raises("release: a tag that isn't a version", "not a version",
        lambda: u.parse_release({"tag_name": "nightly", "assets": []}))
 
-files["https://api.github.com/repos/shivatmax/hey-mint/releases?per_page=10"] = json.dumps(
+files["https://api.github.com/repos/shivatmax/heymint/releases?per_page=10"] = json.dumps(
     [release("0.3.0"), release("0.4.0-beta.1", pre=True), {**release("0.5.0"), "draft": True}]).encode()
-u.API = "https://api.github.com/repos/shivatmax/hey-mint"
+u.API = "https://api.github.com/repos/shivatmax/heymint"
 ok("beta channel: newest pre-release, drafts skipped", u.fetch_release("beta")["tag_name"] == "v0.4.0-beta.1")
 u._get = real_get
 

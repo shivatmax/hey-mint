@@ -342,6 +342,20 @@ def _private_undo_log(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_connector_guides(monkeypatch):
+    """A connect flow in a test must not start connector_guide.ensure_later's background thread: it outlives the test
+    and calls Gemini inside a later one (make ci, 11 Dec: "guide-tasky" in test_doctor). Tests of ensure_later patch
+    in their own."""
+    try:
+        from mint.tools import connector_guide
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(connector_guide, "ensure_later", lambda cid: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_addon_downloads(tmp_path, monkeypatch):
     """Add-ons (mint/core/extras.py: the video add-on, ~75 MB from PyPI) are never fetched by a test, and never
     looked for in the user's real ~/Library/Application Support/Hey Mint/extras. Tests of extras itself call

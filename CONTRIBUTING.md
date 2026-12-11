@@ -9,7 +9,7 @@ releasing.
 ## Getting set up
 
 ```sh
-git clone https://github.com/shivatmax/hey-mint.git && cd hey-mint
+git clone https://github.com/shivatmax/heymint.git && cd heymint
 make setup                        # .venv with dependencies, pytest and ruff
 ./set-key.sh                      # your Gemini key goes into .env (never commit it)
 make demo                         # the animation tour, no key needed for the UI
@@ -30,7 +30,7 @@ protected; nothing lands there without one.
 
 1. Open an issue first for anything big, so we can agree on the approach. Small fixes can go straight
    to a pull request. Looking for a start? Try the
-   [good first issues](https://github.com/shivatmax/hey-mint/labels/good%20first%20issue).
+   [good first issues](https://github.com/shivatmax/heymint/labels/good%20first%20issue).
 2. Fork (or, with write access, branch) from `main`. Name the branch by its kind:
    `feat/…`, `fix/…`, `docs/…`, `perf/…`, `chore/…`.
 3. Put code in the package that matches its job ([architecture](docs/architecture.md#packages));

@@ -32,7 +32,7 @@ PY_FILE="cpython-${PY_VERSION}+${PY_RELEASE}-aarch64-apple-darwin-install_only_s
 PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PY_RELEASE}/${PY_FILE/+/%2B}"
 # The voice lock's speaker model, pinned: our own copy first (the upstream file was replaced in Dec 2026 with a
 # different one, which broke every build here), then upstream in case it is ever put back. Same checksum either way.
-CAMPP_URLS=("https://github.com/shivatmax/hey-mint/releases/download/models-v1/campplus.onnx"
+CAMPP_URLS=("https://github.com/shivatmax/heymint/releases/download/models-v1/campplus.onnx"
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx")
 CAMPP_SHA=aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2
 IDENTIFIER="io.github.shivatmax.heymint"

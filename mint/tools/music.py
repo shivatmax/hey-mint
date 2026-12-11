@@ -788,7 +788,7 @@ def _wikidata(query: str, kind: str, artist: str) -> list[dict]:
     import httpx
     if _bench.get("Wikidata", 0) > time.monotonic():
         return []
-    headers = {"User-Agent": "Mint/1.0 (https://github.com/shivatmax/hey-mint; macOS voice assistant)"}
+    headers = {"User-Agent": "Mint/1.0 (https://github.com/shivatmax/heymint; macOS voice assistant)"}
     api = "https://www.wikidata.org/w/api.php"
 
     def ask(**params):

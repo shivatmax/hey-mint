@@ -38,7 +38,7 @@ if [[ -n "$TAG_ONLY" ]]; then
     git tag -d "v$VERSION" >/dev/null               # only the tag this run just made
     echo "GitHub refused the tag v$VERSION; nothing was tagged." >&2; exit 1
   fi
-  echo "Tagged v$VERSION at ${COMMIT:0:7}: https://github.com/shivatmax/hey-mint/actions/workflows/release.yml"
+  echo "Tagged v$VERSION at ${COMMIT:0:7}: https://github.com/shivatmax/heymint/actions/workflows/release.yml"
   exit 0
 fi
 

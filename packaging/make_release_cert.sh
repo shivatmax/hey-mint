@@ -94,7 +94,7 @@ Done. The files are in $OUT:
   MACOS_CERT_PASSWORD.txt          > the three GitHub secrets, one per file
   MACOS_SIGN_IDENTITY.txt         /
 
-Add them at github.com/shivatmax/hey-mint ▸ Settings ▸ Secrets and variables ▸ Actions ▸
+Add them at github.com/shivatmax/heymint ▸ Settings ▸ Secrets and variables ▸ Actions ▸
 New repository secret (copy a file's contents: pbcopy < "$OUT/MACOS_CERT_P12.base64.txt"):
 
   MACOS_CERT_P12        $(cat "$OUT/MACOS_CERT_P12.base64.txt")

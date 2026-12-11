@@ -17,20 +17,20 @@
 <link rel="stylesheet" href="../assets/guide.css"></head>
 <body data-hello="Click a ▶ example and I&#x27;ll act it out." data-page="docs" data-doc="start" data-root="../">
 <header class="top"><div class="top-in"><a class="brand" href="../"><span class="dot"></span>Hey Mint</a>
-<nav aria-label="Site"><a href="../docs" class="on">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a class="btn primary small" href="https://github.com/shivatmax/hey-mint/releases/latest">Download</a></nav></div></header>
+<nav aria-label="Site"><a href="../docs" class="on">Docs</a><a href="https://github.com/shivatmax/heymint">GitHub</a><a class="btn primary small" href="https://github.com/shivatmax/heymint/releases/latest">Download</a></nav></div></header>
 <div class="docs"><aside class="side"><input type="search" id="find" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><div class="hits" id="hits"></div><nav class="pages" aria-label="Docs pages"><h4>Docs</h4><a href="../docs">Overview</a><a href="start" class="cur" aria-current="page">Get started</a><a href="using">Using Mint</a><a href="remote">From anywhere</a><a href="agents">Agents</a><a href="learning">Memory and learning</a><a href="personality">Personality and voices</a><a href="voice">Your voice</a><a href="safety">Safety and privacy</a><a href="settings">Settings and updates</a><a href="configuration">Configuration</a><a href="troubleshooting">Troubleshooting</a><a href="architecture">Architecture</a></nav><details class="onpage" open><summary>On this page</summary><nav aria-label="Sections on this page"><a href="#install">Install</a><a href="#talking">Talking to Mint</a><a href="#orb">Reading the orb</a><a href="#notch">Notch mode</a><a href="#notch-scenes">Notch scenes: hello, errors, drops, progress, typing</a><a href="#shortcuts">Shortcuts and dictation</a><a href="#mint-lite">Mint Lite: the small helper</a></nav></details></aside><article><div class="doc-head"><div class="eyebrow">Docs · 1 of 12</div><h1>Get started</h1><p>Install Hey Mint, talk to it, read the orb, try notch mode, and learn the shortcuts and dictation.</p></div><section id="install" data-group="Start">
   <h2>Install</h2>
   <p class="lead">One download with everything inside: Python, libraries and models. Apple silicon Macs on macOS 14.2 or later.</p>
   <h3>Download it (no Terminal)</h3>
   <ol class="steps">
-    <li>Download <b>Hey-Mint-…-arm64.dmg</b> from <a href="https://github.com/shivatmax/hey-mint/releases/latest">the latest release</a>, open it and drag <b>Hey Mint</b> onto <b>Applications</b>. (Opened straight from the DMG or Downloads, Hey Mint offers to move itself there: click <b>Move to Applications</b>.)</li>
+    <li>Download <b>Hey-Mint-…-arm64.dmg</b> from <a href="https://github.com/shivatmax/heymint/releases/latest">the latest release</a>, open it and drag <b>Hey Mint</b> onto <b>Applications</b>. (Opened straight from the DMG or Downloads, Hey Mint offers to move itself there: click <b>Move to Applications</b>.)</li>
     <li>Open Hey Mint from Applications. The first time, macOS says <i>“Apple could not verify ‘Hey Mint’ is free of malware…”</i>: click <b>Done</b>.</li>
     <li>Open <b>System Settings ▸ Privacy &amp; Security</b>, scroll down to <i>“Hey Mint” was blocked</i>, click <b>Open Anyway</b>, type your Mac password and click <b>Open Anyway</b> again. (On macOS 14: right-click Hey Mint ▸ <b>Open</b> ▸ <b>Open</b>.)</li>
   </ol>
   <p class="note"><b>Once per Mac, never again.</b> New versions install themselves, without that question and keeping Mint's permissions, so there's no need to download the DMG again. Why macOS asks at all: Hey Mint is free and open source, and Apple only skips this question for developers who pay it a yearly fee.</p>
   <h3>Or one line in Terminal (macOS asks nothing)</h3>
   <p>Open <b>Terminal</b> (Spotlight ▸ “Terminal”), paste this and press Return:</p>
-  <pre class="cmd"><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash</code><button type="button" class="copy" onclick="navigator.clipboard.writeText(document.getElementById('install-cmd').textContent);this.textContent='Copied'">Copy</button></pre>
+  <pre class="cmd"><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/shivatmax/heymint/main/packaging/install.sh | bash</code><button type="button" class="copy" onclick="navigator.clipboard.writeText(document.getElementById('install-cmd').textContent);this.textContent='Copied'">Copy</button></pre>
   <p>It downloads the latest Hey Mint, checks it, puts it in Applications, approves it with macOS (the same thing <b>Open Anyway</b> does) and opens it. It is a short script you can <a href="../install.sh">read first</a>; it's also at <code>hey-mint.pages.dev/install.sh</code>.</p>
   <h3>Then</h3>
   <ol class="steps">
@@ -50,11 +50,11 @@
       <tr><td>ChatGPT app</td><td>Codex, one of the two engines Cody can build with (the other is Claude Code)</td></tr></table></div>
   </details>
   <details><summary>Build from source instead</summary>
-<pre>git clone https://github.com/shivatmax/hey-mint.git && cd hey-mint
+<pre>git clone https://github.com/shivatmax/heymint.git && cd heymint
 ./set-key.sh      # your Gemini key, saved in .env
 ./install.sh      # builds ~/Applications/Mint.app
 open ~/Applications/Mint.app</pre>
-    <p>Developing Mint? See the <a href="https://github.com/shivatmax/hey-mint/blob/main/docs/development.md">developer handbook</a>.</p>
+    <p>Developing Mint? See the <a href="https://github.com/shivatmax/heymint/blob/main/docs/development.md">developer handbook</a>.</p>
   </details>
 </section>
 
@@ -169,7 +169,7 @@ open ~/Applications/Mint.app</pre>
     <li><kbd>⌘J</kbd> <b>Open or close the chat.</b></li>
     <li><kbd>⌃⌥V</kbd> <b>Open the <a href="using#clipboard">clipboard</a>.</b></li>
   </ul>
-  <p>Change any of them in Settings ▸ Shortcuts: click one and press the keys you want. Dictation can be one key on its own (fn, Right ⌥, Right ⌘, Right ⌃ or Right ⇧) or a combination; hold-to-talk can be two keys held together (fn ⌃) or a combination. If the fn key opens the emoji picker, set System Settings ▸ Keyboard ▸ “Press 🌐 key to” to Do Nothing. It writes what you meant: punctuation, no “um”s, your corrections applied, lists as lists, Hindi, English or both in the script you'd type. It knows the app you're in, so a chat gets a chat message and Mail gets an email. Add names and jargon under “Words to spell exactly” (Settings ▸ Dictation).</p>
+  <p>Change any of them in Settings ▸ Shortcuts: click one and press the keys you want. Dictation can be one key on its own (fn, Right ⌥, Right ⌘, Right ⌃ or Right ⇧) or a combination; hold-to-talk can be two keys held together (fn ⌃) or a combination. If macOS gives the fn key another job (it opens the emoji picker), Mint asks “Let Mint set the 🌐 key for dictation?” and sets it with one click. It writes what you meant: punctuation, no “um”s, your corrections applied, lists as lists, Hindi, English or both in the script you'd type. It knows the app you're in, so a chat gets a chat message and Mail gets an email. Add names and jargon under “Words to spell exactly” (Settings ▸ Dictation).</p>
   <p class="note">While you dictate, Mint doesn't listen or answer. Your clipboard is put back after the paste. “Paste my last dictation” brings back the last one if it landed nowhere.</p>
   <h3 id="dictation-on-this-mac">Dictation on this Mac</h3>
   <p>Dictation can be written down by an open speech model running on your Mac instead of Gemini: nothing you say leaves the Mac, it works offline, and 7 seconds of speech is text in about a tenth of a second. Mint uses the engine and models of the open-source dictation app <a href="https://github.com/cjpais/Handy">Handy</a>. Open <b>Settings ▸ Dictation</b> and download a model; with <em>Dictation is written by: Automatic</em> Mint switches to it as soon as it's there (and back to Gemini if it ever fails).</p>
@@ -191,7 +191,7 @@ open ~/Applications/Mint.app</pre>
     <li><b>Nothing to set up.</b> You will not see it, and there is no switch for it.</li>
   </ul>
 </section><nav class="pager" aria-label="Previous and next page"><a class="prev" href="../docs"><small>Previous</small><span>Overview</span></a><a class="next" href="using"><small>Next</small><span>Using Mint</span></a></nav></article></div><footer><span>Hey Mint · open-source voice assistant for macOS · GPL-3.0</span><span class="grow"></span>
-<a href="../docs">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a href="https://github.com/shivatmax/hey-mint/releases">Releases</a><a href="https://github.com/shivatmax/hey-mint/blob/main/docs/development.md">Contribute</a></footer>
+<a href="../docs">Docs</a><a href="https://github.com/shivatmax/heymint">GitHub</a><a href="https://github.com/shivatmax/heymint/releases">Releases</a><a href="https://github.com/shivatmax/heymint/blob/main/docs/development.md">Contribute</a></footer>
 <div class="bubble" id="bubble" role="status" aria-live="polite"></div>
 <div class="buddy" aria-hidden="true"><div class="body"><button class="orb" tabindex="-1" aria-label="The page's Mint. Poke it."><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></button></div></div>
 <script src="../assets/docs-index.js"></script>

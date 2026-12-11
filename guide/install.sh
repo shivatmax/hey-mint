@@ -26,7 +26,7 @@
 #                MINT_ASK=1             ask even without a terminal (answers piped in, for tests)
 set -euo pipefail
 
-REPO="shivatmax/hey-mint"
+REPO="shivatmax/heymint"
 NAME="Hey Mint"
 DATA="$HOME/Library/Application Support/$NAME"     # where the app keeps its .env and settings (Packaged.swift)
 say()  { printf '\033[1m%s\033[0m\n' "$*"; }

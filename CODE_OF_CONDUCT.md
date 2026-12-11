@@ -7,6 +7,6 @@ discussion about the work. Harassment, insults, and personal or political attack
 acceptable anywhere in the project's spaces.
 
 Report problems privately to the maintainer through
-[GitHub's private reporting](https://github.com/shivatmax/hey-mint/security/advisories/new)
+[GitHub's private reporting](https://github.com/shivatmax/heymint/security/advisories/new)
 or by contacting [@shivatmax](https://github.com/shivatmax). Reports are handled confidentially,
 and maintainers may remove content or block participants who break these rules.
