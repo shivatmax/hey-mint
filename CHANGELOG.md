@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.0 (2026-12-11)
+
 - **Tests never reach this Mac's apps or Keychain.** `make ci` could ask your Chrome for its tabs while you were in
   a call (a meeting lookup that outlived its test) and showed "Keychain Not Found" dialogs (headless Chrome under
   the empty test home). The meeting detection's readings of the Mac are faked for the whole run, a test's Chrome runs
