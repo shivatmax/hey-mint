@@ -95,7 +95,7 @@ jobs:
 
             **Way 2 - one line in Terminal (macOS asks nothing)**
             ```
-            curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash
+            curl -fsSL https://raw.githubusercontent.com/shivatmax/heymint/main/packaging/install.sh | bash
             ```
             It downloads this release, checks its sha256, puts Hey Mint in Applications, approves it with macOS and opens it.
 

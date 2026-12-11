@@ -5,7 +5,7 @@
   <p>Ask in your own words; you never need a tool's name. Tap a <b>▶</b> example and the little Mint in the corner acts it out.</p>
   <a class="film-link" href="./#film"><span class="pb"><svg viewBox="0 0 18 20" aria-hidden="true"><path d="M3 1.8 L16 10 L3 18.2 Z"/></svg></span>New here? Watch the 2-minute film</a>
   <div class="doc-install"><p><b>Install:</b> <a href="{{download}}">download Hey Mint</a> (approve it once - <a href="#install">how</a>), or paste this into <b>Terminal</b>:</p>
-  <pre class="cmd"><code id="install-cmd-top">curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash</code><button type="button" class="copy" onclick="navigator.clipboard.writeText(document.getElementById('install-cmd-top').textContent);this.textContent='Copied'">Copy</button></pre></div>
+  <pre class="cmd"><code id="install-cmd-top">curl -fsSL https://raw.githubusercontent.com/shivatmax/heymint/main/packaging/install.sh | bash</code><button type="button" class="copy" onclick="navigator.clipboard.writeText(document.getElementById('install-cmd-top').textContent);this.textContent='Copied'">Copy</button></pre></div>
 </div>
 
 <section id="install" data-group="Start">
@@ -20,7 +20,7 @@
   <p class="note"><b>Once per Mac, never again.</b> New versions install themselves, without that question and keeping Mint's permissions, so there's no need to download the DMG again. Why macOS asks at all: Hey Mint is free and open source, and Apple only skips this question for developers who pay it a yearly fee.</p>
   <h3>Or one line in Terminal (macOS asks nothing)</h3>
   <p>Open <b>Terminal</b> (Spotlight ▸ “Terminal”), paste this and press Return:</p>
-  <pre class="cmd"><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash</code><button type="button" class="copy" onclick="navigator.clipboard.writeText(document.getElementById('install-cmd').textContent);this.textContent='Copied'">Copy</button></pre>
+  <pre class="cmd"><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/shivatmax/heymint/main/packaging/install.sh | bash</code><button type="button" class="copy" onclick="navigator.clipboard.writeText(document.getElementById('install-cmd').textContent);this.textContent='Copied'">Copy</button></pre>
   <p>It downloads the latest Hey Mint, checks it, puts it in Applications, approves it with macOS (the same thing <b>Open Anyway</b> does) and opens it. It is a short script you can <a href="install.sh">read first</a>; it's also at <code>hey-mint.pages.dev/install.sh</code>.</p>
   <h3>Then</h3>
   <ol class="steps">
@@ -40,7 +40,7 @@
       <tr><td>ChatGPT app</td><td>Codex, one of the two engines Cody can build with (the other is Claude Code)</td></tr></table></div>
   </details>
   <details><summary>Build from source instead</summary>
-<pre>git clone {{repo}}.git && cd hey-mint
+<pre>git clone {{repo}}.git && cd heymint
 ./set-key.sh      # your Gemini key, saved in .env
 ./install.sh      # builds ~/Applications/Mint.app
 open ~/Applications/Mint.app</pre>

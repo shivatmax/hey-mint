@@ -21,8 +21,8 @@ You need macOS 14.2 or later, Python 3.11+ as `python3`, the Xcode command line 
 [Gemini API key](https://aistudio.google.com/apikey).
 
 ```sh
-git clone https://github.com/shivatmax/hey-mint.git
-cd hey-mint
+git clone https://github.com/shivatmax/heymint.git
+cd heymint
 make setup        # .venv with the dependencies, plus pytest and ruff
 ./set-key.sh      # paste your Gemini key; it is checked and saved in .env (mode 600)
 make demo         # the animation tour: a quick way to see the UI works (no key needed)

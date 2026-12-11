@@ -4,5 +4,5 @@ contact_links:
     url: https://hey-mint.pages.dev/
     about: What Mint can do and what to say, with clips of every feature.
   - name: Report a security problem
-    url: https://github.com/shivatmax/hey-mint/security/advisories/new
+    url: https://github.com/shivatmax/heymint/security/advisories/new
     about: Please report vulnerabilities privately.

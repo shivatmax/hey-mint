@@ -15,7 +15,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-REPO = "https://github.com/shivatmax/hey-mint"
+REPO = "https://github.com/shivatmax/heymint"
 LOG = Path.home() / "Library" / "Logs" / "Mint" / "mint.log"
 _SECRETS = re.compile(r"(AIza[0-9A-Za-z_\-]{20,}|sk-[0-9A-Za-z_\-]{16,}|ts_[0-9A-Za-z_\-]{16,}|"
                       r"[0-9A-Za-z_\-]{32,})")

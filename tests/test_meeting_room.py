@@ -679,6 +679,9 @@ def test_a_call_that_began_during_the_recording_is_written_to_the_meta(tmp_path,
         monkeypatch.setattr(meetings, name, lambda *a, **k: None)
     monkeypatch.setattr(meetings, "_process_and_tell", lambda folder: None)
     monkeypatch.setattr(meetings, "LITE", False)
+    # _finish_recording marks the folder "queued" in the module-wide _processing; a fresh one for this test, or every
+    # later test in the worker sees a meeting in progress (meetings.busy(): test_visible_state failed on main, 11 Dec).
+    monkeypatch.setattr(meetings, "_processing", type(meetings._processing)())
     for in_call in (True, False):
         folder = tmp_path / f"call {in_call}"
         folder.mkdir()

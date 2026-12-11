@@ -4,6 +4,7 @@
 battery: a fork and about half a dozen wake-ups for each answer; the agent and music watchers did it all day)."""
 import os
 import subprocess
+import sys
 
 from mint.core import procs
 from mint.tools import agent_watch, music
@@ -13,7 +14,10 @@ def test_the_process_list_has_this_process_and_comes_fast():
     names = procs.names()
     assert names
     me = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True, text=True).stdout.strip()
-    assert os.path.basename(me)[:15] in {n[:15] for n in names}
+    # The kernel names a process after the file it ran: through a venv's `python` link that is the real binary
+    # (python3.11), while ps shows the link's name - either one is this process.
+    mine = {os.path.basename(me)[:15], os.path.basename(os.path.realpath(sys.executable))[:15]}
+    assert mine & {n[:15] for n in names}
     assert procs.any_running("no-such-process-xyz") is False
 
 

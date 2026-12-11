@@ -50,8 +50,8 @@ mint = "mint.app.main:main"
 [project.urls]
 Homepage = "https://hey-mint.pages.dev/"
 Documentation = "https://hey-mint.pages.dev/"
-Repository = "https://github.com/shivatmax/hey-mint"
-Issues = "https://github.com/shivatmax/hey-mint/issues"
+Repository = "https://github.com/shivatmax/heymint"
+Issues = "https://github.com/shivatmax/heymint/issues"
 
 [build-system]
 requires = ["setuptools>=77"]

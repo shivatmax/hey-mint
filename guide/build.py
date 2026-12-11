@@ -34,7 +34,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 
 SITE = "https://hey-mint.pages.dev/"          # Cloudflare Pages (clean URLs: /docs, /docs/start)
-REPO = "https://github.com/shivatmax/hey-mint"
+REPO = "https://github.com/shivatmax/heymint"
 DOWNLOAD = REPO + "/releases/latest"
 NAME = "Hey Mint"
 OG_ALT = ("Hey Mint: a Jarvis-style voice assistant for your Mac. A teal orb with eyes, a row of little critters, "

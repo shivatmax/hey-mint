@@ -274,7 +274,7 @@ def check_updates():
         words += " (this copy updates with git and install.sh)"
     if latest and updater.newer(latest, current):
         hint = "say \"update yourself\", or Settings ▸ Updates & Help" if info.get("can_update") else \
-            "get it at https://github.com/shivatmax/hey-mint/releases"
+            "get it at https://github.com/shivatmax/heymint/releases"
         return WARN, f"{words}; {latest} is out", hint
     return OK, words, ""
 
