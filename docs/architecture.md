@@ -53,6 +53,30 @@ to two 16 kHz WAV files on one clock. `mint.tools.meetings` starts it when you c
 meeting, stops it, and transcribes both tracks in parallel. On-Mac speech detection sets the
 times, and Gemini writes the notes.
 
+**A call's end and a recorder that dies** (`meetings._watch_call`, `_same_call`, `_restart_recorder`,
+`meeting_parts`). `MintRecorder meeting-status` also says which processes of the call app hold the mic (`call_pids`)
+and the titles of that app's windows, minimised and other-desktop ones included (`call_windows`). A recording binds to
+the call app first seen on the mic: another call app taking the mic while the first still runs is another call and
+never merges into it; any process of the same app is the same call (helpers hand the mic over). `call_apps` lists every call app on the mic
+(`call_app` is only the first, which can flip), so the call goes on while the bound app is among them; if it has no
+process on the mic and another app holds it, that is another call. A window list with no readable title says
+nothing. The live tail and the Copilot follow the newest part. A Zoom call whose
+"Zoom Meeting" window, once seen, has been gone for 8 s ends the recording at once even while Zoom keeps the mic;
+titles that cannot be read (no Screen Recording permission, another language) never count as gone. If the recorder
+exits without a "stopped" or "error" line, `_reader` starts it again as part N in `folder/parts/N` with
+`part.json {"offset"}` (seconds from the recording's start): at most 2 restarts in 120 s (waits 1 s, then 3 s), 20
+parts, none with under a minute of the 4 h limit left; then the recording is finished with the audio so far. The WAV
+header is patched every 5 s, so a crashed file is read by its size. `meetings.process` joins the parts first
+(`meeting_parts.join`): part 1 is `others.wav`/`you.wav`, gaps are silence, both tracks end together; it can be
+interrupted (a `READY` marker) and is also run for a recording left over after Mint quit. The live transcript
+(`meeting_live.Tail`, the Copilot) follows the newest part; "notes so far" joins all parts into a scratch folder. A part whose `part.json`
+is missing or unusable is placed right after the one before it and is never deleted. Only "Words to spell exactly"
+rewrite the transcript text; titles, companies and the other terms are hints to the model only.
+
+**Names in the prompts** (`meeting_words`). Up to 100 names and terms - "Words to spell exactly" (Settings ▸
+Dictation), the invited people, their companies (from work addresses), the calendar title, then `voice.vocab` - go into
+the on-Mac model's vocabulary, the Gemini transcription prompts and the notes prompt, so names are spelled one way.
+
 **Meeting windows on every Space.** The meeting pill ("On a call?", the recording, "Notes ready"), the Copilot cards
 and the notes review panel are configured by `mint.ui.spaces.configure`: on every desktop and over full-screen apps
 (`CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`), status level plus one, never hidden when Mint is

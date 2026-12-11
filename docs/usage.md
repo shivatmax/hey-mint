@@ -393,7 +393,12 @@ the microphone (you left, or it quit) the offer goes away within about 15 second
 stops once nothing of the call is left for the "meeting_end_grace" time (45 seconds by default) and its notes are
 written - whether Mint started it by itself, you clicked Record, or you started it by voice. A call app that still
 holds the microphone (a quiet Slack huddle) is not an ended call, and a muted browser call counts as on while its
-tab is open and playing sound.
+tab is open and playing sound. A Zoom call also ends when its meeting window has been closed for 8 seconds, even
+if Zoom keeps the microphone; and a second call that starts in another app is never mixed into the recording of the
+first. If the recorder itself stops by accident during a call, Mint starts it again (a few seconds around the stop can
+be missing; it gives up if that happens three times within two minutes) and the notes cover the whole call.
+Names of the people invited, their companies and the words you list in Settings ▸ Dictation ▸ "Words to spell
+exactly" help the transcript and the notes spell names the same way every time.
 An in-person recording (no call) only stops when you stop it.
 
 - **Mint turns into a recorder on calls:** see "The island" below - on a call the orb becomes a small

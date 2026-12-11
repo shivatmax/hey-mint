@@ -15,6 +15,12 @@ runner, what passed and failed, and why) are ported from [dotpals](https://githu
 (MIT, Copyright (c) 2026 dotpals contributors), whose parsers are in turn adapted from
 [claude-referee](https://github.com/ismaildasci/claude-referee) (MIT, Copyright (c) 2026 İsmail Daşcı).
 
+**Adapted:** the meeting words (`mint/tools/meeting_words.py`: the company in a work e-mail address, the mail
+providers to skip) follow `app/src/main/vocab.ts` of [yogurt](https://github.com/FrigadeHQ/yogurt) (MIT); the
+restart policy for a recorder that dies mid-call and the parts joined at the end (`mint/tools/meeting_parts.py`, the
+restart in `meetings.py`), and the window-gone and process-on-the-mic call-end signals, follow `crashPolicy.ts`,
+`capture.ts` and `detect.ts` of yogurt, re-implemented in Python.
+
 **Adapted design:** notch mode's look and motion - the notch shape, sizes, springs, the music, calendar,
 battery and shelf views - follow [boring.notch](https://github.com/TheBoredTeam/boring.notch) by TheBoredTeam
 (GPL-3.0, the same licence as Hey Mint), re-implemented in Python.

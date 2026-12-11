@@ -69,7 +69,7 @@ class Tail:
     inode) or a shorter one starts again from its beginning; a non-WAV (the .m4a that replaces it) is ignored."""
 
     def __init__(self, path: Path):
-        self.path = Path(path)
+        self.first = self.path = Path(path)       # (a restarted recorder writes later parts: see _follow)
         self.offset = 0                 # data bytes consumed
         self._ident: tuple | None = None
         self._start = HEADER
@@ -79,6 +79,13 @@ class Tail:
     def resume_at(self, seconds: float) -> None:
         """Start after this many seconds of the track (a restarted worker: what live.jsonl holds is not read again)."""
         self.offset = max(0, int(float(seconds) * RATE)) * FRAME
+
+    def _follow(self) -> None:
+        """The recorder died and was started again: read the newest part's file of this track from its beginning."""
+        from mint.tools import meeting_parts
+        newest = meeting_parts.current_track(self.first)
+        if newest != self.path:
+            self.path, self.offset, self._ident = newest, 0, None
 
     def _stat(self):
         try:
@@ -95,7 +102,18 @@ class Tail:
         return at + 8 if at >= 0 else HEADER
 
     def read_new(self, limit_seconds: float = MAX_SLICE) -> bytes:
-        """The new whole frames since the last call (at most `limit_seconds` of the newest; the rest is skipped)."""
+        """The new whole frames since the last call (at most `limit_seconds` of the newest; the rest is skipped).
+        When a newer part of the recording has begun, the rest of the old part comes first, then the new one."""
+        from mint.tools import meeting_parts
+        later = meeting_parts.next_track(self.first, self.path)
+        if later is not None:
+            data = self._read_path(limit_seconds)
+            if data:
+                return data
+            self.path, self.offset, self._ident = later, 0, None       # one part at a time, none skipped
+        return self._read_path(limit_seconds)
+
+    def _read_path(self, limit_seconds: float) -> bytes:
         st = self._stat()
         if st is None:
             return b""
@@ -130,6 +148,7 @@ class Tail:
 
     def skip_to_end(self) -> None:
         """Forget what is there now (paused / Low Power Mode: no catch-up burst afterwards)."""
+        self._follow()
         st = self._stat()
         if st is not None and st.st_size > self._start:
             self.offset = ((st.st_size - self._start) // FRAME) * FRAME
