@@ -21,6 +21,9 @@ people; this module turns it into stable voices and puts a name on a voice only 
    the call track has at the same time are dropped (`drop_echo`, by overlap in time and word by word).
 5. Corrections. `rename_voice` renames one voice everywhere (transcript, notes, tasks) and remembers it.
 
+6. In person. When nobody was on a call (under 10 % of the words from the call track) the microphone track holds the
+   whole room: `attribute_room` numbers its voices ("Person (1)"), the user's own voice staying "You".
+
 Pure functions first (tested without audio), then the glue that reads the folder.
 """
 
@@ -44,6 +47,7 @@ PAD = 0.1                   # seconds of audio around a piece sent to the speech
 CONFIDENT = 0.7             # a name below this is not used (the voice stays "Others (n)"; its tasks are "Someone's")
 LINK = 0.45                 # voiceprints of two pieces this similar (cosine) can be one voice
 MIN_PIECE = 1.4             # seconds of speech a piece needs to have a trustworthy voiceprint
+MAX_ROWS = 600              # at most this many pieces are grouped together (a sample spread over the recording)
 
 
 # --- 1. pieces: one voice each ---------------------------------------------------------------------------------
@@ -615,6 +619,72 @@ def voice_label(number: int) -> str:
     return f"Others ({number})"
 
 
+def _group_bounded(items, link: float, hard: bool) -> dict[int, int]:
+    """`group_voices` for every piece with a voiceprint, in bounded time: grouping is cubic in the pieces, so a recording
+    with more than MAX_ROWS of them is grouped on MAX_ROWS pieces spread evenly over the whole recording (a person who
+    joins late is in the sample), and every other piece joins the group whose centre it is closest to, when it is
+    at least `link` close (otherwise it is left for `place_rest`). Up to MAX_ROWS pieces: exactly `group_voices`."""
+    have = [i for i, it in enumerate(items) if it.get("vec") is not None]
+    if len(have) <= MAX_ROWS:
+        return group_voices(items, link=link, hard=hard) if have else {}
+    import numpy as np
+    pick = sorted({have[round(k * (len(have) - 1) / (MAX_ROWS - 1))] for k in range(MAX_ROWS)})
+    grouped = group_voices([items[i] for i in pick], link=link, hard=hard)
+    assigned = {pick[k]: g for k, g in grouped.items()}
+    sums: dict[int, "np.ndarray"] = {}
+    for i, g in assigned.items():
+        v = np.asarray(items[i]["vec"], dtype=np.float64)
+        v = v / (np.linalg.norm(v) or 1.0)
+        sums[g] = sums.get(g, 0) + v * max(0.1, items[i]["seconds"])
+    groups = sorted(sums)
+    centres = np.vstack([sums[g] / (np.linalg.norm(sums[g]) or 1.0) for g in groups])
+    rest = [i for i in have if i not in assigned]
+    if rest:
+        vecs = np.vstack([np.asarray(items[i]["vec"], dtype=np.float64) for i in rest])
+        vecs /= np.linalg.norm(vecs, axis=1, keepdims=True).clip(1e-9)
+        sim = vecs @ centres.T
+        for row, i in enumerate(rest):
+            k = int(np.argmax(sim[row]))
+            if sim[row, k] >= link:
+                assigned[i] = groups[k]
+    return assigned
+
+
+def _group_rows(rows, embed, hard: bool, link: float):
+    """In-person meetings only (a call is grouped inside `attribute`, exactly as before). Sort rows by time and
+    group them into voices by voiceprint. Sets row["voice"] (1, 2, ... by first appearance, or None for a piece that is
+    nobody's). -> (items, voice_of {row index: group}, number {group: voice number})."""
+    rows.sort(key=lambda r: float(r["s"]))
+    fill_ends(rows)
+    items = []
+    for row in rows:
+        seconds = max(0.0, float(row["e"]) - float(row["s"]))
+        usable = not str(row.get("text", "")).startswith("[") and not row.get("failed")
+        label = row.get("label")
+        if label is None and row.get("who") and not str(row["who"]).startswith("Others"):
+            label = str(row["who"]).casefold()
+        vec = embed(row) if (embed is not None and usable and seconds >= MIN_PIECE) else None
+        items.append({"seconds": seconds, "vec": vec, "label": label, "scope": row.get("piece", 0) if hard else 0})
+    assigned = _group_bounded(items, link, hard)
+    voice_of: dict[int, int | None] = dict(assigned)
+    voice_of.update(place_rest(items, assigned))
+    # numbered by first appearance; a voice with too little speech is nobody
+    seconds_of: dict[int, float] = {}
+    for i, v in voice_of.items():
+        if v is not None:
+            seconds_of[v] = seconds_of.get(v, 0.0) + items[i]["seconds"]
+    order: list[int] = []
+    for i in range(len(rows)):
+        v = voice_of.get(i)
+        if v is not None and seconds_of.get(v, 0.0) >= MIN_VOICE and v not in order:
+            order.append(v)
+    number = {v: n + 1 for n, v in enumerate(order)}
+    for i, row in enumerate(rows):
+        v = voice_of.get(i)
+        row["voice"] = number.get(v) if v is not None else None
+    return items, voice_of, number
+
+
 def attribute(you, others, embed=None, timeline=None, attendees=(), me: str = "", known=None, hard: bool = False,
               link: float = LINK) -> list[dict]:
     """Give every call-track row (`others`, each {"s", "e"?, "text", "who", "label"?, "piece"?}) its "voice" (1, 2, ...
@@ -710,6 +780,142 @@ def _centroids(items, voice_of, number) -> dict[int, list[float]]:
     return {n: [float(x) for x in s / (np.linalg.norm(s) or 1.0)] for n, s in sums.items()}
 
 
+# --- in-person meetings: several voices on the microphone track ---------------------------------------------------
+# Adapted from the policy of yogurt (MIT, frigadehq/yogurt, app/src/shared/micVoice.ts and app/src/main/voices/index.ts):
+# voices are numbered on the microphone only for a room heard on one microphone, never during a call.
+
+ROOM_SHARE = 0.10           # under this share of the words from the call track, nobody was on a call: a room
+YOU_MATCH = 0.45            # a voice this close to the user's voiceprint (cosine) can be the user ...
+YOU_MARGIN = 0.10           # ... when it is this much closer than every different voice
+SAME_PERSON = 0.30          # two voices this alike (cosine), both close to the user's print, are the user in two pieces
+OVERLAP_SHARE = 0.30        # ... or when this share of its speech is at the same time as the user's own lines
+CLEAR_GAP = 0.10            # a voice is numbered as another person only when it scores under this against the user's print
+PROBE_ROWS = 8              # lines spread over the meeting embedded first: all one voice means nothing to number
+MIN_ROOM_ROWS = 4           # fewer lines (of MIN_PIECE seconds or more) than this are never told apart
+
+
+def is_room(folder) -> bool:
+    """Was this meeting told apart as an in-person meeting (meta.json "room", which the notes worker sets and clears
+    on every run)? Only then are the "Person (n)" labels Mint's own and not somebody's name: with the switch off,
+    an old speakers.json from an earlier run does not make them labels."""
+    try:
+        meta = json.loads((Path(folder) / "meta.json").read_text())
+        return bool(isinstance(meta, dict) and meta.get("room"))
+    except (OSError, ValueError):
+        return False
+
+
+def person_label(number: int) -> str:
+    return f"Person ({number})"
+
+
+def _word_count(rows) -> int:
+    return sum(len(str(r.get("text", "")).split()) for r in rows if not r.get("failed")
+               and not str(r.get("text", "")).startswith("["))
+
+
+def in_room(you, others) -> bool:
+    """True when the meeting was in person: the microphone track has words and under ROOM_SHARE of all the words came
+    from the call track. A call is never numbered on the microphone: there the mic is the user and the call app's
+    track holds the others."""
+    mine, theirs = _word_count(you), _word_count(others)
+    return mine > 0 and theirs < (mine + theirs) * ROOM_SHARE
+
+
+def _unit(v):
+    import numpy as np
+    v = np.asarray(v, dtype=np.float64)
+    return v / (np.linalg.norm(v) or 1.0)
+
+
+def pick_mine(centroids: dict[int, list[float]], prints) -> set[int] | None:
+    """Which voices (numbers) are the user's, from the voiceprints Mint has of them (`prints`: the voice lock's). The
+    closest voice, when it is close enough (YOU_MATCH), plus every other voice that is also close to the print and
+    sounds like that one (SAME_PERSON): one person split into two voices is still one person. -> the set (empty when no
+    voice sounds like the user, or Mint has no voiceprint), or None when another, different voice is just as close:
+    two people sound like the user and nobody can be called "You"."""
+    prints = [_unit(p) for p in prints if p is not None]
+    if not prints or not centroids:
+        return set()
+    units = {n: _unit(c) for n, c in centroids.items()}
+    scored = sorted(((max(float(u @ p) for p in prints), n) for n, u in units.items()), reverse=True)
+    best, first = scored[0]
+    if best < YOU_MATCH:
+        return set()
+    mine = {first}
+    for score, n in scored[1:]:
+        if float(units[n] @ units[first]) >= SAME_PERSON and score >= YOU_MATCH:
+            mine.add(n)
+        elif score > best - YOU_MARGIN:
+            return None                                     # a different voice just as close
+    return mine
+
+
+def attribute_room(you, embed=None, prints=(), link: float = LINK) -> list[dict] | None:
+    """Tell the voices on the microphone track apart (the same voiceprints and grouping as the call's). `you`: the
+    microphone's rows; `prints`: the user's voiceprints. Main labels every mic line "You", and this is never worse
+    for the user's own words: without a voiceprint of the user, when it is unsure who the user is, or with fewer than
+    two voices, nothing changes (None).
+    Otherwise every row gets its "speaker": "You" for the user's voice (a person split into two voices counts once)
+    and for any line that may be theirs (too short or too quiet to tell: it scores against the user's voiceprint
+    directly), "Person (1)", "Person (2)" ... (by who speaks first) for the other voices (and only when each clearly is not the user), never a bare
+    "Person". -> the numbered voices [{"number", "label", "name", "confidence", "how", "seconds", "first", "room"}], rows changed in place."""
+    prints = [_unit(p) for p in prints if p is not None]
+    if not prints:
+        return None
+    you.sort(key=lambda r: float(r["s"]))
+    view = [dict(r, who="", label=None) for r in you]      # (no diarizer on this track: only voiceprints group)
+    items, voice_of, number = _group_rows(view, embed, False, link)
+    cents = {n: _unit(c) for n, c in _centroids(items, voice_of, number).items()}
+    mine = pick_mine(cents, prints)
+    if mine is None:
+        return None
+    score = [None if it["vec"] is None else max(float(_unit(it["vec"]) @ p) for p in prints) for it in items]
+    if not mine:
+        return None                                        # the user's voice is not among the voices: never guess
+    # another person only with a clear gap: a voice that scores 0.10 or more against the user's print might be the user
+    # (far from the mic, a noisy channel) unless it talks at the same time as the user's own lines (two people)
+    mine_spans = [(float(view[i]["s"]), float(view[i]["e"])) for i, r in enumerate(view) if r["voice"] in mine]
+    for n, c in cents.items():
+        if n in mine or max(float(c @ p) for p in prints) < CLEAR_GAP:
+            continue
+        spans_n = [(float(r["s"]), float(r["e"])) for r in view if r["voice"] == n]
+        together = sum(max(0.0, min(b, d) - max(a, c_)) for a, b in spans_n for c_, d in mine_spans)
+        if together < OVERLAP_SHARE * sum(b - a for a, b in spans_n):
+            return None                                    # (one overlapping pair of lines proves nothing)
+    voice = [row["voice"] for row in view]
+    me = [False] * len(view)
+    for i, v in enumerate(voice):
+        if v in mine:
+            me[i] = True
+        elif score[i] is not None and score[i] >= YOU_MATCH and \
+                (v is None or score[i] > float(_unit(items[i]["vec"]) @ cents[v])):
+            me[i], voice[i] = True, None                   # (this line sounds more like the user than like its voice)
+    order = []
+    for i, v in enumerate(voice):
+        if v is not None and not me[i] and v not in order:
+            order.append(v)
+    if not order:
+        return None                                        # nobody but the user
+    person = {v: n + 1 for n, v in enumerate(order)}
+    speaker: list[str] = []
+    for i, v in enumerate(voice):
+        if me[i]:
+            speaker.append("You")
+        elif v is not None:
+            speaker.append(person_label(person[v]))
+        else:
+            speaker.append("You")                          # no voice of its own: main's "You", never a bare "Person"
+    spans: dict[int, list[tuple[float, float]]] = {}
+    for row, seen, v, who, mine_ in zip(you, view, voice, speaker, me):
+        row["voice"], row["speaker"] = (None if mine_ else v), who
+        if v is not None and not mine_:
+            spans.setdefault(person[v], []).append((float(seen["s"]), float(seen["e"])))
+    return [{"number": n, "label": person_label(n), "name": None, "confidence": 0.0, "how": "",
+             "seconds": round(sum(b - a for a, b in sp), 1), "first": round(min(a for a, _b in sp), 1), "room": True}
+            for n, sp in sorted(spans.items())]
+
+
 # --- the folder: speakers.json, a correction ---------------------------------------------------------------------------
 
 def path(folder) -> Path:
@@ -802,7 +1008,9 @@ def rename_voice(folder, speaker: str, name: str) -> dict:
     "tasks", "message"}."""
     folder = Path(folder)
     name = " ".join(str(name or "").split())[:40]
-    if not name or re.fullmatch(r"(?:others|speaker|voice|you|me|unknown|someone)(?:\s*\(?\d+\)?)?", name, re.I):
+    room = is_room(folder)                              # ("Person (n)" is a label only in an in-person meeting)
+    if not name or re.fullmatch(r"(?:others|speaker|voice|you|me|unknown|someone" + ("|person" if room else "")
+                                + r")(?:\s*\(?\d+\)?)?", name, re.I):
         return {"ok": False, "lines": 0, "tasks": 0, "message": "I need the person's real name."}
     data = load(folder)
     voices = data.get("voices", [])
@@ -810,8 +1018,9 @@ def rename_voice(folder, speaker: str, name: str) -> dict:
     digits = re.search(r"(\d+)", want)
     voice = next((v for v in voices if want in (str(v.get("label", "")).casefold(), str(v.get("name") or "").casefold())),
                  None)
-    if voice is None and digits and re.match(r"(?:others|speaker|voice)", want):
-        voice = next((v for v in voices if v.get("number") == int(digits.group(1))), None)
+    if voice is None and digits and re.match(r"(?:others|speaker|voice" + ("|person" if room else "") + ")", want):
+        room = want.startswith("person")                    # ("Person 2" is a voice of the room, "Speaker 2" a call's)
+        voice = next((v for v in voices if v.get("number") == int(digits.group(1)) and bool(v.get("room")) == room), None)
     if voice is None:
         return {"ok": False, "lines": 0, "tasks": 0, "message": f"No voice called \"{speaker}\" in this meeting."}
     old = voice.get("name") or voice["label"]
@@ -939,6 +1148,38 @@ class _Embedder:
             self.V._release_model(not self.was_loaded)
 
 
+class _RoomEmbedder(_Embedder):
+    """`_Embedder` for an in-person meeting: it gives up when the model cannot load, or after three pieces in a row fail
+    (one bad piece is just that piece), so a broken model is not tried on every line. A call's `_Embedder` is unchanged."""
+
+    def __init__(self, wav) -> None:
+        super().__init__(wav)
+        self.broken = False
+        self.failed = 0                                   # failures in a row
+
+    def __call__(self, row):
+        V = self.V
+        if self.broken:
+            return None
+        a, b = max(0, int(float(row["s"]) * V.RATE)), min(self.frames, int(float(row["e"]) * V.RATE))
+        if b - a < V.RATE * MIN_PIECE:
+            return None
+        b = min(b, a + int(V.MAX_EMBED_SECONDS * V.RATE))
+        audio = V._voiced(V._read_span(self.wav, a, b))
+        if audio.size < V.RATE * MIN_PIECE:
+            return None
+        try:
+            vector = V._embed_audio(audio)
+            self.failed = 0
+            return vector
+        except Exception as error:
+            log.info("voiceprint", exc_info=True)
+            self.failed += 1
+            if isinstance(error, (ImportError, FileNotFoundError)) or self.failed >= 3:
+                self.broken = True
+            return None
+
+
 def _known(centroids):
     """Voices Mint has heard in earlier meetings (meeting_voices' profiles): {voice: (name, confidence)}."""
     from mint.tools import meeting_voices as V
@@ -981,3 +1222,66 @@ def run(folder, you, others, wav=None, meta: dict | None = None, embed=None) -> 
         except Exception:
             log.debug("voices.json", exc_info=True)
     return voices
+
+
+def _my_prints() -> list:
+    """The user's voiceprints (the voice lock's two: through voice processing and the plain mic), when trained."""
+    out = []
+    try:
+        from mint.voice import voicelock
+        for lock in (voicelock.lock, getattr(voicelock, "plain", None)):
+            if lock is not None and getattr(lock, "centroid", None) is not None and not getattr(lock, "broken", ""):
+                out.append(lock.centroid)
+    except Exception:
+        log.info("the user's voiceprint", exc_info=True)
+    return out
+
+
+def _worth_telling_apart(you) -> bool:
+    """A few lines, or one person talking, are not a room: checked before the voice model is loaded."""
+    fill_ends(you)
+    return sum(1 for r in you if float(r["e"]) - float(r["s"]) >= MIN_PIECE and not r.get("failed")) >= MIN_ROOM_ROWS
+
+
+def run_room(you, wav=None, embed=None, prints=None) -> list[dict] | None:
+    """The microphone rows of an in-person meeting get their voices (see `attribute_room`); `wav` is the microphone
+    track. Runs once, after the meeting, and only when Mint has a voiceprint of the user, there are enough lines, and a
+    small probe spread over the meeting finds more than one voice. -> the voices, or None when it is decided that
+    nothing is numbered (every row stays "You"). Raises when something fails (the rows are put back first), so the
+    caller can tell "not a room" from "could not tell"."""
+    have = _my_prints() if prints is None else prints
+    if not have or not _worth_telling_apart(you):
+        return None
+    closer = None
+    if embed is None and wav is not None:
+        closer = embed = _RoomEmbedder(wav)
+    if embed is None:
+        return None
+    cache: dict = {}
+
+    def once(row):                                         # (a line embedded by the probe is not embedded again)
+        key = (float(row["s"]), str(row.get("text", "")))
+        if key not in cache:
+            cache[key] = embed(row)
+        return cache[key]
+    try:
+        long = sorted((r for r in you if float(r["e"]) - float(r["s"]) >= MIN_PIECE and not r.get("failed")),
+                      key=lambda r: float(r["s"]))
+        probe = [long[round(k * (len(long) - 1) / max(1, PROBE_ROWS - 1))] for k in range(min(PROBE_ROWS, len(long)))]
+        vecs = [v for v in (once(r) for r in probe) if v is not None]
+        if getattr(embed, "broken", False):
+            raise RuntimeError("the voice model could not be used")
+        if len(vecs) < 2 or min(float(_unit(vecs[0]) @ _unit(v)) for v in vecs[1:]) >= LINK:
+            return None                                    # one voice (or nothing to compare): nobody to number
+        found = attribute_room(you, embed=once, prints=have)
+        if getattr(embed, "broken", False):
+            raise RuntimeError("the voice model stopped working")
+        return found
+    except Exception:
+        for r in you:
+            r.pop("speaker", None)
+            r.pop("voice", None)
+        raise
+    finally:
+        if closer is not None:
+            closer.close()

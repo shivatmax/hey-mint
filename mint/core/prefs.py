@@ -197,6 +197,7 @@ DEFAULTS: dict = {
     "meeting_ask_embeddings": True,  # "ask my meetings": also search by meaning (an embedding per piece of transcript, made after a meeting and when you ask)
     "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
+    "meeting_room_voices": False,   # preview: tell the people of an in-person meeting apart on the microphone ("Person (1)")
     "meeting_speaker_timeline": True,  # Google Meet in Chrome: note who the call shows speaking, to name voices
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).
     "instant_commands": True,

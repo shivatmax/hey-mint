@@ -3551,6 +3551,9 @@ class SettingsWindow:
         self._row_switch(page, "meeting_voice_profiles", "Recognise voices",
                          "Learns attendees' voices from the calendar, on this Mac, to name speakers next time. "
                          "\"Forget my voice\" also forgets these.")
+        self._row_switch(page, "meeting_room_voices", "Tell people apart in in-person meetings (preview)",
+                         "After a meeting with people around your Mac and no call, numbers the other voices "
+                         "(Person 1, 2...). Needs Mint to know your voice; your own lines stay You.")
         self._row_popup(page, "meeting_transcriber", "Transcribe with",
                         [("auto", "On this Mac when ready"), ("local", "On this Mac"), ("gemini", "Gemini")], w=200)
 

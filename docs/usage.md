@@ -441,6 +441,16 @@ An in-person recording (no call) only stops when you stop it.
   tasks are Someone's. If a voice has no name, the checklist shows **Who is this?**: pick the voice (it shows a few of its
   words), type the name once, and every line, the notes and the tasks of that voice use it. Settings:
   `meeting_speaker_timeline` (default on) turns the Meet speaking-indicator reading off.
+- **In-person meetings (preview, off by default):** switch on Settings ▸ Meetings ▸ "Tell people apart in in-person
+  meetings (preview)" (`meeting_room_voices`). It has not been tried on real recordings yet, so it is yours to try.
+  When several people sit around your Mac with no call app (under about 10 % of the words came from the call's sound,
+  and no call link on the calendar event), Mint then tells the voices on the microphone apart after the meeting, but
+  only when it knows your voice (train it in Settings: Voice lock). Your lines stay **You**, the others are
+  `Person (1)`, `Person (2)`..., and a line Mint cannot be sure is someone else's stays **You**. Without your voice, or
+  when Mint is not sure which voice is yours or whether a voice might be you far from the microphone, nothing is
+  numbered and every line is You, as before. A call is never numbered this way, and one voice alone stays as it is.
+  Mint never guesses a name: use **Who is this?** (or say "Person 2 is Sam"). It does not learn room voices for later
+  meetings. Off, Mint behaves exactly as before.
 - **Who is who:** a task's owner is "You" when you took it on (your name is Settings > You; the call's "you" track is
   your microphone), a person's full name when the calendar invite, the transcript's speaker names or the words said
   ("Sam, can you book the venue?", "I'll send the deck") make it clear, and otherwise nobody. A name the notes writer

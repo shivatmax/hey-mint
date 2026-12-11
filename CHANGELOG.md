@@ -35,6 +35,17 @@
   recordings. It is off until you connect it: Settings ▸ Models & agents ▸ *Let it read my meetings* for Claude Code
   and Codex, or paste the block from `--desktop-config` into Claude Desktop or Cursor. It runs only when that app
   starts it and imports nothing heavy. Tool names follow yogurt's MCP server (MIT).
+- **In-person meetings can get separate voices (preview, off by default).** Switch on Settings ▸ Meetings ▸ "Tell people
+  apart in in-person meetings (preview)". It has not been tried on real recordings, so it stays off until you turn it
+  on; off, nothing new runs and meetings come out exactly as before. On, and when people sit around your Mac with no call
+  (under about 10 % of the words from the call's sound, no call link on the event) and Mint knows your voice (Voice
+  lock), the voices on the microphone are told apart after the meeting: your lines stay **You** (so does any line Mint
+  cannot be sure is someone else's), the others become `Person (1)`, `Person (2)`... and **Who is this?** (or "Person 2
+  is Sam") names them everywhere, like a call's voices. If Mint is not sure which voice is yours, or a voice might be
+  you far from the microphone, nothing is numbered. Calls are never touched; names are never guessed; room voices are
+  not saved for later meetings. One pass after the meeting with the voice model Mint already uses (a few voiceprints
+  first to see if there is more than one voice; long meetings are grouped on a sample of 600 pieces), nothing while
+  recording. The idea (numbering in a room only, never on a call) follows yogurt (MIT).
 
 ## 1.2.0 (2026-12-11)
 

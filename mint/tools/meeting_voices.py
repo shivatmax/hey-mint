@@ -484,6 +484,22 @@ def _confirmed_names(folder: Path) -> set[str]:
     return out
 
 
+def _room_names(folder: Path) -> set[str]:
+    """The labels and names of the voices heard on the microphone in an in-person meeting (speakers.json "room"): their
+    audio is in you.wav, not in the call's others.wav, so they are never matched or learned from the call audio."""
+    try:
+        from mint.tools import meeting_speakers
+        voices = meeting_speakers.load(folder).get("voices", [])
+    except Exception:
+        return set()
+    out: set[str] = set()
+    for v in voices:
+        if isinstance(v, dict) and v.get("room"):
+            out |= {_key(v.get("label") or ""), _key(v.get("name") or "")}
+    out.discard("")
+    return out
+
+
 def _stable_labels(folder: Path, engine: str | None = None) -> bool:
     """Numbered labels are one voice per label when the call's voices were made from the whole call (speakers.json,
     written by meeting_speakers) or the local diarizer made them (meta.json "engine")."""
@@ -509,12 +525,16 @@ def learn(folder, names: list[str] | None = None, engine: str | None = None) -> 
         return []
     if not _stable_labels(folder, engine):
         return []
+    from mint.tools import meeting_speakers
+    if meeting_speakers.is_room(folder):
+        return []             # a room's voices are on the microphone, not in others.wav, whoever named them
     mine = _self_names(folder)
     confirmed = _confirmed_names(folder)
     guessed = {_key(n) for n in _read_json(_state_path(folder)).get("matched", {}).values()}
+    room = _room_names(folder)
     asked = {_key(n) for n in names} if names else None
     turns = [t for t in turns_from_transcript(folder, named=True)
-             if _key(t[2]) not in mine and not is_generic(t[2])
+             if _key(t[2]) not in mine and _key(t[2]) not in room and not is_generic(t[2])
              and (_key(t[2]) in asked if asked is not None else _key(t[2]) in confirmed and _key(t[2]) not in guessed)]
     if not turns:
         return []

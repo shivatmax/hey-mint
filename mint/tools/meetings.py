@@ -1107,6 +1107,8 @@ def _finish_recording(rec: dict, reason: str = "") -> Path:
                 input_device=rec.get("input_device", ""))
     if reason:
         meta["stopped_because"] = reason
+    if rec.get("in_call"):
+        meta["call_seen"] = True            # (a call app held the mic, at the start or from some point of the recording)
     _write_meta(folder, meta)
     if LITE:
         # Started now, in this thread (a quitting Lite must not lose it to a daemon thread); a thread waits for it.
@@ -1845,6 +1847,47 @@ def _attribute_call(folder, you, others, wav, meta, report) -> list | None:
     return voices
 
 
+def _a_call(meta, others) -> bool:
+    """Does the meeting show that it was (or may have been) a call? A call app held the mic when it started (meta "app"),
+    one was noticed while recording ("call_seen"), the calendar event has a call link, the call track's transcription
+    failed (its words are unknown), or the recorder could not capture the call's sound (its tap failed: the call's
+    voices may be on the microphone). A silent call track says nothing; an older meta says nothing. When unsure: a call."""
+    meta = meta or {}
+    event = meta.get("event") or {}
+    tracks = meta.get("tracks") or {}
+    return bool(meta.get("app") or meta.get("call_seen") or event.get("url")
+                or tracks.get("others") is False
+                or any("system audio" in str(w).lower() for w in meta.get("warnings") or [])
+                or any(r.get("failed") for r in others))
+
+
+def _attribute_room(folder, you, others, wav, meta, report) -> None:
+    """An in-person meeting (the preview setting `meeting_room_voices` is on, under 10 % of the words from the call
+    track, no sign of a call in the meta, and Mint knows the user's voice): the voices on the microphone track are told
+    apart, "You" for the user's own, "Person (n)" for the rest (meeting_speakers.run_room). Never during a call.
+    report["voices"] gets them and report["room"] is set. With the setting off nothing runs and an old room file is left
+    alone. With it on, a meeting that was a room in an earlier run and is decided not to be one now loses its old room
+    voices (speakers.json); when the attempt fails the old file stays."""
+    report = report if report is not None else {}
+    report.pop("room", None)
+    voices = None
+    try:
+        from mint.core import prefs
+        from mint.tools import meeting_speakers
+        if prefs.get("meeting_room_voices") is not True:
+            return                                          # off: exactly what Mint did before (old room files stay)
+        if wav is not None and not _a_call(meta, others) and meeting_speakers.in_room(you, others):
+            voices = meeting_speakers.run_room(you, wav)
+        if not voices and meeting_speakers.load(folder).get("room"):
+            meeting_speakers.path(folder).unlink(missing_ok=True)       # (an earlier run's file would be stale)
+    except Exception as error:
+        log.info("voices of the room: %s", error)
+        return
+    if voices:
+        report["room"] = True
+        report["voices"] = [*(report.get("voices") or []), *voices]
+
+
 def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[dict]:
     """Both tracks -> rows {"s", "speaker", "text"} merged by time. `report` gets "failed_pieces" (pieces
     that could not be transcribed) and "cut_seconds" (audio past the length limit, left out)."""
@@ -1913,12 +1956,13 @@ def transcribe(folder: Path, progress=None, report: dict | None = None) -> list[
         you = _drop_leaked(you, wavs, report)
         you = _drop_echo(you, others)
         _attribute_call(folder, you, others, wavs.get("others"), _read_meta(folder), report)
+        _attribute_room(folder, you, others, wavs.get("you"), _read_meta(folder), report)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if report is not None:
         report["failed_pieces"] = sum(1 for part in tracks.values() for r in part if r.get("failed"))
         report["cut_seconds"] = round(cut, 1)
-    rows = [{"s": r["s"], "speaker": "You", "text": r["text"]} for r in you]
+    rows = [{"s": r["s"], "speaker": r.get("speaker") or "You", "text": r["text"]} for r in you]
     rows += [{"s": r["s"], "speaker": r.get("speaker") or "Others", "text": r["text"]} for r in others]
     return sorted(rows, key=lambda r: (r["s"], r["speaker"] != "You"))
 
@@ -1927,7 +1971,10 @@ def transcript_markdown(rows: list[dict], meta: dict) -> str:
     """Rows joined into turns: a new line when the speaker changes or after ~30 s."""
     head = [f"# {meta.get('title') or 'Meeting'}", "",
             f"{_when(meta)} · {_duration(float(meta.get('seconds') or 0))} · "
-            "**You** = your microphone, **Others** = the call audio (a numbered voice is the same person all through the call)", ""]
+            + ("**You** = your voice, **Person (n)** = the other people in the room (a number is the same person all "
+               "through the meeting)" if meta.get("room") else
+               "**You** = your microphone, **Others** = the call audio (a numbered voice is the same person all through the call)"),
+            ""]
     lines, speaker, start, words = [], None, 0.0, []
     for row in rows:
         if words and (row["speaker"] != speaker or row["s"] - start > 30):
@@ -1963,7 +2010,7 @@ speakers' real names wherever the transcript gives them (never invent one). Exac
 # <a short, specific title for the meeting{title_hint}>
 **Date:** {when} · **Length:** {length}
 **Attendees:** <"You" and the names of people who spoke or were addressed; unnamed voices may well be those
-same people, so never list or count labels like "Others (2)"; omit the line if nobody is identifiable>
+same people, so never list or count labels like "Others (2)" or "Person (2)" (another voice in the room); omit the line if nobody is identifiable>
 
 ## Summary
 2-3 short lines: what the meeting was for and where it landed. Plain words, no filler.
@@ -2085,6 +2132,10 @@ def process(folder: Path, compress: bool = True) -> dict:
         if not meta.get("seconds"):
             sizes = [(folder / f"{n}.wav").stat().st_size for n, _l in TRACKS if (folder / f"{n}.wav").exists()]
             meta["seconds"] = round(max(sizes) / 32000, 1) if sizes else max([r["s"] for r in rows] or [0])
+        if report.get("room"):
+            meta["room"] = True                      # (an in-person meeting: the transcript's first line says so)
+        else:
+            meta.pop("room", None)
         transcript = transcript_markdown(rows, meta)
         (folder / "transcript.md").write_text(transcript)
         if report.get("engine"):
@@ -2092,7 +2143,8 @@ def process(folder: Path, compress: bool = True) -> dict:
         if report.get("voices"):
             try:
                 from mint.tools import meeting_speakers
-                meeting_speakers.save(folder, report["voices"], engine=report.get("engine") or "")
+                meeting_speakers.save(folder, report["voices"], engine=report.get("engine") or "",
+                                      **({"room": True} if report.get("room") else {}))
             except Exception:
                 log.info("speakers.json", exc_info=True)
         named = _v2_name_speakers(folder, meta, report)
