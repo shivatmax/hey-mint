@@ -285,12 +285,16 @@ def test_the_meeting_answer_follows_the_mic_user_and_an_in_flight_lookup_is_drop
     mint._meet_job["done"].wait(2)
     assert mint._meeting_poll(zoom, 1.0) is found                   # result and its mic set stored together
     assert mint._meeting_poll(chrome, 1.5) is None                  # Chrome took the mic: Zoom's answer is stale NOW
-    assert asked[-1] is chrome                                      # ... and Chrome is looked up at once (no 3 s wait)
-    mint._meet_job["done"].wait(2)
+    assert mint._meet_job["set"] == meetings.mic_set(chrome)        # ... and Chrome is looked up at once (no 3 s wait)
+    assert mint._meet_job["done"].wait(2)                           # (the lookup runs on its own thread: wait for it
+    assert asked[-1] is chrome                                      # before reading what it was asked - 11 Dec, 3.13)
     assert mint._meeting_poll(zoom + chrome, 2.0) is None           # another set again
-    assert meetings.mic_set(zoom + chrome) == mint._meet_job["set"]  # the in-flight job is for the new set
+    in_flight = mint._meet_job
+    assert meetings.mic_set(zoom + chrome) == in_flight["set"]      # the in-flight job is for the new set
     assert mint._meeting_poll([], 3.0) is None
     assert mint._meet_job is None and mint._meet_found is None
+    # Its thread ends inside the test: once the fake caller is undone it would ask the real one (CoreAudio, browsers)
+    assert in_flight["done"].wait(2) and asked[-1] == zoom + chrome
 
 
 # --- the idle watch -------------------------------------------------------------------------------------------------

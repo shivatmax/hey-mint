@@ -1275,6 +1275,39 @@ class ConvertScene(VideoEditScene):
         Quartz.CATransaction.commit()
 
 
+class OperatorScene(VideoEditScene):
+    """Mint using an app by itself (screen/operator.py): which app, the plan step it is on, and how far."""
+
+    key = "operator"
+    priority = 58
+
+    def provide(self, now):
+        from mint.screen import operator
+        self.snap = operator.snapshot()
+        return self if self.snap else None
+
+    def build(self, view, width, height):
+        super().build(view, width, height)
+        icon = next(v for v in view.subviews() if isinstance(v, AppKit.NSImageView))
+        icon.setImage_(gfx.symbol("cursorarrow.motionlines", 12, "bold"))
+
+    def tick(self, now):
+        from mint.screen import operator
+        snap = operator.snapshot() or self.snap
+        if not hasattr(self, "fill"):
+            return
+        plan, at = list(snap.get("plan") or []), int(snap.get("plan_at") or 0)
+        app = str(snap.get("app") or "")
+        step = str(snap.get("step") or "Working")
+        self.step.setStringValue_(f"{app}: {step}" if app and len(app) + len(step) < 34 else step)
+        self.percent.setStringValue_(f"{at}/{len(plan)}" if plan and at else "")
+        part = (max(0, at - 1) + 0.5) / len(plan) if plan and at else 0.0
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setAnimationDuration_(0.3)
+        self.fill.setFrame_(Quartz.CGRectMake(34, ROW / 2 - 9, max(2.0, 190 * part), 4))
+        Quartz.CATransaction.commit()
+
+
 class TrackerScene(Scene):
     """A tracker: "Tracking · <what>" for a moment when it starts; when it ends, "✓ Download finished"
     (click: open it / bring the app forward) - or "Needs you" when a Claude session waits for approval."""
@@ -1702,7 +1735,7 @@ class Island:
 
         self.drop = DropScene()
         scenes = (MeetingScene(), ScreenScene(), TeachScene(), TutorScene(), VideoScene(), TrackerScene(),
-                  DictationScene(), VideoEditScene(), DownloadScene(), ConvertScene(), self.drop)
+                  DictationScene(), VideoEditScene(), DownloadScene(), ConvertScene(), OperatorScene(), self.drop)
         self.providers = [scene.provide for scene in scenes]
         self._hide_bubble_while_shown()
 

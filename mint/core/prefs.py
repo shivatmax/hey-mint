@@ -21,6 +21,7 @@ changes apply at once, shortcuts included.
       "listen_while_working": true, still hears you mid-task
       "follow_up_seconds": 6,       after a reply, listen this long for a follow-up; then the wake word again
       "timeline": false,            the activity timeline (timeline.py): app, window title, page address
+      "screen_memory": false,       screen memory (screen_memory.py): the front window's text when it changes, 14 days
       "storage_folder": "",         where Mint saves what it makes; "" = ~/Documents/Mint (config.storage)
       "meeting_offer": true,        when a call starts, offer to take notes (meetings.py)
       "meeting_keep_audio": true,   keep meeting recordings (compressed) next to their notes
@@ -166,6 +167,13 @@ DEFAULTS: dict = {
     "listen_while_working": True,
     # The activity timeline (timeline.py) - off until the user turns it on.
     "timeline": False,
+    # Screen memory (screen_memory.py) - off until the user turns it on. skip: app names / bundle ids it never keeps
+    # (comma-separated); paused_until: 0 = not paused, -1 = until resumed, else a time; days: how long text is kept.
+    "screen_memory": False,
+    "screen_memory_skip": "",
+    "screen_memory_paused_until": 0,
+    "screen_memory_days": 14,
+    "screen_memory_ocr": False,     # also read text from pictures (Apple Vision; keeps ~25-30 MB more in memory)
     # Where Mint saves what it makes ("" = ~/Documents/Mint), and meeting notes.
     "storage_folder": "",
     "meeting_offer": True,

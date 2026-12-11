@@ -665,6 +665,7 @@ class Mint:
             self.stir()                         # resting: connect while the user is still talking
             if self.audio.playing or not self.audio_in.empty():
                 self._flush_playback()          # talking over Mint: the user has the floor
+                self._stop_drawing()
             self._print("[listening while the keys are held]")
             # The notch glows and its bars listen while the keys are held - also with the mic off, where "awake"
             # alone showed the crossed-out mic and the keys looked like they did nothing (4 Dec).
@@ -1259,6 +1260,7 @@ class Mint:
             self._users_words = not event.endswith("end")
             if self.audio.playing and not self.half_duplex:
                 self._flush_playback()
+                self._stop_drawing()
                 self._print(f"[you interrupted - listening] (voice {self._gate.last_score:.2f})")
                 self._window.hold(time.monotonic())
                 self._state("awake")
@@ -1677,6 +1679,7 @@ class Mint:
         if self._barge_frames >= 3:          # ~0.3 s of speech, not a cough
             self._barge_frames = 0
             self._flush_playback()
+            self._stop_drawing()
             self._print("[you interrupted - listening]")
             self._window.hold(time.monotonic())
             self._state("awake")
@@ -2451,7 +2454,7 @@ class Mint:
                         self._chat_reply.append(server.output_transcription.text)
 
             if server.interrupted:
-                self._flush_playback()
+                self._interrupted_by_server()
 
             if server.turn_complete:
                 self._turn_steps = 0
@@ -3081,6 +3084,7 @@ class Mint:
         self._held, self._held_words = [], []
         self._held_notes = []                 # notes that waited for a call: the user said stop, they are stale
         self._flush_playback()
+        self._stop_drawing()
         desktop.cancel_running()
         pending = list(self._batch)
         finished = dict(self._batch_results)
@@ -3417,6 +3421,18 @@ class Mint:
         flush = getattr(self.audio, "flush", None)
         if flush is not None:
             flush()
+
+    def _interrupted_by_server(self) -> None:
+        """Gemini heard the user talk over Mint: its voice stops here, and so does a drawn series."""
+        self._flush_playback()
+        self._stop_drawing()
+
+    @staticmethod
+    def _stop_drawing() -> None:
+        """The user has the floor: the drawn cards still to come of a series - or a drawing queued but not started -
+        never open (the open ones stay, to be read). A counter in control.py: no card module needed for it."""
+        from mint.app import control
+        control.take_floor()
 
     def _done_speaking(self) -> None:
         """Playback drained: reopen the mic and reset the idle clock."""
@@ -3894,6 +3910,11 @@ class Mint:
         if setting == "activity_timeline" and value.strip().lower() in {"clear", "delete", "forget", "erase"}:
             from mint.knowledge import timeline
             return timeline.clear()
+        if setting == "screen_memory":
+            from mint.knowledge import screen_memory
+            if value.strip().lower() in {"clear", "delete", "forget", "erase"}:
+                return screen_memory.forget("all", guarded=True)
+            return screen_memory.switch(on, guarded=True)      # on only when the user's own words asked
         if setting in switches:
             prefs.set(switches[setting], on)
             if setting == "spoken_replies":
@@ -4079,6 +4100,8 @@ class Mint:
         automations.start()                 # schedules and triggers (they report through the hub)
         from mint.knowledge import timeline
         timeline.start()                    # the activity timeline (does nothing unless it is on)
+        from mint.knowledge import screen_memory
+        screen_memory.start()               # screen memory: no thread at all unless it is on
         from mint.tools import trackers
         trackers.start_service()            # "let me know when ..." trackers left running before a restart
         from mint.app import telegram

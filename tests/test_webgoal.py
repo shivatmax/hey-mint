@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import system_guard
 
 try:
     from mint.tools import cdp, chrome_script, webgoal
@@ -569,7 +570,7 @@ def test_bridge_keeps_the_allowed_connection_across_mint_restarts(monkeypatch):
     monkeypatch.setattr(chrome_bridge, "paths", lambda: (folder / "b.sock", folder / "b.key"))
     monkeypatch.setattr(cdp, "_bridge_ask", _BRIDGE_ASK)
     chrome = subprocess.Popen([cdp.chrome_path(), "--headless=new", f"--user-data-dir={folder / 'profile'}",
-                               "--remote-debugging-port=0", "--no-first-run", "about:blank"],
+                               "--remote-debugging-port=0", "--no-first-run", *system_guard.CHROME_TEST_FLAGS, "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     allowed = {"pids": {os.getpid()}}                                # this test plays Mint
     bridge = chrome_bridge.Bridge(folder / "b.sock", folder / "b.key", allow=lambda pid: pid in allowed["pids"])

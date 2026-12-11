@@ -297,9 +297,10 @@ def create_pdf(title: str, content: str, open_after: bool = True, save_to: str =
     try:
         page = work / "page.html"
         page.write_text(_to_html(title, content))
-        # A separate profile so this never touches the user's running Chrome.
+        # A separate profile so this never touches the user's running Chrome, and no Keychain (a throwaway profile
+        # keeps nothing: Chrome would still read or create its "Chrome Safe Storage" item).
         process = subprocess.Popen(
-            [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+            [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--use-mock-keychain",
              f"--user-data-dir={work / 'profile'}", f"--print-to-pdf={target}", page.as_uri()],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # Headless Chrome writes the file and then often does not exit (seen in

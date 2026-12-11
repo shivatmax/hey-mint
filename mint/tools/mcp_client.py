@@ -54,6 +54,23 @@ class McpError(Exception):
     """The server answered with an error, or something on the way failed."""
 
 
+class Unreadable(McpError, ValueError):
+    """An answer Mint can't read (not JSON, or nested too deep to parse): an McpError for the MCP side, and a
+    ValueError for the callers that already treat a bad body as one."""
+
+
+UNREADABLE = "the app's server sent an answer Mint couldn't read"
+_loads = json.loads
+
+
+def loads(text):
+    """json.loads that never raises anything but Unreadable (RecursionError on a reply nested ~100,000 deep)."""
+    try:
+        return _loads(text)
+    except (ValueError, RecursionError, MemoryError):
+        raise Unreadable(UNREADABLE) from None
+
+
 class AuthNeeded(McpError):
     """No usable token: the user has to sign in (again)."""
 
@@ -74,7 +91,7 @@ class Reply:
     body: bytes
 
     def json(self):
-        return json.loads(self.body.decode("utf-8", "replace") or "null")
+        return loads(self.body.decode("utf-8", "replace") or "null")
 
     def header(self, name: str) -> str:
         return self.headers.get(name.lower(), "")
@@ -161,7 +178,7 @@ def sse_messages(body: bytes) -> list:
         if not line:
             if data:
                 try:
-                    out.append(json.loads("\n".join(data)))
+                    out.append(loads("\n".join(data)))
                 except ValueError:
                     pass
                 data = []
@@ -330,7 +347,7 @@ def _said(body: bytes) -> str:
     """An error answer in plain words: a JSON-RPC or OAuth error's own message when there is one (Slack: "App is
     not enabled for Slack MCP server access. Please enable it here: https://..."), else the start of the body."""
     try:
-        data = json.loads(body)
+        data = loads(body)
     except ValueError:
         data = None
     if isinstance(data, dict):
@@ -718,7 +735,10 @@ class Client:
             message = {"jsonrpc": "2.0", "id": self._next, "method": method}
             if params is not None:
                 message["params"] = params
-        return self._post(message)
+        result = self._post(message)
+        if result is not None and not isinstance(result, dict):     # a result is an object (the MCP spec)
+            raise Unreadable(UNREADABLE)
+        return result
 
     def _initialize(self) -> None:
         self.protocol = PROTOCOL
@@ -740,7 +760,8 @@ class Client:
         found, cursor = [], None
         for _ in range(20):
             result = self._rpc("tools/list", {"cursor": cursor} if cursor else {}) or {}
-            found += [t for t in result.get("tools") or [] if isinstance(t, dict) and t.get("name")]
+            listed = result.get("tools")
+            found += [t for t in (listed if isinstance(listed, list) else []) if isinstance(t, dict) and t.get("name")]
             cursor = result.get("nextCursor")
             if not cursor:
                 break
@@ -751,7 +772,8 @@ class Client:
         self.ensure()
         result = self._rpc("tools/call", {"name": name, "arguments": arguments or {}}) or {}
         parts = []
-        for item in result.get("content") or []:
+        content = result.get("content")
+        for item in content if isinstance(content, list) else []:
             if not isinstance(item, dict):
                 continue
             if item.get("type") == "text":
@@ -765,7 +787,10 @@ class Client:
                 parts.append(f"[{item['type']} {item.get('mimeType', '')}]")
         structured = result.get("structuredContent")
         if not parts and structured is not None:
-            parts.append(json.dumps(structured, ensure_ascii=False))
+            try:
+                parts.append(json.dumps(structured, ensure_ascii=False))
+            except (ValueError, TypeError, RecursionError):
+                parts.append("[an answer Mint couldn't read]")
         return CallResult("\n".join(p for p in parts if p), bool(result.get("isError")), structured)
 
     def close(self) -> None:

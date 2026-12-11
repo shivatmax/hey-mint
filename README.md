@@ -272,7 +272,8 @@ Personal settings live in files that are ignored by git: copy `custom.example.js
     say, and are tidied once a day;
   - a journal of what happened when;
   - plans that outlive a restart;
-  - an opt-in, text-only timeline of what was on screen.
+  - an opt-in, text-only timeline of what was on screen;
+  - an opt-in screen memory: "what was that page I saw this morning?" (text of what you looked at, on this Mac).
 - **Cheap to watch.** Videos become a transcript (the site's captions when there are any) and about
   12 keyframes on one contact sheet: about 6k tokens for a 15-minute talk instead of about 180k.
 

@@ -142,7 +142,12 @@ fix after fix to an open pull request.
 Tests that measure time, memory or wakeups are listed in `SERIAL_FILES` in `tests/conftest.py`; they
 never run next to other workers. Tests must not depend on this Mac: its time zone, installed apps,
 tools such as ffmpeg, fonts, or your accounts and settings (CI runs on a clean macOS runner in UTC).
-Fake them in the test instead.
+Fake them in the test instead. For the whole run the tests' system guard (`tests/system_guard.py`, `tests/conftest.py`)
+blocks real apps and processes (osascript, `open`, the installed Hey Mint's MintRecorder...) and the meeting
+detection's readings of this Mac (who holds the microphone, browser tabs, the calendar), so a thread that outlives
+its test cannot reach them either; a hit names the thread that made it. A test that starts Google Chrome (headless,
+local pages) gives it its own profile and `--use-mock-keychain` (`system_guard.CHROME_TEST_FLAGS`), or macOS shows
+Keychain dialogs under `make ci`'s empty home. A test that starts a thread waits for it before it ends.
 
 CI runs the lint and both test passes on macOS with Python 3.11-3.13 for every pull request and every
 push to `main`, plus a quick Linux job that checks licence headers and local-only files. On CI a failed test is retried up to twice (shared runners are slow); each retry shows as a
@@ -285,3 +290,12 @@ summary page.
 - A window or panel you build once is released after it has been hidden for a while (see `clipboard_window.release`
   and `dictation_live._View._release`); the next use builds it again.
 - A file a child process appends to is opened with `mint.core.logs.open_capped`.
+
+
+## Measuring the screen operator
+
+`scripts/operator_bench.py` runs the real operator on real apps on your Mac (TextEdit, Notes, Calculator, Reminders):
+each task sets itself up, checks its own result and cleans up (everything it makes is tagged `MintBench`). Besides
+pass/fail it reports time, model turns, and whether Mint kept your front app and your pointer. `--only notes` runs a
+subset, `--brain claude|gemini` forces a brain. Results also go to `~/Library/Application Support/Mint/operator-bench.jsonl`.
+It is not part of `make test` (it needs this Mac's apps and permissions).

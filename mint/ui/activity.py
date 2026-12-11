@@ -65,7 +65,7 @@ _KIND = {
     "watch_video": "look", "automation": "timer", "recall_history": "search",
     "edit_selection": "write", "make_spreadsheet": "file", "tidy": "file", "memory_used": "search",
     "teach": "look", "tutor": "look", "briefing": "calendar", "shortcut": "open", "find_screenshot": "search",
-    "translate_screen": "look", "mail": "mail", "mac": "system", "screen_record": "shot", "track": "timer", "show_card": "look", "dictation": "write", "edit_video": "file", "video_info": "look", "download_video": "file", "ocr_copy": "clip", "data_to_sheet": "file", "convert_document": "file",
+    "translate_screen": "look", "mail": "mail", "mac": "system", "screen_record": "shot", "track": "timer", "show_card": "look", "draw_card": "write", "dictation": "write", "edit_video": "file", "video_info": "look", "download_video": "file", "ocr_copy": "clip", "data_to_sheet": "file", "convert_document": "file",
 }
 
 # Apps opened by a dedicated tool, by bundle id, for their icons.
@@ -204,6 +204,10 @@ def phrase(name: str, args: dict) -> str:
             return f"Editing the video · {_quote(a.get('instruction') or '', 30)}".rstrip(" ·")
         case "show_card":
             return f"Showing · {_quote(a.get('title') or '', 30)}".rstrip(" ·")
+        case "draw_card":
+            series = a.get("cards") if isinstance(a.get("cards"), list) else []
+            first = series[0] if series and isinstance(series[0], dict) else {}
+            return f"Drawing · {_quote(a.get('title') or first.get('title') or '', 30)}".rstrip(" ·")
         case "make_shortcut":
             return {"plan": f"Planning a shortcut · {_quote(a.get('description') or '', 30)}",
                     "create": "Making the shortcut", "library": "Checking shortcuts",

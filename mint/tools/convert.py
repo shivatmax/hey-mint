@@ -1452,7 +1452,7 @@ class _ToMarkdown(HTMLParser):
 
 
 def _pdf(page_path: Path, target: Path) -> None:
-    """HTML -> PDF: headless Chrome in a profile of its own (draws every script well), else the Mac's own text
+    """HTML -> PDF: headless Chrome in a profile of its own, without the Keychain (draws every script well), else the Mac's own text
     system in a separate process."""
     from mint.tools.documents import CHROME
     target.unlink(missing_ok=True)
@@ -1460,7 +1460,7 @@ def _pdf(page_path: Path, target: Path) -> None:
     try:
         if Path(CHROME).exists():
             process = subprocess.Popen(
-                [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--no-first-run",
+                [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--no-first-run", "--use-mock-keychain",
                  f"--user-data-dir={work / 'profile'}", f"--print-to-pdf={target}", page_path.as_uri()],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # Headless Chrome writes the file and then often does not exit: wait for the file to settle.

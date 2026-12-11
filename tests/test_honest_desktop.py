@@ -276,8 +276,8 @@ def test_the_operator_logs_every_step_and_writes_a_report_without_report_true(tm
     monkeypatch.setattr(config, "storage", lambda kind="": tmp_path / (kind or "x"))
     lines = []
     monkeypatch.setattr(session, "_trace", lambda name, args, result: lines.append((name, result)))
-    monkeypatch.setattr(op, "capture", lambda display=None, desktop_only=False: _plain_shot())
-    monkeypatch.setattr(op, "read_elements", lambda shot: None)
+    monkeypatch.setattr(op, "capture", lambda display=None, desktop_only=False, **k: _plain_shot())
+    monkeypatch.setattr(op, "read_elements", lambda shot, **k: None)
     monkeypatch.setattr(op, "act", lambda a, shot: "did " + a["action"])
     monkeypatch.setattr(op, "SETTLE", 0)
 

@@ -97,16 +97,18 @@ class Effects:
     def enabled(self) -> bool:
         return self.built and bool(prefs.get("cursor_effects"))
 
-    def click(self, x: float, y: float, label: str = "") -> float:
+    def click(self, x: float, y: float, label: str = "", box=None) -> float:
         """A click is about to land at (x, y), in screen points from the top
         left (Quartz). Returns how long the caller should wait so the Mint
-        cursor arrives (and the ripple starts) as the click does."""
+        cursor arrives (and the ripple starts) as the click does. `box` (x, y, w, h): the control it lands on -
+        a ring is drawn round it first, so the user sees what Mint is about to press."""
         _glow(point=(x, y))
         if not self.enabled():
             return 0.0
         glide = self.glide_time(x, y)
-        AppHelper.callAfter(self._click, x, y, label, glide)
-        return glide + 0.06
+        ring = 0.0 if _still() else RING_SECONDS
+        AppHelper.callAfter(self._click, x, y, label, glide, box)
+        return glide + ring + 0.06
 
     def glide_time(self, x: float, y: float) -> float:
         """Seconds the Mint cursor takes to glide to (x, y): quick for a short hop, never slow."""
@@ -125,21 +127,28 @@ class Effects:
         return glide + 0.06
 
     def highlight(self, x: float, y: float, w: float, h: float, seconds: float = 2.2,
-                  label: str = "") -> None:
+                  label: str = "", always: bool = False) -> bool:
+        """always=True: shown even with Mint's cursor effects off (a guided walkthrough is nothing without it).
+        -> whether a box goes up (False: effects off, no overlay, or a box too small to draw)."""
         _glow(point=(x + w / 2, y + h / 2), seconds=max(2.5, seconds))
-        if self.enabled() and w > 3 and h > 3:
-            AppHelper.callAfter(self._highlight, x, y, w, h, seconds, label)
+        if (self.enabled() or (always and self.built)) and w > 3 and h > 3:
+            AppHelper.callAfter(self._highlight, x, y, w, h, seconds, label, always)
+            return True
+        return False
 
-    def highlight_focused(self, seconds: float = 2.2, label: str = "") -> None:
+    def highlight_focused(self, seconds: float = 2.2, label: str = "", always: bool = False) -> bool:
         """Outline whatever has keyboard focus: the field about to be typed into."""
         _glow(seconds=max(2.5, seconds))      # typing goes to the front app's window
-        if not self.enabled():
-            return
+        if not (self.enabled() or (always and self.built)):
+            return False
         frame = focused_frame()
-        if frame is not None:
-            self.highlight(*frame, seconds=seconds, label=label)
+        if frame is None:
+            return False
+        shown = self.highlight(*frame, seconds=seconds, label=label, always=always)
+        if not always:                        # a guided step: the box and its words, no typing animation
             AppHelper.callAfter(self._typing, frame[0] + min(frame[2] - 4, 18), frame[1] + frame[3] / 2,
                                 seconds, label or "Typing")
+        return shown
 
     def scroll(self, x: float, y: float, direction: str) -> None:
         """The Mint cursor goes to the pane being scrolled and shows the way it goes."""
@@ -162,6 +171,8 @@ class Effects:
         if not getattr(self, "_shown", False):
             return
         idle = time.monotonic() - getattr(self, "_used_at", 0.0)
+        if getattr(self, "_guide_layers", None):          # a guided step's box waits for the user: keep it up
+            idle = 0.0
         if idle < IDLE_HIDE:
             AppHelper.callLater(IDLE_HIDE - idle + 0.05, self._maybe_hide)
             return
@@ -248,14 +259,53 @@ class Effects:
         layers.append(flash)
         self._later(delay + 1.2, layers)
 
-    def _click(self, x, y, label, glide=0.0):
+    def _click(self, x, y, label, glide=0.0, box=None):
         found = self._locate(x, y)
         if found is None:
             return
         root, end, _, _ = found
         self._move_cursor(found, x, y, glide, label)
-        self._press(glide)
-        self._ripple(root, end, gfx.accent(), delay=glide, radius=9, rings=2)
+        ring = 0.0
+        if not _still():
+            radius = RING_MIN if not box else max(RING_MIN, min(RING_MAX, max(box[2], box[3]) * 0.62))
+            self._ring(root, end, radius, delay=glide)
+            ring = RING_SECONDS
+        self._press(glide + ring)
+        self._ripple(root, end, gfx.accent(), delay=glide + ring, radius=9, rings=2)
+
+    def _ring(self, root, point, radius, delay=0.0):
+        """A ring drawn round the target - stroke by stroke, like a hand circling it - then gone."""
+        ring = Quartz.CAShapeLayer.layer()
+        path = Quartz.CGPathCreateMutable()
+        Quartz.CGPathAddEllipseInRect(path, None, Quartz.CGRectMake(point[0] - radius, point[1] - radius * 0.8,
+                                                                    radius * 2, radius * 1.6))
+        ring.setPath_(path)
+        ring.setFillColor_(None)
+        ring.setStrokeColor_(gfx.cg(gfx.accent(), 0.95))
+        ring.setLineWidth_(2.2)
+        ring.setLineCap_(Quartz.kCALineCapRound)
+        ring.setStrokeEnd_(0.0)
+        ring.setZPosition_(8)
+        root.addSublayer_(ring)
+        now = Quartz.CACurrentMediaTime()
+        draw = Quartz.CABasicAnimation.animationWithKeyPath_("strokeEnd")
+        draw.setFromValue_(0.0)
+        draw.setToValue_(1.0)
+        draw.setBeginTime_(now + delay)
+        draw.setDuration_(RING_SECONDS)
+        draw.setFillMode_(Quartz.kCAFillModeForwards)
+        draw.setRemovedOnCompletion_(False)
+        draw.setTimingFunction_(_ease(Quartz.kCAMediaTimingFunctionEaseOut))
+        ring.addAnimation_forKey_(draw, "draw")
+        fade = Quartz.CABasicAnimation.animationWithKeyPath_("opacity")
+        fade.setFromValue_(1.0)
+        fade.setToValue_(0.0)
+        fade.setBeginTime_(now + delay + RING_SECONDS + 0.35)
+        fade.setDuration_(0.3)
+        fade.setFillMode_(Quartz.kCAFillModeForwards)
+        fade.setRemovedOnCompletion_(False)
+        ring.addAnimation_forKey_(fade, "fade")
+        self._later(delay + RING_SECONDS + 0.7, [ring])
 
     # --- the Mint cursor (main thread) -----------------------------------------------------
 
@@ -316,9 +366,13 @@ class Effects:
         arrow.setOpacity_(1.0)
         Quartz.CATransaction.commit()
         if start is not None and glide > 0.02 and not _still():
-            move = Quartz.CABasicAnimation.animationWithKeyPath_("position")
-            move.setFromValue_(AppKit.NSValue.valueWithPoint_(start))
-            move.setToValue_(AppKit.NSValue.valueWithPoint_(Quartz.CGPointMake(lx, ly)))
+            # A gentle arc, not a straight line: the way a hand moves (lifted by a fifth of the distance, <= 80 pt).
+            move = Quartz.CAKeyframeAnimation.animationWithKeyPath_("position")
+            arc = Quartz.CGPathCreateMutable()
+            Quartz.CGPathMoveToPoint(arc, None, start.x, start.y)
+            lift = min(0.2 * math.hypot(lx - start.x, ly - start.y), 80.0)
+            Quartz.CGPathAddQuadCurveToPoint(arc, None, (start.x + lx) / 2, max(start.y, ly) + lift, lx, ly)
+            move.setPath_(arc)
             move.setDuration_(glide)
             move.setTimingFunction_(Quartz.CAMediaTimingFunction.functionWithControlPoints____(0.3, 0.0, 0.15, 1.0))
             arrow.addAnimation_forKey_(move, "glide")
@@ -533,7 +587,15 @@ class Effects:
         token = self._token
         AppHelper.callLater(glide + seconds + CURSOR_LINGER, lambda: self._hide_cursor(token))
 
-    def _highlight(self, x, y, w, h, seconds, label):
+    def clear_guide(self) -> None:
+        """Take down the boxes a guided step showed (the step is done, the next one comes, the run ended)."""
+        def clear():
+            layers, self._guide_layers = list(getattr(self, "_guide_layers", [])), []
+            for layer in layers:
+                layer.removeFromSuperlayer()
+        AppHelper.callAfter(clear)
+
+    def _highlight(self, x, y, w, h, seconds, label, guide=False):
         found = self._locate(x, y + h)          # bottom-left corner in Cocoa terms
         if found is None:
             return
@@ -565,10 +627,14 @@ class Effects:
         box.addAnimation_forKey_(draw, "draw")
         root.addSublayer_(box)
         layers = [box]
+        if guide:
+            self._guide_layers = [*getattr(self, "_guide_layers", []), box]
         self._later(seconds + 0.1, layers)
 
 
 ARROW = 1.2              # the arrow's size against a 15 x 22 pt pointer
+RING_SECONDS = 0.22      # the ring drawn round a target before the click
+RING_MIN, RING_MAX = 14.0, 48.0
 CURSOR_APPEAR = 0.18     # the cursor fading in where it is first needed
 CURSOR_LINGER = 2.4      # how long it stays after Mint's last action
 IDLE_HIDE = 10.0         # the overlay windows leave the screen this long after the last effect

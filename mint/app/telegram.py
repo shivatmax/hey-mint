@@ -171,7 +171,7 @@ LOCKED_NOTE = ("🔒 The Mac's screen is locked: clicking, typing and apps on sc
 
 # Tools that are bookkeeping, not steps the user would recognise.
 _QUIET = {"plan_task", "step_done", "task", "express", "move_orb", "show_chat", "memory_used", "skill_result",
-          "find_skill", "show_card", "clear_marks"}
+          "find_skill", "show_card", "draw_card", "clear_marks"}
 
 # Read-only from Telegram: the words that mean a send, a delete or a purchase.
 _RO_WORDS = re.compile(

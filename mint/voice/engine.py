@@ -35,6 +35,7 @@ flush(), close(), and the `muted` / `playing` flags.
 from __future__ import annotations
 
 import asyncio
+import collections
 import ctypes
 import logging
 import threading
@@ -78,6 +79,20 @@ SILENT_STRIKES = 2            # watchdog: the first silence starts the engine ag
 DEFER_MAX = 60.0              # a mode switch waits at most this long for Mint to finish speaking
 REST_KEEP = 60.0              # a rest longer than this drops the stopped graph (the mic surely free, nothing ducked)
 SPEAK_GRACE = 3.0             # playing/pending with no audio due for this long past the last chunk: not speaking
+
+# Mint's voice into a stopped engine (11 Dec 2026, "I can't hear the agent"): waking from a rest rebuilt the engine
+# (the stopped graph no longer fitted), the fresh voice-processing engine stopped itself again a moment later (its own
+# "configuration changed"), and the whole reply was scheduled into the stopped player. Nothing started it again: the
+# notice was dropped mid-rebuild or put off "while Mint speaks", the watchdog left it alone "while Mint speaks" - but
+# nothing was playing. 3 s past the last chunk the reply was thrown away; only the text was on screen. Now a stopped
+# engine is never "speaking", what was scheduled and not yet played is kept across a start-in-place or rebuild and
+# scheduled again, and playback that makes no progress is noticed (a one-shot check, only while audio is queued).
+STALL_FOR = 2.0               # queued audio with no buffer finished for this long (plus the chunk's own length): stuck
+STALL_TRIES = 2               # starts/rebuilds for one stuck reply before it is given up, said in the log and console
+RESUME_GAP = 1.0              # play() starts a stopped engine again only this long after the last start or rebuild
+FIRST_BUFFER_FOR = 4.0        # the first buffer after a start may take this long (a Bluetooth speaker waking up)
+REPLY_RESTARTS = 3            # starts/rebuilds for Mint's voice (every path) within REPLY_WINDOW; then it is given up
+REPLY_WINDOW = 30.0
 
 # Quiet bypass (Dec 2026, battery). With the voice lock on (and no plain-mic voiceprint) voice processing has to run
 # while Mint waits for "Hey Mint": the voiceprint was recorded through it. Running, its DSP cost ~25% of a core
@@ -162,6 +177,15 @@ class VoiceAudio:
     _built_rates: tuple | None = None
     playing = False
     _retired: list | None = None              # [(token, (engine, out_engine, player, mic))] (RETIRE_FOR)
+    _unplayed = None                           # deque of the chunks scheduled and not yet played (STALL_FOR)
+    _carry: tuple | list = ()                  # those chunks, kept across a start/rebuild to be scheduled again
+    _progress_at = 0.0                         # the last sign Mint's voice is playing: a buffer finished, or the first
+    _stall_armed = False                       # the stuck-voice check is scheduled (only while audio is queued)
+    _stall_tries = 0
+    _flushes = 0                               # bumped by flush(): a chunk taken before a barge-in is not played
+    _played_since_start = False                # a buffer finished since the engine last started (FIRST_BUFFER_FOR)
+    _speech_restarts: tuple | list = ()        # when the engine was started again for Mint's voice (REPLY_RESTARTS)
+    _gave_up_at = -1e9
 
     def __init__(self, echo: str = "auto", input_uid: str = "", output_uid: str = "", defer: bool = False,
                  quiet_asleep: bool = True) -> None:
@@ -186,6 +210,9 @@ class VoiceAudio:
         self._pending = 0
         self._lock = threading.Lock()
         self._build_lock = threading.RLock()
+        self._sched_lock = threading.Lock()    # scheduling vs. a start/rebuild swapping the player (_schedule_lock)
+        self._unplayed = collections.deque()
+        self._carry = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._mic_queue: asyncio.Queue | None = None
         self._on_idle = None
@@ -451,6 +478,19 @@ class VoiceAudio:
         return f"mic {name(in_id)}, speaker {name(out_id)}, {mode}"
 
     def _teardown(self, keep_observers: bool = False) -> None:
+        # What was scheduled is dropped first: completions the stop itself may fire are stale (a start or rebuild
+        # that should keep it called _keep_unplayed before).
+        with self._lock:
+            self._pending = 0
+        self.playing = False
+        self._speech_until = 0.0
+        self._drop_speech()
+        try:
+            # The player keeps its queue across the engine stopping: started again in place, the old copies would
+            # play as well as the kept ones scheduled again (_replay_kept). Its completions are stale by now.
+            self.player.stop()
+        except Exception:
+            pass
         try:
             self.mic.removeTapOnBus_(0)        # always: a start that failed half-way leaves its tap behind
         except Exception:
@@ -467,19 +507,98 @@ class VoiceAudio:
                 center.removeObserver_(observer)
             self._observers = []
         self._started = False
-        with self._lock:
-            self._pending = 0
-        self.playing = False
-        self._speech_until = 0.0
-        self._drop_speech()
 
     def _drop_speech(self) -> None:
         """What was scheduled is gone (teardown, barge-in, or it never completed): its completion handlers and a
         pending idle timer must not report "idle" a second time."""
-        self._speech_gen += 1
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            self._speech_gen += 1
+        else:
+            with lock:
+                self._speech_gen += 1
+                if self._unplayed:
+                    self._unplayed.clear()
         timer = getattr(self, "_idle_timer", None)
         if timer is not None:
             timer.cancel()
+
+    def _schedule_lock(self) -> threading.Lock:
+        lock = getattr(self, "_sched_lock", None)
+        if lock is None:                       # (engines made without __init__: tests)
+            lock = self._sched_lock = threading.Lock()
+        return lock
+
+    def _keep_unplayed(self) -> None:
+        """Before a start-in-place or rebuild: Mint's words scheduled and not yet played are kept (in order, after
+        any kept before) and scheduled again on the started engine (_replay_kept) - never silently dropped."""
+        if not self._unplayed:
+            return
+        with self._lock:
+            kept = list(self._unplayed)
+            self._unplayed.clear()
+        self._carry = list(self._carry) + kept
+        self._kept_at_flush = self._flushes    # a barge-in after this drops them (_replay_kept)
+
+    def _forget_kept(self) -> None:
+        self._carry = []
+
+    def _may_restart_for_speech(self) -> bool:
+        """REPLY_RESTARTS: an engine that keeps stopping is not started again once a second for a whole reply. Only
+        starts that did not lead to playback count (_finished_one takes back one that did): a slow but healthy
+        speaker that needs a start for every reply never reaches the cap."""
+        now = time.monotonic()
+        with self._lock:
+            recent = [t for t in self._speech_restarts if now - t < REPLY_WINDOW]
+            self._speech_restarts = recent
+            return len(recent) < REPLY_RESTARTS
+
+    def _note_speech_restart(self) -> None:
+        with self._lock:
+            self._speech_restarts = list(self._speech_restarts) + [time.monotonic()]
+
+    def _give_up_reply(self, why: str) -> None:
+        """Mint's voice will not play: dropped - in the log and the console (at most every 30 s), never silently -
+        and the session hears "idle" (the mic reopens, the reply stays on screen)."""
+        now = time.monotonic()
+        if now - self._gave_up_at >= 30.0:
+            self._gave_up_at = now
+            log.error("audio: Mint's voice would not play (%s): the reply is on screen only", why)
+            print("  [audio: Mint's voice would not play - the reply is on screen only. If this keeps happening, "
+                  "check the speaker in Settings]", flush=True)
+        self._carry = []
+        with self._lock:
+            self._pending = 0
+        self._drop_speech()
+        try:
+            # What is still queued on the player must not play later - a slow device waking up would say the
+            # given-up words over the next reply. (Its completions are stale.)
+            self.player.stop()
+            if self._output_running():
+                self.player.play()
+        except Exception:
+            pass
+        self._maybe_idle()
+
+    def _replay_kept(self, why: str) -> bool:
+        """After a successful start: schedule what _keep_unplayed kept. True: the reply is taken care of - played
+        again, or given up (which reported "idle" itself); False: the caller reports "idle" if Mint was speaking."""
+        kept, self._carry = list(self._carry), []
+        if not kept or self.suspended or self._closed or getattr(self, "_kept_at_flush", 0) != self._flushes:
+            return False
+        if not self._may_restart_for_speech():
+            self._give_up_reply("the audio engine keeps stopping")
+            return True
+        self._note_speech_restart()
+        seconds = sum(len(c) for c in kept) / 2 / config.RECEIVE_SAMPLE_RATE
+        log.warning("audio: %.1f s of Mint's reply had not been played (%s): playing it now", seconds, why)
+        print(f"  [audio: Mint's voice had stopped ({why}) - playing the rest of the reply now]", flush=True)
+        try:
+            for chunk in kept:
+                self._schedule(chunk)
+        except Exception as error:             # (a player that refuses: said, and the stuck check takes over)
+            log.error("audio: Mint's reply could not be scheduled again: %s", error)
+        return bool(self._pending)             # (nothing went in: the caller reports "idle")
 
     def _start(self) -> None:
         with self._build_lock:
@@ -506,6 +625,7 @@ class VoiceAudio:
                 raise RuntimeError(f"audio engine failed to start: {error}")
             self.player.play()
             self._started = True
+            self._played_since_start = False
             self._last_tap = time.monotonic()
             self._rest_output_later()
             # Starting (and choosing devices) makes the engine post its own
@@ -518,7 +638,9 @@ class VoiceAudio:
             # unit comes up, beyond the configurable part; lift it for this
             # process, now and once more after the unit settles.
             audio_devices.unduck()
-            threading.Timer(1.0, audio_devices.unduck).start()
+            undo = threading.Timer(1.0, audio_devices.unduck)
+            undo.daemon = True                 # (never keeps Mint from quitting)
+            undo.start()
         log.info("audio started: %s", self.status)
 
     def _may_retry(self) -> bool:
@@ -541,7 +663,7 @@ class VoiceAudio:
 
     def restart(self, reason: str) -> None:
         """Rebuild the engine from scratch (new devices, new mode, or it stopped)."""
-        with self._build_lock:
+        with self._build_lock, self._schedule_lock():
             if self._closed or self._deferred:
                 return                         # deferred: the first start builds with the new settings
             was_speaking = bool(self.playing or self._pending)
@@ -550,7 +672,9 @@ class VoiceAudio:
             self._restarting = True
             log.warning("audio: restarting (%s)", reason)
             print(f"  [audio: restarting - {reason}]", flush=True)
+            self._keep_unplayed()              # the reply goes on after the rebuild (STALL_FOR), not cut
             self._teardown()
+            replayed = False
             try:
                 # Right after voice processing is torn down the output device can briefly report no valid format
                 # (8 Oct: "-10875 IsFormatSampleRateAndChannelCountValid(outputHWFormat)" on going back to sleep,
@@ -560,6 +684,7 @@ class VoiceAudio:
                         self._build()
                         self._start()
                         self._failed_rounds, self._retry_after, self.degraded = 0, 0.0, False
+                        replayed = self._replay_kept(reason)
                         break
                     except Exception as error:
                         if attempt == 3:
@@ -570,11 +695,16 @@ class VoiceAudio:
             except Exception as error:
                 log.error("audio restart failed: %s", error)
                 print(f"  [audio: could not restart the microphone: {error}]", flush=True)
+                if self._carry:
+                    log.error("audio: Mint's reply could not be played (the audio engine would not start)")
+                    print("  [audio: Mint's voice could not be played - the reply is on screen only]", flush=True)
+                    was_speaking = True
+                self._forget_kept()
                 self._round_failed(error)
             finally:
                 self._restarting = False
                 self._restarted_at = time.monotonic()
-            if was_speaking:
+            if was_speaking and not replayed:
                 self._maybe_idle()             # the reply was cut by this rebuild: the session must hear "idle"
             if self.on_reconfigure is not None:
                 try:
@@ -608,6 +738,10 @@ class VoiceAudio:
         if not (self.playing or self._pending):
             return False
         if self._output_gone():
+            return False
+        if not self._output_running():
+            # The engine stopped under the reply (its own "configuration changed"): nothing is being played, so
+            # nothing is cut by starting it again - the reply is kept and played then (_keep_unplayed).
             return False
         if self._speech_until and time.monotonic() > self._speech_until + SPEAK_GRACE:
             log.warning("audio: no playback for %.0f s past the last chunk: treating Mint as done speaking",
@@ -654,6 +788,13 @@ class VoiceAudio:
         except Exception:
             return False
 
+    def _output_running(self) -> bool:
+        """The engine that plays Mint's voice is running (with the plain mic it is a second engine)."""
+        try:
+            return bool(self.out_engine.isRunning())
+        except Exception:
+            return True                        # can't tell: as before (the grace period still ends it)
+
     def _resume_engine(self, why: str, decided_at: float | None = None) -> bool:
         """Start the stopped engine again with the graph it has (no new engine, no new devices, ~tens of ms). False:
         it would not start - the caller rebuilds."""
@@ -667,13 +808,19 @@ class VoiceAudio:
                     return True
                 if self._started and self._engine_running() and time.monotonic() - self._last_tap < 1.0:
                     return True
-            try:
-                self._teardown(keep_observers=True)
-                self._start()
-            except Exception as error:
-                log.warning("audio: could not start the engine again (%s): %s", why, error)
-                return False
-            self._restarted_at = time.monotonic()
+            with self._schedule_lock():
+                was_speaking = bool(self.playing or self._pending)
+                self._keep_unplayed()          # (kept for the rebuild too, if this start fails)
+                try:
+                    self._teardown(keep_observers=True)
+                    self._start()
+                except Exception as error:
+                    log.warning("audio: could not start the engine again (%s): %s", why, error)
+                    return False
+                self._restarted_at = time.monotonic()
+                replayed = self._replay_kept(why)
+        if was_speaking and not replayed:
+            self._maybe_idle()                 # (the teardown dropped the idle timer of a reply just finished)
         log.info("audio: engine started again in place (%s)", why)
         return True
 
@@ -713,11 +860,12 @@ class VoiceAudio:
 
     def suspend(self, reason: str = "") -> None:
         """Let go of the microphone and speaker entirely (a call needs them)."""
-        with self._build_lock:
+        with self._build_lock, self._schedule_lock():     # (never between play()'s check and its scheduling)
             if self.suspended:
                 return
-            was_speaking = bool(self.playing or self._pending)
+            was_speaking = bool(self.playing or self._pending or self._carry)
             self.suspended = True
+            self._forget_kept()                # a call has the speaker: the reply is not played after it
             self._teardown()
             self._graph_dropped = True         # (observers are gone: a rest that ends later must rebuild)
         if was_speaking:
@@ -927,6 +1075,13 @@ class VoiceAudio:
                 return                         # from audio that was dropped (flush, teardown, timeout)
             self._pending = max(0, self._pending - 1)
             idle = self._pending == 0
+            if self._unplayed:
+                self._unplayed.popleft()       # (a player finishes its buffers in order)
+            self._progress_at = time.monotonic()
+            self._stall_tries = 0              # it plays
+            if not self._played_since_start and self._speech_restarts:
+                self._speech_restarts = list(self._speech_restarts)[:-1]   # that start helped: not counted
+            self._played_since_start = True
         if idle:
             # A short grace period, so gaps between streamed chunks are not idle.
             if self._idle_timer:
@@ -973,6 +1128,7 @@ class VoiceAudio:
                 log.warning("the speaker did not start: %s", error)
                 return False
             self.player.play()
+            self._played_since_start = False
             return True
 
     def _rest_output_later(self) -> None:
@@ -1000,6 +1156,7 @@ class VoiceAudio:
         self._start()
         while True:
             chunk = await in_queue.get()
+            flushes = self._flushes
             if self.resting:
                 await asyncio.to_thread(self.wake)     # the mic is off but Mint has something to say
             waited = 0.0
@@ -1007,31 +1164,144 @@ class VoiceAudio:
                     and waited < 4.0:
                 await asyncio.sleep(0.05)      # a rebuild (e.g. echo cancellation coming up): the reply waits
                 waited += 0.05
+            if (self._started and not self.suspended and not self.resting and not self._restarting
+                    and time.monotonic() - self._restarted_at >= RESUME_GAP and self._shared_engine_stopped()
+                    and self._may_restart_for_speech()):
+                # The engine stopped (its own "configuration changed", often just after a rebuild): started again
+                # before this chunk, with what was already scheduled kept and played first. (Not in the first
+                # moment after a start: the stuck check, STALL_FOR, looks after that one.)
+                log.warning("audio: the audio engine had stopped as Mint speaks: starting it again")
+                noted, started = len(self._speech_restarts), self._restarted_at
+                if not await asyncio.to_thread(self._resume_engine, "it had stopped as Mint speaks",
+                                               time.monotonic()):
+                    await asyncio.to_thread(self.restart, "it had stopped as Mint speaks")
+                if self._restarted_at != started and len(self._speech_restarts) == noted:
+                    self._note_speech_restart()    # (started, nothing replayed: counted here; did nothing: not)
             if self.suspended or not self._started:
+                if not self.suspended:
+                    self._dropped_chunk()
                 continue                       # a call has the speaker; say nothing
+            if self._flushes != flushes:
+                continue                       # the user cut in while this chunk waited
             self._out_wanted = time.monotonic()     # (a pending _rest_output now leaves it alone)
             if self.bypassed:
                 self._set_bypass(False, why="Mint speaks")   # the echo canceller hears Mint from the first word
             if not self._ensure_output():
+                self._dropped_chunk()
                 continue
-            samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768
-            if samples.size == 0:
-                continue
-            if self.silent:
-                samples[:] = 0                 # still played, so the timing (playing, idle) stays the same
-            buffer = A.AVAudioPCMBuffer.alloc().initWithPCMFormat_frameCapacity_(self.play_format, samples.size)
-            buffer.setFrameLength_(samples.size)
-            np.frombuffer(buffer.floatChannelData()[0].as_buffer(samples.size), dtype=np.float32)[:] = samples
-            with self._lock:
-                self._pending += 1
-                gen = self._speech_gen             # (with the count: a flush between the two would orphan it)
-            self.playing = True
+            # A start or rebuild on another thread swaps the player and replays what was kept: never schedule in
+            # the middle of it (the chunk would go to a torn-down player, or play before the kept ones).
+            lock = self._schedule_lock()
+            while not lock.acquire(blocking=False):
+                await asyncio.sleep(0.02)
+            try:
+                if self._flushes != flushes or self.suspended or not self._started:
+                    continue
+                if not self._schedule(chunk):
+                    continue
+            finally:
+                lock.release()
             if on_chunk is not None:
                 on_chunk(chunk)
-            now = time.monotonic()
-            self._speech_until = max(self._speech_until, now) + samples.size / config.RECEIVE_SAMPLE_RATE
-            player = self.player
-            player.scheduleBuffer_completionHandler_(buffer, lambda: self._finished_one(gen))
+
+    def _shared_engine_stopped(self) -> bool:
+        """Echo cancellation (one engine for the mic and Mint's voice) and that engine is not running."""
+        try:
+            return self.out_engine is self.engine and not self.engine.isRunning()
+        except Exception:
+            return False
+
+    def _dropped_chunk(self) -> None:
+        """Mint's voice arrived but there is nothing to play it on (the engine is not running): said, not silent
+        (at most every 30 s)."""
+        now = time.monotonic()
+        if now - getattr(self, "_drop_told_at", -1e9) < 30.0:
+            return
+        self._drop_told_at = now
+        log.warning("audio: Mint's voice could not be played: the audio engine is not running")
+        print("  [audio: Mint's voice could not be played - the reply is on screen only]", flush=True)
+
+    def _schedule(self, chunk: bytes) -> bool:
+        """Schedule one chunk of Mint's voice (24 kHz 16-bit mono) on the player; the caller holds the schedule
+        lock. Kept in _unplayed until it has played, for _keep_unplayed. False: nothing to play it on (a call has
+        the speaker, closed, or not started) - nothing is kept for later either."""
+        if self.suspended or self._closed or not self._started:
+            return False
+        samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768
+        if samples.size == 0:
+            return False
+        if self.silent:
+            samples[:] = 0                     # still played, so the timing (playing, idle) stays the same
+        buffer = A.AVAudioPCMBuffer.alloc().initWithPCMFormat_frameCapacity_(self.play_format, samples.size)
+        buffer.setFrameLength_(samples.size)
+        np.frombuffer(buffer.floatChannelData()[0].as_buffer(samples.size), dtype=np.float32)[:] = samples
+        now = time.monotonic()
+        with self._lock:
+            if not self._pending:
+                self._progress_at = now        # (the stuck check counts from the first chunk of a stretch)
+            self._pending += 1
+            gen = self._speech_gen             # (with the count: a flush between the two would orphan it)
+            if self._unplayed is None:
+                self._unplayed = collections.deque()
+            self._unplayed.append(chunk)
+        self.playing = True
+        self._speech_until = max(self._speech_until, now) + samples.size / config.RECEIVE_SAMPLE_RATE
+        player = self.player
+        player.scheduleBuffer_completionHandler_(buffer, lambda: self._finished_one(gen))
+        self._arm_stall_check()
+        return True
+
+    # --- stuck playback (STALL_FOR) ---------------------------------------------------------------------------
+
+    def _arm_stall_check(self) -> None:
+        """One timer at a time, and only while Mint's voice is queued (none at idle)."""
+        if self._stall_armed or self._closed:
+            return
+        self._stall_armed = True
+        timer = threading.Timer(STALL_FOR, self._stall_check)
+        timer.daemon = True
+        timer.start()
+
+    def _stall_check(self) -> None:
+        """Timer: is Mint's voice playing? Queued audio and no buffer finished for STALL_FOR (plus the length of the
+        chunk at the head of the queue) means it is not - the engine stopped, or the player is not rendering."""
+        self._stall_armed = False
+        if self._closed or self.suspended or self.resting:
+            return
+        with self._lock:
+            if not self._pending:
+                return                         # done: no timer until the next reply
+            head = len(self._unplayed[0]) / 2 / config.RECEIVE_SAMPLE_RATE if self._unplayed else 0.0
+            stuck_for = time.monotonic() - self._progress_at
+        limit = STALL_FOR + head
+        if not self._played_since_start:
+            limit = max(limit, FIRST_BUFFER_FOR)   # the first buffer after a start: the device may be waking
+        if self._restarting or self._switching or stuck_for < limit:
+            self._arm_stall_check()
+            return
+        self._recover_speech(stuck_for)
+
+    def _recover_speech(self, stuck_for: float) -> None:
+        """Mint's voice is stuck: start the engine again (rebuild if that fails), playing what was not played. After
+        STALL_TRIES the reply is given up - in the log and the console, and the session hears "idle"."""
+        with self._build_lock:
+            if self._closed or self.suspended or self.resting or self._deferred:
+                return
+            with self._lock:
+                if not self._pending:
+                    return
+                self._progress_at = time.monotonic()
+            running = self._output_running()
+            self._stall_tries += 1
+            if self._stall_tries > STALL_TRIES or not self._may_restart_for_speech():
+                self._stall_tries = 0
+                self._give_up_reply(f"stuck for {stuck_for:.0f} s, started again {STALL_TRIES} times")
+                return
+            log.warning("audio: Mint's voice is stuck (nothing played for %.1f s, the engine %s): starting it again",
+                        stuck_for, "running" if running else "stopped")
+        why = "Mint's voice was stuck"
+        if not self._resume_engine(why):
+            self.restart(why)
 
     def set_silent(self, on: bool) -> None:
         self.silent = on
@@ -1045,7 +1315,9 @@ class VoiceAudio:
 
     def flush(self) -> None:
         """Stop speaking now: drop everything scheduled (the user cut in)."""
-        was_speaking = bool(self.playing or self._pending)
+        was_speaking = bool(self.playing or self._pending or self._carry)
+        self._flushes += 1
+        self._forget_kept()
         with self._lock:
             self._pending = 0
         if self._started:
@@ -1066,6 +1338,7 @@ class VoiceAudio:
             self._schedule_restart(reason)
 
     def close(self) -> None:
-        with self._build_lock:
+        with self._build_lock, self._schedule_lock():
             self._closed = True
+            self._forget_kept()
             self._teardown()

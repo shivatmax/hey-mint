@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import system_guard
 
 try:
     from mint.app import meet_call
@@ -189,7 +190,8 @@ def test_the_bridge_in_chrome(tmp_path):
     page_file = tmp_path / "call.html"
     page_file.write_text(FAKE)
     heard: list[bytes] = []
-    proc, pipe = meet_call.launch("about:blank", share="", profile=Path(tempfile.mkdtemp()), headless=True)
+    proc, pipe = meet_call.launch("about:blank", share="", profile=Path(tempfile.mkdtemp()), headless=True,
+                                  extra=list(system_guard.CHROME_TEST_FLAGS))
     try:
         def binding(params, session):
             message = json.loads(params.get("payload") or "{}")
@@ -331,7 +333,8 @@ def test_meet_chat_is_read_once_and_mints_own_lines_are_skipped(tmp_path):
     """6 Oct: Mint's reply showed twice (a pending copy, then the sent one) and Mint answered itself in a loop."""
     page_file = tmp_path / "chat.html"
     page_file.write_text(CHAT)
-    proc, pipe = meet_call.launch("about:blank", share="", profile=Path(tempfile.mkdtemp()), headless=True)
+    proc, pipe = meet_call.launch("about:blank", share="", profile=Path(tempfile.mkdtemp()), headless=True,
+                                  extra=list(system_guard.CHROME_TEST_FLAGS))
     try:
         page = meet_call.Page(pipe)
         page.prepare(meet_call.inject_source(hosts=[""]))

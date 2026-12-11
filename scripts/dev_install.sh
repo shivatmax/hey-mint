@@ -44,7 +44,21 @@ if [[ -n "${pids// /}" ]]; then
     [[ $alive == 0 ]] && break
     sleep 0.1
   done
-  [[ $alive == 0 ]] || echo "Some of Hey Mint was still stopping after 5 s; starting it anyway." >&2
+  [[ $alive == 0 ]] || echo "Some of Hey Mint was still stopping after 5 s; waiting for the app itself to quit." >&2
 fi
+# `open` while the old app is still quitting hands the launch to that dying app, and nothing comes back: wait (up to
+# 20 s more) for the app itself to be gone, then open; and check it really started.
+for _ in $(seq 1 200); do
+  pgrep -f 'Hey Mint.app/Contents/MacOS/Mint$' >/dev/null || break
+  sleep 0.1
+done
 open -g "/Applications/Hey Mint.app" 2>/dev/null || open -g -a "Hey Mint"
-echo "Restarted Hey Mint."
+for _ in $(seq 1 100); do                    # up to 10 s for the new app to appear
+  pgrep -f 'Hey Mint.app/Contents/MacOS/Mint$' >/dev/null && break
+  sleep 0.1
+done
+if pgrep -f 'Hey Mint.app/Contents/MacOS/Mint$' >/dev/null; then
+  echo "Restarted Hey Mint."
+else
+  echo "Hey Mint did not start: open it from Applications." >&2; exit 1
+fi

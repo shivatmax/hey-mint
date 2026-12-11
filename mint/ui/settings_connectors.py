@@ -94,7 +94,13 @@ def facts(win) -> dict:
             failed = dict(app_library._failed_checks)
     except Exception:
         failed = {}
-    return {"snap": snap, "groups": app_library.groups(), "real": real, "failed": failed}
+    try:                                         # the Keychain answers here, off the main thread
+        from mint.tools import composio
+        composio_key = composio.has_key()
+    except Exception:
+        composio_key = False
+    return {"snap": snap, "groups": app_library.groups(), "real": real, "failed": failed,
+            "composio_key": composio_key}
 
 
 # --- words (pure) ------------------------------------------------------------------------------------------------
@@ -452,6 +458,8 @@ def page(win, page, facts: dict) -> None:
 
     def hub_remove(item: dict) -> None:
         """An added connector (the popup, the AI builder): signed out and its file removed."""
+        if str(item.get("hub") or "").startswith("composio_"):
+            return composio_remove(item)
         alert = AppKit.NSAlert.alloc().init()
         alert.setMessageText_(f"Remove {item['name']}?")
         alert.setInformativeText_("Its sign-in is deleted from this Mac and it leaves your connectors. You can add "
@@ -470,6 +478,25 @@ def page(win, page, facts: dict) -> None:
             state["fresh"] = True
             later(refresh)
         background(run, "hub-remove")
+
+    def composio_remove(item: dict) -> None:
+        """An app added through Composio: it leaves Mint; its sign-in stays in the user's Composio account."""
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(f"Remove {item['name']}?")
+        alert.setInformativeText_("It leaves Mint. Its sign-in stays in your Composio account - remove it there "
+                                  "if you want it gone. You can add it again any time.")
+        alert.addButtonWithTitle_("Remove")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+        say(item, "Removing…")
+
+        def run() -> None:
+            from mint.tools import composio
+            say(item, composio.remove(item["hub"]).split(": ", 1)[-1])
+            state["fresh"] = True
+            later(refresh)
+        background(run, "composio-remove")
 
     # --- the model: every connector once, with its chip and buttons (rebuilt from fresh facts in a sheet) ------
     def hub_items(f: dict) -> list:
@@ -738,6 +765,50 @@ def page(win, page, facts: dict) -> None:
         page.section("On this Mac", icon=("desktopcomputer", (0.2, 0.6, 1.0)))
         tile_grid(win, page, untested, "On this Mac")
         page.end("Installed apps Mint can use. Grey means not tested yet: open one and press Test.")
+
+    # --- Composio (optional): the user's own key; the apps added through it are tiles in Connected ---
+    def composio_said(words: str) -> None:
+        state["composio_msg"] = words
+        state["fresh"] = True
+        later(refresh)
+
+    def composio_key() -> None:
+        from mint.ui import composio_setup
+        composio_setup.show_key(after=composio_said)
+
+    def composio_add() -> None:
+        from mint.ui import composio_setup
+        composio_setup.ask_app(after=composio_said)
+
+    def composio_forget() -> None:
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_("Stop using Composio?")
+        alert.setInformativeText_("Your Composio key is deleted from this Mac and the apps added through it leave "
+                                  "Mint. Their sign-ins stay in your Composio account.")
+        alert.addButtonWithTitle_("Remove key")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+
+        def run() -> None:
+            from mint.tools import composio
+            composio_said(composio.forget_key().split(": ", 1)[-1])
+        background(run, "composio-forget")
+
+    from mint.tools import composio as _composio
+    page.section("Composio (optional)", icon=("cloud.fill", (0.45, 0.45, 0.95)))
+    page.text(f"Reach apps {name} has no connection of its own for - Jira, HubSpot, Salesforce, Microsoft Teams, "
+              f"ClickUp… - through Composio, with your own Composio account. {_composio.CLOUD_NOTE} Mail, "
+              "Calendar, Notes, Reminders, Messages and Finder always stay on your Mac. Each app is added only "
+              "after a test read works.", size=12, alpha=0.7)
+    if facts.get("composio_key"):
+        win._row_buttons(page, "Your Composio key is saved",
+                         [("Add an app…", 120, composio_add, True), ("Remove key", 110, composio_forget)],
+                         hint=state.get("composio_msg") or "Added apps appear under Connected.")
+    else:
+        win._row_buttons(page, "Not set up", [("Add your key…", 130, composio_key, True)],
+                         hint=state.get("composio_msg") or "Nothing is sent to Composio until you add a key.")
+    page.end()
 
     deep_refresh()
     views = {"field": None, "status": None}

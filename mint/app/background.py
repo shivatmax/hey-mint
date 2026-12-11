@@ -75,6 +75,7 @@ NOT_FOR_JOBS = {"stop_listening", "set_preference", "chat_action", "show_chat", 
                 "screen_record", "google_meet", "meeting", "quit_mint", "fix_hearing", "claude_mode", "list_agents",
                 "delegate_task", "delegate_tasks", "agent_status", "message_agent", "answer_agent", "stop_agent",
                 "create_agent", "background_task", "update", "undo", "set_timer", "wait_until_done", "show_card",
+                "draw_card",
                 "create_skill", "update_skill", "delete_skill", "move_orb", "memory_used", "show_skills_and_memory",
                 "pointer", "translate_screen", "pause_everything", "skill_history", "learn_skill"}
 

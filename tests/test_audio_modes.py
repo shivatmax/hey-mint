@@ -103,6 +103,7 @@ def test_a_reply_waits_for_the_switch_instead_of_being_dropped():
     a._started, a.silent, a.muted = True, False, False
     a.engine = a.out_engine = object()                       # echo cancellation: one engine
     a._switching = True
+    a._stall_armed = True                                    # (no stuck-voice timer left behind by this fake)
     scheduled = []
 
     class Player:
