@@ -77,6 +77,18 @@ rewrite the transcript text; titles, companies and the other terms are hints to 
 Dictation), the invited people, their companies (from work addresses), the calendar title, then `voice.vocab` - go into
 the on-Mac model's vocabulary, the Gemini transcription prompts and the notes prompt, so names are spelled one way.
 
+**Ask your meetings** (`mint.tools.meeting_ask`). Transcripts (`transcript.md`, one line per turn with its time) and
+notes are cut into ~700-character pieces stored in `meeting_chunks.db` (pieces, an FTS5 table - a small BM25 in Python
+when SQLite lacks FTS5 - and one embedding per piece keyed by the text's hash, via `memory._embed`). A question is
+narrowed by date words, `days` and `person` (`meeting_context.date_ranges`), ranked by words and by cosine to the
+question, merged by reciprocal rank fusion (k=60), and the top 8 pieces go to one `llm.generate` call whose prompt asks
+for `[n]` citations. `tidy_citations` drops numbers never given, repairs `[n2]`, merges runs and drops a "pile" over many
+meetings; `citations_for` maps each number to meeting, line and time; `spoken` removes the brackets for the voice. Pieces
+are embedded after a meeting's notes and minutes (the last hook step starts `meeting_ask.embed_meeting` on a daemon thread, time-boxed to 40 s with each request limited to 20 s; the notes worker waits for it, bounded, only after the notes lock is released and the review started) and, newest first up to 160, when a
+question finds some missing; an embedding failure means words only for five minutes. Moving a meeting to the Trash calls `meeting_ask.forget`, which removes its pieces, search entries and any embedding no piece uses. Every removal (a delete in the app, a folder deleted in Finder, an edited meeting re-indexed) goes through one `_purge`: connections run with `secure_delete`, the FTS index is merged, the file vacuumed and the write-ahead log truncated, so the text is gone from the file. If another connection holds the database the purge retries for 3 s, then leaves a `meeting_chunks.purge` marker that the next `index_all` or `forget` pays; a delete racing a background index or embedding wins (the write transaction re-checks the folder, vectors are stored only for pieces that exist). The notes worker skips waiting for the embedding while other meetings are waiting for their notes, and otherwise waits at most 5 s. Deleting a meeting runs `forget` on a thread. A meeting is re-chunked only when `meta.json`, `notes.md` or `transcript.md` changed and the pieces really differ (an action-item change or a touch costs nothing). A question reads at most 4000 pieces in full (newest meetings first) plus its word hits. `meeting_search` actions `ask` and
+`open_source`; the Notes window has an **Ask** button and `open_notes(folder=, line=)` (`NotesModel.show_source` marks
+the line and scrolls to it).
+
 **Meeting windows on every Space.** The meeting pill ("On a call?", the recording, "Notes ready"), the Copilot cards
 and the notes review panel are configured by `mint.ui.spaces.configure`: on every desktop and over full-screen apps
 (`CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`), status level plus one, never hidden when Mint is

@@ -194,6 +194,7 @@ DEFAULTS: dict = {
     "copilot_setup_asked": False,    # the setup window was opened once (a user who closed it is not asked at every start)
     "copilot_tips": True,            # a short, dismissible "what to expect" card when a Copilot call starts
     "copilot_lookups": True,         # may check connected apps (Linear, Slack...) and the web for facts
+    "meeting_ask_embeddings": True,  # "ask my meetings": also search by meaning (an embedding per piece of transcript, made after a meeting and when you ask)
     "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
     "meeting_speaker_timeline": True,  # Google Meet in Chrome: note who the call shows speaking, to name voices

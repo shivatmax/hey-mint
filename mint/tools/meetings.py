@@ -2639,6 +2639,20 @@ def _v2_after_notes(*args, **kwargs):
     return _hooks()._v2_after_notes(*args, **kwargs)
 
 
+def _v2_wait_embedding(folder: Path | None = None) -> None:
+    """Before this worker ends: wait (bounded) for the meeting's search embedding - unless other meetings are waiting
+    for their notes (a backlog after a crash or restart): then it is left to the lazy path at the next question."""
+    try:
+        from mint.tools import meeting_ask
+        if folder is not None:
+            for other in meetings_root().iterdir():
+                if other.is_dir() and other != folder and _read_meta(other).get("status") in ("recorded", "transcribing"):
+                    return
+        meeting_ask.wait_background(meeting_ask.WORKER_WAIT)
+    except Exception:
+        log.info("waiting for the meeting embedding", exc_info=True)
+
+
 def _v2_has_items(*args, **kwargs):
     return _hooks()._v2_has_items(*args, **kwargs)
 
@@ -2698,6 +2712,7 @@ def _worker_main(argv: list[str]) -> int:
     print(f"  {time.strftime('%H:%M:%S')} [meeting notes: {result.get('status')}]", flush=True)
     if result.get("status") in ("done", "partial"):
         _v2_spawn_review(Path(result.get("folder") or folder))
+        _v2_wait_embedding(folder)      # (this process ends when it returns: let the search embedding finish, bounded)
         return 0
     return EXIT_PERMANENT if result.get("no_audio") else EXIT_TRANSIENT
 

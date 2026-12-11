@@ -447,6 +447,16 @@ An in-person recording (no call) only stops when you stop it.
   made up that nobody in the meeting has is dropped, never shown. Due days are kept when said ("by Friday").
 - **Afterwards:** "what did we decide in the Acme call?", "open yesterday's meeting notes", "list my
   meetings" → `meeting action=open/list`.
+- **Ask your meetings:** "what did Sam say about the launch date last week?", "why did we drop the Acme offer?" →
+  `meeting_search action=ask`. Mint searches every transcript and set of notes by the words (SQLite FTS5) and by the
+  meaning (Gemini embeddings with your own key, one per ~700-character piece, kept on this Mac and made right after a
+  meeting's notes are written, or - for what is still missing - when you ask; never at start-up), merges the two
+  rankings, and makes one model call over the best eight pieces. The answer cites them; spoken, it has no numbers.
+  "Open the first one" → `action=open_source n=1`: the Notes window opens that meeting on the transcript at that line.
+  In the Notes window, type a question in the search box and press **Ask**; the **Open a source** menu does the same.
+  Date words ("last week", "Tuesday") and a name narrow the search. `meeting_ask_embeddings` (default on) is the one switch for the meaning search: on, pieces of your transcripts and
+  notes (about 700 characters each, once each) and your questions are sent to Google (Gemini, your own key) to be
+  embedded; off = words only and nothing is sent for embedding. A deleted meeting leaves the index at once. The index is `meeting_chunks.db` in Mint's support folder and can be deleted.
 
 ### Copilot: suggested answers on a call
 

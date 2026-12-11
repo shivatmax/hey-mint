@@ -25,6 +25,11 @@ restart in `meetings.py`), and the window-gone and process-on-the-mic call-end s
 battery and shelf views - follow [boring.notch](https://github.com/TheBoredTeam/boring.notch) by TheBoredTeam
 (GPL-3.0, the same licence as Hey Mint), re-implemented in Python.
 
+**Adapted:** the way "ask my meetings" (`mint/tools/meeting_ask.py`) fuses word and meaning search by reciprocal rank
+and tidies the answer's `[n]` citations (unknown numbers dropped, runs merged, a pile over many meetings dropped), and its
+prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agentPrompt.ts` and `app/src/shared/citations.ts`
+of [yogurt](https://github.com/frigadehq/yogurt) (MIT).
+
 **Ideas, not code**, from these open-source projects (all MIT or BSD):
 - **ChatGPT and Claude app control** (`mint/tools/agentapps.py`): driving the apps through native accessibility - the Stop button and Claude's "Running …" sidebar rows as the busy signal, "Show N more" paging, and checking the pasted prompt before sending - follows
   [m'kay](https://github.com/maxipesfix/mkay)'s `multi-agent-cli` (BSD-2).
