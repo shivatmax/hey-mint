@@ -102,3 +102,27 @@ def test_copilots_own_recording_uses_the_same_microphone(monkeypatch):
     owner = next(c for c in vars(copilot).values() if isinstance(c, type) and "_spawn" in vars(c))
     owner._spawn("recorder", Path("out"), 60)
     assert ran[0][-2:] == ["--mic", "USB one:1"]
+
+
+def test_mint_sound_is_not_heard_twice_nor_taken_for_a_microphone():
+    """Mint Sound plays an app once more at its new volume, and listens to it, which macOS counts as using a microphone."""
+    from mint.tools import mint_apps
+    from mint.voice import devices
+    helpers, recorder, main = (_code(RECORDER / name) for name in ("CoreAudioUtil.swift", "Recorder.swift", "main.swift"))
+    assert f'let mintApps = "{mint_apps.SIGNED_AS}"' in helpers and devices.MINT_APPS == mint_apps.SIGNED_AS
+    assert recorder.count("monoGlobalTapButExcludeProcesses") == 1 and "soundObjects()" in recorder and "return leaveOut()" in recorder
+    assert '$0.bundleID != mintApps + "sound"' in main
+
+
+def test_mint_sound_is_never_somebody_with_the_microphone_but_an_app_that_records_is(monkeypatch):
+    import importlib.util
+    from mint.voice import devices as there
+    spec = importlib.util.spec_from_file_location("devices_as_it_is", there.__file__)          # (conftest puts a stand-in into the other)
+    devices = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(devices)
+    names = {1: "com.example.calls", 2: devices.MINT_APPS + "sound", 3: devices.MINT_APPS + "studio"}
+    monkeypatch.setattr(devices, "_size", lambda *a: 12)
+    monkeypatch.setattr(devices, "_get", lambda which, what, kind, count=1: [1, 2, 3] if what == "prs#" else [70000 + which])
+    monkeypatch.setattr(devices, "_uint", lambda which, what: 1)
+    monkeypatch.setattr(devices, "_cfstring", lambda which, what: names[which])
+    assert [user["bundle"] for user in devices.mic_users()] == ["com.example.calls", devices.MINT_APPS + "studio"]

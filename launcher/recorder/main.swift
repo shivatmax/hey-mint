@@ -131,7 +131,8 @@ func meetingStatus() -> [String: Any] {
     // Not us, not our parent (Mint itself keeps the mic open for its wake word), nor --ignore pids.
     var ignored: Set<Int32> = [getpid(), getppid()]
     for pid in (option("--ignore") ?? "").split(separator: ",") { if let p = Int32(pid) { ignored.insert(p) } }
-    let clients = tapsSupported ? audioClients().filter { !ignored.contains($0.pid) } : []
+    // (nor Mint Sound: it listens to the apps it makes quieter, which counts as a microphone)
+    let clients = tapsSupported ? audioClients().filter { !ignored.contains($0.pid) && $0.bundleID != mintApps + "sound" } : []
     let micUsers = clients.filter(\.input)
     let micUserNames = Set(micUsers.map { client -> String in
         appFor(bundle: client.bundleID) ?? browserFor(bundle: client.bundleID)

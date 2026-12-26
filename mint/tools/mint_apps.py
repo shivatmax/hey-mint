@@ -128,6 +128,8 @@ class App:
     size: int = 0
     words: str = field(default="", compare=False)
     kind: str = ""                           # one of KINDS ("" = it doesn't say, or one that a newer Mint knows)
+    takes: tuple = ()                        # ((command, the words it takes by voice), ...)
+    voice: bool = False                      # it is told how loud Mint speaks, and may change it
 
     @property
     def rows(self) -> tuple:
@@ -224,11 +226,13 @@ def parse(data, folder: Path | None = None) -> App:
     run = data.get("run")
     if not isinstance(run, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{1,31}", run):
         raise ValueError("run: the program's name, letters and digits")
-    commands = []
+    commands, takes = [], []
     for item in _list(data, "commands", 20):
         if not isinstance(item, dict) or not isinstance(item.get("key"), str) or not _KEY.fullmatch(item["key"]):
             raise ValueError("commands: each has a key and a title")
         commands.append((item["key"], _text(item, "title", 60)))
+        if "takes" in item:
+            takes.append((item["key"], _text(item, "takes", 120)))
     names = [key for key, _ in commands]
     sections = []
     for part in _list(data, "settings", 12):
@@ -251,7 +255,8 @@ def parse(data, folder: Path | None = None) -> App:
                _text(data, "credits", 240, need=False), features, needs, tuple(sections), tuple(commands), widget, run, mint, macos,
                api, folder, file if isinstance(file, str) else "", sha256 if isinstance(sha256, str) else "",
                size if isinstance(size, int) and not isinstance(size, bool) else 0,
-               _text(data, "words", 240, need=False), data["kind"] if data.get("kind") in tuple(KINDS) else "")
+               _text(data, "words", 240, need=False), data["kind"] if data.get("kind") in tuple(KINDS) else "",
+               tuple(takes), data.get("voice") is True)
 
 
 def why_not(app: App) -> str:
@@ -846,13 +851,20 @@ def find(words: str, by_name: bool = False) -> App | None:
     return every[best] if best is not None and asked and scores[best] == len(asked) else None
 
 
+def _can(app: App) -> str:
+    takes = dict(app.takes)
+    return "; ".join(f"{key} ({title}{': ' + takes[key] if key in takes else ''})" for key, title in app.commands)
+
+
 def control(action: str, words: str = "") -> str:
-    """What was done or why not, for the voice. `action`: list, install, remove, on, off, or one of the app's commands."""
-    action = (action or "").strip().lower()
+    """What was done or why not, for the voice. `action`: list, install, remove, on, off, or one of the app's commands, with
+    the words it takes after it ("set Spotify 30")."""
+    spoken = (action or "").strip()
+    action = spoken.lower()
     if action == "list":
         look(60.0)
         lines = [f"{app.name}: installed, {'on' if is_on(app.id) else 'off'}. {app.about}. It can do: "
-                 + ("; ".join(f"{key} ({title})" for key, title in app.commands) or "nothing by voice") for app in installed().values()]
+                 + (_can(app) or "nothing by voice") for app in installed().values()]
         lines += [f"{app.name}: can be installed. {app.about}." for app in more()]
         from mint.core import parts
         def state(key: str) -> str:
@@ -891,8 +903,16 @@ def control(action: str, words: str = "") -> str:
             lite_client.request("mint_app_again", 2.0, id=app.id)        # (one that was left off after it kept stopping)
         return f"{app.name} is {action}."
     titles = {**{title.lower(): key for key, title in here.commands}, **{key: key for key, _ in here.commands}}
+    takes, (first, _, rest) = dict(here.takes), spoken.partition(" ")
+    if action not in titles and takes and rest.strip():
+        key = first.lower() if first.lower() in takes else next(iter(takes))         # ("mute Spotify": all of it)
+        answer = lite_client.request("mint_app", 4.0, id=app.id, do=key, words=rest.strip() if first.lower() in takes else spoken)
+        return str(answer.get("text") or "") if answer.get("ok") and answer.get("text") else \
+            f"FAILED: {app.name}: {answer.get('error') or 'Mint’s helper is not running'}."
     if action not in titles:
-        return f"FAILED: {app.name} can do: " + ("; ".join(f"{k} ({t})" for k, t in here.commands) or "nothing by voice") + "."
+        return f"FAILED: {app.name} can do: " + (_can(here) or "nothing by voice") + "."
+    if titles[action] in takes:
+        return f"FAILED: {titles[action]} needs {takes[titles[action]]}."
     answer = lite_client.request("mint_app", 3.0, id=app.id, do=titles[action])
     return f"{dict(here.commands)[titles[action]]}: done." if answer.get("ok") else \
         f"FAILED: {app.name}: {answer.get('error') or 'Mint’s helper is not running'}."

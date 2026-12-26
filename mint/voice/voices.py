@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import logging
 import threading
 import wave
@@ -104,7 +105,20 @@ _playing = []                    # NSSound must stay referenced while it plays
 
 def play(path: str, device_uid: str = "") -> None:
     import AppKit
-    sound = AppKit.NSSound.alloc().initWithContentsOfFile_byReference_(path, True)
+    from mint.voice import loudness
+    by = loudness.gain() or 1.0          # (silent: a sample is still to be heard)
+    if by == 1:
+        sound = AppKit.NSSound.alloc().initWithContentsOfFile_byReference_(path, True)
+    else:
+        with wave.open(path, "rb") as clip_file:
+            pcm = clip_file.readframes(clip_file.getnframes())
+        louder = io.BytesIO()
+        with wave.open(louder, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(RATE)
+            out.writeframes(loudness.adjusted(pcm, by))
+        sound = AppKit.NSSound.alloc().initWithData_(louder.getvalue())
     if sound is None:
         return
     if device_uid:

@@ -327,6 +327,8 @@ def watched(store, monkeypatch):
 
 
 def test_a_mint_that_starts_again_does_not_keep_what_was_left_out(watched):
+    def kept():
+        return [text for text in texts() if text != "before"]     # (was on the clipboard at the start: seen only by a quick watcher)
     prefs.set("clipboard_skip_apps", [BANK[0]])
     clip.start_watching()
     watched.copy("one", "one")
@@ -337,7 +339,7 @@ def test_a_mint_that_starts_again_does_not_keep_what_was_left_out(watched):
     watched.front = NOTES
     clip.start_watching()
     time.sleep(0.1)
-    assert texts() == ["one"]
+    assert kept() == ["one"]
     watched.copy("two", "two")
     clip_rules.pause(1)
     time.sleep(0.05)
@@ -346,12 +348,12 @@ def test_a_mint_that_starts_again_does_not_keep_what_was_left_out(watched):
     prefs.set("clipboard_paused_until", 0)                    # it ended while no Mint was running
     clip.start_watching()
     time.sleep(0.15)
-    assert texts() == ["two", "one"]
+    assert kept() == ["two", "one"]
     watched.copy("three", "three")
     clip.stop_watching()
     clip.start_watching()
     time.sleep(0.1)
-    assert texts() == ["three", "two", "one"]
+    assert kept() == ["three", "two", "one"]
     watched.front = BANK
     time.sleep(0.05)
     watched.copy("account number")

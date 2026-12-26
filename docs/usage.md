@@ -943,7 +943,7 @@ click it to open the chat.
   - **Memory:** which apps hold how much. Those you haven't used for three hours (your choice) can be quit with one click, as with ⌘Q; an app with
     unsaved work asks first. An app that plays, listens or is in front is never offered.
   - **Put back:** everything Mint Clean put into the Trash and that is still there, each with **Put it back**. If something new has the name of your file or folder by now, the old one comes back next to it, as "Trip (put back)"; an app's data waits in the Trash until its place is free. It is there after you close the window or start the Mac again, too. What macOS asked your password for you take out of the Trash yourself.
-  - **Quick:** ⌃⌥L cleans up, ⌃⌥M frees memory, in a small panel at the top. You can change both, add your own for the others, and put them on
+  - **Quick:** ⌃⌥L cleans up, ⌃⌥Q frees memory, in a small panel at the top. You can change both, add your own for the others, and put them on
     your notch: the widget **Room on your Mac** shows how much storage is free and how much memory is in use, with both buttons (Mint after 1.12).
   - **Look:** Mint, Sky, Soap bubble, Sunset or Rose, dark, light or as your Mac.
   - For everything on your disk, switch on Hey Mint in System Settings ▸ Privacy & Security ▸ Full Disk Access. Without it, what some apps keep for
@@ -997,6 +997,21 @@ click it to open the chat.
     **Stop the video meanwhile** makes the video stand still while the mark shows. What you hide is hidden from beginning to end, but it doesn't follow things that move.
     Pull the green ends to cut the video. Space plays it with your marks. The new video is an MP4, at most 3840 pixels wide or high.
   - **In its settings:** the shortcuts, where new files go, and whether the window closes after Copy. macOS asks for Screen Recording for ⌃⌥A, and Accessibility for pasting.
+- **Mint Sound** (from Get more; macOS 14.4 or later): a volume of its own for every app. Click the sliders in the menu bar, or press ⌃⌥M.
+  - **Drag an app's slider.** The mark is 100 %, its own volume; past it the app is louder than it can be by itself, up to 150 %. Double-click goes back to
+    100 % (on the same speakers). The speaker beside it makes only that app silent. On top is the Mac's own volume, and a click on its name changes where the Mac plays.
+  - **The first time**, macOS asks whether Mint may record system audio. That is its name for changing an app's sound: nothing is recorded. While an
+    app with another volume plays, macOS shows its purple dot in the menu bar; at 100 % on the Mac's own output there is none.
+  - **Add an app or website** (at the bottom) puts Slack, Google Meet, YouTube or an address you type in the list before they make a sound. A website counts while it plays in
+    Chrome, Brave, Edge or Safari, and macOS asks once if Mint may see that browser's tabs. A browser makes one sound of all its tabs, so meanwhile the
+    others have that volume too.
+  - **Mint's voice** is the first row. Its slider is the same as **How loud** in Settings ▸ Voice ▸ Speaking, and silent is the same as switching off **Spoken
+    replies** there. Don't want it in the list? **…** ▸ **Remove from the list**; **Add an app or website** brings it back.
+  - **…** beside an app: play it on other speakers or headphones than the rest, keep it in the list, or take it out.
+  - **During a call** (its page in Settings, off until you switch it on): the other apps get quieter, and come back when the call ends.
+  - **Shortcuts** for the app in front (quieter, louder, silent) are on its page, without keys until you choose some. By voice: "set Spotify to 30", "mute Chrome".
+  - **What it can't:** FaceTime calls keep their volume, macOS plays those itself. On a Multi-Output Device macOS can't change one app alone. Screen recorders
+    hear an app twice while its volume isn't 100 %, so set it back before you record the screen with sound (Mint's meeting recorder is fine).
 - **Mint Face ID** (from Get more): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
   **Faces and password** on the app's page.
   - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks

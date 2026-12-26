@@ -216,6 +216,7 @@ def test_the_full_mint_draws_its_own_icon_only_while_no_lite_owns_it(scratch, mo
 
 
 def test_the_full_mint_tells_lite_its_state_instead_of_drawing_it(scratch, monkeypatch):
+    _faces_sent()                                                      # (an earlier test's thread would tell its state here)
     sent = []
     monkeypatch.setattr(lite_client, "request", lambda cmd, timeout=2.0, path=None, **a: sent.append((cmd, a)) or {"ok": True})
     p = presence_with(Bar(), monkeypatch, ["menubar"])

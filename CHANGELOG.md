@@ -16,6 +16,13 @@
   saved. Draw on it, hide private things for good, put it on a soft background, pin it, or drag it into any app. It also takes pages longer than the screen, copies text and QR codes
   from anything you see, records the screen with its sound, and makes GIFs. Everything stays on your Mac.
 - **A picture that Mint Shots saves and copies is in your clipboard history once**, as a screenshot, not twice. The same in Mint Drops 1.0.3.
+- **Mint Sound, a new Mint app: a volume of its own for every app.** Click the sliders in the menu bar: every app that plays has one, up to 150 %.
+  Mint remembers each. **Add an app or website** sets Slack or Google Meet before they make a sound (websites in Chrome, Brave, Edge and
+  Safari; the browser has the website's volume while it plays). Send one app to the headphones and the rest to the speakers, let the other
+  apps get quieter during a call, or say "set Spotify to 30". Mint's own voice has a slider there too, from the start. In Settings ▸ Mint apps ▸ Get more, for macOS 14.4 and later.
+- **How loud Mint speaks:** a slider in Settings ▸ Voice ▸ Speaking, for its voice alone. It works while Mint is speaking.
+- **For makers of Mint apps:** a command can take words by voice (`takes` in `app.json`), an app can have logos of its own (`Pictures/`), and it
+  can show and change how loud Mint speaks (`"voice": true`).
 - **A failed install keeps the Hey Mint you had.** The install command used to remove the old app before it copied the new one, so a full disk
   or a damaged copy could leave you with none. It now copies and checks the new one first, then swaps them.
 - **The calendar as a widget.** **Your week** is in the list of Customize your notch: the days on top and what is on under them, as Home always had
@@ -29,7 +36,7 @@
 - **Mint Clean: a new add-on that frees up storage and memory** (Settings ▸ Mint apps ▸ Get more). It finds caches, logs, old installers and
   developer downloads; shows what fills the disk, your biggest files and files that are there twice; uninstalls apps with everything they kept,
   also what long gone apps left behind; and offers to quit apps that hold memory while you don't use them. You see everything first, it goes to
-  the Trash, and one click puts it back, also days later. <kbd>⌃⌥L</kbd> cleans up quickly, <kbd>⌃⌥M</kbd> frees memory. Five colour themes, dark or light.
+  the Trash, and one click puts it back, also days later. <kbd>⌃⌥L</kbd> cleans up quickly, <kbd>⌃⌥Q</kbd> frees memory. Five colour themes, dark or light.
 - **A notch widget for it: Room on your Mac.** How much storage is free and how much memory is in use, with a button for each. It is in Customize notch when Mint
   Clean is installed.
 - **Mint Touch 1.0.2: two taps on the frame of the screen are recognised.** A tap in everyday use differs a little from the ones in the lesson, and the

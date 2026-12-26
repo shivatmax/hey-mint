@@ -195,8 +195,12 @@ def is_private_listening(device: dict | None) -> bool:
         word in name for word in ("headphone", "airpods", "headset", "earpods", "buds"))
 
 
+MINT_APPS = "io.github.shivatmax.heymint.app."      # (tools/mint_apps.py SIGNED_AS)
+
+
 def mic_users(exclude_pids: set[int] | None = None) -> list[dict]:
-    """Other processes capturing audio now: [{pid, bundle, name}]."""
+    """Other processes capturing audio now: [{pid, bundle, name}]. Not Mint Sound: it listens to the apps whose volume
+    it changes, which macOS counts the same as a microphone. (Mint Studio does record with it.)"""
     exclude = set(exclude_pids or ()) | {os.getpid()}
     count = _size(SYSTEM, "prs#") // 4
     processes = _get(SYSTEM, "prs#", ctypes.c_uint32, count=count) or []
@@ -209,6 +213,8 @@ def mic_users(exclude_pids: set[int] | None = None) -> list[dict]:
         if pid in exclude:
             continue
         bundle = _cfstring(process, "pbid")
+        if (bundle or "").lower() == MINT_APPS + "sound":
+            continue
         users.append({"pid": pid, "bundle": bundle, "name": _app_name(pid, bundle)})
     return users
 

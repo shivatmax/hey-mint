@@ -2323,6 +2323,7 @@ class SettingsWindow:
 
         page.section("Replies", icon=("text.bubble.fill", PAGE_TINTS["speaking"]))
         self._row_switch(page, "voice", "Spoken replies", "Off: replies appear as text only.")
+        self._row_slider(page, "voice_loudness", "How loud", 0.0, 1.5, hint=f"{name}'s voice alone. Two thirds of the way is its usual.")
         self._row_language(page)
         self._rare(page, "Speaking style", SettingsWindow._speaking_more_rows,
                    hint="Pace, mood or accent for every voice, and word-by-word captions.", button="Choose")

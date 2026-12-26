@@ -83,6 +83,12 @@ files. The code is written anew.
 ideas from what [macshot](https://github.com/sw33tLie/macshot) by sw33tLie and its fork [Markclip](https://github.com/dixmcmillan/markclip) (both GPL-3.0) say
 they do; none of their code was read or used.
 
+**Adapted:** Mint Sound (`mint-apps/sound`, added too) changes an app's volume the way [Smorza](https://github.com/rokoov/smorza) (Copyright
+(c) 2026 rokoov, MIT) does: how the tap, the private device and its streams are put together, a headset's microphone left alone, the limiter, and the
+check whether macOS allows it. From [Fader](https://github.com/pantafive/fader) (Copyright (c) 2026 pantafive, MIT) are the rules for which app a
+sound belongs to, the new way built before the old one ends, and the volume faded frame by frame. That macOS's own quieting during a call
+can be kept away from it was found by Charlie Baker for [FineTune](https://github.com/ronitsingh10/FineTune) (pull request 482); written anew.
+
 **Adapted:** the way "ask my meetings" (`mint/tools/meeting_ask.py`) fuses word and meaning search by reciprocal rank
 and tidies the answer's `[n]` citations (unknown numbers dropped, runs merged, a pile over many meetings dropped), and its
 prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agentPrompt.ts` and `app/src/shared/citations.ts`
@@ -130,7 +136,7 @@ review before redistributing a build:
 | parakeet-mlx (Apache-2.0), optional | On-device transcription for `watch_video`, when installed | `pip install parakeet-mlx` |
 | Google Fonts (Bricolage Grotesque, Atkinson Hyperlegible, JetBrains Mono) | The guide's docs pages | Loaded from fonts.googleapis.com |
 | Schibsted Grotesk (SIL Open Font License 1.1, The Schibsted-Grotesk Project Authors) | The landing page's typography | `guide/assets/fonts/`, with its licence in `OFL.txt` |
-| Simple Icons (CC0-1.0) and svgl (MIT) logo SVGs | App logos in the app library and Settings (`mint/assets/brands/`) and on the landing page (`guide/assets/brands/`); each logo is a trademark of its owner, shown only to name the app Mint works with | simpleicons.org, svgl.app |
+| Simple Icons (CC0-1.0) and svgl (MIT) logo SVGs | App logos in the app library and Settings (`mint/assets/brands/`), in Mint Sound (`mint-apps/sound/Pictures/`) and on the landing page (`guide/assets/brands/`); each logo is a trademark of its owner, shown only to name the app Mint works with | simpleicons.org, svgl.app |
 
 `models/hey_mint.json` and `models/hey_mint_data.npz` were trained for this project from
 synthetic “Hey Mint” phrases (macOS system voices) and public speech (LibriSpeech, CC BY 4.0)

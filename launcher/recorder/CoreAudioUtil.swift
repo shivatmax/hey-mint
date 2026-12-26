@@ -46,6 +46,15 @@ func readObjectList(_ object: AudioObjectID, _ selector: AudioObjectPropertySele
     return list
 }
 
+/// What a Mint app's bundle identifier begins with (mint/tools/mint_apps.py SIGNED_AS).
+let mintApps = "io.github.shivatmax.heymint.app."
+
+/// Mint Sound plays an app whose volume was changed once more, at its new volume. Whoever records everything would hear that app twice.
+func soundObjects() -> [AudioObjectID] {
+    readObjectList(systemObject, kAudioHardwarePropertyProcessObjectList)
+        .filter { readString($0, kAudioProcessPropertyBundleID) == mintApps + "sound" }.sorted()
+}
+
 func defaultDevice(input: Bool) -> AudioDeviceID? {
     let selector = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultSystemOutputDevice
     guard let id: AudioDeviceID = readScalar(systemObject, selector, AudioDeviceID(kAudioObjectUnknown)),

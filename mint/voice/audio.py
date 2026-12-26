@@ -15,6 +15,7 @@ import logging
 import pyaudio
 
 from mint.core import config
+from mint.voice import loudness
 
 log = logging.getLogger("mint.voice.audio")
 
@@ -85,7 +86,7 @@ class Audio:
             self.playing = True
             if on_chunk is not None:
                 on_chunk(chunk)
-            await asyncio.to_thread(self._out_stream.write, bytes(len(chunk)) if self.silent else chunk)
+            await asyncio.to_thread(self._out_stream.write, bytes(len(chunk)) if self.silent else loudness.adjusted(chunk, loudness.gain()))
             if in_queue.empty():
                 # Give the stream a moment to finish the last buffer before
                 # declaring silence; otherwise half-duplex unmutes too early and

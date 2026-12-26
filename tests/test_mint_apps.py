@@ -861,6 +861,61 @@ def test_an_app_that_does_not_listen_never_holds_mint_up(lite):
     assert time.monotonic() - began < 3 and loop.until(lambda: now.process.poll() is not None)
 
 
+def test_lite_tells_how_loud_mint_speaks_and_hears_it_back(lite):
+    talks = TALKS.replace('if message.get("command") == "reset"', """if message["type"] == "do": say(type="voice", voice={"level": 0.25, "silent": True})
+    if message.get("command") == "reset\"""")
+    app = place(said(voice=True), talks)
+    prefs.set("voice_loudness", 0.8)
+    service, loop = lite(Hot())
+    mint_apps.turn("tally", True)
+    service.prefs_changed()
+    assert loop.until(lambda: service.running["tally"].words)
+    assert heard(app)[0]["voice"] == {"level": 0.8, "silent": False}
+    prefs.set("voice_loudness", 0.6)                                             # (the slider in Settings)
+    service.voice_changed()
+    prefs.set("voice_on", False)
+    service.voice_changed()
+    service._heard(service.running["tally"], "voice", {"voice": {"level": 0.1}})       # (on its way when the voice went off)
+    assert prefs.get("voice_loudness") == 0.6
+    prefs.set("voice_on", True)
+    service.voice_changed()
+    assert loop.until(lambda: len(heard(app)) >= 5)
+    assert [line["voice"] for line in heard(app)[2:]] == [{"level": 0.6, "silent": False}, None, {"level": 0.6, "silent": False}]
+    service.do("tally", "open")
+    assert loop.until(lambda: prefs.get("voice_loudness") == 0.25)
+    assert prefs.get("voice") is False                                           # ("Spoken replies" went off with it)
+    service.voice_changed()
+    service.do("tally", "open")
+    assert loop.until(lambda: len(heard(app)) >= 7)
+    assert [line["type"] for line in heard(app)[5:]] == ["do", "do"]             # (what it said itself isn't told back)
+
+
+def test_a_changed_setting_of_the_voice_reaches_the_apps_and_nothing_more(monkeypatch):
+    from PyObjCTools import AppHelper
+
+    from mint.app import lite as lite_app
+    monkeypatch.setattr(AppHelper, "callAfter", lambda fn, *a: fn())
+    monkeypatch.setattr(lite_app, "AppHelper", AppHelper, raising=False)
+    told = []
+    me = SimpleNamespace(apps=SimpleNamespace(voice_changed=lambda: told.append("voice"), prefs_changed=lambda: told.append("all")),
+                         windows=None, sync_menubar=lambda: None, follow_talk=lambda: None, menubar=None)
+    for key in ("voice", "voice_loudness", "voice_on", "assistant_on"):
+        lite_app.Lite._prefs_changed(me, key, True)
+    assert told == ["voice"] * 4
+    lite_app.Lite._prefs_changed(me, "mint_apps", {})
+    assert told[4:] == ["all"]
+
+
+def test_an_app_that_did_not_say_so_has_nothing_to_do_with_the_voice(lite):
+    talks = TALKS.replace('say(type="ready")', 'say(type="voice", voice={"level": 0.25}); say(type="ready")')
+    app = place(program=talks)
+    service, loop = lite(Hot())
+    mint_apps.turn("tally", True)
+    service.prefs_changed()
+    assert loop.until(lambda: service.running["tally"].words)
+    assert "voice" not in heard(app)[0] and prefs.get("voice_loudness") == 1.0
+
+
 def test_lite_that_ends_takes_them_along(lite):
     app = place(program=TALKS)
     mint_apps.turn("tally", True)
@@ -935,6 +990,63 @@ def test_by_voice(monkeypatch, tmp_path):
     assert ask("Show the count", "word tally") == "Show the count: done." and asked == [("mint_app", {"id": "tally", "do": "open"})]
     monkeypatch.setattr(lite_client, "request", lambda *a, **k: {"ok": True, "apps": {}})
     assert ask("remove", "tally").startswith("Mint Tally is off this Mac") and mint_apps.installed() == {}
+
+
+SOUND = {"id": "sound", "name": "Mint Tally Sound", "words": "volume", "commands": [
+    {"key": "open", "title": "Show it"}, {"key": "set", "title": "Set a volume", "takes": "an app and a number"}]}
+
+
+def test_a_command_that_takes_words(monkeypatch, tmp_path):
+    from mint.tools import mac
+    place(said(**SOUND, settings=[]))
+    ask = lambda value: mac.tool({"control": "mint_app", "value": value, "app": "tally sound"})  # noqa: E731
+    asked = []
+    monkeypatch.setattr(lite_client, "request", lambda command, *a, **k: asked.append(k) or {"ok": True, "text": "Player is at 30 % now."})
+    assert ask("set Player 30") == "Player is at 30 % now." and ask("Mute Player") == "Player is at 30 % now."
+    assert asked == [{"id": "sound", "do": "set", "words": "Player 30"}, {"id": "sound", "do": "set", "words": "Mute Player"}]
+    assert "set (Set a volume: an app and a number)" in mint_apps.control("list")
+    assert ask("set") == "FAILED: set needs an app and a number." and ask("dance").startswith("FAILED") and len(asked) == 2
+    monkeypatch.setattr(lite_client, "request", lambda *a, **k: {"ok": False, "error": "it isn't running"})
+    assert ask("set Player 30") == "FAILED: Mint Tally Sound: it isn't running."
+    with pytest.raises(ValueError):
+        mint_apps.parse(said(commands=[{"key": "set", "title": "Set", "takes": 3}], settings=[]))
+
+
+ANSWERS = textwrap.dedent(f"""\
+    #!{sys.executable}
+    import json, sys
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message["type"] == "do" and message["words"] != "nothing":
+            print(json.dumps({{"type": "answer", "ask": 99, "text": "another's"}}), flush=True)
+            print(json.dumps({{"type": "answer", "ask": message["ask"], "text": message["words"] + " is done"}}), flush=True)
+    """)
+
+
+def test_lite_waits_for_what_an_app_says_it_did(monkeypatch, lite):
+    place(said(**SOUND, settings=[]), ANSWERS)
+    mint_apps.turn("sound", True)
+    service, loop = lite()
+
+    def ask(**request) -> dict:
+        got = []
+        threading.Thread(target=lambda: got.append(service._do({"id": "sound", "do": "set", **request}))).start()
+        assert loop.until(lambda: got)
+        return got[0]
+    monkeypatch.setattr(lite_apps, "ANSWER_WAIT", 8.0)                 # (a Python that starts takes a moment)
+    assert ask(words="Player 30") == {"ok": True, "text": "Player 30 is done"}
+    assert ask(words="x", do="open") == {"ok": False, "error": "it can't do that"}
+    assert ask(words="x", id="other") == {"ok": False, "error": "it isn't running"}
+    monkeypatch.setattr(lite_apps, "ANSWER_WAIT", 0.3)
+    assert ask(words="nothing") == {"ok": False, "error": "no answer"} and service.running["sound"].asked == {}
+    monkeypatch.setattr(lite_apps, "ANSWER_WAIT", 0.05)
+    waiting, sent = [], []
+    monkeypatch.setattr(service, "_main", waiting.append)              # (Lite's main thread is busy)
+    with monkeypatch.context() as patch:
+        patch.setattr(service.running["sound"], "send", lambda message: sent.append(message) or True)
+        assert service.ask("sound", "set", "Player 30") == {"ok": False, "error": "no answer"}
+        waiting[0]()
+    assert sent == [] and service.running["sound"].asked == {}         # "it failed" was said: it isn't done after all
 
 
 def test_a_word_for_mints_own_app_never_touches_an_added_one(monkeypatch, tmp_path):

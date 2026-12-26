@@ -186,11 +186,33 @@ final class SystemTap {
     private var procID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "mint.recorder.tap", qos: .userInitiated)
     private var clock: String?                          // the output device the tap keeps time with
+    private var id = UUID(), leftOut: [AudioObjectID] = []       // the programs the tap doesn't hear
+
+    private static func about(_ id: UUID, without: [AudioObjectID]) -> CATapDescription {
+        let description = CATapDescription(monoGlobalTapButExcludeProcesses: without)
+        description.uuid = id
+        description.name = "Mint meeting recorder"
+        description.isPrivate = true
+        description.muteBehavior = .unmuted
+        return description
+    }
+    private static func own() -> [AudioObjectID] { (processObject(pid: getpid()).map { [$0] } ?? []) + soundObjects() }
+
+    /// Mint Sound came or went during the recording: the tap goes on, without it.
+    private func leaveOut() {
+        let now = Self.own()
+        guard tapID != kAudioObjectUnknown, now != leftOut else { return }
+        var addr = address(kAudioTapPropertyDescription), description = Self.about(id, without: now)
+        let err = withUnsafeMutablePointer(to: &description) {
+            AudioObjectSetPropertyData(tapID, &addr, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), $0)
+        }
+        if err == noErr { leftOut = now }
+    }
 
     /// The output device changed (earbuds in or out): the tap's clock went with it, so make the tap again on the new one.
     func check(into track: Track) {
         guard let output = defaultDevice(input: false), let uid = readString(output, kAudioDevicePropertyDeviceUID),
-              uid != clock else { return }
+              uid != clock else { return leaveOut() }
         let had = aggregateID != kAudioObjectUnknown
         stop()
         do {
@@ -203,13 +225,8 @@ final class SystemTap {
 
     /// Starts the tap; throws a readable message when it cannot.
     func start(into track: Track) throws {
-        var exclude: [AudioObjectID] = []
-        if let me = processObject(pid: getpid()) { exclude.append(me) }
-        let description = CATapDescription(monoGlobalTapButExcludeProcesses: exclude)
-        description.uuid = UUID()
-        description.name = "Mint meeting recorder"
-        description.isPrivate = true
-        description.muteBehavior = .unmuted
+        (id, leftOut) = (UUID(), Self.own())
+        let description = Self.about(id, without: leftOut)
         var err = AudioHardwareCreateProcessTap(description, &tapID)
         guard err == noErr else { throw "could not create the audio tap (error \(err))" }
 
