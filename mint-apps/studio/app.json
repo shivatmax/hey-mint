@@ -1,0 +1,60 @@
+{
+  "id": "studio",
+  "name": "Mint Studio",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.9.0",
+  "macos": "14.2",
+  "about": "Screen recorder and video editor",
+  "text": "Record your screen: it zooms in where you click, by itself, with a smooth pointer, your face and your voice. Or drop any video, picture or sound for a quick job: remove the background, cut the pauses, clean the voice, crop, make a GIF, or add captions (macOS 26).",
+  "privacy": "Everything is done on your Mac; nothing is sent anywhere, and what you type is never recorded. macOS may fetch Apple's speech model once, for captions. Projects are in Movies ▸ Mint Studio and stay when you remove the app.",
+  "words": "studio record recorder recording screen screencast video editor edit zoom cursor camera webcam caption captions subtitles background remove cutout crop trim cut gif screenshot noise voice audio silence blur annotate",
+  "features": [
+    "Zooms in where you click, and out again",
+    "A smooth, larger pointer; clicks and shortcuts shown",
+    "Your face in a bubble, with or without your room",
+    "One button makes it good: zoom, clean voice, no pauses",
+    "Cut a video by deleting words from its text (macOS 26)",
+    "Captions in many languages (macOS 26)",
+    "Background away: people, things or a green screen",
+    "Text, arrows, spotlight; hide names and numbers",
+    "Tall videos that follow what happens",
+    "Saves video, GIF, picture, sound or captions"
+  ],
+  "kind": "pictures",
+  "symbol": "record.circle",
+  "tint": "#22B07D",
+  "author": "Hey Mint",
+  "needs": ["screen", "camera"],
+  "uses": ["microphone"],
+  "asks": {"camera": "Your face, in the videos you record. They stay on your Mac."},
+  "run": "MintStudio",
+  "commands": [
+    {"key": "window", "title": "Open Mint Studio"},
+    {"key": "record", "title": "Record the screen, or stop"},
+    {"key": "pause", "title": "Pause the recording, or go on"},
+    {"key": "picture", "title": "Take a pretty picture of the screen"},
+    {"key": "picked", "title": "Open what is picked in Finder"}
+  ],
+  "widget": [
+    {"command": "record", "title": "Record", "symbol": "record.circle"},
+    {"command": "picture", "title": "Picture", "symbol": "camera.viewfinder"},
+    {"command": "window", "title": "Open", "symbol": "film"}
+  ],
+  "settings": [
+    {"title": "Shortcuts", "rows": [
+      {"key": "keys_record", "type": "shortcut", "title": "Record, and stop", "command": "record", "default": "ctrl+option+o"},
+      {"key": "keys_pause", "type": "shortcut", "title": "Pause and go on", "command": "pause", "default": ""},
+      {"key": "keys_picture", "type": "shortcut", "title": "Picture of the screen", "command": "picture", "default": ""},
+      {"key": "keys_picked", "type": "shortcut", "title": "Open what is picked in Finder", "command": "picked", "default": ""},
+      {"key": "open", "type": "button", "title": "The window", "label": "Open", "command": "window"}
+    ]},
+    {"title": "Recording", "rows": [
+      {"key": "zoom", "type": "switch", "title": "Zoom by itself", "hint": "Where you click or type. You can change every zoom afterwards.", "default": true},
+      {"key": "clean", "type": "switch", "title": "Clean the voice at once", "hint": "Takes noise away and evens it out as soon as a recording ends.", "default": true},
+      {"key": "count", "type": "choice", "title": "Countdown", "default": "3", "options": [["0", "None"], ["3", "3 seconds"], ["5", "5 seconds"]]},
+      {"key": "rate", "type": "choice", "title": "Pictures a second", "default": "60", "options": [["30", "30"], ["60", "60"]]},
+      {"key": "hide", "type": "switch", "title": "Leave Mint out of the picture", "hint": "Its bubble, cards and notes.", "default": false}
+    ]}
+  ]
+}

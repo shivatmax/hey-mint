@@ -391,10 +391,29 @@ def _sketch(scene: Scene, rgb) -> None:
     scene.draw(_path(*ring), none, 2.6, to=_path(*ring), to_color=red, after=0.65, parent=page)
 
 
+def _studio(scene: Scene, rgb) -> None:
+    """A recording: the pointer goes to a button and presses it, and the picture comes closer. A face in a bubble, a red light."""
+    screen = scene.add((8, 5, 104, 60), SOFT, 7)
+    screen.setMasksToBounds_(True)
+    page = scene.add((14, 10, 76, 40), WHITE, 5, to=(-38, -18, 152, 80), parent=screen)
+    for n, w in enumerate((34, 24)):
+        scene.add((8, 8 + 7 * n, w, 3), _ink(rgb, 0.4), 3, to=(48, 28 + 13 * n, 2 * w, 6), parent=page)
+    scene.add((42, 23, 26, 11), _ink(rgb, 0.45), 5, to=(76, 53, 52, 22), to_fill=(*rgb, 1), parent=page)
+    arrow = scene.add((40, 38, 14, 18), (1, 1, 1, 0), to=(64, 43, 14, 18), parent=screen)
+    scene.add((-1, -1, 2, 2), (1, 1, 1, 0), 9, to=(-9, -9, 18, 18), to_fill=(1, 1, 1, 0.4), parent=arrow)
+    outline = _path((0, 0), (0, 14), (3.4, 10.8), (6, 16.4), (8.8, 15.2), (6.2, 9.8), (11, 9.6), (0, 0))
+    scene.draw(outline, (1, 1, 1, 1), 3.4, parent=arrow)
+    scene.draw(outline, (0.10, 0.12, 0.14, 1), 1.2, parent=arrow).setFillColor_(Quartz.CGColorCreateSRGB(0.10, 0.12, 0.14, 1))
+    face = scene.add((13, 42, 20, 20), (1, 1, 1, 0.95), 12, to=(12, 38, 24, 24), to_fill=_ink(rgb, 0.45))
+    scene.add((7, 4, 6, 6), _ink(rgb, 0.7), 4, to=(8, 5, 8, 8), to_fill=(1, 1, 1, 1), parent=face)
+    scene.add((4, 12, 12, 5), _ink(rgb, 0.7), 3, to=(5, 15, 14, 5), to_fill=(1, 1, 1, 1), parent=face)
+    scene.add((100, 10, 7, 7), (1.0, 0.27, 0.23, 1), 5, to=(98, 9, 10, 10))
+
+
 ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.ADDED + "quit": _quit,
                 _sw.ADDED + "compress": _compress, _sw.ADDED + "video": _video, _sw.ADDED + "drops": _drops,
                 _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch, _sw.ADDED + "clean": _clean,
-                _sw.ADDED + "sketch": _sketch}  # (one without gets its symbol)
+                _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio}  # (one without gets its symbol)
 
 
 # --- the card in the sidebar -------------------------------------------------------------------------------------------------

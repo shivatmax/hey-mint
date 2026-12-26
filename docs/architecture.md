@@ -546,6 +546,23 @@ too (`Pictures`), so they show the real result. A new video is made in a hidden 
 engines that run are noted, and ended at the next start if the app was killed. Its checks (`Tests/`) run without the engine;
 `tests/video_app.sh` runs the app with it: once through everything, every kind (`kinds`), and every preset (`presets`).
 
+**Mint Studio** (`mint-apps/studio`) is three programs in one file. The one Mint Lite starts waits for a shortcut (8 MB). `--studio` is the window, the
+recorder and the editor, and it ends when its window is closed and nothing is being recorded or saved. `--camera` films the face; it is responsible for
+itself (`Spawn`), so macOS asks for the camera in the app's own name. They talk in lines of JSON. Only Apple's frameworks are used, and the app sends nothing over the network.
+- **A project** is a folder in Movies ▸ Mint Studio: the recorded files, `project.json` (`Model`) and the pointer's path. It isn't in Mint's folder,
+  because Remove would delete it. Files the user opens are left where they are and never changed.
+- **Everything is fixed to the time of the footage**, not of the finished video: a zoom, a caption or an arrow stays with its moment when something before
+  it is cut, made faster or moved (`Times` goes from one to the other).
+- **One function draws a frame** (`Scene.draw`), for the window and for the saved file, so what you see is what you get. The pointer isn't in the
+  recording: it is drawn from its path (`Pointer`), so it can be smoothed, made larger or hidden later. `Pointer` also decides on the automatic zooms, from clicks and typing (*that*
+  a key was pressed, never which; shortcuts such as ⌘S are kept as names if the user wants them shown).
+- **The recorder** (`Recorder`) uses ScreenCaptureKit for the picture and the Mac's sound, and writes in short fragments, so a recording that was broken off can be read
+  (`Works.recover` finds it at the next start). A pause is left out of picture, sound, camera and pointer alike.
+- **Sound** (`Sounds`): the voice is separated from noise by macOS's own unit (`AUSoundIsolation`), evened out, and music goes down while somebody speaks. **Words** (`Words`): `SpeechAnalyzer`
+  on macOS 26 and later (macOS fetches the model of a language once, from Apple). **Cutting out** (`Cutter`): Vision's masks, or a colour.
+- `Tests/` checks times, zooms, cuts and captions without any media. `tests/studio_app.sh` saves real videos, uses the editor and draws the windows, without showing or
+  playing anything; `tests/studio_app.sh record` also films a window of its own.
+
 **Mint Drops** (`mint-apps/drops`) keeps what was copied in memory, for minutes. macOS tells nobody of a copy, so it is the one app with a
 timer: it reads the clipboard's change count every 0.8 s, every 3 s when no key or pointer moved for a minute, and never while the screen is
 off or locked (9 MB, 0 % CPU). Saved screenshots come from a watch on their folder, known by macOS's own mark on the file
