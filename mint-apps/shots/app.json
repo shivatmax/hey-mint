@@ -1,0 +1,70 @@
+{
+  "id": "shots",
+  "name": "Mint Shots",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.8.0",
+  "macos": "14.2",
+  "about": "Screenshots, long pages, recordings",
+  "text": "Press ⌃⌥4 and the screen stands still. Click a window, or drag over a part: the picture is copied and saved. Then draw on it, hide private things, pin it, or drag it into any app. The same keys copy text from the screen, take a page longer than the screen, and record.",
+  "privacy": "Everything happens on your Mac: pictures, recordings and the text in them are never sent anywhere. Hidden parts are painted over in the picture you share, not blurred, so nobody can bring them back.",
+  "credits": "Joining long pages and the arrow follow capcap by realskyrin (MIT). Freezing the screen first: an idea from screvia by satotek (MIT).",
+  "words": "shots screenshot screen shot capture snip area window scrolling long page record recording video gif annotate arrow blur redact hide pin ocr copy text qr cleanshot shottr snagit",
+  "features": [
+    "One shortcut: click a window, or drag over a part",
+    "Copied and saved at once, and ready to drag into any app",
+    "Arrows, boxes, a marker, text, numbers, soft backgrounds",
+    "Hides e-mails, phone and card numbers, passwords and keys",
+    "Long pages: scroll, or let Mint scroll for you",
+    "Copies the text of anything you can see, and QR codes",
+    "Records the screen with its sound, and makes GIFs",
+    "Pins a picture on top of your other windows"
+  ],
+  "kind": "pictures",
+  "symbol": "camera.viewfinder",
+  "tint": "#4C8DFF",
+  "author": "Hey Mint",
+  "needs": ["screen", "accessibility"],
+  "run": "MintShots",
+  "commands": [
+    {"key": "take", "title": "Take a screenshot"},
+    {"key": "screen", "title": "Take a picture of the whole screen"},
+    {"key": "again", "title": "Take the same area again"},
+    {"key": "text", "title": "Copy text from the screen"},
+    {"key": "long", "title": "Take a long page"},
+    {"key": "record", "title": "Record the screen, or stop recording"},
+    {"key": "hide", "title": "Hide private things in my last screenshot"},
+    {"key": "last", "title": "Show my last screenshot again"},
+    {"key": "markup", "title": "Mark up the picture I copied"},
+    {"key": "keyboard", "title": "Open the Mac's keyboard settings"}
+  ],
+  "widget": [
+    {"command": "take", "title": "Picture", "symbol": "camera.viewfinder"},
+    {"command": "text", "title": "Copy text", "symbol": "text.viewfinder"},
+    {"command": "long", "title": "Long page", "symbol": "arrow.up.and.down.text.horizontal"},
+    {"command": "record", "title": "Record", "symbol": "record.circle"},
+    {"command": "screen", "title": "Whole screen", "symbol": "display"}
+  ],
+  "settings": [
+    {"title": "Shortcuts", "note": "Would you rather use ⇧⌘4? Switch off the Mac's own screenshot shortcut first, then record it here.", "rows": [
+      {"key": "keys_take", "type": "shortcut", "title": "Take a screenshot", "hint": "Area, window, text, long page or recording: you choose on the screen.", "command": "take", "default": "ctrl+option+4"},
+      {"key": "keys_screen", "type": "shortcut", "title": "The whole screen", "command": "screen", "default": "ctrl+option+3"},
+      {"key": "keys_record", "type": "shortcut", "title": "Record, and stop", "command": "record", "default": "ctrl+option+5"},
+      {"key": "keys_text", "type": "shortcut", "title": "Copy text", "command": "text", "default": "ctrl+option+2"},
+      {"key": "keys_long", "type": "shortcut", "title": "Long page", "command": "long", "default": ""},
+      {"key": "keys_again", "type": "shortcut", "title": "The same area again", "command": "again", "default": ""},
+      {"key": "open_keyboard", "type": "button", "title": "The Mac's own shortcuts", "label": "Open", "command": "keyboard"}
+    ]},
+    {"title": "After a screenshot", "note": "They are saved where your Mac saves its own screenshots: on the Desktop, unless you chose another place.", "rows": [
+      {"key": "after", "type": "choice", "title": "The picture is", "default": "both", "options": [["both", "Copied and saved"], ["copy", "Only copied"], ["save", "Only saved"]]},
+      {"key": "card", "type": "choice", "title": "The small card stays", "hint": "Never less while the pointer is on it.", "default": "10",
+       "options": [["5", "5 seconds"], ["10", "10 seconds"], ["30", "30 seconds"], ["0", "Until I close it"], ["none", "Don't show it"]]},
+      {"key": "side", "type": "choice", "title": "In the corner", "default": "right", "options": [["right", "Bottom right"], ["left", "Bottom left"]]},
+      {"key": "loupe", "type": "switch", "title": "Magnifier while you drag", "hint": "For edges that must be exact.", "default": true}
+    ]},
+    {"title": "Recordings", "rows": [
+      {"key": "sound", "type": "switch", "title": "With the Mac's sound", "hint": "What you hear, not your voice.", "default": true},
+      {"key": "pointer", "type": "switch", "title": "Show the pointer", "hint": "And a ring where you click, on macOS 15 or newer.", "default": true}
+    ]}
+  ]
+}

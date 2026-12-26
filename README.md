@@ -113,6 +113,7 @@ about 230 MB of memory. Dictation, Clipboard, Files and Meetings have a switch e
 | **Mint Compress** | Files into a small zip or 7z with <kbd>⌃⌥Z</kbd>, and archives back into files |
 | **Mint Video** | Make videos play anywhere, smaller, or fit a size to send, with <kbd>⌃⌥X</kbd>. HandBrake's engine does the work |
 | **Mint Studio** | Record your screen and it zooms in where you click, with your face and voice. Also edits videos, pictures and sound: background away, pauses cut, crop, GIF, and captions on macOS 26. <kbd>⌃⌥O</kbd> |
+| **Mint Shots** | Screenshots with <kbd>⌃⌥4</kbd>: draw on them, hide private things, take pages longer than the screen, copy text, record, make GIFs |
 | **Mint Touch** | Slide along the trackpad's edges for volume and brightness; tap its corners, or your screen's frame, to open what you chose |
 | **Mint Sketch** | An **Edit** button on pictures you paste: draw, write, blur what is private, and it goes back in its place. Or press <kbd>⌃⌥P</kbd> |
 | **Mint Drops** | What you copied in the last two minutes, one click away, to paste one thing or several |
@@ -275,6 +276,7 @@ Mint Clean (frees up storage and memory, and uninstalls apps with all their file
 Mint Compress (files into a small zip or 7z, and back),
 Mint Video (videos that play anywhere, or get smaller),
 Mint Studio (record your screen and edit videos, pictures and sound),
+Mint Shots (screenshots to draw on, long pages, text from the screen, recordings),
 Mint Drops (what you just copied, one click away),
 Mint Touch (the trackpad's edges and taps on the screen's frame do what you choose),
 Mint Sketch (draw and write on any picture or video before you send it)

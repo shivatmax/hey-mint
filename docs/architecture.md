@@ -571,6 +571,21 @@ was there within a second: `Shelf` sees the old contents return and drops what w
 back (`app.heymint.put-back`), for when all of that fell between two looks. Only after that
 second does the drop show for a text, and only when two things were copied within a minute, until the second of them is forgotten (`Shelf.due`). What is marked concealed, transient or automatic, or comes from another device, is never read.
 
+**Mint Shots** (`mint-apps/shots`) takes the picture of every screen first (`Grab`, about 60 ms) and lets the user choose on that still (`Pick`), so a menu that
+is open stays. `Shot` is one picture for as long as its card (`Cards`) or its window (`Editor`) is there: the first version is kept in the app's own folder, so
+drawing can always be changed. A `Sheet` is a plain value with the marks, the cut and the ground; `Painter` draws it, for the window and the file alike.
+Hidden places are painted with tiles of made-up tones round the colour at their edge: `Tests/` checks that different words under them give the very same
+picture. What to hide comes from `Read` (macOS's text reader) and `Private` (rules for addresses, numbers and keys, with their check digits). The
+reader leaves out whole lines now and then, a third of them in small letters: so `Read` looks at smaller pieces that lap over each other, at two sizes, and once more at
+every row that looks like words and wasn't read. A long page is
+joined from the frames of a stream (`Long`): `Match` cuts each into cells, one row high and a sixteenth wide, with a number for what is in
+each, and takes a movement only if the cells that changed are found again that far away and no other movement explains as much. Bars, side bars and films are told
+apart by the same numbers. What it can't prove it says, and joins nothing (`Tests/pages.swift` scrolls through pages of all kinds: some may be given up, none may be wrong); `Roll` keeps the page in a file that has no name, not in memory. Reading, recording and making a GIF run
+in a program of their own (the same one with `--job`), so that the memory goes when they end, and a recording is whole even if Mint quits: it is put in its place at
+the next start. A GIF is written picture by picture (`Gif.Strip`), only the part that changed: macOS's own writer keeps all of them until the end, 3.4 GB for 90 seconds; this one stays under 150 MB. macOS makes its text reader ready once for every new program, which takes up to a minute, so `Ready` has
+it done in the background after an install or an update. What was drawn and isn't in a file when the app has to end goes to such a program too (`Late`): a long page takes longer to
+save than there is left. A file whose picture was also copied carries `app.heymint.copied`, so that Mint Clipboard and Mint Drops keep it once. At rest: 10 MB, no timer.
+
 **Mint Touch** (`mint-apps/touch`) has two senses. `Pad` gets the fingers from macOS's private MultitouchSupport, and `Strokes` decides what they do:
 a slide counts only if it begins in the strip along an edge and goes along it, with one finger, not while typing or pressing. `Hold`
 listens to macOS's events only during a slide or a tap in a corner, so that the pointer stays where it is and the tap's click can be given

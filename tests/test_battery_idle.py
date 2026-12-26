@@ -470,3 +470,56 @@ def test_the_screenshot_folder_is_read_without_a_process(monkeypatch):
     import subprocess
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("no `defaults` process"))
     assert clip_tools._save_folder().is_dir()
+
+
+def test_a_shot_that_is_on_the_clipboard_too_is_kept_once_as_a_screenshot(monkeypatch, tmp_path):
+    """Mint Shots saves a picture and copies it, the same bytes: one row, whichever is seen first, and "the last screenshot" finds it."""
+    import ctypes
+
+    from PIL import Image
+    folder = tmp_path / "Desktop"
+    folder.mkdir()
+
+    def shot(name, colour, marked=True):
+        path = folder / name
+        Image.new("RGB", (4, 4), colour).save(folder / ".new", "PNG", dpi=(144, 144))
+        if marked:
+            assert ctypes.CDLL(None).setxattr(str(folder / ".new").encode(), b"app.heymint.copied", b"1", ctypes.c_size_t(1), ctypes.c_uint32(0), 0) == 0
+        (folder / ".new").rename(path)
+        return path.read_bytes()
+
+    def look():
+        clip_tools._folder_seen.update(checked=0.0, stamp=None)
+        clip_tools._screenshots_saved()
+
+    def copied(png):
+        clip_tools._remember({"kind": "image", "png": png, "label": "image 4x4"})
+    monkeypatch.setattr(clip_tools, "STORE", tmp_path / "clipboard")
+    monkeypatch.setattr(clip_tools, "HISTORY", [])
+    monkeypatch.setattr(clip_tools, "_loaded", True)
+    monkeypatch.setattr(clip_tools, "_pending_label", {})
+    monkeypatch.setattr(clip_tools, "_wanted", lambda entry: True)
+    monkeypatch.setattr(clip_tools, "_save_folder", lambda: folder)
+    monkeypatch.setattr(clip_tools, "_folder_seen", {"since": time.time() - 60, "names": set(), "checked": 0.0})
+    rows = lambda: [(h["kind"], h["source"], h.get("file", "").rsplit("/", 1)[-1]) for h in clip_tools.HISTORY]  # noqa: E731
+
+    shot("Screenshot one.png", "red", marked=False)                      # macOS's own
+    look()
+    copied(shot("Screenshot two.png", "blue"))                           # the clipboard is seen first, and a text is copied after it
+    clip_tools._remember({"kind": "text", "text": "later", "label": "later"})
+    look()
+    expected = [("text", "you", ""), ("image", "screenshot", "Screenshot two.png"), ("image", "screenshot", "Screenshot one.png")]
+    assert rows() == expected
+    three = shot("Screenshot three.png", "green")                        # ... or the file
+    look()
+    copied(three)
+    assert rows() == [("image", "screenshot", "Screenshot three.png"), *expected]
+    copied(shot("Screenshot three.png", "black"))                        # drawn on, saved and copied again: the newest is the last screenshot
+    look()
+    look()
+    assert [row[1] for row in rows()] == ["screenshot", "screenshot", "you", "screenshot", "screenshot"]
+    for marked, colour, old in ((False, "red", "one"), (True, "blue", "two")):       # the same thing again, long after: a new screenshot
+        next(h for h in clip_tools.HISTORY if h.get("file", "").endswith(f"{old}.png"))["at"] -= 3600
+        shot(f"Screenshot {old} again.png", colour, marked)
+        look()
+        assert rows()[0][2] == f"Screenshot {old} again.png" and time.time() - clip_tools.HISTORY[0]["at"] < 60 and len(rows()) == 5

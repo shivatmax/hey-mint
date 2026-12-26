@@ -99,7 +99,7 @@ final class Shots: NSObject {
 
     /// macOS marks its screenshots, whatever they are called in the user's language; other apps' go by their name. Not an old one that was moved here.
     nonisolated static func isShot(_ path: String, _ name: String) -> Bool {
-        guard age(path) < 600 else { return false }
+        guard age(path) < 600, getxattr(path, "app.heymint.copied", nil, 0, 0, 0) <= 0 else { return false }          // (Mint Shots put this one on the clipboard too)
         if getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0) > 0 { return true }
         return name.range(of: "^(Screenshot|Screen Shot|CleanShot|Shottr|SCR-)", options: .regularExpression) != nil
     }
