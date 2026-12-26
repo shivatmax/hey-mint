@@ -61,6 +61,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -302,7 +303,7 @@ SEARCH = [
     ("mint_apps", "make_own", "Mint apps ▸ Make your own", "make build create own app develop guide"),
     ("shortcuts", "", "Shortcuts ▸ Keyboard shortcuts", "shortcut shortcuts hotkey keys keyboard"),
     ("shortcuts", "shortcuts", "Shortcuts ▸ Apple Shortcuts", "apple shortcuts"),
-    ("files", "", "Mint Files ▸ File actions", "file files wheel finder pdf convert"),
+    ("files", "", "Mint Files ▸ File actions", "file files wheel finder pdf convert zip shrink smaller merge right-click"),
     ("accounts", "google", "Accounts ▸ Gmail, Calendar, Meet", "google gmail calendar meet mail"),
     ("accounts", "telegram", "Accounts ▸ Telegram", "telegram phone remote"),
     ("accounts", "email", "Accounts ▸ Email control", "email control remote"),
@@ -439,11 +440,32 @@ def page_for(key: str | None) -> str:
     return ADDED + key if settings_apps.known(ADDED + key) is not None else "general"
 
 
+def search_words(text: str) -> list[str]:
+    return re.findall(r"[\w']+", (text or "").lower())
+
+
+def search_score(words: list[str], hay: str, label: str) -> int:
+    """How well `hay` fits what was typed (0 = a word isn't in it). `label`: the part of it that counts more."""
+    tokens, label_tokens, hay = search_words(hay), search_words(label), hay.lower()
+    score = 0
+    for word in words:
+        if word in tokens:
+            score += 4
+        elif any(t.startswith(word) for t in tokens):
+            score += 3
+        elif word in hay:
+            score += 1
+        else:
+            return 0
+        if any(t.startswith(word) for t in label_tokens):
+            score += 2
+    return score
+
+
 def search(query: str, limit: int = 12) -> list[tuple[str, str, str]]:
     """Settings search: [(page, anchor, label)], best first. Every word typed must be found (at the start of a word
     of the entry, or inside one); a match at a word's start, and in the label, counts more."""
-    import re
-    words = [w for w in re.findall(r"[\w']+", (query or "").lower()) if w]
+    words = search_words(query)
     if not words:
         return []
     found = []
@@ -452,22 +474,7 @@ def search(query: str, limit: int = 12) -> list[tuple[str, str, str]]:
     for order, (page, anchor, label, keys) in enumerate(SEARCH + settings_apps.search_rows()):
         if label in RESTING_LABELS and not prefs.assistant() or label == NOTCH_LABEL and not prefs.get("notch_mode"):
             continue
-        hay = f"{label} {titles.get(page, '')} {keys}".lower()
-        tokens = re.findall(r"[\w']+", hay)
-        label_tokens = re.findall(r"[\w']+", label.lower())
-        score = 0
-        for word in words:
-            if word in tokens:
-                score += 4
-            elif any(t.startswith(word) for t in tokens):
-                score += 3
-            elif word in hay:
-                score += 1
-            else:
-                score = 0
-                break
-            if any(t.startswith(word) for t in label_tokens):
-                score += 2
+        score = search_score(words, f"{label} {titles.get(page, '')} {keys}", label)
         if score:
             found.append((-score, order, page, anchor, label))
     found.sort()
@@ -5157,7 +5164,7 @@ class SettingsWindow:
             for window, owner in pairs:
                 first = window.firstResponder() if window is not None else None
                 if isinstance(first, AppKit.NSTextView) and (first.isFieldEditor() or first.isEditable()) and \
-                        first.delegate() is not getattr(self, "_search_field", None) and \
+                        first.delegate() not in (getattr(self, "_search_field", None), getattr(self, "_apps_field", None)) and \
                         time.monotonic() - owner.__dict__.get("_typed_at", -1e9) < TYPING_PAUSE:
                     return True                  # a field has focus and the user typed in it a moment ago
             return False
@@ -5364,6 +5371,9 @@ class SettingsWindow:
             page = page or want
         if page:
             self.page_key = page_for(page)
+            if self.page_key == "mint_apps":       # (all of them, not what was looked for before)
+                from mint.ui import settings_apps_find
+                settings_apps_find.everything(self)
         if self.window is not None:
             self.refresh()
             self._front()
@@ -5422,10 +5432,23 @@ class SettingsWindow:
         if tabs:
             self._tabs(content, tabs, SIDEBAR + PAD, H - 98, body_w - 2 * PAD - 4)
             body_h -= 38
+        if self.page_key == "mint_apps":
+            from mint.ui import settings_apps, settings_apps_find
+            settings_apps_find.field(self, content, W - PAD - 4, H - 57)
+            settings_apps_find.bar(self, content, SIDEBAR + PAD, H - 98, body_w - 2 * PAD - 4, settings_apps.items(self))
+            body_h -= settings_apps_find.BAR_H
         scroll = AppKit.NSScrollView.alloc().initWithFrame_(AppKit.NSMakeRect(SIDEBAR, 0, body_w, body_h))
         scroll.setHasVerticalScroller_(True)
         scroll.setAutohidesScrollers_(True)
         scroll.setDrawsBackground_(False)
+        self._fill_page(scroll)
+        content.addSubview_(scroll)
+        self._scroll = scroll
+        self.window.setContentView_(content)
+
+    def _fill_page(self, scroll) -> None:
+        body_w, body_h = scroll.frame().size.width, scroll.frame().size.height
+        others = set(self._handlers)
         doc = _SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, body_w, 10))
         column = _SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(PAD, 8, body_w - 2 * PAD, 10))
         doc.addSubview_(column)
@@ -5433,9 +5456,17 @@ class SettingsWindow:
         column.setFrame_(AppKit.NSMakeRect(PAD, 8, body_w - 2 * PAD, page.y))
         doc.setFrame_(AppKit.NSMakeRect(0, 0, body_w, max(page.y + 24, body_h)))
         scroll.setDocumentView_(doc)
-        content.addSubview_(scroll)
-        self._scroll = scroll
-        self.window.setContentView_(content)
+        self._page_handlers = set(self._handlers) - others
+
+    def redraw_page(self) -> None:
+        """What scrolls, from the top: the window's title, sidebar and bar stay as they are (and a field in them its cursor)."""
+        if self.window is None or self._scroll is None:
+            return
+        for key in self.__dict__.get("_page_handlers", ()):
+            self._handlers.pop(key, None)
+        self._fill_page(self._scroll)
+        self._scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, 0))
+        self._scroll.reflectScrolledClipView_(self._scroll.contentView())
 
     def _tabs(self, view, tabs, x: float, y: float, w: float) -> None:
         """Two pages under one name: which one shows."""
@@ -5513,6 +5544,9 @@ class SettingsWindow:
         self._query = ""
         if getattr(self, "_search_field", None) is not None:
             self._search_field.setStringValue_("")
+        if key == "mint_apps":                        # (all of it, not what was looked for there before)
+            from mint.ui import settings_apps_find
+            settings_apps_find.everything(self)
         self.select(key, anchor=anchor)
 
     def _side_scroll(self, view) -> None:
@@ -5662,6 +5696,9 @@ class SettingsWindow:
         cancel_recording()
         self.page_key = page_for(ANCHOR_PAGES.get(anchor, key) if anchor else key)
         self._reveal = anchor
+        if anchor and self.page_key == "mint_apps":
+            from mint.ui import settings_apps_find
+            self._reveal = settings_apps_find.reveal(self, anchor)
         if anchor in ("telegram", "email"):
             self._opened.add(anchor)
         self.refresh()
@@ -5676,17 +5713,17 @@ class SettingsWindow:
         pending, landed = self.__dict__.pop("_pending_scroll", (0.0, 0.0))
         if keep_scroll and abs(y - landed) < 1.0:     # a rebuild while the page was still loading (and nobody scrolled since)
             y = max(y, pending)
-        field = getattr(self, "_search_field", None)
-        first = self.window.firstResponder()
-        searching = field is not None and first is not None and first == field.currentEditor()
+        from mint.ui import settings_apps_find
+        field = settings_apps_find.in_field(self, self.window.firstResponder())
+        at = field.currentEditor().selectedRange() if field is not None else None
         self._handlers.clear()
         self._ended_handlers.clear()
         self._fill()
-        if searching:                                 # typing in the search field carries on
+        if field is not None and field.window() is self.window:      # typing in a search field carries on, where it was
             self.window.makeFirstResponder_(field)
             editor = field.currentEditor()
             if editor is not None:
-                editor.setSelectedRange_((len(str(field.stringValue())), 0))
+                editor.setSelectedRange_(at)
         if self._reveal and self._reveal in self._anchors:          # select(page, anchor=…): there, once built
             y, self._reveal = max(1.0, self._anchors[self._reveal]), ""
         if y and self._scroll is not None:
@@ -5716,6 +5753,8 @@ class SettingsWindow:
         self._scroll = self._side = self._sidebar_items = self._sidebar_foot = self._search_field = self._advanced_control = None
         self._query = ""
         self._free_wanted, self._free_waiting, self._typed_at = [], False, -1e9     # a reopened window starts clean
+        from mint.ui import settings_apps_find
+        settings_apps_find.forget(self)
         from mint.ui import settings_sheets
         sheet = settings_sheets.current()
         if sheet is not None and sheet.parent is self:

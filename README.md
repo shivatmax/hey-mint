@@ -86,6 +86,7 @@ convert it or zip it, right there.
 
 Small apps that stay out of Hey Mint until you click Install, in **Settings ▸ Mint apps ▸ Get more**. They are free, each one is
 reviewed first, and one that is off uses no memory. They update themselves, and the ones you **pin** stay in the sidebar.
+Search them by what you want to do, or show one kind at a time.
 Dictation, Meetings, Clipboard and Files come with Hey Mint.
 
 **Rather type than talk?** Turn off **Voice** in Settings ▸ General: nothing listens any more, and the notch and the chat stay.

@@ -17,6 +17,7 @@
     "The windows of each app while you use ⌘Tab",
     "Close or minimise a window from its picture"
   ],
+  "kind": "windows",
   "symbol": "rectangle.on.rectangle",
   "tint": "#7A6CF0",
   "author": "Hey Mint",

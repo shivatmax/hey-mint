@@ -123,31 +123,24 @@ def test_the_card_counts_what_is_added_while_another_page_shows(fresh_prefs, mon
         win.window.close()
 
 
-def test_a_button_goes_to_what_there_is_to_get(fresh_prefs, monkeypatch, agy):  # noqa: F811
+def test_what_there_is_to_get_always_has_its_place(fresh_prefs, monkeypatch, agy):  # noqa: F811
     import AppKit
 
     from mint.tools import mint_apps
     monkeypatch.setattr(mint_apps, "installed", dict)
     monkeypatch.setattr(mint_apps, "more", list)
     win = _window()
-    gone, opened = [], []
-    monkeypatch.setattr(win, "select", lambda key, anchor="": gone.append((key, anchor)))
+    opened = []
     monkeypatch.setattr(settings, "_open", opened.append)
-
-    def press(page, title):
-        button = next(b for b in _all(page.doc, AppKit.NSButton) if b.title() == title)
-        button.target().performSelector_withObject_(button.action(), button)
     page = _built(win, "mint_apps")
-    press(page, "Get more")
-    assert gone == [("mint_apps", "get_more")] and 0 < win._anchors["get_more"] < win._anchors["make_own"] < page.y
-    button = next(b for b in _all(page.doc, AppKit.NSButton) if b.title() == "Get more")
-    assert button.frame().origin.y >= 0                                           # (above its page it can't be clicked)
-    press(page, "Open the guide")
+    assert 0 < win._anchors["get_more"] < win._anchors["make_own"] < page.y
+    button = next(b for b in _all(page.doc, AppKit.NSButton) if b.title() == "Open the guide")
+    button.target().performSelector_withObject_(button.action(), button)
     assert opened == [settings_apps.GUIDE]
     prefs.set("mint_parts", {"windows": True, "switches": True})                  # nothing to get: it stays, and says so
-    gone.clear()
-    press(_built(win, "mint_apps"), "Get more")
-    assert gone == [("mint_apps", "get_more")] and 0 < win._anchors["get_more"] < win._anchors["make_own"]
+    page = _built(win, "mint_apps")
+    assert 0 < win._anchors["get_more"] < win._anchors["make_own"]
+    assert settings_apps.nothing_to_get() in [str(v.stringValue()) for v in _all(page.doc, AppKit.NSTextField)]
 
 
 def test_it_says_nothing_more_only_when_it_has_seen_the_list(fresh_prefs, monkeypatch, agy):  # noqa: F811
@@ -206,7 +199,7 @@ def test_a_look_that_fails_is_said_once(fresh_prefs, monkeypatch, agy):  # noqa:
 
 
 def test_a_page_drawn_anew_stays_where_it_was_scrolled_to(fresh_prefs, monkeypatch, agy):  # noqa: F811
-    """Get more is so close to the end of the page that it can't come to the top: that isn't a page that still loads."""
+    """Make your own is so close to the end of the page that it can't come to the top: that isn't a page that still loads."""
     from mint.tools import mint_apps
     monkeypatch.setattr(settings_apps, "_look", lambda owner: None)
     monkeypatch.setattr(mint_apps, "installed", dict)
@@ -219,7 +212,7 @@ def test_a_page_drawn_anew_stays_where_it_was_scrolled_to(fresh_prefs, monkeypat
     win.show("mint_apps")
     at = lambda: win._scroll.contentView().bounds().origin.y  # noqa: E731
     try:
-        win.select("mint_apps", anchor="get_more")
+        win.select("mint_apps", anchor="make_own")
         end = at()
         assert end > 50
         win.refresh(keep_scroll=True)

@@ -501,7 +501,9 @@ Settings is drawn from its `app.json` (`settings_apps.app_page`). The card above
 (`settings_apps.front_card`) counts what is there from the files alone. Under it come `settings.SIDE_ROWS` and the pinned apps
 (`settings_apps.pins`, setting `mint_apps_pinned`), which scroll when there are many. At the bottom, always in sight, are the
 blocks: `SIDE_BLOCKS` and `SIDE_FOOT`. `settings.TABS` puts two pages under one name (Voice: Listening and Speaking). The welcome window's `extras` page offers the same apps
-with the same pictures, and asks for the list too. New versions go in from the loop that updates Mint (`updater.start` ▸
+with the same pictures, and asks for the list too. The search, the views and the kinds above the tiles are in
+`mint.ui.settings_apps_find`: they draw only what is below them again (`SettingsWindow.redraw_page`), so typing is never interrupted.
+An app's kind (`mint_apps.KINDS`) is in its `app.json` or in `own_apps`; for one that doesn't say, the list's word counts. New versions go in from the loop that updates Mint (`updater.start` ▸
 `mint_apps.keep_up`, once a minute, no thread of its own): the list is fetched when the one on disk is 12 hours old, and an app is
 replaced after 3 minutes without input, with nothing being recorded, and only if its program has no child process (a job it
 started), asked before the download and again before the swap. A failure waits 1, 4, then 12 hours; a version with a new permission is left for the Update button. Settings:

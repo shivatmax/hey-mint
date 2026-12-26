@@ -16,6 +16,7 @@
     "Everything is forgotten after 2 minutes, or 1, 5 or 10",
     "Works from the keyboard too"
   ],
+  "kind": "files",
   "symbol": "drop.fill",
   "tint": "#22B58A",
   "author": "Hey Mint",

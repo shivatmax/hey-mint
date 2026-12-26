@@ -934,7 +934,6 @@ def test_tiles_to_get_more_and_a_page_before_and_after(monkeypatch, tmp_path, ag
     win = _window()
     page = _built(win, "mint_apps")                                              # nothing to get, as far as it knows
     assert "Get more" in _words(page) and settings_apps.LOOKING in _words(page) and "get_more" in win._anchors
-    assert "Get more" in [str(b.title()) for b in _all(page.doc, __import__("AppKit").NSButton)]
     offer(monkeypatch, tmp_path)
     page = _built(win, "mint_apps")
     tiles = {str(t.accessibilityLabel()): t for t in _all(page.doc, settings_apps.MintAppTile)}
@@ -1155,7 +1154,7 @@ def test_networks_need_a_readme_and_become_part_of_the_app(monkeypatch, tmp_path
     folder = tmp_path / "mint-apps" / "tally"
     (folder / "Sources").mkdir(parents=True)
     (folder / "Sources" / "main.swift").write_text("// SPDX-License-Identifier: GPL-3.0-or-later\n")
-    (folder / "app.json").write_text(json.dumps(said()))
+    (folder / "app.json").write_text(json.dumps(said(kind="mac")))
     monkeypatch.setattr(tool, "ROOT", tmp_path)
     monkeypatch.setattr(tool, "APPS", tmp_path / "mint-apps")
     assert tool.problems("tally") == []

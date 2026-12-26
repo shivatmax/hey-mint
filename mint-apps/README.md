@@ -38,6 +38,7 @@ You need a Mac with Apple silicon, Xcode (or its Command Line Tools), Hey Mint i
   "text": "Press the shortcut and a little hello shows in the middle of the screen.",
   "privacy": "It sees nothing and sends nothing.",
   "words": "hello hi greeting",
+  "kind": "mac",
   "features": ["A hello whenever you need one"],
   "symbol": "hand.wave",
   "tint": "#E8833A",
@@ -114,6 +115,7 @@ were made, and a `LICENSES.txt` (free ones only). They are compiled into the app
 | `name`, `about` | Its name (24 characters at most) and one line for its tile (about 38 fit; a test looks whether yours does) |
 | `text`, `features`, `privacy` | For its page: a few sentences, a list of what it does (each fits one line: about 60 characters), and what happens to what it sees |
 | `words` | Words people may look for it by, in Settings' search and by voice |
+| `kind` | What it is for, in the menu above the tiles: `"windows"` (Windows & desktop), `"files"` (Files & clipboard), `"voice"` (Voice & calls), `"pictures"` (Pictures & video) or `"mac"` (Mac controls). Changing it needs no new version |
 | `version` | `1.0.0`. **A change reaches people only when this goes up.** Then it goes in by itself while they are away |
 | `api` | `1` |
 | `mint`, `macos` | The oldest Mint and macOS it works with |

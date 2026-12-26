@@ -17,6 +17,7 @@
     "The camera is off while you work",
     "After a few wrong tries, or three days, it wants your password"
   ],
+  "kind": "mac",
   "symbol": "faceid",
   "tint": "#3BB08F",
   "author": "Hey Mint",
