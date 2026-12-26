@@ -37,7 +37,8 @@ else
     rm -rf "$BACKUP" && cp -R "$RUNTIME/mint" "$BACKUP"
   fi
   date > "$MARK"                             # before copying: a copy cut short can still be undone
-  rsync -a --exclude '__pycache__' mint/ "$RUNTIME/mint/"
+  # --delete: what another checkout brought and this one doesn't have must not stay behind as half a feature.
+  rsync -a --delete --exclude '__pycache__' --exclude '/.dev-install' mint/ "$RUNTIME/mint/"
   date > "$MARK"
   echo "Copied mint/ into $RUNTIME/mint (the app's own code is in mint.backup)."
 fi

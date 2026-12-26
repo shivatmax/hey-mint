@@ -12,7 +12,7 @@ class Week(kit.Widget):
     about = "The days of your week, and what is on under them."
     group = "Work"
     sizes = ("2x2", "1x2", "2x3", "1x3", "3x2")
-    every = 30.0                                        # (only whether Mint may see the calendar: the view reads its events itself)
+    every = 5.0                                         # (only whether Mint may see the calendar: the view reads its events itself)
 
     def allowed(self):
         from mint.ui import notch_calendar

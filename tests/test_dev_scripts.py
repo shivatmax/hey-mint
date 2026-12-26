@@ -28,7 +28,10 @@ def test_dev_install_twice_then_undo_gives_back_the_apps_own_code(tmp_path):
     script = ROOT / "scripts/dev_install.sh"
     for _ in range(2):
         subprocess.run([str(script)], env=env, check=True, capture_output=True)
-    assert (runtime / "__init__.py").exists()                     # the checkout's code is in
+        assert (runtime / "__init__.py").exists() and (runtime / ".dev-install").exists()                     # the checkout's code is in
+        assert not (runtime / "shipped.py").exists() and not (runtime / "widgets/other").exists()             # and nothing else
+        (runtime / "widgets/other").mkdir()                       # (what another checkout has and this one doesn't)
+        (runtime / "widgets/other/__init__.py").write_text("half a feature")
     subprocess.run([str(script), "--undo"], env=env, check=True, capture_output=True)
     assert (runtime / "shipped.py").read_text() == "the app's own code"
     assert not (runtime / "__init__.py").exists()

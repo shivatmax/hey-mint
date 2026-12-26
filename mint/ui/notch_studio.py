@@ -53,6 +53,7 @@ UNDO = 60
 NO_ROOM = {"calendar": "There is no room for your calendar with these. Take one off, then add Your week.",
            "battery": "There is no room for the battery with these. Take one off, then add Battery."}
 FULL_HOME = "Home is full. Take something off, or make it wider."
+FULL_BEFORE = "No room with the widgets you had here before. See them with Beside {}: Widgets you pick."
 SWITCHES = {"boards": "Boards in the notch", "apps": "Follow the app I use"}
 OFF = {"boards": ("Your boards are off", "The notch shows Home, without the tab for boards. What you made is kept."),
        "apps": ("The notch doesn’t follow your apps", "Home is the same with every app. Turned on, it shows the sound with Spotify, your agents with the Terminal, and so on.")}
@@ -1159,15 +1160,20 @@ class Studio:
 
     def put_on(self, widget, at: int | None = None) -> None:
         from mint.ui import notch
-        now, self.ring, left_out = self.now, "", ""
+        now, self.ring, left_out, was = self.now, "", "", ""
         if self.at_home and now["side"] != "widgets":       # the first one of the user's: with what was there, not the usual ones
             was = notch.beside(now["side"])
             (now, kept), at = home.with_widgets(now, was, widget), None
             left_out = "" if kept else NO_ROOM[was]
-        board, ident = boards.add(now, widget, at)
+        board, ident = (home if self.homely else boards).add(now, widget, at)
+        if was and home.AS_WIDGET.get(was) == widget.id and not home.fits(board):
+            board, ident = home.add(now, widget, 0)         # (what was beside Mint, as a widget: where it was)
         if self.homely and ident and not home.fits(board):
+            if left_out or was and home.AS_WIDGET.get(was) == widget.id:         # nothing comes, so nothing goes
+                self.hint.setStringValue_(FULL_BEFORE.format(prefs.name()))
+                return
             self.change_board(now)                          # (what fills it shows, if it didn't)
-            self.hint.setStringValue_(left_out or FULL_HOME)
+            self.hint.setStringValue_(FULL_HOME)
             return
         if not ident:
             self.hint.setStringValue_(f"A board holds {boards.MOST_ITEMS} widgets. Make another board for more.")

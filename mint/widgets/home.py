@@ -71,6 +71,29 @@ def own_items() -> list[dict]:
     return now()["items"] if isinstance(kept, dict) and isinstance(kept.get("items"), list) else []
 
 
+def _sizes(widget) -> tuple:
+    """The sizes a widget can come in when it is added: the first that suits."""
+    return ("2x2", "1x2") if widget.id == "week" else widget.sizes[:1]
+
+
+def _on_top(home: dict, ident: str) -> bool:
+    """Does it begin in the first row, beside Mint?"""
+    return any(item["id"] == ident and row == 0 for item, _, row, _, _ in boards.pack(home["items"], home["cols"], MINT))
+
+
+def add(home: dict, widget, at: int | None = None) -> tuple[dict, str]:
+    """As boards.add, in the size that has room here: rather smaller beside Mint than under it. (None has: its usual size, too much
+    for this Home.)"""
+    under = None
+    for size in _sizes(widget):
+        new, ident = boards.add(home, widget, at, size)
+        if ident and fits(new):
+            if _on_top(new, ident):
+                return new, ident
+            under = under or (new, ident)
+    return under or boards.add(home, widget, at)
+
+
 def with_widgets(home: dict, shown: str, adding) -> tuple[dict, bool]:
     """Home when its first widget (`adding`) is added: what was beside Mint (`shown`, a side) stays, as a widget before the user's
     others. -> (that Home, without the one that is added; False when there is no room for what was there)."""
@@ -79,12 +102,19 @@ def with_widgets(home: dict, shown: str, adding) -> tuple[dict, bool]:
     widget = widgets.get(AS_WIDGET.get(shown, ""))
     if widget is None or widget.id in (adding.id, *(i["w"] for i in new["items"])):
         return new, True
-    for size in ("2x2", "1x2") if widget.id == "week" else widget.sizes[:1]:
+    under = alone = None
+    for size in _sizes(widget):
         with_it, ident = boards.add(new, widget, 0, size)
-        both, other = boards.add(with_it, adding)
+        if ident and fits(with_it):
+            alone = alone or with_it
+        both, other = add(with_it, adding)
         if ident and other and fits(both):
-            return with_it, True
-    return new, False
+            if _on_top(both, ident):
+                return with_it, True
+            under = under or with_it                                    # (rather smaller beside Mint than under it)
+    if under is None and alone is not None and not fits(add(new, adding)[0]):
+        return alone, True                                              # (no room for the new one anyway: then what was there stays)
+    return under or new, under is not None
 
 
 def seen(home: dict) -> list[str]:
