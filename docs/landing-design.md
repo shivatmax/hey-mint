@@ -16,7 +16,7 @@ the letters in the footer all follow it. The big notches also have the concave e
 
 There is one Mint on the page. It sits in the hero, slips into the small notch under the bar when you scroll, and flies
 out to point, number, click and come home. What it understands is the `KNOWS` list in `landing.js`: plain patterns,
-nothing is sent anywhere. The page asks before it opens another site or starts a download, like the app does.
+nothing is sent anywhere. The Install buttons copy the line for Terminal and say what to do with it (`assets/install.js`); the app as a file is a link in that box. The page asks before it opens another site or starts a download, like the app does.
 
 ## Colour
 
@@ -25,11 +25,11 @@ nothing is sent anywhere. The page asks before it opens another site or starts a
 | `--ground`, `--ink`, `--tile` | `#F3F6F8`, `#0B1114`, `#E2E9EE` | the page, text, quiet tiles |
 | `--black` | `#000` | the notch, wherever it is, and nothing else large |
 | `--field-mint`, `--field-pale` | `#5FE0CF`, `#BFF3EA` | hero, price; what Mint itself does ("Do it", "Yes") |
-| `--field-sun` | `#FFD166` | **Download, always**, and the stage behind a notch |
+| `--field-sun` | `#FFD166` | **Install, always**, and the stage behind a notch |
 | `--field-rose` | `#FF9DC0` | meeting notes, music; small doses |
 | `--field-deep` | `#0B4B46` | the crew, making an add-on, the call to your Mac |
 
-- Download is yellow in the bar, the hero and the welcome window. Never set it in mint: it disappears into the hero.
+- Install is yellow in the bar and the welcome window; “Or download it” is black, the second choice. Never set it in mint: it disappears into the hero.
 - Whole sections change colour; nothing fades into anything. No gradients (the orb is the exception), no shadows on
   things at rest, no hairlines, no glass.
 - Dark is the same page with the tokens in `[data-theme=dark]`. Light is the default; the visitor's choice is kept.

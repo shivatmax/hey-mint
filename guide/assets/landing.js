@@ -262,10 +262,10 @@
     [/\b(lights?|lamp)\b.*\b(off|out)\b|\b(off|out)\b.*\b(lights?|lamp)\b|\b(dark|night)\b(?! shift)/, async () => { if (isDark()) { say('Already dark.'); return; } theme('dark'); say('Lights off. Say “lights on” to undo that.'); emote('sleepy'); }],
     [/\b(lights?|lamp)\b.*\bon\b|\bon\b.*\b(lights?|lamp)\b|\blight mode\b|\bbright/, async () => { theme('light'); say('Lights on.'); emote('cool'); }],
     [/^undo/, async () => { theme(isDark() ? 'light' : 'dark'); say('Undone.'); }],
-    [/(where|find|show me|point).*(download|get it|install button)/, at_('.bezel [data-download]', 'Right there, top right.')],
+    [/(where|find|show me|point).*(download|get it|install button)/, at_('.bezel [data-install]', 'Right there, top right.')],
     [/(where|find|show me|point).*(star|github)/, at_('.bezel [data-star]', 'Up there. It would make my day.')],
     [/copy (the |this )?(install |terminal )?(command|line|script)|install (command|line|script)|\bterminal\b|\bcurl\b/, async () => { say('Here. I copied the line for Terminal.'); const b = $('[data-copy]'); if (await pointAt(b)) b.click(); }],
-    [/^(please )?((click|press|tap|hit) )?(on )?(the )?(download|get|install)\b/, async () => { say('On it.'); await press($('.bezel [data-download]')); }],
+    [/^(please )?((click|press|tap|hit) )?(on )?(the )?(download|get|install)\b/, async () => { say('On it.'); await press($('.bezel [data-install]')); }],
     [/\bstar\b|like you|github|source|code is/, async () => { say('That\'s kind.'); emote('love'); await press($('.bezel [data-star]')); }],
     [/\b(dance|tricks?|perform|sing|fun)\b|(put on|do|give).*show|^show( ?time)?$/, async () => { const mine = ++run; say('Everybody out!'); await bring($('.playground')); await goHome(); if (mine !== run) return; emote('dance'); window.MintCrew?.show(); }],
     [/crew|critters?|astra|luna|sage|cody|background|agents?/, at_('.crew h2', 'Here they are. Poke one.', 'start')],
@@ -430,16 +430,10 @@
   $('.welcome').addEventListener('submit', e => e.preventDefault());
 
   // ---------- download, copy, film ----------
-  // Straight to the disk image. GitHub is asked for its address only when someone reaches for the button.
+  // (install.js has the Install buttons, and finds the disk image)
   const links = $$('[data-download]'), onMac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2;
-  let asked;
-  const resolve = () => asked ||= fetch('https://api.github.com/repos/shivatmax/hey-mint/releases/latest').then(r => r.json()).then(r => {
-    const dmg = r.assets?.find(a => a.name.endsWith('.dmg'))?.browser_download_url;
-    if (/^https:\/\/github\.com\/shivatmax\/hey-?mint\//.test(dmg)) links.forEach(a => { a.href = dmg; });
-  }).catch(() => {});
-  if (!onMac) $$('.hero-get .btn,.welcome .btn').forEach(a => { a.textContent = 'Send this to my Mac'; a.dataset.share = ''; });
+  if (!onMac) $$('.hero-get .btn').forEach(a => { a.textContent = 'Send this to my Mac'; a.dataset.share = ''; });
   links.forEach(a => {
-    if (onMac) ['pointerenter', 'focus'].forEach(t => a.addEventListener(t, resolve, {once: true}));
     a.addEventListener('click', async e => {
       if ('share' in a.dataset) {
         e.preventDefault();

@@ -107,3 +107,16 @@ def test_first_row_keeps_its_name_on_phones():
     css = (GUIDE / "assets/pages.css").read_text()
     rule = re.search(r"\.pg \.cmp tbody tr:first-child \.c1::before\{([^}]*)\}", css)
     assert rule and "content:attr(data-of)" in rule.group(1)
+
+
+@pytest.mark.parametrize("name", ["index", *NAMES])
+def test_the_install_buttons_have_somewhere_to_go_without_the_script(name):
+    """assets/install.js copies the line; without it a button goes to #get, where the line is. Both have the same line."""
+    page = built(name)
+    buttons = re.findall(r"<a [^>]*data-install[^>]*>", page)
+    assert len(buttons) == 2 and all('href="#get"' in b for b in buttons)
+    assert 'src="assets/install.js"' in page
+    script = (GUIDE / "assets/install.js").read_text()
+    line = re.search(r"LINE = '(.*?)'", script).group(1)
+    here = page[page.index('id="get"'):]
+    assert line == "".join(html.unescape(re.sub(r"<[^>]+>", "", re.search(r"<code>(.*?)</code>", here, re.S).group(1))))
