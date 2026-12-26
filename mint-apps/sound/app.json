@@ -1,0 +1,63 @@
+{
+  "id": "sound",
+  "name": "Mint Sound",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.13.0",
+  "macos": "14.4",
+  "about": "A volume of its own for every app",
+  "text": "Music quieter, the call louder. Click the sliders in the menu bar: every app that plays has one. Drag it, and only that app changes; past the mark it is louder than it can be by itself. Add Slack or Google Meet there and set them before they make a sound. Mint remembers it all. The first time, macOS asks whether Mint may record system audio: that is its name for changing an app's sound.",
+  "privacy": "Sound goes through Mint Sound on its way to your speakers only while its volume is changed; nothing is recorded or sent. If you add a website, it looks at the addresses of your browser's tabs while the browser plays, and keeps none.",
+  "credits": "After Smorza by rokoov and Fader by pantafive (both MIT). The way around macOS's own quieting during calls was found by Charlie Baker for FineTune. THIRD_PARTY.md names them.",
+  "words": "sound volume audio mixer website site tab meet youtube slack loud louder quiet quieter mute app apps per-app equalizer output speaker headphones airpods music call boost soundsource",
+  "features": [
+    "A slider for every app that plays, up to 150 %",
+    "Remembers each app's volume",
+    "Websites too: Google Meet, YouTube, or one you type",
+    "Mint's own voice too, in the same list",
+    "Play one app on the headphones, the rest on the speakers",
+    "Other apps get quieter during a call, if you like",
+    "By voice: “set Spotify to 30”"
+  ],
+  "kind": "mac",
+  "uses": ["microphone"],
+  "symbol": "slider.vertical.3",
+  "tint": "#E0567F",
+  "author": "Hey Mint",
+  "needs": [],
+  "voice": true,
+  "run": "MintSound",
+  "commands": [
+    {"key": "open", "title": "Show the volumes"},
+    {"key": "quieter", "title": "This app quieter"},
+    {"key": "louder", "title": "This app louder"},
+    {"key": "mute", "title": "This app silent, or not"},
+    {"key": "normal", "title": "Every app back to its own volume"},
+    {"key": "set", "title": "Set an app's volume", "takes": "the app and 0 to 150, quieter, louder, up by 10, mute, unmute or normal: set Spotify 30"}
+  ],
+  "widget": [
+    {"command": "open", "title": "Volumes", "symbol": "slider.vertical.3"},
+    {"command": "mute", "title": "Mute app", "symbol": "speaker.slash.fill"},
+    {"command": "quieter", "title": "Quieter", "symbol": "speaker.minus.fill"},
+    {"command": "louder", "title": "Louder", "symbol": "speaker.plus.fill"},
+    {"command": "normal", "title": "All normal", "symbol": "arrow.counterclockwise"},
+    {"switch": "calls", "title": "Calm in calls", "symbol": "phone.fill"}
+  ],
+  "settings": [
+    {"title": "The volumes", "note": "A browser makes one sound of all its tabs: while a website you added plays, the whole browser has its volume. Screen recorders hear an app twice while its volume isn't its own. Set it to 100 % before you record the screen with sound.", "rows": [
+      {"key": "mixer", "type": "button", "title": "A slider for every app", "label": "Open", "command": "open"},
+      {"key": "bar", "type": "switch", "title": "Show it in the menu bar", "default": true},
+      {"key": "keys_open", "type": "shortcut", "title": "Show the volumes", "command": "open", "default": "ctrl+option+m"}
+    ]},
+    {"title": "During a call", "rows": [
+      {"key": "calls", "type": "switch", "title": "Turn the other apps down", "default": false, "hint": "While an app plays and uses the microphone. They come back when the call ends."},
+      {"key": "calm", "type": "choice", "title": "How much is left of them", "default": "quiet", "options": [["half", "Half"], ["quiet", "A little"], ["silent", "Nothing"]]}
+    ]},
+    {"title": "The app in front", "note": "When the app in front makes no sound, these change the one that plays.", "rows": [
+      {"key": "keys_quieter", "type": "shortcut", "title": "Quieter", "command": "quieter", "default": ""},
+      {"key": "keys_louder", "type": "shortcut", "title": "Louder", "command": "louder", "default": ""},
+      {"key": "keys_mute", "type": "shortcut", "title": "Silent, or not", "command": "mute", "default": ""},
+      {"key": "keys_normal", "type": "shortcut", "title": "Every app back to its own volume", "command": "normal", "default": ""}
+    ]}
+  ]
+}

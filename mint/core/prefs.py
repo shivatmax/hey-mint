@@ -16,6 +16,7 @@ changes apply at once, shortcuts included.
       "cursor_effects": true,       sparks, ripples and highlights on screen
       "word_animation": true,       captions appear word by word
       "voice": true,                false = silent: replies are shown, not spoken
+      "voice_loudness": 1.0,        how loud Mint speaks: 0 to 1.5
       "mic": true,                  false = microphone off; type instead
       "shortcuts": {"toggle": "cmd+j", "close": ""},
       "listen_while_working": true, still hears you mid-task
@@ -155,6 +156,7 @@ DEFAULTS: dict = {
     "clipboard_size": "normal",         # normal / tall
     "clipboard_paused_until": 0,        # (time.time())
     "voice": True,
+    "voice_loudness": 1.0,              # how loud Mint speaks, 0..1.5 (voice/loudness.py; Mint Sound's row for Mint sets it too)
     "mic": True,
     # ⌘J opens the console and closes it again; Esc closes it too. "close" is
     # empty by default: ⌘H is macOS's Hide in every app, and a global hotkey

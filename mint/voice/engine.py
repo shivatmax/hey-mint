@@ -49,9 +49,9 @@ import weakref
 import AVFoundation as A
 import numpy as np
 
-from mint.core import config
+from mint.core import config, prefs
 from mint.voice import devices as audio_devices
-from mint.voice import plain_mic
+from mint.voice import loudness, plain_mic
 
 log = logging.getLogger("mint.voice.audio")
 
@@ -147,7 +147,12 @@ def _notification_center():
     return NSNotificationCenter.defaultCenter()
 
 
+LOUDNESS_LOOK = 0.2                    # s between two looks at how loud Mint should speak, while it does
+
+
 class VoiceAudio:
+    _ducked, _volume, _loudness_at, _loudness_looks = False, 1.0, 0.0, False
+    _volume_lock = threading.Lock()
     # Quiet bypass state (QUIET_FOR); class defaults too, for engines made without __init__ (tests).
     idle_ok = False
     bypassed = False
@@ -335,6 +340,8 @@ class VoiceAudio:
             self.engine = self.mic = plain_mic.PlainMic(in_id)
         self.out_engine = self.engine if want_vp else A.AVAudioEngine.alloc().init()
         self.player = A.AVAudioPlayerNode.alloc().init()
+        self._ducked = False
+        self._volume = 1.0                     # what the player was last set to: a new one is at 1
         self.out_engine.attachNode_(self.player)
         self.out_engine.connect_to_format_(self.player, self.out_engine.mainMixerNode(), self.play_format)
         if want_vp:
@@ -1133,6 +1140,7 @@ class VoiceAudio:
             if not self._played_since_start and self._speech_restarts:
                 self._speech_restarts = list(self._speech_restarts)[:-1]   # that start helped: not counted
             self._played_since_start = True
+        self._follow_loudness()
         if idle:
             # A short grace period, so gaps between streamed chunks are not idle.
             if self._idle_timer:
@@ -1289,8 +1297,12 @@ class VoiceAudio:
         samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768
         if samples.size == 0:
             return False
+        gain = loudness.gain()
+        self._set_volume(gain)
         if self.silent:
             samples[:] = 0                     # still played, so the timing (playing, idle) stays the same
+        elif gain > 1:
+            samples = loudness.boosted(samples, gain)          # (a player goes up to 1)
         buffer = A.AVAudioPCMBuffer.alloc().initWithPCMFormat_frameCapacity_(self.play_format, samples.size)
         buffer.setFrameLength_(samples.size)
         np.frombuffer(buffer.floatChannelData()[0].as_buffer(samples.size), dtype=np.float32)[:] = samples
@@ -1370,7 +1382,36 @@ class VoiceAudio:
         player = self.player if not self._deferred else None
         if player is None:                     # (or let go of: a call, a long rest)
             return
-        player.setVolume_(0.25 if on else 1.0)
+        self._ducked = on
+        self._set_volume(loudness.gain())
+
+    def _set_volume(self, gain: float) -> None:
+        """Heard at once, also in what is queued already (what is louder than 1 is in the samples: _schedule)."""
+        with self._volume_lock:                # (three threads come here: the session's, the loop's and voice-loudness)
+            volume = min(gain, 1.0) * (0.25 if self._ducked else 1.0)
+            player = getattr(self, "player", None)
+            if player is not None and volume != self._volume:
+                self._volume = volume
+                player.setVolume_(volume)
+
+    def _follow_loudness(self) -> None:
+        """While Mint speaks, somebody may move its slider in Mint Sound or Settings (another process): one look at the file's
+        date every LOUDNESS_LOOK s. On a thread of its own: this is the player's completion, which a rebuild waits for with the
+        build lock held, and a changed setting runs its listeners (the microphone's needs that lock)."""
+        now = time.monotonic()
+        if self._loudness_looks or now - self._loudness_at < LOUDNESS_LOOK:
+            return
+        self._loudness_at, self._loudness_looks = now, True
+        threading.Thread(target=self._look_at_loudness, daemon=True, name="voice-loudness").start()
+
+    def _look_at_loudness(self) -> None:
+        try:
+            prefs.check_file()
+            self._set_volume(loudness.gain())
+        except Exception:
+            log.debug("audio: the loudness couldn't be followed", exc_info=True)
+        finally:
+            self._loudness_looks = False
 
     def flush(self) -> None:
         """Stop speaking now: drop everything scheduled (the user cut in)."""

@@ -231,7 +231,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key>
   <string>Mint listens for its wake word on this Mac, and streams your voice to Gemini only after you say it.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Mint records a call's audio only when you click Record meeting, to write its transcript and notes.</string>
+  <string>Mint records a call's audio only when you click Record meeting. With Mint Sound it changes the volume of the apps you choose; that is not recorded.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Mint controls apps such as Notes, Mail and System Events when you ask it to.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>

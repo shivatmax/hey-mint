@@ -50,7 +50,7 @@
     ]},
     {"title": "Shortcuts", "rows": [
       {"key": "keys_quick", "type": "shortcut", "title": "Clean up quickly", "command": "quick", "default": "ctrl+option+l"},
-      {"key": "keys_free", "type": "shortcut", "title": "Free up memory", "command": "free", "default": "ctrl+option+m"},
+      {"key": "keys_free", "type": "shortcut", "title": "Free up memory", "command": "free", "default": "ctrl+option+q"},
       {"key": "keys_open", "type": "shortcut", "title": "Open Mint Clean", "command": "open", "default": ""},
       {"key": "keys_storage", "type": "shortcut", "title": "Show what fills the disk", "command": "storage", "default": ""},
       {"key": "keys_apps", "type": "shortcut", "title": "Uninstall an app", "command": "apps", "default": ""}

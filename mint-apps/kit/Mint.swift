@@ -15,13 +15,19 @@ protocol MintApp: AnyObject {
     func changed(_ settings: Settings)
     /// A command of app.json: by its shortcut (`keys`, such as "option+tab"), or by voice (`keys` is empty).
     func run(_ command: String, keys: String)
+    /// A command that `takes` words, by voice ("Spotify 30"). -> What it did, for the user ("FAILED: …" when it couldn't); nil: it doesn't know the command.
+    func asked(_ command: String, words: String) -> String?
+    /// Mint's own voice got another volume, or was switched on or off as a whole (nil): only for an app that says `"voice": true`.
+    func changed(voice: Voice?)
     /// Mint is about to end the app: put back what it changed.
     func stop()
 }
 
 extension MintApp {
     func changed(_ settings: Settings) {}
+    func changed(voice: Voice?) {}
     func run(_ command: String, keys: String) {}
+    func asked(_ command: String, words: String) -> String? { nil }
     func stop() {}
 }
 
@@ -34,11 +40,23 @@ struct Settings {
     func apps(_ key: String) -> [String] { values[key] as? [String] ?? [] }
 }
 
+/// Mint's own voice: 0 to 1.5, 1 is as usual. Silent: its replies are only shown ("Spoken replies" in its settings).
+struct Voice: Equatable {
+    var level = 1.0, silent = false
+    fileprivate init?(_ said: Any?) {
+        guard let said = said as? [String: Any] else { return nil }
+        (level, silent) = (said["level"] as? Double ?? 1, said["silent"] as? Bool ?? false)
+    }
+    init(level: Double = 1, silent: Bool = false) { (self.level, self.silent) = (level, silent) }
+}
+
 @MainActor
 final class Mint {
     private(set) var settings = Settings()
     /// What the assistant is called.
     private(set) var name = "Mint"
+    /// How loud Mint speaks. nil: its voice is switched off, or the app has no `"voice": true`.
+    private(set) var voice: Voice?
     /// A folder of the app's own. It goes when the app is removed.
     private(set) var data = FileManager.default.temporaryDirectory
     private let app: MintApp
@@ -65,6 +83,11 @@ final class Mint {
     func status(_ text: String, needs: [String] = []) { say(["type": "status", "text": text, "needs": needs]) }
     /// Open the app's page in Mint's Settings.
     func openSettings() { say(["type": "settings"]) }
+    /// Make Mint speak louder or quieter, or be silent.
+    func speak(_ voice: Voice) {
+        self.voice = voice
+        say(["type": "voice", "voice": ["level": voice.level, "silent": voice.silent] as [String: Any]])
+    }
     /// A line in Mint's log. Never what the user has on the screen: no titles, no text.
     nonisolated func log(_ text: String) { say(["type": "log", "text": text]) }
 
@@ -98,11 +121,18 @@ final class Mint {
         switch message["type"] as? String {
         case "hello" where !started:
             name = message["name"] as? String ?? name
+            voice = Voice(message["voice"])
             if let path = message["data"] as? String { data = URL(fileURLWithPath: path, isDirectory: true) }
             started = true
             app.start(self)
             say(["type": "ready"])
         case "settings" where started: app.changed(settings)
+        case "voice" where started:
+            voice = Voice(message["voice"])
+            app.changed(voice: voice)
+        case "do" where started && message["words"] is String:
+            let answer = app.asked(message["command"] as? String ?? "", words: message["words"] as? String ?? "")
+            say(["type": "answer", "ask": message["ask"] as? Int ?? 0, "text": answer ?? "FAILED: it can't do that."])
         case "do" where started: app.run(message["command"] as? String ?? "", keys: message["keys"] as? String ?? "")
         case "quit": end()
         default: break

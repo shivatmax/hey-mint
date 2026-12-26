@@ -630,6 +630,21 @@ through Accessibility, from the field with the keyboard outwards, for at most ha
 new, it has the shape of what was pasted, a button to remove it is on it. (An app that says what is in its windows only since it was asked can't show what is new: there a small square with such a button, right at the field, will do too.) When more than one could be meant, or the window has another title by then (`Near.chat`), nothing is taken out. In a text a picture is one character (U+FFFC) before the cursor. It is certainly the new one once the text has grown since the first look; where that leaves a doubt, it stays. Apps made with Electron are asked to tell what is in their windows (`AXManualAccessibility`) and no longer when the second program ends. To exchange it, that button is pressed, or that character is picked,
 and the sketch is pasted. macOS makes the window that chooses files, so `Chooser` reads and sets what is picked in it the same way in every app. The checks do all this with a second program whose windows nobody can see.
 
+**Mint Sound** (`mint-apps/sound`) changes an app's volume with a Core Audio process tap. `Route` is one app's way: the tap silences the app and
+hears it, and a private device plays what `Mix` made of it (volume, a fade for every change, a limiter) on the real output. macOS takes both
+away when the program ends, however it ends, and the app plays as before. An app at 100 % on the usual output has no route at all: no delay, no purple dot, no
+work. `Engine` decides, on a queue of its own: a route lets go of the output 5 s after its app went quiet (AirPods can move on) but keeps it silent, so that its
+first sound isn't loud; a new route starts before the old one ends. Before the first one, `Permission` plays something at -100 dB and
+listens for it: a tap that isn't allowed hears silence, and would make the app silent. `Whose` finds the app behind a helper; `Calls` sees a call (an app that plays and uses the
+microphone). FaceTime's calls belong to macOS and are left alone. Mint's own voice never has a route either: played by another program, macOS's echo cancelling
+wouldn't know it and Mint would hear itself. Its row (`Own`) only tells Mint Lite, which writes `voice_loudness` and `voice`; `VoiceAudio` sets its player's volume (and
+bends what is louder than 100 % in the samples, `voice/loudness.py`), and looks at the settings file five times a second while it speaks. A Multi-Output Device can't be part of a private one: there it says so.
+A browser is one sound, whatever its tabs are. So for an added website `Browsers` asks a browser that plays, every 2 s, for its tabs' addresses (Apple
+events, only their hosts are kept in memory), `Choice` works out which one plays (a call with the microphone, else the tab in front, else the last one), and the
+browser has that website's volume meanwhile. Whoever records everything hears an adjusted app twice, once from the app and once from Mint Sound: Mint's recorder
+leaves Mint Sound out (`soundObjects`), and `mic_users` too, since listening to a tap counts as using a microphone. ScreenCaptureKit has no
+way to leave it out: Mint's screen recordings and others' hear it twice.
+
 **Mint Face ID** (`mint-apps/face`) is two programs in one file. The one Mint Lite starts (`FaceID`) keeps the password and types it, and never
 sees a picture; for each look it starts itself again as "the eye" (`Eye.swift`), which has the camera and the networks, never the password,
 answers yes or no as a line of JSON, and ends. So nothing of the camera or the networks is in memory between two looks, and macOS asks for

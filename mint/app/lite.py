@@ -1168,6 +1168,9 @@ class Lite:
         elif key == "mint_apps" and self.apps is not None:
             from PyObjCTools import AppHelper
             AppHelper.callAfter(safe(self.apps.prefs_changed))
+        elif key in ("voice", "voice_loudness", "voice_on", "assistant_on") and self.apps is not None:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(safe(self.apps.voice_changed))
 
     # --- requests -----------------------------------------------------------------------------------------------------------
 

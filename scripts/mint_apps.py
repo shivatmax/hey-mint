@@ -77,6 +77,7 @@ def problems(ident: str) -> list[str]:
     found += [f"{path.relative_to(ROOT)}: only sources, no built files" for path in extra]
     models = [p.name for p in place.glob("Models/*") if p.suffix != ".mlpackage" and p.name not in ("README.md", "LICENSES.txt", "convert.py")]
     found += [f"Models/{name}: only .mlpackage, README.md, LICENSES.txt and convert.py" for name in models]
+    found += [f"Pictures/{p.name}: only .svg, 20 KB at most" for p in place.glob("Pictures/*") if p.suffix != ".svg" or p.stat().st_size > 20_000]
     if (place / "Models").is_dir() and not (place / "Models" / "README.md").is_file():
         found.append("Models/README.md is missing: where they are from, their licences and how they were made")
     return found
@@ -107,6 +108,12 @@ def models(ident: str, into: Path) -> None:
             shutil.copy(APPS / ident / "Models" / name, into / to)
 
 
+def pictures(ident: str, into: Path) -> None:
+    """Its Pictures/*.svg: `Bundle.main.resourceURL` has them."""
+    for picture in sorted((APPS / ident / "Pictures").glob("*.svg")):
+        shutil.copy(picture, into / picture.name)
+
+
 def build(ident: str) -> Path:
     """-> build/mint-apps/<Program>.app, signed."""
     app = mint_apps.parse(manifest(ident))
@@ -122,6 +129,7 @@ def build(ident: str) -> Path:
     shutil.copy(APPS / ident / "app.json", contents / "Resources" / "app.json")
     shutil.copy(ROOT / "LICENSE", contents / "Resources" / "LICENSE")
     models(ident, contents / "Resources")
+    pictures(ident, contents / "Resources")
     asks, rights = {}, {}                        # (without its right macOS never asks for a program with a hardened runtime)
     data = manifest(ident)
     if "camera" in app.needs:
@@ -132,6 +140,8 @@ def build(ident: str) -> Path:
     if "calendar" in app.needs:
         asks["NSCalendarsFullAccessUsageDescription"] = f"{app.name} shows your next events and birthdays."
         rights["com.apple.security.personal-information.calendars"] = True
+    if any("sendEvent(options:" in Path(path).read_text(encoding="utf-8") for path in sources):      # (Apple events: it asks another app)
+        rights["com.apple.security.automation.apple-events"] = True
     with open(contents / "Info.plist", "wb") as out:
         plistlib.dump({**asks, "CFBundleIdentifier": mint_apps.SIGNED_AS + app.id, "CFBundleName": app.name, "CFBundleExecutable": app.run,
                        "CFBundlePackageType": "APPL", "CFBundleShortVersionString": app.version, "CFBundleVersion": app.version,
@@ -164,6 +174,7 @@ def test(ident: str) -> int:
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", *(["-O"] if ident in HEAVY else []), "-target", f"arm64-apple-macos{app.macos}", *sources,
                         "-module-name", f"{app.run}Tests", "-o", str(program)], check=True, cwd=ROOT)
         models(ident, Path(place))
+        pictures(ident, Path(place))
         code = subprocess.run([str(program)], timeout=600, stdin=subprocess.DEVNULL, cwd=place).returncode
         os.replace(program, BUILD / program.name)
     if code < 0:

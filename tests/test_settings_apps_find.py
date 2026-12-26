@@ -95,7 +95,7 @@ def test_typing_shows_what_fits_and_leaves_the_field_alone(win):
 
 @pytest.mark.parametrize("asked,first", [("wind", "Mint Windows"), ("CLIP", "Mint Clipboard"), ("face", "Mint Face ID"), ("alt tab", "Mint Peek"),
                                          ("copy", "Mint Clipboard"), ("dark mode", "Mint Switches"), ("transcription", "Mint Dictation"),
-                                         ("quit apps", "Mint Quit"), ("volumes", "Mint Touch"), ("make a video smaller", "Mint Video"),
+                                         ("quit apps", "Mint Quit"), ("volumes", "Mint Sound"), ("trackpad", "Mint Touch"), ("make a video smaller", "Mint Video"),
                                          ("'zip'", "Mint Files"), ("does zip", "Mint Files"), ("batteries", "Mint Widgets"), ("lock my mac", "Mint Switches")])
 def test_an_app_is_found_by_what_it_does(win, asked, first):
     _type(win, asked)

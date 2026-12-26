@@ -427,10 +427,19 @@ def _shots(scene: Scene, rgb) -> None:
         scene.add((1 + n, 2.5, 1, 1), _ink(rgb, 0), 2, to=(5 + 11 * n, 22, 8, 4), to_fill=_ink(rgb, 0.4), parent=card)
 
 
+def _sound(scene: Scene, rgb) -> None:
+    """Three sliders: the music goes down as the call goes up."""
+    for y, colour, knob, to in ((8, FAINT, 62, 62), (29, _ink(rgb), 76, 28), (50, _ink(rgb), 30, 84)):
+        scene.add((8, y, 104, 14), SOFT, 7)
+        scene.add((8, y, knob + 14 - 8, 14), colour, 7, to=(8, y, to + 14 - 8, 14))
+        scene.add((knob + 2, y + 2, 10, 10), WHITE, 5, to=(to + 2, y + 2, 10, 10))
+
+
 ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.ADDED + "quit": _quit,
                 _sw.ADDED + "compress": _compress, _sw.ADDED + "video": _video, _sw.ADDED + "drops": _drops,
                 _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch, _sw.ADDED + "clean": _clean,
-                _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio, _sw.ADDED + "shots": _shots}  # (one without gets its symbol)
+                _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio, _sw.ADDED + "shots": _shots,
+                _sw.ADDED + "sound": _sound}  # (one without gets its symbol)
 
 
 # --- the card in the sidebar -------------------------------------------------------------------------------------------------

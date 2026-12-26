@@ -4,8 +4,8 @@
 counts it as part of Mint and it needs no permissions of its own. An app that is off or not installed costs nothing.
 
 They talk in lines of JSON, Mint to the app on its standard input and back on its standard output (mint-apps/README.md):
-    to the app:  hello (settings, folder for its data), settings, do (a command, with the keys that asked for it), quit
-    from it:     ready, status (words for its page, permissions it misses), settings (open its page), log
+    to the app:  hello (settings, folder for its data), settings, do (a command, with the keys that asked for it, or the words it takes), quit
+    from it:     ready, status (words for its page, permissions it misses), settings (open its page), log, answer (to a do with words)
 The app ends when its input closes, so none outlives Lite. One that crashes is started again, a little later each time; after
 RESTARTS crashes in a short time it stays off until it is switched on again. Everything here runs on the main thread, except the
 thread per app that waits for its next line (it sleeps in the kernel: nothing here runs on a timer).
@@ -13,6 +13,7 @@ thread per app that waits for its next line (it sleeps in the kernel: nothing he
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ GROUP = "mint_apps"
 RESTARTS = (1.0, 5.0, 20.0)                  # s before each new start
 CALM = 600.0                                 # s without a crash: the count starts anew
 QUIT_WAIT = 1.5                              # s an app has to end by itself
+ANSWER_WAIT = 2.0                            # s for the answer to a command with words
 LINE_MAX, LOG_MAX = 20_000, 200              # characters a line, lines of its log kept in ours per run
 
 
@@ -40,7 +42,9 @@ class Running:
         self.words, self.needs = "", ()
         self.logged = 0
         self.told: dict | None = None        # the settings it was last given
+        self.voice: dict | None = None       # how loud Mint speaks, as it was last told (loudness.shown)
         self.leaving = False                 # we asked it to go
+        self.asked: dict[int, tuple] = {}    # {number: (event, its answer)}: commands with words that wait for one
 
     def send(self, message: dict) -> bool:
         """Never waits: an app that doesn't read for 64 KB of lines is hung, and ends."""
@@ -69,6 +73,7 @@ class Service:
         self.stopped = False
         self.started = False
         self._main, self._later = main, later
+        self._numbers = itertools.count(1)
 
     def main(self, job) -> None:
         if self._main is not None:
@@ -123,6 +128,11 @@ class Service:
     def prefs_changed(self) -> None:
         self.sync()
 
+    def voice_changed(self) -> None:
+        """How loud Mint speaks. A slider says it many times a second, so nothing else is looked at."""
+        for now in list(self.running.values()):
+            self._tell_voice(now)
+
     def again(self, ident: str) -> None:
         """Settings ▸ Start again."""
         self.given_up.discard(ident)
@@ -143,8 +153,11 @@ class Service:
         os.set_blocking(process.stdin.fileno(), False)
         now = self.running[app.id] = Running(app, process)
         now.told = mint_apps.values(app)
-        now.send({"type": "hello", "api": mint_apps.API, "name": prefs.name(), "settings": now.told,
-                  "data": str(mint_apps.data_folder(app.id))})
+        hello = {"type": "hello", "api": mint_apps.API, "name": prefs.name(), "settings": now.told,
+                 "data": str(mint_apps.data_folder(app.id))}
+        if app.voice:
+            now.voice = hello["voice"] = self._voice()
+        now.send(hello)
         threading.Thread(target=self._listen, args=(now,), daemon=True, name=f"mint-app-{app.id}").start()
         self.say(f"{app.name} started")
 
@@ -155,6 +168,18 @@ class Service:
         if fresh != now.told:
             now.told = fresh
             now.send({"type": "settings", "settings": fresh})
+        Service._tell_voice(now)
+
+    @staticmethod
+    def _tell_voice(now: Running) -> None:
+        if now.app.voice and (voice := Service._voice()) != now.voice:
+            now.voice = voice
+            now.send({"type": "voice", "voice": voice})
+
+    @staticmethod
+    def _voice() -> dict | None:
+        from mint.voice import loudness
+        return loudness.shown()
 
     def _end(self, ident: str) -> None:
         now = self.running.pop(ident, None)
@@ -215,13 +240,27 @@ class Service:
             now.logged += 1
             if now.logged <= LOG_MAX and str(said.get("text") or "").strip():
                 log.info("%s: %s", now.app.id, str(said.get("text"))[:500])
-        elif kind in ("ready", "status", "settings"):
+        elif kind == "answer":
+            done, answer = now.asked.get(said.get("ask"), (None, None)) if isinstance(said.get("ask"), int) else (None, None)
+            if done is not None:
+                answer["text"] = str(said.get("text") or "")[:500]
+                done.set()
+        elif kind in ("ready", "status", "settings") or kind == "voice" and now.app.voice:
             self.main(lambda: self._heard(now, kind, said))
 
     def _heard(self, now: Running, kind: str, said: dict) -> None:
         if kind == "settings":
             from mint.tools import file_ops
             file_ops.open_settings(f"app:{now.app.id}")
+            return
+        if kind == "voice":
+            from mint.voice import loudness
+            voice = loudness.wanted(said.get("voice"))
+            if now.voice is None:            # (switched off a moment ago)
+                return
+            now.voice = voice                # (it is told of changes by others only)
+            prefs.set("voice_loudness", voice["level"])
+            prefs.set("voice", not voice["silent"])
             return
         now.ready = True
         if kind == "status":
@@ -300,6 +339,31 @@ class Service:
             return "it can't do that"
         return "" if now.send({"type": "do", "command": command, "keys": keys}) else "it doesn't answer"
 
+    def ask(self, ident: str, command: str, words: str) -> dict:
+        """A command that takes words; waits for what the app says it did. Never on the main thread."""
+        number, done, answer = next(self._numbers), threading.Event(), {}
+
+        def job() -> None:
+            if answer.get("late"):           # (the main thread was busy; the user was told that it failed)
+                return
+            now = self.running.get(ident)
+            if now is None or command not in dict(now.app.takes):
+                answer["error"] = "it isn't running" if now is None else "it can't do that"
+                done.set()
+                return
+            now.asked[number] = (done, answer)
+            if not now.send({"type": "do", "command": command, "keys": "", "words": words, "ask": number}):
+                answer["error"] = "it doesn't answer"
+                done.set()
+        self.main(job)
+        if not done.wait(ANSWER_WAIT):
+            answer["late"] = True
+        now = self.running.get(ident)
+        if now is not None:
+            now.asked.pop(number, None)
+        text = answer.get("text")
+        return {"ok": True, "text": text} if text else {"ok": False, "error": answer.get("error") or "no answer"}
+
     # --- requests (a socket thread) ---------------------------------------------------------------------------------------------------
 
     def handlers(self) -> dict:
@@ -318,6 +382,8 @@ class Service:
         return {"ok": True, "apps": apps, "paused": self.paused}
 
     def _do(self, request: dict) -> dict:
+        if request.get("words"):
+            return self.ask(str(request.get("id") or ""), str(request.get("do") or ""), str(request["words"])[:200])
         done, answer = threading.Event(), {}
 
         def job() -> None:

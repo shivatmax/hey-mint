@@ -18,6 +18,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`shots`](shots) | Mint Shots: screenshots, long pages, text from the screen and recordings, with things to draw on them |
 | [`touch`](touch) | Mint Touch: slides along the trackpad's edges, taps in its corners and on the frame of the screen |
 | [`sketch`](sketch) | Mint Sketch: draw and write on a picture or a video before you send it, with an Edit button on what you paste |
+| [`sound`](sound) | Mint Sound: a volume of its own for every app and website |
 | [`face`](face) | Mint Face ID: unlocks the Mac when it sees you |
 | [`kit`](kit) | Not an app: the code every app shares |
 
@@ -108,6 +109,8 @@ with 0 or 1), run by `python scripts/mint_apps.py test hello` and by Mint's test
 **Networks**, if it needs some: Core ML packages in `Models/`, with a `README.md` that says where they are from and how they
 were made, and a `LICENSES.txt` (free ones only). They are compiled into the app: `Bundle.main.resourceURL` has `<name>.mlmodelc`.
 
+**Logos**, if it shows some: `.svg` files in `Pictures/`. `Bundle.main.resourceURL` has them.
+
 **5. Open a pull request.** `python scripts/mint_apps.py check` tells you first if something is missing.
 
 ## What `app.json` can say
@@ -128,7 +131,8 @@ were made, and a `LICENSES.txt` (free ones only). They are compiled into the app
 | `uses` | `["microphone"]`, if a program of yours records it. Mint has the permission already, so nobody is asked; macOS still wants it declared |
 | `asks` | `{"camera": "…"}`: what macOS says when it asks for the camera, in a sentence of up to 120 letters. Without it: that nothing is kept or sent |
 | `run` | The program's name |
-| `commands` | What it can be asked to do: by a shortcut, or by voice ("Mint, *say hello* with Mint Hello") |
+| `commands` | What it can be asked to do: by a shortcut, or by voice ("Mint, *say hello* with Mint Hello"). One with `takes` ("the app and a number, such as: set Spotify 30") gets those words in `asked`, and what you return is said back; from Mint 1.13.0 |
+| `voice` | `true`: your app is told how loud Mint speaks (`mint.voice`, `changed(voice:)`) and may change it (`mint.speak`). For an app about sound; from Mint 1.13.0 |
 | `widget` | Your app's [widget in the notch](../mint/widgets/README.md): up to 8 buttons, each a `command` or a `switch` of yours with a `title` of one or two short words (14 characters at most) and a `symbol`. The most useful first: the usual size shows four, the smallest one. Mint draws it in your `tint`. Without it Mint shortens the names of your commands |
 | `settings` | Sections with rows: `switch` (true or false), `choice` (`options`: `[value, words]` pairs), `shortcut` (gives a `command`), `button` (a `label`, gives a `command`), `apps` (a list of apps the user picks: bundle identifiers; from Mint 1.8.0, so say `"mint": "1.8.0"`) |
 
@@ -180,11 +184,13 @@ The kit is Swift, but what goes over the wire is simple: one JSON object a line,
 | `{"type": "hello", "api": 1, "name": "Mint", "settings": {…}, "data": "/path"}` | First, once |
 | `{"type": "settings", "settings": {…}}` | An option changed |
 | `{"type": "do", "command": "hello", "keys": "ctrl+option+h"}` | A command; `keys` is empty when it came by voice |
+| `{"type": "voice", "voice": {"level": 0.8, "silent": false}}` | Only with `"voice": true`, and `hello` has it too: how loud Mint speaks now, `null` while its voice is switched off |
 | `{"type": "quit"}` | End now. So does the input closing |
 
 | The app says | |
 |---|---|
 | `{"type": "ready"}` | It has started |
 | `{"type": "status", "text": "…", "needs": ["screen"]}` | Words for its page; the permissions it misses |
+| `{"type": "voice", "voice": {"level": 0.5, "silent": false}}` | Mint should speak like this (0 to 1.5) |
 | `{"type": "settings"}` | Open its page |
 | `{"type": "log", "text": "…"}` | A line for the log |

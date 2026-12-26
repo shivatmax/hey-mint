@@ -244,7 +244,7 @@ def test_voice_keeps_the_basics_and_folds_the_technical_rows():
 
 def test_speaking_groups_voice_language_and_replies():
     words = _texts(_built(_window(), "speaking").doc)
-    assert {"Voice", "Replies", "Speaking style", "Answer in", "Spoken replies"} <= set(words)
+    assert {"Voice", "Replies", "Speaking style", "Answer in", "Spoken replies", "How loud"} <= set(words)
     assert "Style" not in words
     prefs.set("settings_advanced", True)
     assert "Style" in _texts(_built(_window(), "speaking").doc)
