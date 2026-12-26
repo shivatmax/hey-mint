@@ -1,7 +1,7 @@
 {
   "id": "drops",
   "name": "Mint Drops",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "api": 1,
   "mint": "1.8.0",
   "macos": "14.2",

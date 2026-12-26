@@ -12,6 +12,10 @@
   It also does twelve quick jobs on any video, picture or sound: remove the background, add captions, clean the sound, cut the pauses, crop, make it tall,
   make a GIF, hide something, pretty screenshot, take out the sound, faster or slower, join. With captions you can cut a video by
   deleting words from its text. Everything is done on your Mac, and your files are never changed. Captions, and cutting by words, need macOS 26.
+- **Mint Shots, a new Mint app** (Settings ▸ Mint apps ▸ Get more). Press ⌃⌥4 and the screen stands still: click a window or drag over a part, and the picture is copied and
+  saved. Draw on it, hide private things for good, put it on a soft background, pin it, or drag it into any app. It also takes pages longer than the screen, copies text and QR codes
+  from anything you see, records the screen with its sound, and makes GIFs. Everything stays on your Mac.
+- **A picture that Mint Shots saves and copies is in your clipboard history once**, as a screenshot, not twice. The same in Mint Drops 1.0.3.
 - **A failed install keeps the Hey Mint you had.** The install command used to remove the old app before it copied the new one, so a full disk
   or a damaged copy could leave you with none. It now copies and checks the new one first, then swaps them.
 - **The calendar as a widget.** **Your week** is in the list of Customize your notch: the days on top and what is on under them, as Home always had

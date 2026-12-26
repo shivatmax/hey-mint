@@ -54,6 +54,10 @@ with HandBrake. HandBrake is a name of its makers, who have nothing to do with M
 **An idea, no code:** in Mint Drops (`mint-apps/drops`, an app that is added), recent copies hang from the top of the screen, as in
 [Tendedero](https://github.com/alejandrobujan/tendedero) (© 2026 Alejandro Buján).
 
+**Adapted:** in Mint Shots (`mint-apps/shots`, an app that is added), the shape of the arrow follows
+[capcap](https://github.com/realskyrin/capcap) (Copyright (c) 2026 realskyrin, MIT); the code is Mint's own. **Ideas, no code:** that frames of a long page have to be
+proved before they are joined, from capcap too, the screen that stands still first, from [screvia](https://github.com/satotek/screvia) (satotek, MIT), and which of macOS's text readers to ask, from [TRex](https://github.com/amebalabs/TRex) (Ameba Labs, MIT).
+
 **Adapted:** Mint Face ID (`mint-apps/face`, added too) follows [Glance](https://github.com/jonnyoo/glance) (Copyright (c) 2026 Jonathan
 Zhou, MIT) in how a face is put in place for the network, how the password is typed into the lock screen alone, and how a window
 shows above it, which is from [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow) (Copyright (c) 2025 Lakr Aream, MIT).

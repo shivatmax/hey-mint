@@ -278,6 +278,12 @@ MainActor.assumeIsolated {
         rename(folder + "/Screenshot 3.png", folder + "/forgotten.png")
         pass(0.8)
         expect(shelf.things.isEmpty)                                                                          // it stays forgotten
+        let both = seen.count                                                                                 // Mint Shots saves a picture and copies it: the copy counts
+        try! Data(contentsOf: URL(fileURLWithPath: folder + "/better name.png")).write(to: URL(fileURLWithPath: folder + "/.hidden"))
+        setxattr(folder + "/.hidden", "app.heymint.copied", "1", 1, 0, 0)
+        rename(folder + "/.hidden", folder + "/Screenshot 5.png")
+        pass(0.8)
+        expect(seen.count == both && shelf.things.isEmpty, "\(seen.map(\.text))")
         shots.stop()
         save("Screenshot 4.png", mark: true)
         pass(0.6)

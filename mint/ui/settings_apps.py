@@ -410,10 +410,27 @@ def _studio(scene: Scene, rgb) -> None:
     scene.add((100, 10, 7, 7), (1.0, 0.27, 0.23, 1), 5, to=(98, 9, 10, 10))
 
 
+def _shots(scene: Scene, rgb) -> None:
+    """A window; an area is drawn over a part of it with the pointer, and that part flies to the corner as a small card."""
+    window = scene.add((10, 5, 84, 58), SOFT, 5)
+    for n in range(3):
+        scene.add((5 + 6 * n, 4.5, 4, 4), _ink(rgb, 0.45), 2, parent=window)
+    for n, w in enumerate((60, 68, 44)):
+        scene.add((8, 16 + 9 * n, w, 3.5), _ink(rgb, 0.35), 1.7, parent=window)
+    scene.add((30, 24, 4, 4), (1, 1, 1, 0.3), 2, to=(30, 17, 58, 34), to_fill=(1, 1, 1, 0.45))
+    for at, to in (((30, 24, 4, 1.6), (30, 17, 58, 1.6)), ((30, 26.4, 4, 1.6), (30, 49.4, 58, 1.6)),
+                   ((30, 24, 1.6, 4), (30, 17, 1.6, 34)), ((32.4, 24, 1.6, 4), (86.4, 17, 1.6, 34))):
+        scene.add(at, WHITE, 0.8, to=to)
+    card = scene.add((92, 60, 6, 4), (1, 1, 1, 0), 4, to=(74, 42, 40, 30), to_fill=(1, 1, 1, 1))
+    scene.add((1, 1, 2, 1), _ink(rgb, 0), 2.5, to=(4, 4, 32, 15), to_fill=_ink(rgb, 0.75), parent=card)
+    for n in range(3):
+        scene.add((1 + n, 2.5, 1, 1), _ink(rgb, 0), 2, to=(5 + 11 * n, 22, 8, 4), to_fill=_ink(rgb, 0.4), parent=card)
+
+
 ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.ADDED + "quit": _quit,
                 _sw.ADDED + "compress": _compress, _sw.ADDED + "video": _video, _sw.ADDED + "drops": _drops,
                 _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch, _sw.ADDED + "clean": _clean,
-                _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio}  # (one without gets its symbol)
+                _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio, _sw.ADDED + "shots": _shots}  # (one without gets its symbol)
 
 
 # --- the card in the sidebar -------------------------------------------------------------------------------------------------

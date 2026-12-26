@@ -606,9 +606,13 @@ def _save() -> None:
         log.info("clipboard history: %s", error)
 
 
-def _png_file(data: bytes) -> str:
+def _png_name(data: bytes) -> str:
     import hashlib
-    path = _store() / "images" / f"{hashlib.sha1(data).hexdigest()[:16]}.png"
+    return f"{hashlib.sha1(data).hexdigest()[:16]}.png"
+
+
+def _png_file(data: bytes) -> str:
+    path = _store() / "images" / _png_name(data)
     if not path.exists():
         path.write_bytes(data)
         os.chmod(path, 0o600)
@@ -719,6 +723,8 @@ def _remember(entry: dict) -> None:
     for h in same:
         if h.get("source") == "screenshot" and entry.get("source") != "screenshot":
             entry.update(source="screenshot", shot=h.get("shot"), label=h.get("label"))
+            if h.get("file"):
+                entry.setdefault("file", h["file"])
         elif (h.get("source") in ("mint", "phone") and entry.get("source") == "you"
               and time.time() - h.get("at", 0) < 15):
             entry.update(source=h["source"], label=h.get("label", entry.get("label")))   # the full Mint just noted it
@@ -776,6 +782,14 @@ def _screenshots_since_now() -> None:
     _folder_seen["since"] = time.time()
 
 
+def _copied_too(path: Path) -> bool:
+    """Mint Shots (mint-apps/shots) put this picture, the same bytes, on the clipboard as well."""
+    import ctypes
+    size = ctypes.CDLL(None).getxattr
+    size.restype, size.argtypes = ctypes.c_ssize_t, [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+    return size(str(path).encode(), b"app.heymint.copied", None, 0, 0, 0) > 0
+
+
 def _screenshots_saved() -> None:
     """Screenshots macOS saved as files (⇧⌘3, ⇧⌘4) go into the history too, as screenshots."""
     now = time.time()
@@ -790,9 +804,11 @@ def _screenshots_saved() -> None:
         if stamp == _folder_seen.get("stamp"):
             return
         _folder_seen["stamp"] = stamp
+        shots = _folder_seen.setdefault("shots", {})        # the ones of Mint Shots: {name: when it was written}
         for path in folder.iterdir():
             name = path.name
-            if name in _folder_seen["names"] or not name.lower().endswith((".png", ".jpg", ".jpeg", ".heic")):
+            again = name in shots and path.stat().st_mtime_ns != shots[name]        # (drawn on since: another picture)
+            if name in _folder_seen["names"] and not again or not name.lower().endswith((".png", ".jpg", ".jpeg", ".heic")):
                 continue
             if not re.match(r"(Screenshot|Screen Shot|CleanShot|Shottr)", name):
                 continue
@@ -800,13 +816,32 @@ def _screenshots_saved() -> None:
                 _folder_seen["names"].add(name)
                 continue
             _folder_seen["names"].add(name)
-            data = _as_png(path)
+            both = _copied_too(path)
+            if both:
+                shots[name] = path.stat().st_mtime_ns
+                data = path.read_bytes()            # as it is on the clipboard: _remember makes the two one row, a screenshot
+            elif again:
+                continue
+            else:
+                data = _as_png(path)
             _load()
             _screenshot_count["n"] += 1
-            _remember({"kind": "image", "png": data, "source": "screenshot", "shot": _screenshot_count["n"],
-                       "file": str(path), "label": f"screenshot {_screenshot_count['n']} · {name[:40]}"})
+            (_remember_shot if both else _remember)(
+                {"kind": "image", "png": data, "source": "screenshot", "shot": _screenshot_count["n"],
+                 "file": str(path), "label": f"screenshot {_screenshot_count['n']} · {name[:40]}"})
     except Exception as error:
         log.debug("screenshot folder: %s", error)
+
+
+@_alone
+def _remember_shot(entry: dict) -> None:
+    """One that just came from the clipboard becomes a screenshot where it is in the list: something may have been copied since."""
+    key = content_key({"image": _png_name(entry["png"])})
+    there = next((h for h in HISTORY if _key_of(h) == key), None)
+    if there is None or time.time() - there.get("at", 0) > 30:          # (or the same picture, from another day)
+        return _remember(entry)
+    there.update({what: entry[what] for what in ("source", "shot", "file", "label")})
+    _save()
 
 
 WATCH_EVERY = 1.0           # s between looks at the clipboard's change count

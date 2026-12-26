@@ -948,6 +948,21 @@ click it to open the chat.
   - **Look:** Mint, Sky, Soap bubble, Sunset or Rose, dark, light or as your Mac.
   - For everything on your disk, switch on Hey Mint in System Settings ▸ Privacy & Security ▸ Full Disk Access. Without it, what some apps keep for
     themselves is left out.
+- **Mint Shots** (from Get more): press ⌃⌥4 and the screen stands still. **Click a window** to take it, **drag** for a part, or click the desktop (or press
+  Return) for the whole screen. Esc cancels, Shift makes a square, and holding Space moves the area. The bar at the bottom has more: **Picture**, **Copy text**,
+  **Long page** and **Record** (keys 1 to 4).
+  - **Straight there:** ⌃⌥3 takes the whole screen, ⌃⌥2 copies text (and what a QR code says), ⌃⌥5 records, and stops. The shortcuts for a long page and for the same area again are yours to set.
+  - **Afterwards** the picture is copied, and saved where your Mac saves its own screenshots. A small card in the corner lets you mark it up, hide private things, copy it,
+    pin it on top of your windows, show it in Finder or throw it away; or drag it into any app. It goes after 10 seconds, but not while the pointer is on it.
+  - **Mark up:** arrow, box, pen, marker, text, numbers, hide and crop, seven colours and three sizes, and a soft background. Click something you drew to move or change it; ⌘Z takes
+    back any step. **Done** saves into the same file. Until the card has gone you can open it again and change everything.
+  - **Hide private things** looks for e-mail addresses, phone, card and bank numbers, passwords and keys (also QR codes with a password or a second-factor secret in them), and paints over them: not a blur, so nothing can be brought back in
+    the picture you share. It can miss some, so look it over. (After Mint Shots was installed or updated, macOS gets its text reader ready once, in the background. Until then the first look can take a minute.) The picture as it was before stays in your clipboard history if Mint Clipboard is on.
+  - **Long page:** choose the part that scrolls, then scroll down slowly, or click **Scroll for me** (needs Accessibility). Click **Done** at the end. If it went too fast it says so: scroll back a little.
+    Scroll down only; a page whose whole content moves by itself can't be joined, and rows that all look alike can be too few to go by: then it says so. An empty stretch higher than the part you chose can come out shorter.
+  - **Record** makes an MP4 with the Mac's sound (not your voice), up to two hours. If the disk fills up it stops, and what was recorded until then is saved. **GIF** on its card makes one of up to 90 seconds.
+  - **Rather ⇧⌘4?** In System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Screenshots, switch the Mac's own off, then record it on the Mint Shots page. The **Open** button there takes you.
+  - By voice: "take a screenshot with Mint Shots", "copy text from the screen", "hide the private things in my last screenshot".
 - **Mint Touch** (from Get more): the edges and corners of the trackpad, and the frame of your screen, do what you choose. Its window opens the
   first time; later it is under **Edges, corners and taps** on the app's page.
   - **Slide along an edge:** the right one is the volume and the bottom one the brightness. Any edge can also be the keyboard light, the next or last

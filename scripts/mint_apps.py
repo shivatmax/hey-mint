@@ -150,6 +150,9 @@ def build(ident: str) -> Path:
     return bundle
 
 
+HEAVY = {"shots"}            # checks that count millions of picture points: minutes, unless they are built as the app is (others only build slower)
+
+
 def test(ident: str) -> int:
     """The app's own checks: mint-apps/<id>/Tests, compiled with its sources instead of its main.swift."""
     app = mint_apps.parse(manifest(ident))
@@ -158,10 +161,10 @@ def test(ident: str) -> int:
                if p != APPS / ident / "Sources" / "main.swift"]
     with tempfile.TemporaryDirectory(dir=BUILD) as place:                    # (several test runs may be at it side by side)
         program = Path(place) / f"{app.run}Tests"
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", f"arm64-apple-macos{app.macos}", *sources,
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", *(["-O"] if ident in HEAVY else []), "-target", f"arm64-apple-macos{app.macos}", *sources,
                         "-module-name", f"{app.run}Tests", "-o", str(program)], check=True, cwd=ROOT)
         models(ident, Path(place))
-        code = subprocess.run([str(program)], timeout=240, stdin=subprocess.DEVNULL, cwd=place).returncode
+        code = subprocess.run([str(program)], timeout=600, stdin=subprocess.DEVNULL, cwd=place).returncode
         os.replace(program, BUILD / program.name)
     if code < 0:
         print(f"{ident}: its checks crashed (signal {-code}); the report is in ~/Library/Logs/DiagnosticReports", file=sys.stderr)
