@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Home in the notch as the user made it: what is stored, what the notch shows, and arranging it in "Customize your notch"."""
+import datetime as dt
+import itertools
 import json
 import threading
 import types
@@ -228,6 +230,90 @@ def test_the_week_stays_large_while_what_is_added_has_room(studio, quiet):
     assert studio.now["items"][-1]["w"] == "timer" and home.fits(studio.now)
 
 
+def test_on_a_narrow_home_the_week_stays_beside_mint(studio, quiet):
+    quiet["calendar"] = True
+    prefs.set(home.PREF, {"cols": 3})
+    studio.put_on(widgets.get("clock"))
+    assert studio.now["cols"] == 3 and [i["w"] for i in studio.now["items"]] == ["week", "clock"]
+    assert boards.pack(studio.now["items"], 3, home.MINT)[0][1:] == (2, 0, 1, 2)
+
+
+@pytest.mark.parametrize("cols, there, place", [
+    (3, [], (2, 0, 1, 2)), (4, [], (2, 0, 2, 2)),
+    (4, [("clock", "1x1"), ("clock", "1x1")], (2, 1, 2, 2)),               # no size has room at the top: it comes large
+    (4, [("clock", "2x1"), ("clock", "2x1")], (0, 2, 2, 2))])
+def test_the_week_comes_beside_mint_when_it_can(studio, quiet, cols, there, place):
+    quiet["calendar"] = True
+    kept = {"items": [_item(w, size, n + 1) for n, (w, size) in enumerate(there)]} if there else {}
+    prefs.set(home.PREF, {"cols": cols, **kept})
+    studio.put_on(widgets.get("week"))
+    packed = boards.pack(studio.now["items"], cols, home.MINT)
+    assert [tuple(p[1:]) for p in packed if p[0]["w"] == "week"] == [place]
+
+
+def test_the_week_and_the_battery_are_only_left_out_when_there_is_no_room(studio, quiet):
+    prefs.set(home.PREF, {"cols": 3, "items": [_item("clock", "2x1", 1)]})                    # the battery is beside Mint
+    quiet["calendar"] = False
+    studio.put_on(widgets.get("week"))
+    assert sorted(i["w"] for i in studio.now["items"]) == ["battery", "clock", "week"] and home.fits(studio.now)
+    for sizes in itertools.product(["1x1", "2x1", "3x1"], repeat=3):
+        now = home.clean({"side": "widgets", "cols": 3, "items": [_item("clock", size, n + 1) for n, size in enumerate(sizes)]})
+        new, ident = home.add(now, widgets.get("week"))
+        possible = [boards.add(now, widgets.get("week"), None, size)[0] for size in ("2x2", "1x2")]
+        assert ident and home.fits(new) == any(map(home.fits, possible)), sizes
+
+
+@pytest.mark.parametrize("cols", [3, 4])
+@pytest.mark.parametrize("shown", ["calendar", "battery"])
+def test_what_was_beside_mint_only_goes_for_something_else(monkeypatch, cols, shown):
+    """Every way the widgets kept from earlier can fill Home, and a new one of each kind of size."""
+    was, stored = home.AS_WIDGET[shown], []
+    monkeypatch.setattr(home, "own_items", lambda: stored)
+    base = home.clean({"side": shown, "cols": cols, "items": []})
+    for sizes in itertools.chain.from_iterable(itertools.product(["1x1", "2x1", "3x1", "2x2"], repeat=n) for n in range(5)):
+        stored = [_item("clock", size, n + 1) for n, size in enumerate(sizes)]
+        plain = {**base, "side": "widgets", "items": stored}
+        if not home.fits(plain):
+            continue
+        with_was = [b for b in (boards.add(plain, widgets.get(was), 0, size)[0] for size in home._sizes(widgets.get(was))) if home.fits(b)]
+        for new in ("clock", "calendar", "counter"):
+            new = widgets.get(new)
+            kept, said = home.with_widgets(base, shown, new)
+            after, there = home.add(kept, new)[0], was in [i["w"] for i in kept["items"]]
+            assert said == there and home.fits(kept), sizes
+            if any(home.fits(home.add(b, new)[0]) for b in with_was):
+                assert there and home.fits(after), sizes                    # both have room: both are there
+            elif not home.fits(home.add(plain, new)[0]):
+                assert there == bool(with_was), sizes                       # the new one has none: what was there stays if it can
+            else:
+                assert not there and home.fits(after), sizes                # only the new one has: it says so
+
+
+@pytest.mark.parametrize("cols", [3, 4])
+@pytest.mark.parametrize("shown", ["calendar", "battery"])
+def test_what_was_beside_mint_can_be_added_itself_whenever_it_fits(studio, quiet, cols, shown):
+    quiet["calendar"] = shown == "calendar"
+    was = widgets.get(home.AS_WIDGET[shown])
+    for sizes in itertools.chain.from_iterable(itertools.product(["1x1", "2x1", "3x1", "2x2"], repeat=n) for n in range(1, 4)):
+        stored = [_item("clock", size, n + 1) for n, size in enumerate(sizes)]
+        plain = home.clean({"side": "widgets", "cols": cols, "items": stored})
+        if not home.fits(plain):
+            continue
+        prefs.set(home.PREF, {"cols": cols, "items": stored})
+        prefs.set(home.SIDE, shown)
+        studio.put_on(was)
+        fits = any(home.fits(boards.add(plain, was, at, size)[0]) for at in (0, None) for size in home._sizes(was))
+        assert (was.id in [i["w"] for i in studio.now["items"]] and studio.now["side"] == "widgets") == fits, sizes
+        assert home.fits(studio.now) if fits else studio.now["side"] == shown, sizes
+
+
+def test_dragged_to_a_place_the_week_is_as_large_as_it_can_be_there(studio, quiet):
+    quiet["calendar"] = True
+    now = home.clean({"side": "widgets", "cols": 4, "items": [_item("clock", "1x1", 1)]})
+    assert home.add(now, widgets.get("week"), 0)[0]["items"][0]["size"] == "2x2"
+    assert home.add(now, widgets.get("week"))[0]["items"][1]["size"] == "1x2"
+
+
 @pytest.mark.parametrize("cols, items, there", [
     (4, [("clock", "4x1"), ("clock", "4x1")], ["week", "clock", "clock", "clock"]),         # the last rows are full: beside the week
     (3, [("clock", "3x1"), ("clock", "3x1")], ["clock", "clock", "clock"])])                # no room for both: it says so
@@ -310,7 +396,6 @@ def test_a_swipe_to_the_next_board_does_not_stop_the_scrolling_after_it(monkeypa
 
 
 def test_the_days_and_the_events_can_be_pressed_with_voiceover(monkeypatch):
-    import datetime as dt
     monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
     opened = []
     monkeypatch.setattr(notch_calendar, "open_event", opened.append)
@@ -407,7 +492,6 @@ def test_a_shared_board_with_the_week_in_one_row_shows_the_days(quiet, size):
 
 @pytest.mark.parametrize("w, narrow", [(338.0, False), (154.0, True)])
 def test_a_narrow_week_has_the_time_under_the_events_name(monkeypatch, w, narrow):
-    import datetime as dt
     monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
     one = notch_calendar.CalendarView(w, 128.0)
     day = one.today + dt.timedelta(days=1)
@@ -421,6 +505,126 @@ def test_a_narrow_week_has_the_time_under_the_events_name(monkeypatch, w, narrow
     times = notch_calendar._time(start), notch_calendar._time(start + dt.timedelta(minutes=45))
     assert sorted(said) == sorted(["Design review", " – ".join(times)] if narrow else ["Room 4", "Design review", *times])
     assert all(v.frame().origin.x + v.frame().size.width <= w + 0.5 for v in row.subviews())
+
+
+def _week(monkeypatch, w=154.0, h=128.0):
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    return notch_calendar.CalendarView(w, h)
+
+
+def _event(start, minutes=30, rgb=(1.0, 0.4, 0.4), title="Design review"):
+    return {"id": title, "title": title, "start": start, "end": start + dt.timedelta(minutes=minutes), "all_day": False, "rgb": rgb, "place": ""}
+
+
+@pytest.mark.parametrize("w", [126.0, 154.0, 268.0, 506.0])
+def test_the_dates_of_the_week_are_never_cut_off(monkeypatch, w):
+    one = _week(monkeypatch, w)
+    for cell, _, _, number in one.cells:
+        number.setStringValue_("28")
+        assert number.frame().size.width >= number.cell().cellSize().width
+        assert cell.pill.frame().size.width <= notch_calendar.PILL and not cell.layer().masksToBounds()
+
+
+def test_a_day_has_a_dot_for_each_calendar_it_has_events_in(monkeypatch):
+    one, red, blue = _week(monkeypatch), (1.0, 0.2, 0.2), (0.1, 0.5, 1.0)
+    at = dt.datetime.combine(one.today + dt.timedelta(days=1), dt.time(10))
+    many = [(n / 10, 0.5, 0.5) for n in range(6)]
+    one.cache = {one.today: [], at.date(): [_event(at, rgb=red), _event(at, rgb=red), _event(at, rgb=blue)],
+                 at.date() + dt.timedelta(days=1): [_event(at, rgb=rgb) for rgb in many]}
+    one.paint()
+    shown = [sum(not mark.isHidden() for mark in cell.marks) for cell, *_ in one.cells]
+    assert shown == [0, 0, 0, 2, notch_calendar.DOTS]
+
+
+def test_an_event_lights_up_when_it_begins_while_the_week_shows(monkeypatch):
+    one = _week(monkeypatch)
+    one.cache = {one.today: [_event(dt.datetime.combine(one.today, dt.time(10)))]}
+    live = []
+    monkeypatch.setattr(notch_calendar, "_live", lambda row, now: bool(live))
+    monkeypatch.setattr(one, "_rows", lambda: one.cache[one.today])
+    one.paint()
+    before = one.document.subviews()[0]
+    one.tick(True)
+    one._paint_list()
+    assert one.document.subviews()[0] is before                     # (nothing new: nothing is drawn again)
+    live.append(True)
+    one.tick(True)
+    assert one.document.subviews()[0] is not before
+
+
+def test_an_event_that_begins_leaves_the_list_where_it_was_scrolled(monkeypatch):
+    one = _week(monkeypatch)
+    at = dt.datetime.combine(one.today + dt.timedelta(days=1), dt.time(10))
+    one.cache = {at.date() + dt.timedelta(days=d): [_event(at, title=str(n)) for n in range(9)] for d in (0, 1)}
+    one.select(at.date())
+    one.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, 96))
+    monkeypatch.setattr(notch_calendar, "_live", lambda row, now: True)
+    one._paint_list()
+    assert one.scroll.contentView().bounds().origin.y == 96
+    del one.cache[at.date()][0]                                             # one ended: the fourth is still at the top
+    one._paint_list()
+    assert one.scroll.contentView().bounds().origin.y == 96 - notch_calendar.ROW
+    del one.cache[at.date()][3:]                                            # nearly all gone: no empty space
+    one._paint_list()
+    assert one.scroll.contentView().bounds().origin.y == 3 * notch_calendar.ROW - notch_calendar.BETWEEN - one.list_h
+    one.select(at.date() + dt.timedelta(days=1))
+    assert one.scroll.contentView().bounds().origin.y == 0
+    one.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, 96))
+    one.select(at.date() + dt.timedelta(days=2))                           # nothing known of it yet; then its events come
+    one.cache[one.selected] = [_event(at + dt.timedelta(days=2), title=str(n)) for n in range(9)]
+    one.paint()
+    assert one.scroll.contentView().bounds().origin.y == 0
+
+
+@pytest.mark.parametrize("at, change, then", [
+    (0, lambda rows: [_event(rows[0]["start"], title="new"), *rows], 0),                # not scrolled: the new one shows
+    (96, lambda rows: [_event(rows[0]["start"], title="new"), *rows], 128),             # scrolled: the fourth stays at the top
+    (100, lambda rows: rows[1:], 68),
+    (96, lambda rows: rows[:2] + rows[4:], 64),                                         # the third and the fourth went: the fifth is next
+    (96, lambda rows: [], 0)])
+def test_the_list_stays_at_the_event_that_was_at_its_top(monkeypatch, at, change, then):
+    one = _week(monkeypatch)
+    day = one.today + dt.timedelta(days=1)
+    rows = [_event(dt.datetime.combine(day, dt.time(10)), title=str(n)) for n in range(12)]
+    one.cache = {day: rows}
+    one.select(day)
+    one.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, at))
+    one.cache = {day: change(rows)}
+    one._paint_list()
+    assert one.scroll.contentView().bounds().origin.y == then
+
+
+def test_a_new_week_is_looked_after_at_once(monkeypatch):
+    monkeypatch.undo()
+    paces = []
+    monkeypatch.setattr(notch_calendar, "_views", [])
+    monkeypatch.setattr(notch_calendar, "_timer", ["target", None])             # (made earlier, and slow since then)
+    monkeypatch.setattr(notch_calendar.gfx, "pace", lambda holder, name, target, action, every, **k: paces.append(every))
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    notch_calendar.make(154.0, 128.0)
+    assert paces == [1.0]
+
+
+def test_a_narrow_week_says_where_a_month_begins(monkeypatch):
+    one = _week(monkeypatch)
+    one.first = dt.date(2027, 1, 30)
+    one._paint_header()
+    said = [str(letter.stringValue()) for _, letter, *_ in one.cells]
+    assert said[2] == dt.date(2027, 2, 1).strftime("%b")[:3] and all(len(s) == 1 for s in said[:2] + said[3:])
+    letter = one.cells[2][1]
+    assert letter.frame().size.width >= letter.cell().cellSize().width
+
+
+@pytest.mark.parametrize("w, h", [(154.0, 128.0), (338.0, 128.0), (268.0, 134.0), (154.0, 202.0)])
+def test_whole_events_are_not_faded(monkeypatch, w, h):
+    one = _week(monkeypatch, w, h)
+    at = dt.datetime.combine(one.today + dt.timedelta(days=1), dt.time(10))
+    one.cache = {at.date(): [_event(at, title=str(n)) for n in range(9)]}
+    one.select(at.date())
+    assert one.overflows() and one.scroll.layer().mask() is not None
+    faded = one.list_fade.locations()[1] * one.list_h
+    whole = int(one.list_h // notch_calendar.ROW) * notch_calendar.ROW - notch_calendar.BETWEEN
+    assert 6 <= one.list_h - whole and one.list_h - faded >= whole
 
 
 def test_widgets_on_home_are_moved_resized_and_taken_off_like_on_a_board(studio):
@@ -508,7 +712,7 @@ def test_the_ways_to_home_open_it_there(monkeypatch):
 
 # --- found by a review --------------------------------------------------------------------------------------------------------------------
 
-def test_widgets_arranged_earlier_are_kept_when_one_is_added_while_the_week_shows(studio):
+def test_widgets_arranged_earlier_are_kept_when_one_is_added_while_the_week_shows(studio, quiet):
     kept = [_item("clock", "1x1", 1), _item("counter", "1x1", 2)]
     prefs.set(home.PREF, {"cols": 4, "items": kept})
     studio.set_home("side", lambda _: "calendar")
@@ -517,11 +721,15 @@ def test_widgets_arranged_earlier_are_kept_when_one_is_added_while_the_week_show
     full = [_item("clock", "2x2", 1), _item("clock", "4x1", 2), _item("clock", "4x1", 3)]
     prefs.set(home.PREF, {"cols": 4, "items": full})
     studio.set_home("side", lambda _: "calendar")
-    studio.put_on(widgets.get("timer"))                                     # no room: what fills it shows, and it says so
-    assert studio.now["side"] == "widgets" and len(studio.now["items"]) == 3
-    assert studio.hint.stringValue() == notch_studio.NO_ROOM["battery"]
+    for calendar, new in ((False, "timer"), (True, "timer"), (True, "week")):
+        quiet["calendar"] = calendar
+        before = studio.now
+        studio.put_on(widgets.get(new))                                     # no room: nothing comes, so nothing goes, and it says why
+        assert studio.now == before and studio.now["side"] == "calendar"
+        assert studio.hint.stringValue() == notch_studio.FULL_BEFORE.format(prefs.name())
+    studio.set_home("side", lambda _: "widgets")
     studio.put_on(widgets.get("timer"))
-    assert studio.hint.stringValue() == notch_studio.FULL_HOME
+    assert len(studio.now["items"]) == 3 and studio.hint.stringValue() == notch_studio.FULL_HOME
 
 
 def test_a_drag_with_a_step_that_was_refused_can_be_taken_back(studio):

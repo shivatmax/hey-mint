@@ -140,10 +140,10 @@ def fill(x: float, y: float, w: float, h: float, radius: float, color) -> None:
     AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(AppKit.NSMakeRect(x, y, w, h), radius, radius).fill()
 
 
-def shade(x: float, y: float, w: float, h: float, radius: float, rgb, top: float, end: float) -> None:
-    """A rounded box from more of a colour (at the top left) to less of it."""
+def shade(x: float, y: float, w: float, h: float, radius: float, rgb, top: float, end: float, angle: float = 35.0) -> None:
+    """A rounded box from more of a colour (at the top left; angle 90: at the top) to less of it."""
     path = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(AppKit.NSMakeRect(x, y, w, h), radius, radius)
-    AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(_color(rgb, top), _color(rgb, end)).drawInBezierPath_angle_(path, 35.0)
+    AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(_color(rgb, top), _color(rgb, end)).drawInBezierPath_angle_(path, angle)
 
 
 def lighter(rgb, by: float) -> tuple:
@@ -283,6 +283,8 @@ class MintCardView(AppKit.NSView):
         fill(0, 0, size.width, size.height, RADIUS, _white(0.075))
         if self.card is not None and self.card.get("wash"):
             shade(0, 0, size.width, size.height, RADIUS, kit.rgb(self.card["wash"]), 0.24, 0.07)
+        elif self.own is not None:                  # (Mint's own view: a little of Mint's light on it)
+            shade(0, 0, size.width, size.height, RADIUS, gfx.accent(), 0.11, 0.015, 90.0)
         for n, one in enumerate(self.placed):
             try:
                 getattr(self, "draw_" + one.block["t"])(one.block, one.x, one.y, one.w, one.h, n == self.over, n == self.down)
