@@ -59,6 +59,11 @@ def problems(ident: str) -> list[str]:
         found.append(f"app.json: api is {app.api}; this Mint speaks {mint_apps.API}")
     if any(key in data for key in FOR_LIST):
         found.append(f"app.json: {', '.join(FOR_LIST)} are filled in when it is published")
+    uses, asks = data.get("uses", []), data.get("asks", {})
+    if not isinstance(uses, list) or any(use != "microphone" for use in uses):
+        found.append('app.json: uses is a list, and can only have "microphone" in it')
+    if not isinstance(asks, dict) or set(asks) - {"camera"} or any(not isinstance(words, str) or not 0 < len(words) <= 120 for words in asks.values()):
+        found.append("app.json: asks can only have the words for the camera, 120 letters at most")
     if not app.features or not app.text or not app.words:
         found.append("app.json: text, features and words are needed (its page and search show them)")
     if data.get("kind") not in tuple(mint_apps.KINDS):
@@ -118,9 +123,12 @@ def build(ident: str) -> Path:
     shutil.copy(ROOT / "LICENSE", contents / "Resources" / "LICENSE")
     models(ident, contents / "Resources")
     asks, rights = {}, {}                        # (without its right macOS never asks for a program with a hardened runtime)
+    data = manifest(ident)
     if "camera" in app.needs:
-        asks["NSCameraUsageDescription"] = f"{app.name}: {app.about}. Nothing the camera sees is kept or sent."
+        asks["NSCameraUsageDescription"] = data.get("asks", {}).get("camera") or f"{app.name}: {app.about}. Nothing the camera sees is kept or sent."
         rights["com.apple.security.device.camera"] = True
+    if "microphone" in data.get("uses", []):    # (Mint has the permission; the program that listens still needs the right)
+        rights["com.apple.security.device.audio-input"] = True
     if "calendar" in app.needs:
         asks["NSCalendarsFullAccessUsageDescription"] = f"{app.name} shows your next events and birthdays."
         rights["com.apple.security.personal-information.calendars"] = True

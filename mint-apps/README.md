@@ -13,6 +13,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`clean`](clean) | Mint Clean: frees up storage and memory, and uninstalls apps with all they kept |
 | [`compress`](compress) | Mint Compress: files into a small zip or 7z, and archives back into files |
 | [`video`](video) | Mint Video: makes videos play anywhere, smaller, or fit a size, with HandBrake's engine |
+| [`studio`](studio) | Mint Studio: records the screen with zooms, your face and your voice, and edits videos, pictures and sound |
 | [`drops`](drops) | Mint Drops: what was copied in the last two minutes, one click away |
 | [`touch`](touch) | Mint Touch: slides along the trackpad's edges, taps in its corners and on the frame of the screen |
 | [`sketch`](sketch) | Mint Sketch: draw and write on a picture or a video before you send it, with an Edit button on what you paste |
@@ -123,6 +124,8 @@ were made, and a `LICENSES.txt` (free ones only). They are compiled into the app
 | `symbol`, `tint` | An [SF Symbol](https://developer.apple.com/sf-symbols/) and a colour |
 | `author`, `credits` | You; and whose work you built on |
 | `needs` | `"accessibility"` (move, close, read windows), `"screen"` (pictures of the screen), `"calendar"` (events; Mint asks for it only once your app says it `needs` it), `"camera"` (see below), or nothing. Ask for as little as you can |
+| `uses` | `["microphone"]`, if a program of yours records it. Mint has the permission already, so nobody is asked; macOS still wants it declared |
+| `asks` | `{"camera": "…"}`: what macOS says when it asks for the camera, in a sentence of up to 120 letters. Without it: that nothing is kept or sent |
 | `run` | The program's name |
 | `commands` | What it can be asked to do: by a shortcut, or by voice ("Mint, *say hello* with Mint Hello") |
 | `widget` | Your app's [widget in the notch](../mint/widgets/README.md): up to 8 buttons, each a `command` or a `switch` of yours with a `title` of one or two short words (14 characters at most) and a `symbol`. The most useful first: the usual size shows four, the smallest one. Mint draws it in your `tint`. Without it Mint shortens the names of your commands |

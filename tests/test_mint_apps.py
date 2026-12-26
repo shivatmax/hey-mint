@@ -79,6 +79,51 @@ def test_every_app_of_the_repository_is_as_the_guide_says():
     assert {ident: tool.problems(ident) for ident in tool.every() if tool.problems(ident)} == {}
 
 
+@pytest.fixture
+def tool():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import mint_apps as made
+        yield made
+    finally:
+        sys.path.pop(0)
+
+
+@pytest.mark.parametrize("extra,wrong", [
+    ({}, None), ({"uses": ["microphone"]}, None), ({"asks": {"camera": "Your face, in your videos."}}, None),
+    ({"uses": "microphone"}, "uses"), ({"uses": ["contacts"]}, "uses"), ({"asks": {"photos": "x"}}, "asks"), ({"asks": []}, "asks"),
+    ({"asks": {"camera": ""}}, "asks"), ({"asks": {"camera": "x" * 121}}, "asks"), ({"asks": {"camera": 3}}, "asks")])
+def test_what_an_app_says_it_uses_and_asks(tool, monkeypatch, extra, wrong):
+    real = tool.manifest
+    monkeypatch.setattr(tool, "manifest", lambda ident: {**{k: v for k, v in real(ident).items() if k not in ("uses", "asks")}, **extra})
+    found = [problem for problem in tool.problems("studio") if "uses is" in problem or "asks can" in problem]
+    assert bool(found) == bool(wrong) and all(wrong in problem for problem in found)
+
+
+def test_the_words_for_the_camera_and_the_right_to_the_microphone_go_into_the_app(tool, monkeypatch, tmp_path):
+    """Built without the compiler: what macOS will read."""
+    import plistlib
+    rights = []
+
+    def run(command, **_kw):
+        if "--entitlements" in command:
+            rights.append(plistlib.loads(Path(command[command.index("--entitlements") + 1]).read_bytes()))
+        if "-o" in command:
+            Path(command[command.index("-o") + 1]).write_bytes(b"")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(tool.subprocess, "run", run)
+    monkeypatch.setattr(tool, "BUILD", tmp_path)
+    monkeypatch.setenv("SIGN_IDENTITY", "Test")
+    monkeypatch.delenv("SIGN_KEYCHAIN", raising=False)
+    for ident in ("studio", "face"):
+        bundle = tool.build(ident)
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        assert ("Your face" in info["NSCameraUsageDescription"]) == (ident == "studio")
+    studio, face = rights
+    assert studio["com.apple.security.device.audio-input"] and studio["com.apple.security.device.camera"]
+    assert "com.apple.security.device.audio-input" not in face
+
+
 @pytest.mark.skipif(not shutil.which("xcrun") or subprocess.run(["xcrun", "--find", "swiftc"], capture_output=True).returncode != 0,
                     reason="no Swift compiler here")
 def test_the_apps_pass_their_own_checks():
@@ -1184,6 +1229,18 @@ def test_the_tile_installs_and_says_why_it_could_not(monkeypatch, tmp_path):
     offer(monkeypatch, tmp_path, said(version="1.1.0"), sha256="b" * 64)
     settings_apps.get(None, "tally")
     assert drawn.wait(15) and mint_apps.errors["tally"] and not mint_apps.working and mint_apps.get("tally").version == "1.0.0"
+
+
+def test_no_app_comes_with_keys_that_something_else_has():
+    from mint.core import hotkeys
+    taken = {hotkeys.parse(layout.short): layout.title for layout in windows.LAYOUTS if layout.short}
+    taken.update({hotkeys.parse(keys): name for name, keys in prefs.DEFAULTS["shortcuts"].items() if keys})
+    for file in sorted((ROOT / "mint-apps").glob("*/app.json")):
+        about = json.loads(file.read_text())
+        for row in (row for part in about.get("settings", []) for row in part["rows"] if row["type"] == "shortcut" and row.get("default")):
+            keys = hotkeys.parse(row["default"])
+            assert keys and keys not in taken, f"{about['name']}: {row['title']} has the keys of {taken.get(keys)}"
+            taken[keys] = about["name"]
 
 
 def test_nothing_of_the_apps_is_in_the_repository():

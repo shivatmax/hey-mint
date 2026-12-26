@@ -7,6 +7,11 @@
   Or press ⌃⌥P after copying a picture or taking a screenshot, and it opens at once: draw, write, point with arrows and numbers,
   blur what is private, or let it find email addresses, phone and card numbers, passwords and faces. ⌃⌥A takes a picture of a part of the screen first. Return pastes the result in the app you were in. Videos work too: each mark
   shows when you want it, and the video can wait while you explain. The file you opened is never changed.
+- **Mint Studio, a new Mint app** (Settings ▸ Mint apps ▸ Get more): press ⌃⌥O and record your screen, a window or an area, with your voice and your face. It is edited when it
+  opens: it zooms in where you clicked, the pointer moves smoothly, and the noise is gone. **Make it good** cuts the pauses and adds captions if you want.
+  It also does twelve quick jobs on any video, picture or sound: remove the background, add captions, clean the sound, cut the pauses, crop, make it tall,
+  make a GIF, hide something, pretty screenshot, take out the sound, faster or slower, join. With captions you can cut a video by
+  deleting words from its text. Everything is done on your Mac, and your files are never changed. Captions, and cutting by words, need macOS 26.
 - **A failed install keeps the Hey Mint you had.** The install command used to remove the old app before it copied the new one, so a full disk
   or a damaged copy could leave you with none. It now copies and checks the new one first, then swaps them.
 - **The calendar as a widget.** **Your week** is in the list of Customize your notch: the days on top and what is on under them, as Home always had

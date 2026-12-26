@@ -417,6 +417,13 @@ html:not(.js) .ticker{grid-template-columns:minmax(0,1fr)}html:not(.js) .ticker 
 .ad-film>div i{border-radius:4px;background:linear-gradient(180deg,var(--field-sun),var(--field-mint))}
 .ad-film>span{position:absolute;right:12%;bottom:14px;width:62px;height:112px;border-radius:14px;background:var(--win);border:5px solid var(--black);box-sizing:border-box;display:grid;place-items:center}
 .ad-film>span i{width:0;height:0;border:11px solid transparent;border-left:17px solid var(--field-mint);margin-left:14px}
+.ad-rec{display:flex;align-items:flex-end;justify-content:center;position:relative}
+.ad-rec>div{width:min(270px,84%);height:150px;border-radius:14px 14px 0 0;background:var(--win);display:grid;align-content:start;gap:12px;padding:26px 24px;box-sizing:border-box;position:relative}
+.ad-rec b{height:12px;width:74%;border-radius:6px;background:color-mix(in srgb,var(--field-mint) 35%,transparent)}
+.ad-rec b+b{width:46%}
+.ad-rec em{position:absolute;right:26px;bottom:20px;width:92px;height:40px;border-radius:12px;background:var(--field-mint)}
+.ad-rec i{position:absolute;right:46px;bottom:4px;width:26px;height:34px;background:var(--black);clip-path:polygon(0 0,0 82%,24% 64%,44% 100%,64% 92%,46% 58%,82% 56%)}
+.ad-rec>span{position:absolute;left:8%;bottom:16px;width:58px;height:58px;border-radius:50%;border:5px solid var(--win);box-sizing:border-box;background:radial-gradient(circle at 50% 38%,#0B1114 0 8px,transparent 9px),radial-gradient(circle at 50% 112%,#0B1114 0 20px,transparent 21px),var(--field-sun)}
 .ad-drop{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding-bottom:22px}
 .ad-drop::before{content:"";width:132px;height:22px;flex:none;border-radius:0 0 14px 14px;background:var(--black)}
 .ad-drop>i{width:30px;height:30px;border-radius:0 50% 50% 50%;transform:rotate(45deg);background:var(--field-mint)}

@@ -903,6 +903,22 @@ click it to open the chat.
   - **In its settings:** where new videos go, how many at a time, whether other apps go first (on), the old video to the Trash (off; only after the new one was
     read back, is as long as the old one and has all of its sound tracks and subtitles), and sleep when all is done.
   - Bought DVDs and films from shops are locked against copying: those can't be read. The engine takes about 45 MB; **Remove** on the app's page takes it away.
+- **Mint Studio** (from Get more): records your screen, and edits videos, pictures and sound. Press ⌃⌥O to record; for its window, click **Open** on the app's
+  page or say "open Mint Studio".
+  - **Record:** ⌃⌥O shows a small bar. Choose the whole screen, a window or an area, and whether your microphone, your face and the Mac's sound are recorded. The same keys
+    stop it. You can pause, or throw it away and start again. The first time, macOS asks for the camera, if you want your face in it.
+  - **It is edited already when it opens:** it zooms in where you clicked and typed, the pointer moves smoothly and a little larger, clicks show, and your voice has less noise.
+    All of that can be changed or switched off. **Make it good** does what is still missing: cuts the pauses, evens the sound, adds captions if you want.
+  - **Quick jobs:** in the window, click one of twelve (eleven before macOS 26) and pick a file, or drop a file anywhere: remove background, add captions, clean the sound, cut the pauses, crop, make it tall, make a GIF, hide
+    something, pretty screenshot, take out the sound, faster or slower, join videos. In Finder, pick files and use **Open what is picked in Finder** (give it a shortcut in its settings).
+  - **The editor:** the buttons at the side open Cut, Frame (shape, background), Zoom, Pointer, Camera, Cut out, Words (captions), Sound, Add (text, arrows, spotlight, hiding) and Colour. Below is the
+    video as a strip: drag the ends of a piece to shorten it, drag it to move it. **Space** plays, **S** splits, **Z** adds a zoom, **T** a text, Delete removes, ⌘Z takes back.
+  - **Cut by words:** with captions made, pick words in the text and press Delete: that part of the video goes. "Cut every um" does it for all of them. This needs macOS 26 or later;
+    macOS may fetch Apple's speech model for your language once, the first time.
+  - **Save** (⌘E): video (MP4, up to 4K), GIF, a picture, only the sound, or the captions as .srt. A video without a background can be saved see-through, for Keynote or Final Cut.
+  - **Your files stay as they are.** Projects are kept in Movies ▸ Mint Studio, also when you remove the app. What you type is never recorded; only shortcuts such as ⌘S can be shown,
+    if you want. Nothing is sent anywhere.
+  - The window uses memory only while it is open. It is not for joining an hour of film with ten tracks: iMovie or DaVinci Resolve do that. To make a video smaller or play elsewhere, use Mint Video.
 - **Mint Drops** (from Get more): copy two things within a minute (a screenshot is one too) and a small mint drop hangs at the top of the
   screen, until the second of them is forgotten. One copy alone brings no drop; ⌃⌥B shows it all the same. The number on the drop is how
   many things are there. Click it for the last two minutes (1, 5 or 10 in its settings): texts, links, colours, pictures, files and screenshots.
