@@ -113,6 +113,7 @@ about 230 MB of memory. Dictation, Clipboard, Files and Meetings have a switch e
 | **Mint Compress** | Files into a small zip or 7z with <kbd>⌃⌥Z</kbd>, and archives back into files |
 | **Mint Video** | Make videos play anywhere, smaller, or fit a size to send, with <kbd>⌃⌥X</kbd>. HandBrake's engine does the work |
 | **Mint Touch** | Slide along the trackpad's edges for volume and brightness; tap its corners, or your screen's frame, to open what you chose |
+| **Mint Sketch** | An **Edit** button on pictures you paste: draw, write, blur what is private, and it goes back in its place. Or press <kbd>⌃⌥P</kbd> |
 | **Mint Drops** | What you copied in the last two minutes, one click away, to paste one thing or several |
 
 **Anyone can make one.** An add-on is a folder in [`mint-apps`](mint-apps): one small file that describes it, and your Swift
@@ -271,7 +272,7 @@ Mint Switches, Mint Peek (your windows as pictures from the Dock, and ⌥Tab thr
 widgets on your desktop, in the colours of your wallpaper), Mint Quit (close an app's last window and the app quits),
 Mint Clean (frees up storage and memory, and uninstalls apps with all their files),
 Mint Compress (files into a small zip or 7z, and back), Mint Video (videos that play anywhere, or get smaller), Mint Drops (what you just copied, one click away),
-Mint Touch (the trackpad's edges and taps on the screen's frame do what you choose)
+Mint Touch (the trackpad's edges and taps on the screen's frame do what you choose), Mint Sketch (draw and write on any picture or video before you send it)
 and Mint Face ID, which unlocks your Mac when it sees you. An app is a folder in <a href="mint-apps"><code>mint-apps</code></a>:
 follow <a href="mint-apps/README.md">its guide</a>, open a pull request, and it can show up for everyone.
 The four that come with Hey Mint (Dictation, Clipboard, Files and Meetings) can be switched off or removed too.

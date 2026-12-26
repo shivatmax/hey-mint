@@ -1,0 +1,54 @@
+{
+  "id": "sketch",
+  "name": "Mint Sketch",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.8.0",
+  "macos": "14.2",
+  "about": "Draw on any picture or video",
+  "text": "Paste a picture in a chat or a mail and an Edit button shows on it. Or press the shortcut after a screenshot. Draw, write, point at things, hide what is private. Return puts it back where you were. On a video each mark shows when you want it, and the video can wait meanwhile.",
+  "privacy": "All on your Mac, nothing is sent. What you paste or drag from here is kept for two days. For the Edit button it notices ⌘V and dropped files, and reads titles, buttons, the picture's name and the files in a file chooser. No messages.",
+  "words": "sketch draw annotate annotation markup mark screenshot arrow text blur hide redact highlight circle picture image photo video explain pen crop emoji numbers steps magnifier spotlight skitch",
+  "features": [
+    "An Edit button on pictures you paste, before you send them",
+    "Pen, arrows, boxes, text, numbers, highlighter and emoji",
+    "Hide things, or let it find emails, numbers and faces",
+    "Spotlight, magnifier and crop",
+    "Videos: marks that come and go, freeze, cut",
+    "Return pastes it where you were",
+    "Never changes the file you opened"
+  ],
+  "kind": "pictures",
+  "symbol": "pencil.and.scribble",
+  "tint": "#F2894B",
+  "author": "Hey Mint",
+  "credits": "Ideas: macshot, by sw33tLie, and its fork Markclip",
+  "needs": ["screen", "accessibility"],
+  "run": "MintSketch",
+  "commands": [
+    {"key": "go", "title": "Sketch on what I just copied or picked"},
+    {"key": "snap", "title": "Take a picture of the screen and sketch on it"},
+    {"key": "window", "title": "Choose what to sketch on"}
+  ],
+  "widget": [
+    {"command": "go", "title": "Sketch", "symbol": "pencil.and.scribble"},
+    {"command": "snap", "title": "Screen", "symbol": "camera.viewfinder"},
+    {"command": "window", "title": "Open", "symbol": "photo.on.rectangle"}
+  ],
+  "settings": [
+    {"title": "Before you send", "note": "The button shows when you paste a picture or drop one, and when an app or a website asks you to choose a file. Your sketch then takes the place of the picture. If an app doesn't allow that, both are there, and Mint says so.", "rows": [
+      {"key": "edit", "type": "switch", "title": "Show an Edit button on the picture", "default": true},
+      {"key": "without", "type": "apps", "title": "Not in these apps", "default": []}
+    ]},
+    {"title": "Shortcuts", "note": "With files picked in Finder it opens those. The first time, macOS asks if Mint may look at Finder.", "rows": [
+      {"key": "keys_go", "type": "shortcut", "title": "Sketch on what I just copied", "command": "go", "default": "ctrl+option+p"},
+      {"key": "keys_snap", "type": "shortcut", "title": "Take a picture of the screen", "command": "snap", "default": "ctrl+option+a"},
+      {"key": "open", "type": "button", "title": "A picture, a video or a screenshot", "label": "Choose", "command": "window"}
+    ]},
+    {"title": "Afterwards", "rows": [
+      {"key": "close", "type": "switch", "title": "Close the window after Copy", "default": true},
+      {"key": "save", "type": "choice", "title": "Save new files", "hint": "What was copied has no folder, so it goes to Downloads.", "default": "beside", "options": [["beside", "Beside the old one"], ["downloads", "In Downloads"], ["desktop", "On the desktop"]]},
+      {"key": "show", "type": "switch", "title": "Show it in Finder", "default": false}
+    ]}
+  ]
+}
