@@ -156,6 +156,28 @@ func clickTests() {
     check(Hold.keeps(touching: true, for: 5) && !Hold.keeps(touching: false, for: 1) && !Hold.keeps(touching: true, for: Hold.most + 1), "the pointer waits while a finger pauses, but not for ever")
 }
 
+/// macOS tells a listener that it was switched off, also when it did that itself.
+@MainActor
+func restTests() {
+    var on = false, news = 0
+    let hold = Hold(pretend: { on = $0; if !$0 { news += 1 } })
+    func hear(_ kind: CGEventType = .tapDisabledByUserInput) -> Int {
+        var heard = 0
+        while news > 0, heard < 50 { news -= 1; heard += 1; _ = hold.saw(kind, CGEvent(source: nil)!) }
+        return heard
+    }
+    hold.landed()
+    check(on, "a finger in a corner: clicks are looked at")
+    hold.other()
+    check(!on && hear() == 1 && !on, "and then no more: told once that it is off, it stays at rest")
+    hold.landed()
+    (on, news) = (false, 1)
+    check(hear(.tapDisabledByTimeout) == 1 && on, "macOS switched it off in the middle: on again")
+    hold.landed(); hold.twice()
+    hold.stop()
+    check(!on && hear() == 1 && !on, "at rest after two taps, too")
+}
+
 // --- what it does
 
 func planTests() {

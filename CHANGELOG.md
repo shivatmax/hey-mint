@@ -15,6 +15,8 @@
 - **Mint Touch 1.0.2: two taps on the frame of the screen are recognised.** A tap in everyday use differs a little from the ones in the lesson, and the
   lid still swings when the second one comes; both made it miss nearly every double tap. A tap on the frame in the last part of the
   lesson no longer spoils it either. What you taught it stays: no need to teach it again.
+- **Mint Touch 1.0.3: quiet again after a slide or a tap.** After the first slide on an edge or tap in a corner of the trackpad, Mint Touch kept
+  itself and macOS busy for as long as it ran, about half a processor core. At rest it uses next to nothing now.
 
 ## 1.12.0 (2026-12-26)
 
