@@ -808,7 +808,7 @@ click it to open the chat.
     Of what a group came with, anything that needs a permission Mint doesn't have is left out, and never asked for.
   - **Plain notch** (a group's switch; on for Films): while one of its apps is in front the closed notch shows no face, song, battery or agents, and
     alerts wait until after. It opens as always when you point at it. A video that fills the screen in a browser counts as a film, until about two minutes after it stops. When Mint listens, its face shows.
-  - **Beside Mint:** your week, the battery, widgets you pick, or nothing. Adding a widget there chooses the widgets. Home grows with them, up to
+  - **Beside Mint:** your week, the battery, widgets you pick, or nothing. Adding a widget there keeps what was beside Mint (your week or the battery) and puts yours next to it. Home grows with them, up to
     four rows; its width is 3 or 4 columns, of which Mint has two. While music plays, the player takes Mint's place.
   - **Round buttons:** tick the ones you want, and drag them on the preview to put them in order (or click one and use the arrow keys). **Stop** shows by itself while there is
     something to stop. The small row you get when you just touch the notch has the same buttons.

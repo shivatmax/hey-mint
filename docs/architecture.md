@@ -449,6 +449,8 @@ all that undo needs. The studio shows the same `Board` class as the notch with a
 stop while the board isn't visible, and a widget's code is loaded when it is first on a board or the gallery opens. An installed
 Mint app has a widget by itself (`mint/widgets/_apps.py`): the buttons and switches that `widget` in its `app.json` lists, else its
 `commands` with shortened names. None of this is loaded in Mint Lite.
+**Your week** is the exception to "never draws": its `view()` gives the notch's own calendar (`mint.ui.notch_calendar`), which `notch_board.Item` puts on the
+card instead of blocks while Mint may see the calendar. The view reads its events itself, only while it shows.
 
 The Home tab can hold widgets too (`mint.widgets.home`): it is a board whose first two by two cells are Mint's, so `pack` leaves them free,
 and it is as tall as what is on it. `home.now()` puts its three settings together as one board (with `side`, what is beside Mint, and `buttons`)

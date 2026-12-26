@@ -32,6 +32,7 @@ def quiet(monkeypatch):
     monkeypatch.setattr(notch_battery, "available", lambda: may["battery"])
     for module in (notch_calendar, notch_battery):
         monkeypatch.setattr(module, "view", lambda w, h: (AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, h)), lambda *a: None))
+    monkeypatch.setattr(notch_calendar, "make", lambda w, h: (*notch_calendar.view(w, h), lambda: None))
     prefs.set("notch_mode", True)
     return may
 
@@ -204,14 +205,222 @@ def test_the_stage_is_as_wide_as_the_notch(studio, monkeypatch, quiet, side, bat
     assert studio._can_pull() == (side == "widgets")
 
 
-def test_the_first_widget_takes_the_place_of_the_week_and_undo_brings_it_back(studio):
+@pytest.mark.parametrize("calendar, stays", [(True, "week"), (False, "battery")])
+def test_the_first_widget_comes_beside_what_was_there_and_undo_takes_it_back(studio, quiet, calendar, stays):
+    quiet["calendar"] = calendar
     studio.put_on(widgets.get("clock"))
-    assert studio.now["side"] == "widgets" and [i["w"] for i in studio.now["items"]] == ["clock"]
+    assert studio.now["side"] == "widgets" and [i["w"] for i in studio.now["items"]] == [stays, "clock"]
     assert boards.all_boards()[0]["items"] and prefs.get(boards.PREF) == []                    # the boards were not touched
     studio.undo()
     assert studio.now["side"] == "calendar" and studio.on == home.ID
     studio.undo(True)
-    assert studio.now["side"] == "widgets" and [i["w"] for i in studio.now["items"]] == ["clock"]
+    assert studio.now["side"] == "widgets" and [i["w"] for i in studio.now["items"]] == [stays, "clock"]
+
+
+def test_the_week_stays_large_while_what_is_added_has_room(studio, quiet):
+    quiet["calendar"] = True
+    studio.put_on(widgets.get("week"))                                      # the week itself: no second one
+    assert [(i["w"], i["size"]) for i in studio.now["items"]] == [("week", "2x2")]
+    studio.undo()
+    prefs.set(home.PREF, {"cols": 4, "items": [_item("clock", "2x1", 1), _item("clock", "2x1", 2), _item("clock", "2x1", 3)]})
+    studio.put_on(widgets.get("timer"))
+    assert [(i["w"], i["size"]) for i in studio.now["items"]][0] == ("week", "2x2")
+    assert studio.now["items"][-1]["w"] == "timer" and home.fits(studio.now)
+
+
+@pytest.mark.parametrize("cols, items, there", [
+    (4, [("clock", "4x1"), ("clock", "4x1")], ["week", "clock", "clock", "clock"]),         # the last rows are full: beside the week
+    (3, [("clock", "3x1"), ("clock", "3x1")], ["clock", "clock", "clock"])])                # no room for both: it says so
+def test_the_calendar_never_goes_away_without_a_word(studio, quiet, cols, items, there):
+    quiet["calendar"] = True
+    prefs.set(home.PREF, {"cols": cols, "items": [_item(w, size, n + 1) for n, (w, size) in enumerate(items)]})
+    studio.put_on(widgets.get("clock"))
+    assert [i["w"] for i in studio.now["items"]] == there and home.fits(studio.now)
+    assert (studio.hint.stringValue() == notch_studio.NO_ROOM["calendar"]) == ("week" not in there)
+    assert "week" not in there or studio.now["items"][0]["size"] == "1x2"                       # (it got smaller for that)
+
+
+def test_the_gallery_shows_the_week_with_its_dates(studio):
+    studio._fill("")
+    week = next(tile for tile in studio.tiles if tile.widget.id == "week")
+    said = [p.block.get("words") for p in week.view.placed]
+    assert {"7", "8", "9", "10", "13"} <= set(said) and "W" in said
+
+
+def test_a_calendar_that_cannot_be_made_says_so(quiet, monkeypatch):
+    quiet["calendar"] = True
+
+    def broken(w, h):
+        raise RuntimeError("no")
+    monkeypatch.setattr(notch_calendar, "make", broken)
+    board = notch_board.Board()
+    board.show(home.clean({"side": "widgets", "cols": 4, "items": [_item("week", "2x2", 1)]}))
+    assert any("problem" in str(p.block.get("words")) for p in board.items["w1"].view.placed)
+
+
+class _Swipe:
+    def __init__(self, dx, dy, phase=AppKit.NSEventPhaseChanged):
+        self.x, self.y, self.p = dx, dy, phase
+
+    scrollingDeltaX = lambda self: self.x                                    # noqa: E731
+    scrollingDeltaY = lambda self: self.y                                    # noqa: E731
+    phase = lambda self: self.p                                              # noqa: E731
+    momentumPhase = lambda self: 0                                           # noqa: E731
+    hasPreciseScrollingDeltas = lambda self: True                            # noqa: E731
+
+
+@pytest.mark.parametrize("tall", [True, False])
+def test_scrolling_over_the_week_scrolls_a_board_that_is_taller_than_the_notch(monkeypatch, tall):
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    one, got = notch_calendar.CalendarView(338.0, 128.0), []
+    board = types.SimpleNamespace(tall=tall, scrollWheel_=got.append)
+    monkeypatch.setattr(one, "view", types.SimpleNamespace(enclosingScrollView=lambda: board))
+    first, began = one.first, AppKit.NSEventPhaseBegan
+    for event in (_Swipe(0, 0, began), _Swipe(0, 30), _Swipe(3, 30)):        # up and down over the days
+        one.wheel(event)
+    assert (len(got) == 3) is tall and (one.first == first) is tall
+    got.clear()
+    first = one.first
+    for event in (_Swipe(0, 0, began), _Swipe(30, 1), _Swipe(30, 1)):        # sideways: other days, whatever the board is
+        one.wheel(event)
+    assert len(got) == 1 and one.first != first                              # (the board only heard that a swipe began)
+    got.clear()
+    events = _Swipe(0, 0, began), _Swipe(-30, 1), _Swipe(-30, 1)             # sideways over the events: the next board
+    assert [one.for_board(e, False) for e in events] == [False, True, True] and got == list(events)
+    got.clear()
+    events = _Swipe(0, 0, began), _Swipe(0, 9)
+    assert [one.for_board(e, True) for e in events] == [False, False] and got == [events[0]]       # more events than fit: the list's own
+    got.clear()
+    assert one.for_board(_Swipe(0, 9, began), True) is False and not got     # begun with a movement: only one of them moves
+
+
+def test_a_swipe_to_the_next_board_does_not_stop_the_scrolling_after_it(monkeypatch):
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    one, board = notch_calendar.CalendarView(338.0, 128.0), notch_board.Board(swiped=lambda way: None)
+    board.view.tall = True
+    monkeypatch.setattr(one, "view", types.SimpleNamespace(enclosingScrollView=lambda: board.view))
+    monkeypatch.setattr(notch_board.objc, "super", lambda *a: types.SimpleNamespace(scrollWheel_=lambda e: None))
+    began = AppKit.NSEventPhaseBegan
+    for event in (_Swipe(0, 0, began), _Swipe(60, 0)):
+        board.view.scrollWheel_(event)
+    assert board.view.told and board.view.sideways
+    for event in (_Swipe(0, 0, began), _Swipe(0, 9)):
+        one.wheel(event)
+    assert not board.view.told and not board.view.sideways
+
+
+def test_the_days_and_the_events_can_be_pressed_with_voiceover(monkeypatch):
+    import datetime as dt
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    opened = []
+    monkeypatch.setattr(notch_calendar, "open_event", opened.append)
+    one = notch_calendar.CalendarView(338.0, 128.0)
+    day = one.today + dt.timedelta(days=1)
+    start = dt.datetime.combine(day, dt.time(10))
+    row = {"id": "1", "title": "Design review", "start": start, "end": start + dt.timedelta(minutes=45), "all_day": False,
+           "rgb": (1.0, 0.4, 0.4), "place": ""}
+    one.cache = {day: [row]}
+    cell = next(c for c, *_ in one.cells if c.day == day)
+    assert cell.accessibilityPerformPress() and one.selected == day
+    shown = one.document.subviews()[0]
+    assert "Design review" in shown.accessibilityLabel() and shown.accessibilityPerformPress() and opened == [row]
+
+
+def test_nothing_beside_mint_stays_nothing(studio):
+    studio.set_home("side", lambda _: "none")
+    studio.put_on(widgets.get("clock"))
+    assert [i["w"] for i in studio.now["items"]] == ["clock"]
+
+
+def test_the_week_is_a_widget_with_the_notchs_own_view(quiet, monkeypatch):
+    made, dropped = [], []
+
+    def make(w, h):
+        made.append((w, h))
+        return AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, h)), lambda *a: None, lambda: dropped.append((w, h))
+    monkeypatch.setattr(notch_calendar, "make", make)
+    board = notch_board.Board()
+    now = home.clean({"side": "widgets", "cols": 4, "items": [_item("week", "2x2", 1)]})
+    board.show(now)
+    one = board.items["w1"]
+    assert not made and one.view.own is None and any(p.block.get("do") == "allow" or p.block.get("words") for p in one.view.placed)
+    one.got({"allowed": False}, 0.0)
+    assert any(p.block.get("do") == "allow" for p in one.view.placed)        # not allowed yet: it says so, with the button
+    quiet["calendar"] = True
+    one.got({"allowed": True}, 0.0)
+    assert len(made) == 1 and one.view.own.superview() is one.view and not one.view.placed
+    one.got({"allowed": True}, 0.0)
+    assert len(made) == 1                                                   # (made once, not at every reading)
+    board.show(home.clean({**now, "items": [_item("week", "1x2", 1)]}))
+    assert len(made) == 2 and dropped == made[:1] and made[1][0] < made[0][0]
+    quiet["calendar"] = False
+    one.got({"allowed": False}, 0.0)
+    assert one.view.own is None and dropped == made and any(p.block.get("do") == "allow" for p in one.view.placed)
+    quiet["calendar"] = True
+    one.got({"allowed": True}, 0.0)
+    board.show(home.clean({**now, "items": []}))
+    assert dropped == made and len(made) == 3
+
+
+def test_a_week_that_was_taken_off_is_not_kept_up_to_date(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(notch_calendar, "_views", [])
+    monkeypatch.setattr(notch_calendar, "_attach", lambda: None)
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    _, _, drop = notch_calendar.make(338.0, 128.0)
+    assert len(notch_calendar._views) == 1
+    drop()
+    drop()
+    assert notch_calendar._views == []
+
+
+def test_weeks_that_were_taken_off_leave_the_memory(monkeypatch):
+    import gc
+    import weakref
+
+    import objc
+    monkeypatch.undo()
+    monkeypatch.setattr(notch_calendar, "_views", [])
+    monkeypatch.setattr(notch_calendar, "_attach", lambda: None)
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    monkeypatch.setattr(notch_calendar, "available", lambda: True)
+    left = []
+    for _ in range(6):
+        with objc.autorelease_pool():
+            one = notch_board.Item(_item("week", "2x2", 1), 360.0, 140.0)
+            one.draw()
+            left.append(weakref.ref(notch_calendar._views[0]))
+            one.drop()
+            del one
+    gc.collect()
+    assert [ref() for ref in left] == [None] * 6
+
+
+@pytest.mark.parametrize("size", ["1x1", "2x1"])
+def test_a_shared_board_with_the_week_in_one_row_shows_the_days(quiet, size):
+    quiet["calendar"] = True
+    one = notch_board.Item(_item("week", size, 1), 148.0 * int(size[0]), 66.0)
+    one.state = one.widget.read({})
+    one.draw()
+    assert one.view.own is None and len([p for p in one.view.placed if str(p.block.get("words", "")).isdigit()]) >= 5
+
+
+@pytest.mark.parametrize("w, narrow", [(338.0, False), (154.0, True)])
+def test_a_narrow_week_has_the_time_under_the_events_name(monkeypatch, w, narrow):
+    import datetime as dt
+    monkeypatch.setattr(notch_calendar.CalendarView, "refresh", lambda self: None)
+    one = notch_calendar.CalendarView(w, 128.0)
+    day = one.today + dt.timedelta(days=1)
+    start = dt.datetime.combine(day, dt.time(10))
+    one.cache = {day: [{"id": "1", "title": "Design review", "start": start, "end": start + dt.timedelta(minutes=45), "all_day": False,
+                        "rgb": (1.0, 0.4, 0.4), "place": "Room 4"}]}
+    one.select(day)
+    assert bool(one.month.isHidden()) is narrow and one.count >= 5
+    row = one.document.subviews()[0]
+    said = [str(v.stringValue()) for v in row.subviews()]
+    times = notch_calendar._time(start), notch_calendar._time(start + dt.timedelta(minutes=45))
+    assert sorted(said) == sorted(["Design review", " – ".join(times)] if narrow else ["Room 4", "Design review", *times])
+    assert all(v.frame().origin.x + v.frame().size.width <= w + 0.5 for v in row.subviews())
 
 
 def test_widgets_on_home_are_moved_resized_and_taken_off_like_on_a_board(studio):
@@ -304,12 +513,14 @@ def test_widgets_arranged_earlier_are_kept_when_one_is_added_while_the_week_show
     prefs.set(home.PREF, {"cols": 4, "items": kept})
     studio.set_home("side", lambda _: "calendar")
     studio.put_on(widgets.get("timer"))
-    assert studio.now["side"] == "widgets" and [i["w"] for i in studio.now["items"]] == ["clock", "counter", "timer"]
+    assert studio.now["side"] == "widgets" and [i["w"] for i in studio.now["items"]] == ["battery", "clock", "counter", "timer"]
     full = [_item("clock", "2x2", 1), _item("clock", "4x1", 2), _item("clock", "4x1", 3)]
     prefs.set(home.PREF, {"cols": 4, "items": full})
     studio.set_home("side", lambda _: "calendar")
     studio.put_on(widgets.get("timer"))                                     # no room: what fills it shows, and it says so
     assert studio.now["side"] == "widgets" and len(studio.now["items"]) == 3
+    assert studio.hint.stringValue() == notch_studio.NO_ROOM["battery"]
+    studio.put_on(widgets.get("timer"))
     assert studio.hint.stringValue() == notch_studio.FULL_HOME
 
 

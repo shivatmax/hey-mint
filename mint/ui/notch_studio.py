@@ -43,13 +43,15 @@ H = STAGE_H + BAR_H + LOW_H
 HEAD = 40.0                              # the notch's header row, above a board
 INSPECT_W = 316.0
 SIZE_WORDS = {"1x1": "Small", "2x1": "Wide", "1x2": "Tall", "2x2": "Large", "3x1": "Wider", "4x1": "Full width", "3x2": "Big",
-              "4x2": "Huge"}
+              "4x2": "Huge", "1x3": "Taller", "2x3": "Larger"}
 KINDS = (("ask", "Ask Mint"), ("shortcut", "Run a shortcut"), ("link", "Open a link"), ("app", "Open an app"))
 SYMBOLS = (("sparkles", "Sparkles"), ("sun.max.fill", "Sun"), ("bolt.fill", "Bolt"), ("link", "Link"), ("house.fill", "House"),
            ("envelope.fill", "Letter"), ("phone.fill", "Phone"), ("doc.text.fill", "Page"), ("folder.fill", "Folder"),
            ("cart.fill", "Shopping"), ("music.note", "Music"), ("gamecontroller.fill", "Games"), ("heart.fill", "Heart"),
            ("lightbulb.fill", "Light"), ("camera.fill", "Camera"), ("rectangle.3.group", "Windows"), ("star.fill", "Star"))
 UNDO = 60
+NO_ROOM = {"calendar": "There is no room for your calendar with these. Take one off, then add Your week.",
+           "battery": "There is no room for the battery with these. Take one off, then add Battery."}
 FULL_HOME = "Home is full. Take something off, or make it wider."
 SWITCHES = {"boards": "Boards in the notch", "apps": "Follow the app I use"}
 OFF = {"boards": ("Your boards are off", "The notch shows Home, without the tab for boards. What you made is kept."),
@@ -1125,7 +1127,7 @@ class Studio:
             r, c = divmod(n, cols)
             tile = MintGalleryTile.alloc().initWithFrame_(AppKit.NSMakeRect(16 + c * (w + gap), 4 + r * (h + 38), w, h + 30))
             tile.studio, tile.widget = self, widget
-            size = "2x1" if "2x1" in widget.sizes else widget.sizes[0]
+            size = "2x1" if "2x1" in widget.sizes else f"{widget.sizes[0][0]}x1"         # (a tile is one row high)
             wide_one = board_width(kit.Size.of(size).w)
             item = Item({"id": "gallery", "w": widget.id, "size": size, "set": {}}, min(w, wide_one), h)
             item.preview, item.widget = True, widget
@@ -1156,13 +1158,16 @@ class Studio:
         self.sheet.setFrameSize_(AppKit.NSMakeSize(wide, max(LOW_H - 32, rows * (h + 38) + 12)))
 
     def put_on(self, widget, at: int | None = None) -> None:
-        now, self.ring = self.now, ""
-        if self.at_home and now["side"] != "widgets":       # the first one of the user's: only this, not the usual ones
-            now, at = {**now, "side": "widgets", "items": home.own_items()}, None
+        from mint.ui import notch
+        now, self.ring, left_out = self.now, "", ""
+        if self.at_home and now["side"] != "widgets":       # the first one of the user's: with what was there, not the usual ones
+            was = notch.beside(now["side"])
+            (now, kept), at = home.with_widgets(now, was, widget), None
+            left_out = "" if kept else NO_ROOM[was]
         board, ident = boards.add(now, widget, at)
         if self.homely and ident and not home.fits(board):
             self.change_board(now)                          # (what fills it shows, if it didn't)
-            self.hint.setStringValue_(FULL_HOME)
+            self.hint.setStringValue_(left_out or FULL_HOME)
             return
         if not ident:
             self.hint.setStringValue_(f"A board holds {boards.MOST_ITEMS} widgets. Make another board for more.")
@@ -1173,6 +1178,8 @@ class Studio:
             self.board.sheet.scrollPoint_(AppKit.NSMakePoint(0, self.board.sheet.frame().size.height))
             self.board.view.reflectScrolledClipView_(self.board.view.contentView())
         self.marks()
+        if left_out:
+            self.hint.setStringValue_(left_out)
 
     def lift(self, widget, card) -> None:
         self.held = {"what": "new", "widget": widget}

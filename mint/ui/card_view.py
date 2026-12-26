@@ -188,6 +188,7 @@ class MintCardView(AppKit.NSView):
         view.slid = None                            # (do, value) of a slider in the user's hand
         view.slid_at = view.slid_until = 0.0
         view.words, view.words_until = "", 0.0
+        view.own = None                             # a view of Mint's own instead of blocks (host)
         view.quiet = False                          # True: a picture of the widget, nothing on it can be pressed
         view.setWantsLayer_(True)
         view.setLayerContentsRedrawPolicy_(AppKit.NSViewLayerContentsRedrawOnSetNeedsDisplay)
@@ -216,6 +217,18 @@ class MintCardView(AppKit.NSView):
             change.setDuration_(0.18)
             self.layer().addAnimation_forKey_(change, "card")
         self.lay()
+
+    @objc.python_method
+    def host(self, view) -> None:
+        """This view on the card, instead of blocks (None: blocks again)."""
+        if self.own is not None:
+            self.own.removeFromSuperview()
+        self.own = view
+        if view is not None:
+            self.card, self.placed, self.over, self.down = None, [], -1, -1
+            self.removeAllToolTips()
+            self.addSubview_(view)
+        self.setNeedsDisplay_(True)
 
     @objc.python_method
     def lay(self) -> None:
@@ -550,6 +563,8 @@ class MintCardView(AppKit.NSView):
     def accessibilityChildren(self):
         if self.quiet:
             return []
+        if self.own is not None:
+            return AppKit.NSAccessibilityUnignoredChildrenForOnlyChild(self.own)
         out, tall = [], self.bounds().size.height
         for one in self.placed:
             b = one.block
