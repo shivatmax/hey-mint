@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.13.0 (2026-12-27)
+
 - **Mint Sketch, a new Mint app** (Settings ▸ Mint apps ▸ Get more). Paste a picture in a chat or a mail, and a small **Edit** button shows on it: click, draw,
   press Return, and your sketch takes the place of the picture. It works with dropped files too, and where an app or a website asks you to choose a file.
   Or press ⌃⌥P after copying a picture or taking a screenshot, and it opens at once: draw, write, point with arrows and numbers,
