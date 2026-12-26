@@ -84,6 +84,8 @@ What doesn't fit is left out from the end, so put what matters first. Colours ar
 Two actions Mint does itself: `button("go", "Open", value="settings:clipboard")` (or `"tab:agents"`) goes somewhere, and
 `button("ask", "My day", value="What does my day look like?")` asks Mint.
 
+**Your week** (`week`) is the one widget with a view of its own: the notch's calendar, which Mint had already. A new widget uses the blocks.
+
 ## The options
 
 `switch`, `choice`, `several`, `words`, `apps` and `buttons` in `kit.py`. Mint makes the controls. A saved value that no longer

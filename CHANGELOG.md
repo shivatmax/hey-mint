@@ -4,6 +4,9 @@
 
 - **A failed install keeps the Hey Mint you had.** The install command used to remove the old app before it copied the new one, so a full disk
   or a damaged copy could leave you with none. It now copies and checks the new one first, then swaps them.
+- **The calendar as a widget.** **Your week** is in the list of Customize your notch: the days on top and what is on under them, as Home always had
+  it, in five sizes, and it is one of the widgets you begin with there. So Home can have the calendar and your switches, the sound or anything else beside it. Adding a first widget to Home
+  no longer takes the calendar (or the battery) away.
 - **One name: Hey Mint.** The project lives at github.com/shivatmax/hey-mint, and the README, the website's front and comparison pages and the
   headings of the docs say "Hey Mint" in full. So do the names of the releases. Old github.com/shivatmax/heymint links and the updater in installed copies keep working.
 - **Mint Clean: a new add-on that frees up storage and memory** (Settings ▸ Mint apps ▸ Get more). It finds caches, logs, old installers and

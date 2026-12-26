@@ -278,6 +278,11 @@ class Widget:
         """The blocks for this state. Quick: no reading here. `state` is {} until the first reading is done."""
         raise NotImplementedError
 
+    def view(self, w: float, h: float):
+        """Only for a part of Mint that has a view of its own already, like the week: (NSView, update, drop), shown instead of the card
+        while allowed() is true. The gallery still shows card(sample()). None: the blocks of card(), as every other widget."""
+        return None
+
     def do(self, action: str, value, chosen: dict) -> str | None:
         """A button was pressed or a slider moved. In the background. -> what went wrong, for the user (None: it worked)."""
         return None

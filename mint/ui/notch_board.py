@@ -27,7 +27,7 @@ from PyObjCTools import AppHelper
 from mint import widgets
 from mint.core import prefs
 from mint.ui import gfx, kinetics, notch_follow
-from mint.ui.card_view import MintCardView
+from mint.ui.card_view import PAD_X, MintCardView
 from mint.widgets import boards, home, kit, moments
 
 log = logging.getLogger("mint.ui.notch_board")
@@ -36,6 +36,7 @@ PREF = "notch_boards_on"
 CELL_W, CELL_H, GAP = 148.0, 66.0, 8.0
 HOME_CELL = 176.0                  # on Home: two of them are as wide as Mint's pane there
 TOP, FOOT, SIDE = 4.0, 30.0, 12.0
+OWN_Y = 6.0                        # above and below a widget's own view on its card
 SWIPE = 45.0                       # points sideways that change the board
 SLOW = 20.0                        # s a reading may take before the widget says that it doesn't answer
 
@@ -115,10 +116,12 @@ class Item:
         self.gone = False
         self.after = None                           # called on the main thread when something was read
         self.lock = threading.Lock()
+        self.own: tuple | None = None               # (size, update, drop) of the widget's own view, while it shows one (kit.Widget.view)
 
     def drop(self) -> None:
         """It isn't shown any more. (View and item know each other: AppKit objects are only freed when that is cut.)"""
         self.gone = True
+        self._no_own()
         self.view.act = self.after = None
         self.view.removeAllToolTips()
         self.view.removeFromSuperview()
@@ -127,7 +130,41 @@ class Item:
     def chosen(self) -> dict:
         return {**self.widget.chosen(self.saved), "_id": f"{self.board}-{self.id}"}
 
+    def _no_own(self) -> None:
+        own, self.own = self.own, None
+        if own is not None:
+            self.view.host(None)
+            own[2]()
+
+    def _draw_own(self) -> bool:
+        """Does the widget show a view of its own? (Made once for each size it has.)"""
+        if self.widget is None or self.preview or type(self.widget).view is kit.Widget.view:
+            return False
+        size = self.view.bounds().size
+        size = size.width, size.height
+        try:
+            if self.widget.allowed():
+                if self.own is None or self.own[0] != size:
+                    self._no_own()
+                    made = self.widget.view(size[0] - 2 * PAD_X, size[1] - 2 * OWN_Y)
+                    if made is None:                        # (not in this size)
+                        return False
+                    view, update, drop = made
+                    self.own = size, update, drop
+                    self.view.host(view)
+                    view.setFrameOrigin_(AppKit.NSMakePoint(PAD_X, OWN_Y))
+                return True
+        except Exception:
+            log.warning("the widget %s has no view", self.widget.id, exc_info=True)
+            self._no_own()
+            self.view.show(kit.message("This widget has a problem."))
+            return True
+        self._no_own()
+        return False
+
     def draw(self) -> None:
+        if self._draw_own():
+            return
         if self.widget is None:
             card = kit.message("This widget isn’t installed any more.")
         else:

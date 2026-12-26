@@ -30,8 +30,9 @@ BUTTONS = (("mic", "mic.fill", "Microphone"), ("voice", "speaker.wave.2.fill", "
            ("chat", "bubble.left.and.bubble.right.fill", "Chat"), ("sleep", "moon.zzz.fill", "Sleep"),
            ("share", "eye.slash", "Screen sharing"), ("hide", "arrow.up.to.line", "Hide Mint"),
            ("settings", "slider.horizontal.3", "Settings"))
-USUAL = ({"id": "w1", "w": "calendar", "size": "2x1", "set": {}}, {"id": "w2", "w": "timer", "size": "1x1", "set": {}},
+USUAL = ({"id": "w1", "w": "week", "size": "1x2", "set": {}}, {"id": "w2", "w": "timer", "size": "1x1", "set": {}},
          {"id": "w3", "w": "battery", "size": "1x1", "set": {}})
+AS_WIDGET = {"calendar": "week", "battery": "battery"}       # what is beside Mint, as a widget
 VOICE = ("mic", "voice", "sleep")        # only for talking: gone while Voice is off, and back in their places with it
 _KEYS = tuple(key for key, _, _ in BUTTONS)
 
@@ -68,6 +69,22 @@ def own_items() -> list[dict]:
     """The widgets the user put here (none: it is still the usual ones)."""
     kept = prefs.get(PREF)
     return now()["items"] if isinstance(kept, dict) and isinstance(kept.get("items"), list) else []
+
+
+def with_widgets(home: dict, shown: str, adding) -> tuple[dict, bool]:
+    """Home when its first widget (`adding`) is added: what was beside Mint (`shown`, a side) stays, as a widget before the user's
+    others. -> (that Home, without the one that is added; False when there is no room for what was there)."""
+    from mint import widgets
+    new = {**home, "side": "widgets", "items": own_items()}
+    widget = widgets.get(AS_WIDGET.get(shown, ""))
+    if widget is None or widget.id in (adding.id, *(i["w"] for i in new["items"])):
+        return new, True
+    for size in ("2x2", "1x2") if widget.id == "week" else widget.sizes[:1]:
+        with_it, ident = boards.add(new, widget, 0, size)
+        both, other = boards.add(with_it, adding)
+        if ident and other and fits(both):
+            return with_it, True
+    return new, False
 
 
 def seen(home: dict) -> list[str]:

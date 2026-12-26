@@ -46,6 +46,7 @@ from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.notch_calendar")
 
+NARROW = 200.0             # less than this: no month beside the days, and an event's time is under its name
 HEADER = 50                # the month + week strip (boring.notch's wheel is 50 tall)
 ROW = 30                   # one event
 DAYS_BEFORE = 2            # days shown before the selected one (boring.notch's offset)
@@ -194,6 +195,10 @@ class _NotchCalRoot(AppKit.NSView):
 class _NotchCalDay(AppKit.NSView):
     """One day of the strip: a click selects it."""
 
+    def accessibilityPerformPress(self):
+        self.mouseUp_(None)
+        return True
+
     def acceptsFirstMouse_(self, event):
         return True
 
@@ -218,6 +223,15 @@ class _NotchCalStrip(AppKit.NSView):
             owner.wheel(event)
 
 
+class _NotchCalScroll(AppKit.NSScrollView):
+    """The day's events. On a board (notch_board.py) it leaves the swipes to it, and the scrolling when everything shows already."""
+
+    def scrollWheel_(self, event):
+        owner = getattr(self, "owner", None)
+        if owner is None or not owner.for_board(event, owner.overflows()):
+            objc.super(_NotchCalScroll, self).scrollWheel_(event)
+
+
 class _NotchCalList(AppKit.NSView):
     def isFlipped(self):
         return True
@@ -231,6 +245,12 @@ class _NotchCalRow(AppKit.NSView):
 
     def acceptsFirstMouse_(self, event):
         return True
+
+    def accessibilityPerformPress(self):
+        row = getattr(self, "row", None)
+        if row is not None:
+            open_event(row)
+        return row is not None
 
     def updateTrackingAreas(self):
         for area in list(self.trackingAreas()):
@@ -286,6 +306,7 @@ class CalendarView:
         self.shown = False                    # on screen at the last tick
         self.in_window = False
         self._wheel = 0.0
+        self._sideways = None                 # which way the fingers go in this swipe, once that is known
         self._sig = None
         view = _NotchCalRoot.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, self.w, self.h))
         view.setWantsLayer_(True)
@@ -301,8 +322,11 @@ class CalendarView:
         self.year = _label(15, AppKit.NSFontWeightLight, DIM)
         self.view.addSubview_(self.month)
         self.view.addSubview_(self.year)
+        self.narrow = w < NARROW
+        self.month.setHidden_(self.narrow)
+        self.year.setHidden_(self.narrow)
         self.month_w = 40.0
-        strip_x = self.month_w + 6
+        strip_x = 0.0 if self.narrow else self.month_w + 6
         strip_w = w - strip_x
         self.count = max(5, min(7, int(strip_w // 26)))
         self.cell_w = strip_w / self.count
@@ -323,6 +347,8 @@ class CalendarView:
             cell = _NotchCalDay.alloc().initWithFrame_(
                 AppKit.NSMakeRect(i * self.cell_w + 1, 2, self.cell_w - 2, HEADER - 4))
             cell.owner = self
+            cell.setAccessibilityElement_(True)
+            cell.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
             cell.setWantsLayer_(True)
             cell.layer().setCornerRadius_(8)
             letter = _label(10, AppKit.NSFontWeightMedium, DIM)
@@ -343,7 +369,8 @@ class CalendarView:
 
         list_h = h - HEADER - 6
         self.list_h = list_h
-        scroll = AppKit.NSScrollView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, list_h))
+        scroll = _NotchCalScroll.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, list_h))
+        scroll.owner = self
         scroll.setDrawsBackground_(False)
         scroll.setHasVerticalScroller_(False)
         scroll.setHasHorizontalScroller_(False)
@@ -408,6 +435,8 @@ class CalendarView:
             cell.layer().setBackgroundColor_(_cg(accent, 0.25) if is_selected else _cg(accent, 0.0))
             has = bool(self.cache.get(day))
             cell.setToolTip_(day.strftime("%A %-d %B") + (" · events" if has else ""))
+            cell.setAccessibilityLabel_(day.strftime("%A %-d %B") + (", has events" if has else ""))
+            cell.setAccessibilityValue_("selected" if is_selected else "")
         Quartz.CATransaction.commit()
 
     def _rows(self) -> list:
@@ -449,6 +478,10 @@ class CalendarView:
     def _row_view(self, row: dict, i: int, w: float, now: dt.datetime):
         view = _NotchCalRow.alloc().initWithFrame_(AppKit.NSMakeRect(0, i * ROW, w, ROW))
         view.row = row
+        view.setAccessibilityElement_(True)
+        view.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
+        view.setAccessibilityLabel_(", ".join(filter(None, (
+            row["title"], "all day" if row["all_day"] else f"{_time(row['start'])} to {_time(row['end'])}", row.get("place")))))
         view.setWantsLayer_(True)
         view.layer().setCornerRadius_(6)
         bar = Quartz.CALayer.layer()
@@ -456,21 +489,24 @@ class CalendarView:
         bar.setCornerRadius_(1.5)
         bar.setBackgroundColor_(_cg(row["rgb"]))
         view.layer().addSublayer_(bar)
-        times_w = 52
+        times_w = 0 if self.narrow else 52
         text_w = w - 11 - times_w - 4
         title = _label(12, AppKit.NSFontWeightMedium)
         title.setStringValue_(row["title"])
         place = row.get("place") or ""
-        if place:
+        under = place if not self.narrow else "All-day" if row["all_day"] else f"{_time(row['start'])} – {_time(row['end'])}"
+        if under:
             title.setFrame_(AppKit.NSMakeRect(11, 2, text_w, 15))
             sub = _label(10, AppKit.NSFontWeightRegular, DIM)
-            sub.setStringValue_(place)
+            sub.setStringValue_(under)
             sub.setFrame_(AppKit.NSMakeRect(11, 16, text_w, 13))
             view.addSubview_(sub)
         else:
             title.setFrame_(AppKit.NSMakeRect(11, (ROW - 15) / 2, text_w, 15))
         view.addSubview_(title)
-        if row["all_day"]:
+        if self.narrow:
+            pass
+        elif row["all_day"]:
             when = _label(10, AppKit.NSFontWeightMedium)
             when.setStringValue_("All-day")
             when.setAlignment_(AppKit.NSTextAlignmentRight)
@@ -540,7 +576,32 @@ class CalendarView:
         if self._need():
             self.refresh()
 
+    def overflows(self) -> bool:
+        return self.document.frame().size.height > self.list_h + 1
+
+    def for_board(self, event, mine: bool, days: bool = False) -> bool:
+        """Does the board this calendar is on (if it is on one) scroll with this event? Then it got it.
+        mine: up and down is the calendar's own. days: sideways is, too."""
+        board = self.view.enclosingScrollView()
+        if board is None:
+            return False
+        dx, dy = event.scrollingDeltaX(), event.scrollingDeltaY()
+        if event.phase() in (AppKit.NSEventPhaseBegan, AppKit.NSEventPhaseMayBegin):
+            self._sideways = None
+            if not (dx or dy):
+                board.scrollWheel_(event)       # (whose it is isn't known yet, and the board has to know that a new swipe begins)
+        elif event.phase() == 0 and event.momentumPhase() == 0:         # a mouse wheel has no beginning
+            self._sideways = None
+        if self._sideways is None and (dx or dy):
+            self._sideways = abs(dx) > abs(dy)
+        if self._sideways is None or (days if self._sideways else mine or not getattr(board, "tall", False)):
+            return False
+        board.scrollWheel_(event)
+        return True
+
     def wheel(self, event) -> None:
+        if self.for_board(event, False, days=True):
+            return
         dx = event.scrollingDeltaX()
         dy = event.scrollingDeltaY()
         delta = dx if abs(dx) >= abs(dy) else dy
@@ -633,9 +694,22 @@ def _attach() -> None:
 
 def view(width: float, height: float):
     """For the notch: (NSView, update). Main thread. See the module docstring for when it refreshes."""
+    return make(width, height)[:2]
+
+
+def make(width: float, height: float):
+    """(NSView, update, drop): for a widget, which can be taken away again. Main thread."""
     _attach()
     item = CalendarView(width, height)
     _views.append(item)
     item.paint()
     item.refresh()
-    return item.view, item.update
+    return item.view, item.update, lambda: _forget(item)
+
+
+def _forget(item: CalendarView) -> None:
+    """It isn't shown any more. (It and its views know each other: AppKit objects are only freed when that is cut.)"""
+    if item in _views:
+        _views.remove(item)
+    for view in (item.strip, item.scroll, *(cell for cell, *_ in item.cells)):
+        view.owner = None
