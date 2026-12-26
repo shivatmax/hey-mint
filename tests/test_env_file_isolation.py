@@ -12,5 +12,6 @@ def test_env_file_is_redirected_away_from_the_checkout(tmp_path):
 
 
 def test_writing_a_key_lands_in_tmp(tmp_path):
+    assert catalog.ENV_FILE == tmp_path / ".env"         # never write the real file if the fixture is gone
     catalog._write_env("MINT_TEST_KEY", "not-a-real-key")
     assert (tmp_path / ".env").read_text() == "MINT_TEST_KEY=not-a-real-key\n"

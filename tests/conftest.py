@@ -278,8 +278,9 @@ def _private_env_file(tmp_path, monkeypatch):
     except ImportError:
         yield
         return
+    real = catalog.ENV_FILE
     monkeypatch.setattr(catalog, "ENV_FILE", tmp_path / ".env")
-    yield
+    yield real
 
 
 @pytest.fixture(autouse=True)

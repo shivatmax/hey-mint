@@ -230,7 +230,7 @@ def test_a_click_never_waits_long_for_the_screen_probe(monkeypatch):
         permissions._blind_job["thread"].join(5)
 
 
-def test_a_key_pasted_in_settings_goes_to_the_file_read_at_start(monkeypatch, tmp_path):
+def test_a_key_pasted_in_settings_goes_to_the_file_read_at_start(monkeypatch, tmp_path, _private_env_file):
     """Settings ▸ Telegram ▸ bot token: saved where the next start looks, not beside the code."""
     pytest.importorskip("AppKit")
     from mint.agents import catalog
@@ -238,7 +238,7 @@ def test_a_key_pasted_in_settings_goes_to_the_file_read_at_start(monkeypatch, tm
     from mint.core import config
     from mint.ui import settings
 
-    assert catalog.ENV_FILE == config.PROJECT_ROOT / ".env"          # what config loads at start
+    assert _private_env_file == config.PROJECT_ROOT / ".env"         # what config loads at start
     wrong = []
     monkeypatch.setattr(catalog, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(settings, "_write_env", lambda *a: wrong.append(a), raising=False)
