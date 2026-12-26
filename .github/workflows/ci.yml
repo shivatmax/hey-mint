@@ -23,7 +23,7 @@ jobs:
       - name: No tracked file that .gitignore says is local-only
         run: test -z "$(git ls-files -ci --exclude-standard)"
   test:
-    runs-on: macos-latest
+    runs-on: macos-26            # the same as in mint-apps.yml, which builds the apps for everyone
     # A hung test or build fails the job in minutes, not after GitHub's 6-hour limit.
     timeout-minutes: 20
     strategy:

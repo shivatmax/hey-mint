@@ -13,15 +13,13 @@ concurrency: {group: mint-apps, cancel-in-progress: false}
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: macos-26            # as in ci.yml, with the same Xcode: an older Swift refuses code that passed there
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Tools (the newest Xcode on the runner)
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
       - name: Import the signing certificate
         env:
           CERT: ${{ secrets.MACOS_CERT_P12 }}
