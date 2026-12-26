@@ -5,6 +5,8 @@
 - **The calendar has more depth.** On Home and as a widget: today is lit, every event is a card in its calendar's colour (stronger while it is on), and
   dots under a day show which calendars have something then. As a widget it no longer cuts off the dates when it is narrow, it comes beside Mint when
   there is room, and adding another widget only takes the calendar away when that one gets its place.
+- **The website's yellow button is Install now.** A click copies the line for Terminal and shows the three steps. Installing this way
+  skips the "Open Anyway" step in System Settings. The app as a file is still there, one link below.
 
 ## 1.13.0 (2026-12-27)
 

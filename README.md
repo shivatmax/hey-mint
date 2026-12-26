@@ -97,6 +97,9 @@ about 230 MB of memory. Dictation, Clipboard, Files and Meetings have a switch e
   <img src="docs/media/readme/apps.webp" width="100%" alt="“Small apps. Add what you like.” Hey Mint's Settings, on the Mint apps page: Mint Face ID is installed with one click, opened, and pinned to the sidebar.">
 </p>
 <p align="center">
+  <img src="docs/media/readme/mint-apps.webp" width="100%" alt="All 19 Mint apps: Windows, Switches, Files, Dictation, Clipboard, Meetings, Clean, Compress, Drops, Face ID, Peek, Quit, Shots, Sketch, Sound, Studio, Touch, Video and Widgets. The last tile says Make your own.">
+</p>
+<p align="center">
   <img src="docs/media/readme/face.webp" width="49%" alt="“Look. Blink. You're in.” A drawing of a locked Mac: Mint Face ID says “Looking for you”, “Blink to unlock” and “Hello, Alex”, and the desktop opens.">
   <img src="docs/media/readme/settings.webp" width="49%" alt="“Settings made simple.” A short sidebar: Mint apps on top, four pages, the apps you pinned, and blocks for the rest at the bottom.">
 </p>

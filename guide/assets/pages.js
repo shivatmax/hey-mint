@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md. */
 /* The search pages: a clip plays while you can see it. A click pauses it. With Reduce Motion it gets controls instead.
-   Copy puts the install line on the clipboard. */
+   Copy puts the install line on the clipboard; the Install buttons are install.js. */
 (function () {
   'use strict';
   document.querySelectorAll('[data-copy]').forEach(function (b) {

@@ -240,7 +240,7 @@ HEAD = """<!doctype html>
 <link rel="stylesheet" href="{root}assets/guide.css"><link rel="stylesheet" href="{root}assets/mint.css"></head>
 <body data-hello="{hello}" data-page="{page}" data-doc="{doc}" data-root="{root}">
 <header class="top"><div class="top-in"><a class="brand" href="{home}"><span class="dot"></span>Hey Mint</a>
-<nav aria-label="Site"><a href="{root}docs"{docs_on}>Docs</a><a href="{repo}">GitHub</a><a class="btn primary small" href="{download}">Download</a></nav></div></header>
+<nav aria-label="Site"><a href="{root}docs"{docs_on}>Docs</a><a href="{repo}">GitHub</a><a class="btn primary small" href="{root}docs/start">Install</a></nav></div></header>
 """
 
 TAIL = """<footer><span>Hey Mint · open-source voice assistant for macOS · GPL-3.0</span><span class="grow"></span>
@@ -276,7 +276,7 @@ if(t)d.dataset.theme=t;addEventListener('load',function(){{window.PageMint||d.cl
 <nav aria-label="Site"><a href="#notch">Notch</a><a href="#hands">Hands</a><a href="#crew">Crew</a><a href="#add-ons">Add-ons</a><a href="#compare">Compare</a><a href="docs">Docs</a></nav>
 <span class="gap"></span>
 <a class="b-star" href="{repo}" data-star><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l3 6.300 6.900.9-5.100 4.800 1.300 6.800L12 17.700 5.900 21l1.300-6.800L2.100 9.400l6.900-.9z"/></svg><span>Star on GitHub</span></a>
-<a class="b-get" href="{download}" data-download><span>Download<i> for Mac</i></span></a></div></header>
+<a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
 <div class="lip island" data-island="lip"><svg class="shape" aria-hidden="true"><path/></svg>
 <div class="pane lip-closed" data-name="closed"><button type="button" data-open><span class="orb-slot" data-slot="lip"></span><span>Ask this page</span></button></div>
 <div class="pane lip-open" data-name="open"><span class="orb-slot" data-slot="talk"></span><p class="reply" data-reply aria-live="polite">What should I do?</p>
@@ -296,7 +296,7 @@ LANDING_TAIL = """</main>
 <p>The notch in Hey Mint grew out of <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch</a>, also GPL-3.0. Thank you. Skydive, ChatGPT, Claude, Gemini and the other names belong to their owners, who have nothing to do with this page.</p></div>
 <p class="copy">© 2026 shivatmax and the Hey Mint contributors</p></div></footer>
 <dialog class="cinema" data-cinema aria-label="The launch film"><button type="button" data-close>Close</button><video controls playsinline preload="none" poster="media/film.jpg" src="media/film.mp4?v=4"></video></dialog>
-<script src="assets/landing.js"></script><script src="assets/critters.js"></script>
+<script src="assets/install.js"></script><script src="assets/landing.js"></script><script src="assets/critters.js"></script>
 </body></html>"""
 
 # The search pages: the landing page's look and head, without its script (nothing on them needs it).
@@ -310,12 +310,12 @@ PAGE_HEAD = (LANDING_HEAD[:LANDING_HEAD.index("<script>")]
 <header class="bezel"><div class="bezel-in"><a class="brand" href="./">Hey Mint</a>
 <nav aria-label="Site"><a href="mint-apps">Mint apps</a><a href="./#compare">Compare</a><a href="docs">Docs</a></nav>
 <span class="gap"></span>
-<a class="b-get" href="{download}" data-download><span>Download<i> for Mac</i></span></a></div></header>
+<a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
 <main id="main">
 <section class="pg-hero f-{field}"><div class="hero-notch island"><h1>{h1}</h1><p class="lead">{lead}</p>
 <p class="pg-line">Install it: paste this into Terminal</p>
 <div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
-<div class="pg-get"><a class="btn" href="{download}" data-download>Or download it</a><a class="btn dark" href="{repo}">See the code</a></div>
+<div class="pg-get"><a class="btn dark" href="{download}" data-download>Or download it</a><a class="btn dark" href="{repo}">See the code</a></div>
 <p class="pg-need">Free, with a free Gemini API key. macOS 14.2+, Apple silicon.</p>
 <div class="orb-slot"><span class="orb" aria-hidden="true">{orb}</span></div></div></section>
 """)
@@ -323,8 +323,8 @@ PAGE_TAIL = """<section class="start" id="get"><div class="start-notch island"><
 <div class="start-text"><h2>Say hey.</h2><p class="lead">Paste this line into Terminal, add your free Gemini API key, say “Hey Mint”.</p>
 <div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
 <p class="line">Rather download it? Drag it to Applications. The first time, macOS wants one extra yes: <b>Open Anyway</b> in Privacy &amp; Security.</p></div>
-<div class="pg-end"><a class="btn" href="{download}" data-download>Download for Mac</a><a class="btn dark" href="docs/start">Read how to install it</a></div></div></div></section>
-""" + LANDING_TAIL[:LANDING_TAIL.index("<dialog")] + """<script src="assets/pages.js"></script>
+<div class="pg-end"><a class="btn" href="#get" data-install>Install on your Mac</a><a class="btn dark" href="docs/start">Read how to install it</a></div></div></div></section>
+""" + LANDING_TAIL[:LANDING_TAIL.index("<dialog")] + """<script src="assets/install.js"></script><script src="assets/pages.js"></script>
 </body></html>"""
 
 SECTION = re.compile(r'<section id="([\w-]+)" data-group="([^"]+)">\s*<h2>(.*?)</h2>(.*?)</section>', re.S)
