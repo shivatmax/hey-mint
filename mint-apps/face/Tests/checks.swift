@@ -201,6 +201,22 @@ func courseTests() {
 
 // --- when to look
 
+func cameraTests() {
+    func now(_ kind: Answer.Kind, _ why: Answer.Why? = nil, before: Answer.Why? = nil) -> Answer.Why? { FaceID.inTheWay(Answer(kind: kind, why: why), before: before) }
+    check(now(.no, .ask) == .ask && now(.no, .ask, before: .denied) == .ask, "macOS hasn't asked yet, or forgot: there is something to press")
+    check(now(.no, .denied) == .denied && now(.no, .refused, before: .ask) == .denied, "refused, long ago or just now")
+    check(now(.yes, before: .ask) == nil && now(.yes, before: .denied) == nil && now(.yes) == nil, "allowed")
+    check(now(.no, .camera) == nil && now(.no, .camera, before: .camera) == .camera && now(.no, .camera, before: .ask) == nil, "allowed, but there is no camera: only said when one was looked for")
+    check(now(.no, Answer.Why.none, before: .ask) == .ask && now(.no, Answer.Why.none) == nil, "no answer: as before")
+
+    var asks = FaceID.Asks()
+    check(!asks.now(anew: false, known: false, free: true), "nothing in the way: nobody looks")
+    check(asks.now(anew: true, known: false, free: true) && !asks.now(anew: false, known: false, free: true), "at the start: once")
+    check(!asks.now(anew: true, known: false, free: false) && !asks.now(anew: false, known: false, free: false), "started while the Mac is locked: not now")
+    check(asks.now(anew: false, known: false, free: true) && !asks.now(anew: false, known: false, free: true), "but when it is unlocked, once")
+    check(asks.now(anew: false, known: true, free: true), "something is in the way: every time")
+}
+
 func rulesTests() {
     var rules = Rules(now: 0)
     check(!rules.touched(1, ago: 0) && !rules.wake(1), "never while the Mac is in use")

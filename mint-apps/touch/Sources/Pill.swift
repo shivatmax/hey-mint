@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 //
-// The small pill that says what a slide does: a sign and a bar, near the top of the screen you work on.
+// The small pill that says what a slide does: a sign and a bar, low in the middle of the screen you work on. (At the top Mint's notch
+// can hang down over it.)
 
 import AppKit
 
 @MainActor
 final class Pill {
     private static let wide: CGFloat = 212, high: CGFloat = 44
-    private let panel = GlassPanel(level: .statusBar)
+    let panel = GlassPanel(level: .popUpMenu)
     private let icon = NSImageView(frame: NSRect(x: 14, y: 11, width: 24, height: 22))
     private let track = CALayer(), bar = CALayer()
     private let words = label("", size: 13, weight: .medium)
@@ -59,7 +60,7 @@ final class Pill {
     private func show(_ width: CGFloat, _ seconds: Double) {
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         if let seen = screen?.visibleFrame {
-            let frame = NSRect(x: (seen.midX - width / 2).rounded(), y: seen.maxY - Self.high - 14, width: width, height: Self.high)
+            let frame = NSRect(x: (seen.midX - width / 2).rounded(), y: seen.minY + 56, width: width, height: Self.high)
             if !panel.isVisible || panel.frame != frame { panel.isVisible ? panel.setFrame(frame, display: true) : panel.show(frame) }
         }
         off?.cancel()

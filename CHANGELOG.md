@@ -9,6 +9,15 @@
 - **"Update yourself" works on This Mac too.** Without Gemini, Mint said "I am already the newest version" without looking. It now
   asks its own updater, in several languages, and a made-up "I'm up to date" is looked up before it is said.
 - **An update put in by a script ends the old Mint** and opens the new one. The old one went on running until it was restarted.
+- **Mint Touch 1.1.0: a web page in the browser you choose.** Under the address of a page is a menu now with the browsers on your Mac. Choose
+  **Only in Brave Browser**, for example, and two taps open that page there, whichever browser your Mac uses for everything else.
+- **Mint Touch no longer changes the volume by accident.** Rest a finger on the edge for half a second, feel the small tick, then slide. A touch
+  in passing does nothing. Its settings make that a moment, a second, or no rest at all, as it was before.
+- **Mint Touch always shows the level.** Mint's notch could hang down over it, with coding agents at work above all. It is low in the
+  middle of the screen now, over everything, and also shows when the volume is already at its end.
+- **Mint Face ID 1.0.2: a button for the camera.** After it was removed and installed again, macOS had to be asked anew, but nothing on its
+  page or in its window did that. **Allow** does it now, in both places.
+- **A Mint app's page keeps up with its buttons.** Press **Allow** there, answer macOS, and the page says so right away.
 
 ## 1.15.0 (2026-12-28)
 

@@ -1359,3 +1359,56 @@ def test_nothing_of_the_apps_is_in_the_repository():
     done = subprocess.run(["git", "ls-files", "installed-apps", "mint-apps"], capture_output=True, text=True, cwd=ROOT)
     assert not [f for f in done.stdout.split() if f.startswith("installed-apps") or f.endswith((".zip", ".o", ".dylib"))]
     assert os.path.isdir(ROOT / "mint-apps" / "kit")
+
+
+def test_the_page_of_an_app_follows_what_its_button_changed(monkeypatch):
+    """"Allow the camera" was pressed: the page must not go on asking for it."""
+    said = [{"status": "Press Allow"}, {"status": "Press Allow"}, {"status": "Knows Alex"}, {"status": "Knows Alex"}]
+    asked, drawn = [], []
+    owner = SimpleNamespace(window=object(), page_key="app:face")
+
+    def request(command, timeout=2.0, **args):
+        asked.append((command, args))
+        if command == "mint_app":
+            return {"ok": True}
+        if len(said) == 1:
+            owner.page_key = "general"                      # the page was left: nothing to follow any more
+        return {"ok": True, "apps": {"face": said.pop(0)}}
+    monkeypatch.setattr(lite_client, "request", request)
+    monkeypatch.setattr(settings.AppHelper, "callAfter", lambda work, *args: drawn.append((work, args)))
+    settings_apps._follow(owner, "app:face", "face", {"status": "Press Allow"}, pause=0.0)
+    assert drawn == [(settings_apps._again, (owner, "app:face"))]                    # once: when it says something else
+    assert said == [] and "face" not in settings_apps._followed
+
+    said[:] = [{"status": "Knows Alex"}] * 3                # a shortcut is being recorded: drawn as soon as that is over
+    owner.page_key, drawn[:] = "app:face", []
+    recording = [object(), object(), None, None]
+    monkeypatch.setattr(settings, "_recorder", type("Recorder", (), {"__getitem__": lambda self, n: recording.pop(0)})())
+    left = []                                               # how many answers were still to come when it was drawn
+    monkeypatch.setattr(settings.AppHelper, "callAfter", lambda work, *args: left.append(len(said)))
+    settings_apps._follow(owner, "app:face", "face", {"status": "Press Allow"}, pause=0.0)
+    assert left == [0] and said == []
+    monkeypatch.setattr(settings.AppHelper, "callAfter", lambda work, *args: drawn.append((work, args)))
+    monkeypatch.setattr(settings, "_recorder", [None])
+
+    monkeypatch.setattr(lite_client, "request", lambda *a, **k: {"ok": False, "error": "gone"})
+    drawn.clear()
+    settings_apps._followed.pop("face", None)
+    owner.page_key = "app:face"
+    settings_apps._follow(owner, "app:face", "face", {"status": "x"}, pause=0.01, most=0.05)
+    assert drawn == []                                      # no answer is no news
+
+
+def test_a_button_of_an_app_starts_following(fresh_prefs, monkeypatch, agy):  # noqa: F811
+    pressed, followed = [], threading.Event()
+    monkeypatch.setattr(lite_client, "request", lambda command, *a, **k: pressed.append((command, k)) or {"ok": True})
+    monkeypatch.setattr(settings_apps, "_follow", lambda owner, key, ident, said: (pressed.append((key, ident, said)), followed.set()))
+    monkeypatch.setattr(mint_apps, "is_on", lambda ident: True)
+    win = _window()
+    buttons = []
+    monkeypatch.setattr(win, "_row_buttons", lambda page, title, rows, hint="": buttons.extend(rows), raising=False)
+    row = SimpleNamespace(kind="button", key="camera", title="Camera", label="Allow", command="camera", hint="")
+    settings_apps._option(win, None, SimpleNamespace(id="face", name="Mint Face ID"), row, {"now": {"status": "Press Allow"}})
+    buttons[0][2]()
+    assert followed.wait(5)
+    assert pressed == [("mint_app", {"id": "face", "do": "camera"}), ("app:face", "face", {"status": "Press Allow"})]

@@ -104,7 +104,7 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     func close() { window?.close() }
 
-    func windowDidBecomeKey(_ notification: Notification) { app.checkCamera() }
+    func windowDidBecomeKey(_ notification: Notification) { app.checkCamera(anew: true) }
 
     func windowWillClose(_ notification: Notification) {
         let late = typedName()
@@ -305,6 +305,7 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             row(.symbol("lock.fill"), name(waits ? "Waiting for you" : "Asleep"), waits ? "Touch ID or your password" : app.unsure ? "macOS couldn't check your password just now" : "It can't unlock your Mac yet",
                 waits ? [] : [Soft.make("Wake it up", .main) { [weak self] in self?.app.open() }])
         }
+        camera()
         forget()
     }
 
@@ -329,6 +330,7 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     /// Nobody is known yet: two steps.
     private func begin() {
         let have = app.contents.password != nil
+        camera()
         heading("Set it up")
         group {
             password(have ? .symbol("checkmark") : .number(1))
@@ -341,6 +343,7 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
 
     private func all() {
+        camera()
         heading("Faces")
         group {
             for person in app.contents.people { face(person) }
@@ -377,12 +380,20 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             Soft.make("", .plain, hint: "Remove \(person.name)", symbol: "trash") { [weak self] in self?.removing = person.id; self?.refresh() }.of(person)], tint: Look.mint)
     }
 
+    private var waits: Bool { app.camera == .ask || app.camera == .denied }
+    /// On top as long as macOS doesn't let it see.
+    private func camera() {
+        guard waits else { return }
+        group {
+            row(.symbol("camera.fill"), name("Allow the camera"), app.camera == .ask ? "macOS asks you once, in the name of Mint Face ID" : "Switch on Mint Face ID in System Settings", [
+                Soft.make(app.camera == .ask ? "Allow" : "Open Settings", .main) { [weak self] in self?.app.allowCamera() }], tint: Self.warm)
+        }
+    }
+
     private func newFace(_ sign: Sign, _ title: String) {
-        let first = app.contents.people.isEmpty, denied = app.camera == .denied
-        let problem = denied ? "The camera is not allowed yet" : app.camera == .camera ? "No camera found" : app.note
-        row(sign, name(title), problem ?? (first ? "It takes about 15 seconds" : "They can then unlock this Mac too"), [denied
-            ? Soft.make("Allow camera", .main) { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!) }
-            : Soft.make("Add", first ? .main : .quiet) { [weak self] in self?.app.addFace() }],
+        let first = app.contents.people.isEmpty, problem = app.camera == .camera ? "No camera found" : app.note
+        row(sign, name(title), problem ?? (first ? "It takes about 15 seconds" : "They can then unlock this Mac too"),
+            waits ? [] : [Soft.make("Add", first ? .main : .quiet) { [weak self] in self?.app.addFace() }],
             tint: first ? Look.mint : Look.soft, hintColor: problem == nil ? Look.soft : Self.warm)
     }
 

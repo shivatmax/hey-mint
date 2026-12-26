@@ -10,6 +10,7 @@ private struct Hand {
     var strokes: Strokes
     var now = 100.0, id = 1
     var events: [Strokes.Event] = []
+    var last = (0.0, 0.0)
 
     init(slides: Set<Place> = Set(Place.edges), corners: Set<Place> = Set(Place.corners)) {
         strokes = Strokes()
@@ -21,6 +22,16 @@ private struct Hand {
     }
     mutating func go(_ from: (Double, Double), _ to: (Double, Double), seconds: Double = 0.3, wide: Double = 7, with other: (Double, Double)? = nil, typed: Bool = false, pressed: Bool = false, lift: Bool = true) {
         id += 1
+        path(from, to, seconds, wide, other, typed, pressed)
+        if lift { see([]) }
+    }
+    /// The same finger goes on from where it is.
+    mutating func on(_ to: (Double, Double), typed: Bool = false, pressed: Bool = false) {
+        path(last, to, 0.3, 7, nil, typed, pressed)
+        see([])
+    }
+    private mutating func path(_ from: (Double, Double), _ to: (Double, Double), _ seconds: Double, _ wide: Double, _ other: (Double, Double)?, _ typed: Bool, _ pressed: Bool) {
+        last = to
         let steps = max(2, Int(seconds / 0.008))
         for n in 0..<steps {
             let part = Double(n) / Double(steps - 1)
@@ -28,7 +39,6 @@ private struct Hand {
             if let other { all.append(Finger(id: id + 500, x: other.0, y: other.1)) }
             see(all, typed: typed, pressed: pressed)
         }
-        if lift { see([]) }
     }
     mutating func tap(_ at: (Double, Double), seconds: Double = 0.07, pressed: Bool = false) { go(at, at, seconds: seconds, pressed: pressed) }
     mutating func rest(_ seconds: Double) { now += seconds }
@@ -87,6 +97,59 @@ func strokeTests() {
     _ = few.take()
     check(few.strokes.stop() == [.ended(.right)], "switched off in the middle: it ends")
     check(few.strokes.stop().isEmpty, "once")
+
+    // first a rest, then the slide
+    for (hold, waits) in [(0.3, 0.4), (0.5, 0.6), (1.0, 1.15)] {
+        var calm = Hand()
+        calm.strokes.hold = hold
+        for (place, from, to, sign) in ways {
+            calm.go(from, to)
+            check(calm.take().filter { $0 != .landed(.topRight) }.isEmpty, "\(hold): a finger that moves at once on the \(place) edge does nothing")
+            calm.go(from, (from.0 + (to.0 - from.0) * 0.012, from.1 + (to.1 - from.1) * 0.012), seconds: waits, lift: false)
+            check(calm.take().filter { $0 != .landed(.topRight) } == [.ready(place)], "\(hold): rested on the \(place) edge")
+            calm.on(to)
+            let all = calm.take()
+            check(began(all) == [place] && gone(all) * sign > 38 && all.last == .ended(place), "\(hold): then it slides: \(all.prefix(2))")
+        }
+        calm.go((139, 20), (139, 20.4), seconds: hold * 0.7, lift: false)
+        calm.on((139, 70))
+        check(calm.take().isEmpty, "\(hold): too short a rest")
+        calm.go((139, 20), (139, 24), seconds: waits, lift: false)
+        calm.on((139, 70))
+        check(calm.take().isEmpty, "\(hold): creeping is no rest")
+        calm.go((139, 20), (139, 20.2), seconds: waits, lift: false)
+        calm.see([Finger(id: calm.id, x: 139, y: 20.2), Finger(id: 900, x: 70, y: 40)])
+        calm.on((139, 70))
+        check(calm.take() == [.ready(.right), .missed(.right)], "\(hold): a second finger comes: it scrolls")
+        calm.go((139, 20), (139, 20.2), seconds: waits + 1.1, lift: false)
+        calm.on((139, 70))
+        check(calm.take() == [.ready(.right), .missed(.right)], "\(hold): a thumb that goes on lying there")
+        calm.go((60, 3), (60, 3.2), seconds: waits + 1.1, lift: false)
+        calm.on((110, 3))
+        check(calm.take() == [.ready(.bottom), .missed(.bottom)], "\(hold): the same at the bottom, where thumbs lie")
+        calm.go((139, 20), (139, 20.2), seconds: waits + 0.6, lift: false)
+        calm.on((139, 70))
+        check(began(calm.take()) == [.right], "\(hold): a longer rest may still slide")
+        calm.go((139, 20), (139, 20.2), seconds: waits)
+        check(calm.take() == [.ready(.right), .missed(.right)], "\(hold): rested and lifted: it is over")
+        calm.go((139, 20), (139, 20.2), seconds: waits, lift: false)
+        calm.rest(1.5)
+        calm.go((60, 40), (60, 40))
+        check(calm.take() == [.ready(.right), .missed(.right)], "\(hold): the trackpad said nothing when it was lifted")
+        calm.go((139, 20), (139, 20.2), seconds: waits, lift: false)
+        calm.on((100, 30))
+        check(calm.take() == [.ready(.right), .missed(.right)], "\(hold): away from the edge: it points")
+        calm.go((139, 20), (139, 20.2), seconds: waits, typed: true)
+        check(calm.take() == [.ignored(.right, .typing)], "\(hold): the hand that types")
+        calm.go((139, 20), (139, 20.2), seconds: waits, lift: false)
+        calm.on((139, 70), typed: true)
+        check(calm.take() == [.ready(.right), .ignored(.right, .typing)], "\(hold): typing began meanwhile")
+        calm.go((139, 20), (139, 20.2), seconds: waits, pressed: true, lift: false)
+        calm.on((139, 70), pressed: true)
+        check(began(calm.take()).isEmpty, "\(hold): pressed down: a drag")
+        calm.tap((136, 79)); calm.rest(0.12); calm.tap((136, 79))
+        check(twices(calm.take()) == [.topRight], "\(hold): two taps in a corner are as they were")
+    }
 
     // taps
     let corners: [(Place, (Double, Double))] = [(.topLeft, (6, 79)), (.topRight, (136, 79)), (.bottomLeft, (6, 6)), (.bottomRight, (136, 6))]
@@ -180,6 +243,9 @@ func restTests() {
 
 // --- what it does
 
+private let safari = Deed.Browser(id: "com.apple.Safari", name: "Safari"), gone = Deed.Browser(id: "com.example.gone", name: "Gone")
+
+@MainActor
 func planTests() {
     var plan = Plan()
     check(plan.glide(.right) == .volume && plan.glide(.bottom) == .brightness && plan.glide(.left) == .nothing, "to begin with")
@@ -215,6 +281,30 @@ func planTests() {
     for typed in ["", "hello", "javascript://x.y", "file:///etc/passwd", "ssh://example.com", "two words.com", "x-apple.systempreferences:com.apple"] { check(Deed.address(typed) == nil, "not a page: \(typed)") }
     check(Pages.start(URL(string: "https://example.com/")!) == "https://example.com", "how its tab begins")
     check(Pages.script("com.google.Chrome")?.contains("active tab index") == true && Pages.script("com.apple.Safari")?.contains("current tab") == true && Pages.script("org.mozilla.firefox") == nil, "browsers with tabs that can be asked")
+    let list = Pages.browsers()
+    check(list.contains(safari) && Set(list.map(\.id)).count == list.count, "the browsers here: \(list.map(\.name))")
+    check(!list.contains { ["com.googlecode.iterm2", "com.google.chrome.for.testing"].contains($0.id) }, "and nothing else")
+    for place in ["/home/.Trash/Safari.app", "/home/Library/Caches/tool/Chrome.app", "/home/.cache/tool/Chrome.app", "/home/site/node_modules/tool/Chrome.app"] { check(Pages.hidden(URL(fileURLWithPath: place)), "not one of yours: \(place)") }
+    check(!Pages.hidden(URL(fileURLWithPath: "/Applications/Brave Browser.app")) && !Pages.hidden(URL(fileURLWithPath: "/home/Applications/Firefox.app")), "yours")
+    check(Pages.finds(safari) && !Pages.finds(Deed.Browser(id: "org.mozilla.firefox", name: "Firefox")), "which can be asked for their tabs")
+    var said = ""
+    Doing.run(Deed(.page, "example.com", name: "example.com", browser: gone)) { said = $0 }
+    check(said == "Gone isn't on this Mac any more", "only in a browser that is gone: it opens in no other one, and says so")
+    let page = Deed(.page, "example.com", name: "example.com", browser: safari)
+    check(page.words == "example.com in Safari" && Deed(.page, "example.com", name: "example.com").words == "example.com" && page.isReady, "in words")
+    plan.set(.topLeft, .twice, page)
+    try? plan.write(file)
+    check(Plan.read(file).deed(.topLeft, .twice) == page, "the browser is kept")
+    try? Data(#"{"deeds":{"topLeft.twice":{"kind":"page","value":"example.com","name":"example.com"}}}"#.utf8).write(to: file)
+    check(Plan.read(file).deed(.topLeft, .twice) == Deed(.page, "example.com", name: "example.com"), "one from before: the usual browser")
+    for odd in [#"{"id":5}"#, #""com.brave.Browser""#, "{}", "[]"] {
+        try? Data(#"{"deeds":{"topLeft.twice":{"kind":"page","value":"example.com","name":"example.com","browser":\#(odd)}}}"#.utf8).write(to: file)
+        let read = Plan.read(file).deed(.topLeft, .twice)
+        check(read.value == "example.com" && read.browser.map { Pages.place($0) == nil } == true, "a browser that can't be read, \(odd): the page stays, and doesn't open in another one: \(read)")
+    }
+    try? Data(#"{"deeds":{"topLeft.twice":{"kind":"page","value":"example.com","browser":null},"topRight.twice":{"kind":"page","value":"example.com","browser":{"id":"com.apple.Safari"}}}}"#.utf8).write(to: file)
+    check(Plan.read(file).deed(.topLeft, .twice).browser == nil && Plan.read(file).deed(.topRight, .twice).browser?.id == safari.id, "none, and one without a name")
+
     check(Keys("19:1179648")?.value == "19:1179648" && Keys("999:0") == nil && Keys("x") == nil && Keys("") == nil, "keys")
     check(Keys("19:\(UInt.max)").map { NSEvent.ModifierFlags(rawValue: $0.flags) } == [.control, .option, .shift, .command, .function], "only real modifiers")
     for kind in Deed.Kind.allCases { check(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil) != nil, "a sign for \(kind)") }
@@ -521,6 +611,14 @@ func windowTests() {
     check(spots.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "each has a name for VoiceOver")
     check(Drawing.words(Plan(), .right) == "Volume" && Drawing.words(Plan(), .topLeft) == "Nothing" && Drawing.words(Plan(), .topRight) == "two taps: Sound off or on", "and says what it does")
 
+    check(Touch.sign(.volume, 0.4, muted: true) == "speaker.slash.fill" && Touch.sign(.volume, 0, muted: false) == "speaker.slash.fill"
+        && Touch.sign(.volume, 0.4, muted: false) == Glide.volume.symbol && Touch.sign(.brightness, 0, muted: true) == Glide.brightness.symbol, "a speaker that is silenced is crossed out")
+    check(Touch.speaksAgain(.volume, 1, up: true) && !Touch.speaksAgain(.volume, 1, up: false) && !Touch.speaksAgain(.volume, 0.5, up: true) && !Touch.speaksAgain(.brightness, 1, up: true),
+          "silenced at full volume: sliding up brings the sound back")
+    check(Window.howTo(rests: true, tick: true, pill: false).contains("feel the tick") && !Window.howTo(rests: true, tick: false, pill: true).contains("tick")
+        && !Window.howTo(rests: true, tick: false, pill: false).contains("screen") && !Window.howTo(rests: false, tick: true, pill: true).contains("Rest"), "it says what tells you when to slide")
+    check(Pill().panel.level.rawValue > NSWindow.Level.statusBar.rawValue + 5, "Mint's notch, two above the menu bar, doesn't cover the level")
+
     // the window itself, never on the screen
     let app = Touch()
     app.pretend = ["pad", "knocks", "sensor"]
@@ -572,6 +670,37 @@ func windowTests() {
     if let typed = find(NSTextField.self).first(where: \.isEditable) { window.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: typed)) }
     check(!app.plan.does(.topLeft), "emptied: nothing")
 
+    // a page in one browser only
+    app.set(.topLeft, .twice, Deed(.page, "example.net", name: "example.net"))
+    window.refresh()
+    func browsers() -> NSPopUpButton? { find(NSPopUpButton.self).first { $0.identifier?.rawValue == "browser.twice" } }
+    func choose(_ id: String) {
+        guard let button = browsers(), let item = button.itemArray.first(where: { $0.representedObject as? String == id }) else { return check(false, "\(id) can be chosen") }
+        button.select(item)
+        _ = button.sendAction(button.action, to: button.target)
+    }
+    check(browsers()?.selectedItem?.representedObject as? String == "", "at first the browser macOS uses")
+    write("example.net/a")
+    choose("com.apple.Safari")
+    check(app.plan.deed(.topLeft, .twice) == Deed(.page, "example.net/a", name: "example.net", browser: safari), "Safari, and what was being typed stays: \(app.plan.deed(.topLeft, .twice))")
+    check(browsers()?.selectedItem?.representedObject as? String == safari.id && browsers()?.selectedItem?.image != nil, "it shows")
+    write("example.org")
+    window.refresh()
+    check(app.plan.deed(.topLeft, .twice) == Deed(.page, "example.org", name: "example.org", browser: safari), "another address: the browser stays")
+    choose("")
+    check(app.plan.deed(.topLeft, .twice).browser == nil, "and back")
+    app.set(.topLeft, .twice, Deed(.page, "example.org", name: "example.org", browser: gone))
+    window.refresh()
+    func reads(_ words: String) -> Bool { find(NSTextField.self).contains { $0.stringValue.contains(words) } }
+    check(browsers()?.selectedItem?.title == "Gone (removed)" && reads("isn't on this Mac any more") && !reads("comes to the front") && !reads("in a new tab"), "a browser that was removed: it is seen, and said")
+    choose("com.apple.Safari")
+    check(reads("comes to the front") && !reads("isn't on this Mac"), "another one: all is well")
+    let late = NSMenuItem(title: "Only in Gone", action: nil, keyEquivalent: "")
+    late.representedObject = gone.id
+    browsers()?.menu?.addItem(late)
+    choose(gone.id)
+    check(app.plan.deed(.topLeft, .twice).browser != nil, "removed while the menu was there: it doesn't become the usual one")
+
     // teaching
     window.choose(.frameTop)
     for _ in 0..<2 {
@@ -617,7 +746,7 @@ func windowTests() {
         check(app.score.map { Double($0.right) < 0.8 * Double($0.of) } == true, "a bad score: \(String(describing: app.score))")
         check(window.depth.is > 200 && window.depth.is <= window.depth.may - 8, "all of it is on the card: \(window.depth)")
     }
-    check(find(NSPopUpButton.self).count == 2 && Set(find(NSPopUpButton.self).compactMap { $0.accessibilityLabel() }).count == 2, "each menu says what it is for")
+    check(find(NSPopUpButton.self).count == 4 && Set(find(NSPopUpButton.self).compactMap { $0.accessibilityLabel() }).count == 4, "each menu says what it is for")
 
     // shortcuts
     app.set(.frameTop, .once, .nothing)

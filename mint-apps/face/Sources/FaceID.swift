@@ -16,7 +16,7 @@ final class FaceID: MintApp {
 
     private(set) var state = State.new
     private(set) var contents = Contents()
-    private(set) var camera: Answer.Why?        // .denied, .camera (there is none): what the last look ran into
+    private(set) var camera: Answer.Why?        // .ask (macOS hasn't asked yet), .denied, .camera (there is none): what is in the way
     private var mint: Mint!
     private var safe: Safe!
     private var rules = Rules(now: Date().timeIntervalSince1970)
@@ -27,7 +27,8 @@ final class FaceID: MintApp {
     private var trying: (@MainActor (String, Bool?) -> Void)?
     private var sawFace = false                 // in this look on the lock screen
     private var ownerAt = -1e9                  // when the password was given in the window
-    private var checking: Gaze?
+    private var checking: Gaze?, allowing: Gaze?, allowingSince = -1e9
+    private var asks = Asks()
     private var window: FaceWindow?
     private lazy var pill = Pill()
     private var watch: Timer?
@@ -55,6 +56,7 @@ final class FaceID: MintApp {
             }
         }
         tell()
+        checkCamera(anew: true)
     }
 
     func changed(_ settings: Settings) {
@@ -68,6 +70,7 @@ final class FaceID: MintApp {
     func run(_ command: String, keys: String) {
         switch command {
         case "window": showWindow()
+        case "camera": allowCamera()
         case "lock":
             rules.askForPassword()
             endLook()
@@ -87,6 +90,7 @@ final class FaceID: MintApp {
     var ready: Bool { state == .open && !contents.people.isEmpty && contents.password != nil }
 
     var words: String {
+        if camera == .ask, ![.noChip, .broken, .stale].contains(state) { return "macOS has to ask you first if it may use the camera: press Allow below." }
         switch state {
         case .noChip: return "This Mac has no Secure Enclave to keep your password in."
         case .broken: return "What was saved can't be read. Start again in its window."
@@ -322,14 +326,62 @@ final class FaceID: MintApp {
 
     private var trusted = AXIsProcessTrusted()
 
-    /// It was not allowed, or not there: perhaps it is by now. (Looks at nothing, and asks nobody.)
-    func checkCamera() {
+    /// When to look whether macOS lets it use the camera.
+    struct Asks {
+        private(set) var owed = false           // it was wanted while the Mac was locked: at the next chance
+        mutating func now(anew: Bool, known: Bool, free: Bool) -> Bool {
+            guard anew || owed || known else { return false }
+            owed = !free
+            return free
+        }
+    }
+    /// May it use the camera? (Looks at nothing, and asks nobody.) `anew`: also when nothing is known to be in the way.
+    /// `often`: another app came to the front, maybe System Settings. (Before macOS has asked, that one has no switch for it.)
+    func checkCamera(anew: Bool = false, often: Bool = false) {
         if trusted != AXIsProcessTrusted() { trusted.toggle(); tell() }
-        guard camera != nil, gaze == nil, checking == nil, !rules.locked else { return }
+        let free = gaze == nil && checking == nil && !rules.locked && !LockScreen.isUp()
+        guard asks.now(anew: anew, known: camera != nil && !(often && camera == .ask), free: free) else { return }
         checking = Gaze(Ask(kind: .may)) { answer in
             self.checking = nil
-            if answer.kind == .yes || answer.why == .ask { self.camera = nil; self.note = nil; self.tell() }
+            self.found(Self.inTheWay(answer, before: self.camera))
         }
+    }
+    private func found(_ new: Answer.Why?) {
+        guard new != camera else { return }
+        camera = new
+        note = nil
+        tell()
+    }
+    /// What an answer about the camera means. (With none at all nobody has to be told, unless one was looked for: a Mac may be closed on a desk.)
+    nonisolated static func inTheWay(_ answer: Answer, before: Answer.Why?) -> Answer.Why? {
+        switch answer.why {
+        case .ask: return .ask
+        case .denied, .refused: return .denied
+        case .camera: return before == nil || before == .camera ? before : nil
+        default: return answer.kind == .yes ? nil : before
+        }
+    }
+
+    /// The button: macOS asks, in the name of Mint Face ID. Once it has been refused macOS asks no more, and System Settings has the switch.
+    func allowCamera() {
+        guard !rules.locked, !LockScreen.isUp() else { return }
+        guard gaze == nil else { return pill.show("faceid", "It's looking right now", for: 2.5) }
+        if allowing != nil {
+            guard now - allowingSince > 60 else { return pill.show("faceid", "macOS is asking already: look for its question", for: 3) }
+            allowing?.stop()                    // (its question is gone, and nobody answered it)
+        }
+        allowingSince = now
+        allowing = Gaze(Ask(kind: .allow)) { answer in
+            self.allowing = nil
+            self.found(Self.inTheWay(answer, before: self.camera))
+            switch answer.why {
+            case .denied: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
+            case .refused, .ask: break
+            case .camera: self.pill.show("faceid", "No camera found", for: 2.5)
+            default: self.pill.show("faceid", answer.kind == .yes ? "The camera is allowed" : "That didn't work. Try again", for: 2.5)
+            }
+        }
+        if allowing == nil { pill.show("faceid", "That didn't work. Try again", for: 2.5) }
     }
 
     static func inWords(_ why: Answer.Why?) -> String {
@@ -338,7 +390,7 @@ final class FaceID: MintApp {
         case .flat: return "That looks like a picture. More light helps"
         case .nobody: return "I didn't see a face"
         case .time: return "I'm not sure. Try more light, or add a look"
-        case .denied, .ask: return "I may not use the camera yet"
+        case .denied, .refused, .ask: return "I may not use the camera yet"
         case .camera: return "No camera, or a new one: add a look with it"
         default: return "That didn't work. Try again"
         }
@@ -375,7 +427,9 @@ final class FaceID: MintApp {
             self?.watchKeys()
             if LockScreen.isUp() { self?.locked() } else { self?.unlocked() }
         }
-        hear(workspace, NSWorkspace.didActivateApplicationNotification.rawValue) { [weak self] in self?.checkCamera() }      // (back from System Settings)
+        hear(workspace, NSWorkspace.didActivateApplicationNotification.rawValue) { [weak self] in       // (back from System Settings)
+            self?.checkCamera(often: true)
+        }
         if LockScreen.isUp() { locked() }
     }
 
@@ -414,6 +468,7 @@ final class FaceID: MintApp {
         watchKeys()
         pill.hide()
         tell()
+        checkCamera()
         if openLater { open() }                 // the app was started while the Mac was locked, or its question went away
     }
     private var openLater = false
@@ -490,7 +545,7 @@ final class FaceID: MintApp {
         case .no:
             endLook()
             let before = camera
-            camera = [.denied, .ask, .camera].contains(answer.why) ? (answer.why == .ask ? .denied : answer.why) : nil
+            camera = [.denied, .ask, .camera].contains(answer.why) ? answer.why : nil
             rules.looked(now, answer.why)
             watchKeys()
             if rules.rest == .tooManyTries { pill.show("lock.fill", "Use your password this time", for: 4) }

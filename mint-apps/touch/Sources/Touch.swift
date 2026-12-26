@@ -115,10 +115,11 @@ final class Touch: MintApp {
         var form = Strokes()
         (form.slides, form.corners) = (plan.slides, plan.corners)
         form.strip = ["narrow": 6.0, "wide": 11.0][settings.choice("width")] ?? 8.0
+        form.hold = ["no": 0, "short": 0.3, "long": 1][settings.choice("rest")] ?? 0.5
         let hard = ["light": 0.65, "firm": 1.7][settings.choice("hard")] ?? 1.0
         var ended: [Strokes.Event] = []
         lock.withLock {
-            let same = shared.on == slides && shared.form.slides == form.slides && shared.form.corners == form.corners && shared.form.strip == form.strip
+            let same = shared.on == slides && shared.form.slides == form.slides && shared.form.corners == form.corners && shared.form.strip == form.strip && shared.form.hold == form.hold
             if !same {
                 for key in shared.strokes.keys { ended += shared.strokes[key]!.stop() }
                 shared.strokes = [:]
@@ -241,6 +242,11 @@ final class Touch: MintApp {
 
     private func did(_ event: Strokes.Event, _ spot: CGPoint?, _ sheet: Pad.Sheet) {
         switch event {
+        case .ready(let place):
+            settings.on("tick") ? tick() : now(plan.glide(place))
+            window.happened("\(place.name): now slide", at: place)
+        case .missed(let place):
+            window.happened("\(place.name): rested, but it didn't slide", at: place)
         case .began(let place):
             let glide = plan.glide(place)
             (level, steps) = (nil, 0)
@@ -250,8 +256,7 @@ final class Touch: MintApp {
             }
             if !trying { hold.pointer(spot) }
             if glide.isLevel {
-                var kind: any Level = Volume()
-                if glide == .brightness { kind = Brightness() } else if glide == .keys { kind = KeyLight() }
+                let kind = Self.kind(glide)
                 guard let now = kind.get() else {
                     let words = glide == .volume ? "This speaker has no volume to change" : glide == .brightness ? "This screen can't be dimmed from here" : "This keyboard has no light"
                     pill.say(glide.symbol, words, for: 2)
@@ -260,6 +265,7 @@ final class Touch: MintApp {
                 var span = 60.0
                 lock.withLock { var form = shared.form; (form.width, form.height) = (sheet.width, sheet.height); span = form.span(place) }
                 level = (kind, glide, now, 0, span, now)
+                show(glide, now)            // (at once, and also when it is at its end already and nothing will change)
             }
             window.happened("\(place.name): \(glide.title(upright: place.upright).lowercased())", at: place)
         case .moved(let place, let gone):
@@ -294,17 +300,42 @@ final class Touch: MintApp {
             return
         }
         // step by step, so that turning round at the end works at once
-        let before = now.value
+        let before = now.value, up = gone > now.gone
         now.value = min(1, max(0, before + (gone - now.gone) / now.span))
         now.gone = gone
-        if now.value != now.said, abs(now.value - now.said) >= 0.004 || now.value == 0 || now.value == 1 {
+        let changed = now.value != now.said && (abs(now.value - now.said) >= 0.004 || now.value == 0 || now.value == 1)
+        if changed || (!trying && Self.speaksAgain(now.glide, now.value, up: up) && Volume().muted == true) {
             now.said = now.value
             if !trying { now.kind.set(now.value) }
-            if settings.on("pill") || trying { pill.level(now.glide == .volume && now.value == 0 ? "speaker.slash.fill" : now.glide.symbol, now.value) }
+            show(now.glide, now.value)
             window.happened("\(place.name): \(now.glide.title(upright: place.upright).lowercased()) \(Int((now.value * 100).rounded())) %", at: place)
         }
         if Int(before * 16) != Int(now.value * 16) || (before != now.value && (now.value == 0 || now.value == 1)) { tick() }
         level = now
+    }
+
+    /// A finger has to rest on an edge first.
+    var rests: Bool { pretend == nil && settings.choice("rest") != "no" }
+    var ticks: Bool { settings.on("tick") }
+    var shows: Bool { settings.on("pill") }
+    private static func kind(_ glide: Glide) -> any Level {
+        switch glide {
+        case .brightness: return Brightness()
+        case .keys: return KeyLight()
+        default: return Volume()
+        }
+    }
+    private func show(_ glide: Glide, _ value: Double) {
+        guard shows || trying else { return }
+        pill.level(Self.sign(glide, value, muted: glide == .volume && Volume().muted == true), value)
+    }
+    nonisolated static func sign(_ glide: Glide, _ value: Double, muted: Bool) -> String { glide == .volume && (value == 0 || muted) ? "speaker.slash.fill" : glide.symbol }
+    /// Silenced at the loudest: sliding on up changes no number, but brings the sound back, as the volume key does.
+    nonisolated static func speaksAgain(_ glide: Glide, _ value: Double, up: Bool) -> Bool { glide == .volume && value == 1 && up }
+    /// Without the tick the screen says that it may slide now.
+    private func now(_ glide: Glide) {
+        guard shows || trying else { return }
+        if !glide.isLevel { pill.say(glide.symbol, "Now slide", for: 1) } else if let value = Self.kind(glide).get() { show(glide, value) }
     }
 
     /// A small tick under the finger.

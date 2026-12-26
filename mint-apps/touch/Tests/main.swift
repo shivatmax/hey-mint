@@ -12,7 +12,7 @@ func check(_ right: Bool, _ words: String, line: Int = #line) {
 
 strokeTests()
 clickTests()
-planTests()
+MainActor.assumeIsolated { planTests() }
 knockTests()
 MainActor.assumeIsolated { restTests(); windowTests() }
 print("Mint Touch: \(passed) checks passed" + (failed > 0 ? ", \(failed) FAILED" : ""))

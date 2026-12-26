@@ -54,7 +54,7 @@ private final class Soft: NSButton {
 
 @MainActor
 final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private static let wide: CGFloat = 836, high: CGFloat = 566, side = NSRect(x: 516, y: 62, width: 296, height: 424)
+    private static let wide: CGFloat = 836, high: CGFloat = 616, side = NSRect(x: 516, y: 62, width: 296, height: 474)
     private unowned let app: Touch
     private var window: NSWindow?
     private var drawing: Drawing?
@@ -65,6 +65,7 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var recording: (place: Place, way: Way)?, monitor: Any?
     private var typing: [NSTextField: (place: Place, way: Way, hint: NSTextField)] = [:]
     private var shortcuts: [String]?, asking = false, unsaid = false
+    private var listed: [Deed.Browser] = []         // the browsers in the menus
     private var bumpTimer: Timer?, left = 0
     private var filling = false
 
@@ -129,14 +130,14 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         title.setFrameOrigin(NSPoint(x: 80, y: 17))
         line.frame = NSRect(x: 80 + title.frame.width + 14, y: 23, width: 420, height: 18)
         let drawing = Drawing(app.sheet) { [weak self] in self?.choose($0) }
-        drawing.setFrameOrigin(NSPoint(x: 28, y: 62))
+        drawing.setFrameOrigin(NSPoint(x: 28, y: 87))
         self.drawing = drawing
         live = label("", size: 13, color: Look.soft)
-        live.frame = NSRect(x: 30, y: 516, width: 500, height: 18)
+        live.frame = NSRect(x: 30, y: 566, width: 500, height: 18)
         let only = NSButton(checkboxWithTitle: "Only show it, do nothing", target: self, action: #selector(only(_:)))
         only.state = app.trying ? .on : .off
         only.sizeToFit()
-        only.setFrameOrigin(NSPoint(x: Self.wide - 26 - only.frame.width, y: 514))
+        only.setFrameOrigin(NSPoint(x: Self.wide - 26 - only.frame.width, y: 564))
         [title, line, drawing, live, only].forEach(page.addSubview)
     }
     @objc private func only(_ box: NSButton) { app.trying = box.state == .on }
@@ -154,7 +155,11 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         if let lesson = app.lesson { return lesson.tapped ? "That was a tap on the frame. Leave the frame alone for now." : "" }
         if !app.trusted { return "Mint needs Accessibility: its page in Settings shows the way." }
         if !app.padIsOn { return "The trackpad is switched off on Mint Touch's page in Settings." }
-        return app.hasPad ? "Slide a finger along an edge of your trackpad to try it." : "No trackpad found."
+        return app.hasPad ? Self.howTo(rests: app.rests, tick: app.ticks, pill: app.shows) : "No trackpad found."
+    }
+    nonisolated static func howTo(rests: Bool, tick: Bool, pill: Bool) -> String {
+        guard rests else { return "Slide a finger along an edge of your trackpad to try it." }
+        return "Rest a finger on an edge of your trackpad" + (tick ? ", feel the tick, then slide." : pill ? " until the screen says so, then slide." : " for a moment, then slide.")
     }
 
     // --- the card at the side
@@ -222,10 +227,10 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private func chosen() {
         text(place.name, size: 17, weight: .semibold, color: Look.ink, after: 4)
         if place.isEdge {
-            text(place.upright ? "Put a finger on this edge and slide up or down." : "Put a finger on this edge and slide left or right.", after: 16)
+            text((app.rests ? "Rest a finger on this edge for a moment, then slide " : "Put a finger on this edge and slide ") + (place.upright ? "up or down." : "left or right."), after: 16)
             text(Way.slide.name, size: 12, weight: .semibold, after: 6)
             glides()
-            text(place == .bottom ? "Only a slide that begins on the edge counts. A thumb that rests there does nothing." : "Only a slide that begins on the edge counts. Pointing and scrolling stay as they are.", size: 12)
+            text(place == .bottom ? "Only a slide that begins on the edge counts. A thumb that goes on lying there does nothing." : "Only a slide that begins on the edge counts. Pointing and scrolling stay as they are.", size: 12)
             return
         }
         if place.isCorner {
@@ -300,7 +305,8 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             field.frame = NSRect(x: 18, y: y, width: inner, height: 24)
             field.delegate = self
             card.addSubview(field)
-            y += 24 + 4
+            y += 24 + 5
+            chooseBrowser(way, deed)
             text("That is not a web address.", size: 11.5)
             guard let hint = card.subviews.last as? NSTextField else { break }
             typing[field] = (place, way, hint)
@@ -348,6 +354,36 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             self.app.set(place, way, Deed(kind, url.path, name: name))
             self.refresh()
         }
+    }
+
+    private func chooseBrowser(_ way: Way, _ deed: Deed) {
+        var all = Pages.browsers()
+        if let one = deed.browser, !all.contains(where: { $0.id == one.id }) { all.append(one) }         // (gone, or none that is known: it stays to be seen)
+        listed = all
+        let usual = Pages.usual.map { "Usual browser (\($0.name))" } ?? "Usual browser"
+        menu("browser.\(way.rawValue)", "\(way.name.lowercased()), which browser", deed.browser?.id ?? "", [[(key: "", title: usual, symbol: "globe")], all.map { (key: $0.id, title: "Only in \($0.name)", symbol: "globe") }], way == .once ? #selector(onceBrowser(_:)) : #selector(twiceBrowser(_:)))
+        y -= 4
+        guard let button = card.subviews.last as? NSPopUpButton else { return }
+        for item in button.itemArray {
+            guard let id = item.representedObject as? String, let one = all.first(where: { $0.id == id }) else { continue }
+            if let place = Pages.place(one) {
+                let icon = NSWorkspace.shared.icon(forFile: place.path)
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            } else { item.title = "\(one.name) (removed)" }
+        }
+    }
+    @objc private func onceBrowser(_ button: NSPopUpButton) { browser(button, .once) }
+    @objc private func twiceBrowser(_ button: NSPopUpButton) { browser(button, .twice) }
+    private func browser(_ button: NSPopUpButton, _ way: Way) {
+        guard let id = button.selectedItem?.representedObject as? String else { return }
+        for (field, spot) in typing { typed(field, spot.place, spot.way) }              // (the address may still be being typed)
+        var deed = app.plan.deed(place, way)
+        guard deed.kind == .page, id != deed.browser?.id ?? "" else { return }
+        // (removed since the menu was made: it is chosen all the same, and shows as removed; it never becomes the usual one)
+        deed.browser = id.isEmpty ? nil : listed.first { $0.id == id } ?? Deed.Browser(id: id, name: button.selectedItem?.title ?? id)
+        app.set(place, way, deed)
+        refresh()
     }
 
     private func chooseShortcut(_ way: Way, _ deed: Deed) {
@@ -402,15 +438,16 @@ final class Window: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     private func say(_ field: NSTextField, _ hint: NSTextField) {
         let wrong = !field.stringValue.isEmpty && Deed.address(field.stringValue) == nil
-        hint.stringValue = wrong ? "That is not a web address." : Pages.finds ? "A tab that has it open comes to the front." : "It opens in your browser."
-        hint.textColor = wrong ? .systemOrange : Look.soft
+        let browser = typing[field].flatMap { app.plan.deed($0.place, $0.way).browser }, gone = browser.map { Pages.place($0) == nil } ?? false
+        hint.stringValue = wrong ? "That is not a web address." : gone ? "It isn't on this Mac any more: choose another." : Pages.finds(browser) ? "A tab that has it open comes to the front." : "It opens in a new tab."
+        hint.textColor = wrong || gone ? .systemOrange : Look.soft
     }
     /// -> it is another one
     @discardableResult
     private func typed(_ field: NSTextField, _ place: Place, _ way: Way) -> Bool {
         let now = app.plan.deed(place, way), words = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard now.kind == .page, words != now.value else { return false }           // (it may be to do something else by now)
-        app.set(place, way, Deed(.page, words, name: Deed.address(words)?.host ?? words))
+        app.set(place, way, Deed(.page, words, name: Deed.address(words)?.host ?? words, browser: now.browser))
         return true
     }
 

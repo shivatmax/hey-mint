@@ -733,13 +733,13 @@ it done in the background after an install or an update. What was drawn and isn'
 save than there is left. A file whose picture was also copied carries `app.heymint.copied`, so that Mint Clipboard and Mint Drops keep it once. At rest: 10 MB, no timer.
 
 **Mint Touch** (`mint-apps/touch`) has two senses. `Pad` gets the fingers from macOS's private MultitouchSupport, and `Strokes` decides what they do:
-a slide counts only if it begins in the strip along an edge and goes along it, with one finger, not while typing or pressing. `Hold`
+a slide counts only if the finger rests in the strip along an edge first (`hold`, half a second unless the user chose another time) and then goes along it, alone, not while typing or pressing. The level's pill is low on the screen and above Mint's notch, which can hang down over the top. `Hold`
 listens to macOS's events only during a slide or a tap in a corner, so that the pointer stays where it is and the tap's click can be given
 back. (macOS reports `tapDisabledByUserInput` also when the app switches its own event tap off: answer it only by switching on, or it never ends.) `Motion` reads the MacBook's motion sensor (800 readings a second, fetched from the driver's buffer 30 times a second) and only while a
 tap on the frame can do something, or its window is open to try it. `Knocks` finds taps in it, and `Ear` compares each with the ones the user taught and with
 everyday bumps: too far from all of them, or too close to call, is no tap. ("Bumps" that look like taps are left out, unless they are much more like each other: then they are a habit, and no tap.) `Pairs` waits for the second tap: the
 lid still swings from the first, so one that is clear is enough, if the other follows in the rhythm of two taps, about as hard and the same way (the swing goes the other way). A key, a click, a scroll or a finger on the trackpad at that moment
-rules it out. `Strokes`, `Knocks` and `Ear` know no Mac, so `Tests/` plays them fingers and a simulated MacBook. What was taught is
+rules it out. `Pages` opens a web page: in the browser macOS uses, or only in the one chosen for that place (kept by its bundle id; removed, it says so and opens no other). `Strokes`, `Knocks` and `Ear` know no Mac, so `Tests/` plays them fingers and a simulated MacBook. What was taught is
 in `taps.json` in the app's own folder, as summed-up movements, not sound; what each place does is in `plan.json`.
 
 **Mint Clean** (`mint-apps/clean`) is two processes of one program. `Keeper` is always there and does next to nothing (10 MB, 0 % CPU): it
@@ -800,7 +800,7 @@ stories. `Safe` keeps faces and password in one file, sealed for a Secure Enclav
 password. Anyone who can write files could make such a file, so one counts only if the password in it is this Mac's. The eye is started
 suspended and runs only if the kernel says that it is the same program (its code hash), and checks its own networks against the signature. `Typist` sends keys to loginwindow alone and looks before every one if the lock is still up. While the lock screen is lit it asks
 2.5 times a second if a key was pressed; otherwise the eye is started only to add or try a face, or, without the camera, to
-ask macOS if it may use it by now. The `camera` in an app's `needs` is never Mint's own
+ask macOS if it may use it by now (`may`: at the start and when its window comes to the front) or to have macOS ask the user (`allow`, the button). The `camera` in an app's `needs` is never Mint's own
 (`mint_apps.ITS_OWN`): the app says when it misses it.
 
 Mint stays loaded by default (`unload_after_minutes` 0), so a hover on the notch is answered at once. Asleep, with the

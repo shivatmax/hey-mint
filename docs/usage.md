@@ -983,12 +983,14 @@ click it to open the chat.
 - **Mint Touch** (from Get more): the edges and corners of the trackpad, and the frame of your screen, do what you choose. Its window opens the
   first time; later it is under **Edges, corners and taps** on the app's page.
   - **Slide along an edge:** the right one is the volume and the bottom one the brightness. Any edge can also be the keyboard light, the next or last
-    track, or another desktop. Begin on the edge itself; pointing and scrolling stay as they are, and the pointer waits where it was.
+    track, or another desktop. Rest the finger on the edge for half a second, feel the small tick, then slide: a touch in passing changes nothing.
+    **Rest the finger before a slide** in its settings makes that a moment, a second, or nothing at all. Pointing and scrolling stay as they are, and
+    the pointer waits where it was. The level shows low in the middle of the screen.
   - **Tap a corner twice**, lightly, without pressing down. The top right one turns the sound off or on. A single tap there still clicks, a moment later than usual.
   - **Tap the frame of the screen**, beside the picture, on the left, the top or the right: twice, or once if you choose something for it.
     The Mac feels it with its motion sensor (M2 or later), so it has to learn your taps first: **Teach it my taps**, eight on each side and then 15 seconds
     of using the Mac as you always do, without tapping the frame. It says how many it can tell apart; **Add taps** makes it better. Tap with a fingertip, and never on the screen itself.
-  - **What a tap can do:** open an app, a web page (in Safari, Chrome, Edge, Brave and Vivaldi, a tab that has it open comes to the front), a file or folder, press keys, run a shortcut from
+  - **What a tap can do:** open an app, a web page (in your usual browser, or **Only in** one you choose under its address, Brave for example; in Safari, Chrome, Edge, Brave and Vivaldi, a tab that has it open comes to the front), a file or folder, press keys, run a shortcut from
     Shortcuts, play or pause, next or last track, sound off or on, Mission Control, the desktop, lock the Mac, or take a screenshot.
   - **Try it:** the window shows your fingers and what it understood. With **Only show it, do nothing** ticked, nothing happens.
   - **In its settings:** how wide an edge is, the small tick under your finger, the level on the screen, how hard a tap has to be, and apps in which it does nothing.
@@ -1032,7 +1034,7 @@ click it to open the chat.
 - **Mint Face ID** (from Get more): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
   **Faces and password** on the app's page.
   - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks
-    once if Mint Face ID may use the camera; look straight ahead and move your head in a circle, about 15 seconds. **Try it** looks as
+    once if Mint Face ID may use the camera (as long as it may not, there is **Allow** on top of its window, and beside **Camera** on its page); look straight ahead and move your head in a circle, about 15 seconds. **Try it** looks as
     on the lock screen and unlocks nothing. Add other people the same way; macOS asks for you first.
   - **Use:** wake your Mac, or press a key on the lock screen, look at it and blink. A small line at the top says what it is waiting
     for. Typing your password or Touch ID work as always, and Mint Face ID stops looking when you type.
