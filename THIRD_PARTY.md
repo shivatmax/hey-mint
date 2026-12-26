@@ -75,6 +75,10 @@ of LidTap by Yemcube; none of its code was read or used.
 Contributors, MIT) in which folders of apps and developer tools are only copies, which never may be touched, and where an app leaves
 files. The code is written anew.
 
+**Ideas:** Mint Sketch (`mint-apps/sketch`, added too) is written anew. Which tools are useful on a screenshot, and that a mark on a video can hold the picture, are
+ideas from what [macshot](https://github.com/sw33tLie/macshot) by sw33tLie and its fork [Markclip](https://github.com/dixmcmillan/markclip) (both GPL-3.0) say
+they do; none of their code was read or used.
+
 **Adapted:** the way "ask my meetings" (`mint/tools/meeting_ask.py`) fuses word and meaning search by reciprocal rank
 and tidies the answer's `[n]` citations (unknown numbers dropped, runs merged, a pile over many meetings dropped), and its
 prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agentPrompt.ts` and `app/src/shared/citations.ts`

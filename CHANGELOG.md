@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mint Sketch, a new Mint app** (Settings ▸ Mint apps ▸ Get more). Paste a picture in a chat or a mail, and a small **Edit** button shows on it: click, draw,
+  press Return, and your sketch takes the place of the picture. It works with dropped files too, and where an app or a website asks you to choose a file.
+  Or press ⌃⌥P after copying a picture or taking a screenshot, and it opens at once: draw, write, point with arrows and numbers,
+  blur what is private, or let it find email addresses, phone and card numbers, passwords and faces. ⌃⌥A takes a picture of a part of the screen first. Return pastes the result in the app you were in. Videos work too: each mark
+  shows when you want it, and the video can wait while you explain. The file you opened is never changed.
 - **A failed install keeps the Hey Mint you had.** The install command used to remove the old app before it copied the new one, so a full disk
   or a damaged copy could leave you with none. It now copies and checks the new one first, then swaps them.
 - **The calendar as a widget.** **Your week** is in the list of Customize your notch: the days on top and what is on under them, as Home always had

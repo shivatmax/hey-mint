@@ -945,6 +945,27 @@ click it to open the chat.
   - **Try it:** the window shows your fingers and what it understood. With **Only show it, do nothing** ticked, nothing happens.
   - **In its settings:** how wide an edge is, the small tick under your finger, the level on the screen, how hard a tap has to be, and apps in which it does nothing.
   - The sensor is only on once you taught it, and off while the Mac is locked or asleep, or its lid is shut. The first web page may make macOS ask if Mint may look at your browser's tabs.
+- **Mint Sketch** (from Get more): draw and write on any picture or video, to explain something before you send it.
+  - **The Edit button.** Paste a picture or a video in a chat, a mail or a website, or drop a file there, and **Edit** shows in the picture's top right corner. Click it, draw, press
+    Return: the sketch takes the place of the picture. Where an app or a website asks you to choose a file, click a picture in that window and **Edit** shows above it; Return
+    saves your sketch beside the picture and picks it there. If Mint can't see where the picture is, the button is in the corner of the window for a few seconds. If the app
+    doesn't let the old picture go, or there are several and Mint isn't sure which one is meant, both are there, and Mint says so: take the old one out before you send. If the old
+    picture isn't there any more, or this looks like another chat, nothing is pasted by itself: your sketch is copied, so press ⌘V where you want it.
+  - It needs the Accessibility permission. It doesn't show in Finder, in Terminal and in apps for editing pictures. In its settings: off, or not in the apps you choose.
+  - **⌃⌥P** opens what you just copied, a screenshot you just took, or the files picked in Finder. A screenshot that macOS saves as a file is there when its small
+    preview in the corner is gone. **⌃⌥A** takes a picture of a part of the screen (Space: a window) and opens that. With nothing to open, a small window
+    shows your last screenshots and takes files dropped on it.
+  - **Tools**, each with a key: move (V), pen (P; hold still at the end and it becomes a straight line, a circle or a box), highlighter (H), arrow (A; pull its middle to bend
+    it), line (L), box (R), circle (O), text (T; ⇧⏎ for a new line), numbers that count themselves (N), emoji (E), hide (B), spotlight (S), magnifier (M) and crop (C). 1 to 6 are the
+    colours, ⇧ keeps things straight, ⌘Z takes back, ⌘D makes a twin, ⌘+ goes closer. Click something you drew to change it.
+  - **Hide:** blur or black. **Find private details** reads the picture on your Mac and hides email addresses, phone, card and account numbers, passwords and keys;
+    **Find faces** does it with faces. It can miss something, so look before you send. For real secrets use black.
+  - **Then:** Return pastes it in the app you were in, whose name is on the button; ⌘C copies it, ⌘S saves a new file, and **Drag** takes it anywhere. The file you opened is never
+    changed. The button in the corner copies the words in the picture.
+  - **Videos** (MOV, MP4, M4V): stop where you want to say something and draw. A mark shows for 4 seconds, or as long as you choose; pull its bar under the video to move it.
+    **Stop the video meanwhile** makes the video stand still while the mark shows. What you hide is hidden from beginning to end, but it doesn't follow things that move.
+    Pull the green ends to cut the video. Space plays it with your marks. The new video is an MP4, at most 3840 pixels wide or high.
+  - **In its settings:** the shortcuts, where new files go, and whether the window closes after Copy. macOS asks for Screen Recording for ⌃⌥A, and Accessibility for pasting.
 - **Mint Face ID** (from Get more): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
   **Faces and password** on the app's page.
   - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks

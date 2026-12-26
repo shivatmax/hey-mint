@@ -583,6 +583,21 @@ slower. What helps is quitting apps nobody uses, politely, so that they can ask 
 Without Full Disk Access, macOS would ask one question for each app's private folder. `Disk.shut` leaves those out until the user switched it on, and the window says so.
 `Tests/` works in a made-up home folder with a Trash of its own; `CLEAN_PICTURES=folder` draws every page in every theme into a folder.
 
+**Mint Sketch** (`mint-apps/sketch`) is two programs in one file too. The one Mint Lite starts (`Sketch`) waits for a command, remembers which app was in front and runs
+macOS's `screencapture`; it stays at a few megabytes. The windows are in a second one (`Studio`), started when there is something to open and gone with the
+last window, so what pictures and Vision need doesn't stay behind. If Mint ends meanwhile, a sketch that isn't copied yet can still be finished. `Found.meant` decides what ⌃⌥P opens:
+a screenshot of the last minute, then the clipboard, then a screenshot of the last ten minutes; what was opened already isn't meant again. Marks (`Mark`) are numbers
+in the picture's own pixels, `Paper` keeps them with every step back, and `Painter` alone draws them: on the screen, on the
+picture that is sent, and on each picture of a video, so all three look the same. A video has two clocks (`Times`): its own, and that of the new one, which is cut and stands still
+in places. Preview and new video are one composition with a compositor of its own (`Weaver`), because macOS's ready-made one makes a single picture for as long as the video
+stands still, and marks move then. What is hidden stays hidden in the magnifier, in "copy the words", and a little before and after its time in a video;
+a blur keeps two or three rows of averaged colours with some noise. ⌘V is pressed only when the app the user came from really is in front.
+The Edit button: `Watch`, in the small program, is told by macOS of keys and clicks and looks only for ⌘V with a picture on the clipboard, a picture file that was just
+dropped (the drag clipboard has a new number), and a window that chooses a file, for which it asks the app in front once after a click. It then has the second program look (`Offer`). `Near` reads the other app's window
+through Accessibility, from the field with the keyboard outwards, for at most half a second: places and kinds, the names of buttons and of the picture, and the window's title. The picture is the one for which two of three are right: it is
+new, it has the shape of what was pasted, a button to remove it is on it. (An app that says what is in its windows only since it was asked can't show what is new: there a small square with such a button, right at the field, will do too.) When more than one could be meant, or the window has another title by then (`Near.chat`), nothing is taken out. In a text a picture is one character (U+FFFC) before the cursor. It is certainly the new one once the text has grown since the first look; where that leaves a doubt, it stays. Apps made with Electron are asked to tell what is in their windows (`AXManualAccessibility`) and no longer when the second program ends. To exchange it, that button is pressed, or that character is picked,
+and the sketch is pasted. macOS makes the window that chooses files, so `Chooser` reads and sets what is picked in it the same way in every app. The checks do all this with a second program whose windows nobody can see.
+
 **Mint Face ID** (`mint-apps/face`) is two programs in one file. The one Mint Lite starts (`FaceID`) keeps the password and types it, and never
 sees a picture; for each look it starts itself again as "the eye" (`Eye.swift`), which has the camera and the networks, never the password,
 answers yes or no as a line of JSON, and ends. So nothing of the camera or the networks is in memory between two looks, and macOS asks for

@@ -15,6 +15,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`video`](video) | Mint Video: makes videos play anywhere, smaller, or fit a size, with HandBrake's engine |
 | [`drops`](drops) | Mint Drops: what was copied in the last two minutes, one click away |
 | [`touch`](touch) | Mint Touch: slides along the trackpad's edges, taps in its corners and on the frame of the screen |
+| [`sketch`](sketch) | Mint Sketch: draw and write on a picture or a video before you send it, with an Edit button on what you paste |
 | [`face`](face) | Mint Face ID: unlocks the Mac when it sees you |
 | [`kit`](kit) | Not an app: the code every app shares |
 
