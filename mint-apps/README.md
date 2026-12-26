@@ -10,6 +10,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`peek`](peek) | Mint Peek: windows as pictures from the Dock, ⌥Tab through all windows |
 | [`widgets`](widgets) | Mint Widgets: 22 soft widgets for the desktop, coloured from the wallpaper |
 | [`quit`](quit) | Mint Quit: close an app's last window and the app quits |
+| [`clean`](clean) | Mint Clean: frees up storage and memory, and uninstalls apps with all they kept |
 | [`compress`](compress) | Mint Compress: files into a small zip or 7z, and archives back into files |
 | [`video`](video) | Mint Video: makes videos play anywhere, smaller, or fit a size, with HandBrake's engine |
 | [`drops`](drops) | Mint Drops: what was copied in the last two minutes, one click away |

@@ -108,6 +108,7 @@ about 230 MB of memory. Dictation, Clipboard, Files and Meetings have a switch e
 | **Mint Windows** | Halves, corners, thirds and grids: with shortcuts, by dragging to an edge, or from the notch |
 | **Mint Switches** | Dark mode, keep awake, hidden files and more, one click away in the notch |
 | **Mint Widgets** | 22 soft widgets on your desktop: calendar, clocks, weather, notes, to do, focus timer and more, with themes |
+| **Mint Clean** | Free up storage and memory: caches, big files, copies, and apps with all they kept. You see everything first, and can put it back |
 | **Mint Compress** | Files into a small zip or 7z with <kbd>⌃⌥Z</kbd>, and archives back into files |
 | **Mint Video** | Make videos play anywhere, smaller, or fit a size to send, with <kbd>⌃⌥X</kbd>. HandBrake's engine does the work |
 | **Mint Touch** | Slide along the trackpad's edges for volume and brightness; tap its corners, or your screen's frame, to open what you chose |
@@ -267,6 +268,7 @@ of an app in a grid or side by side. Hey Mint takes over your choices. It has no
 Yes. Settings ▸ Mint apps ▸ Get more has apps that are there only when you click Install: Mint Windows,
 Mint Switches, Mint Peek (your windows as pictures from the Dock, and ⌥Tab through all of them), Mint Widgets (22 soft
 widgets on your desktop, in the colours of your wallpaper), Mint Quit (close an app's last window and the app quits),
+Mint Clean (frees up storage and memory, and uninstalls apps with all their files),
 Mint Compress (files into a small zip or 7z, and back), Mint Video (videos that play anywhere, or get smaller), Mint Drops (what you just copied, one click away),
 Mint Touch (the trackpad's edges and taps on the screen's frame do what you choose)
 and Mint Face ID, which unlocks your Mac when it sees you. An app is a folder in <a href="mint-apps"><code>mint-apps</code></a>:

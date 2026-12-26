@@ -912,6 +912,21 @@ click it to open the chat.
     macOS may ask once if Mint may look at the folder they go to, usually the Desktop.
   - **Not shown:** what a password app marks as hidden, and what comes from your iPhone's clipboard. Other things that look like a
     password, key or card number show as dots. It is all in memory: nothing is saved. Mint Clipboard (⌃⌥V) is the one that remembers.
+- **Mint Clean** (from Get more): frees up storage and memory. You see everything before it goes, it goes to the Trash, and **Put it back** undoes it.
+  - **Clean up:** caches, logs, installers in Downloads older than a week, developer downloads (npm, Homebrew, Xcode builds...) and iPhone
+    backups. Ticked is only what comes back by itself. Apps that are open aren't ticked: quit them first. **Free the space now** then deletes what it
+    just put into the Trash, and nothing else that is in there. Prefer that caches and logs are deleted at once? Choose it on its page.
+  - **Storage:** every folder by its size (click to go in), your biggest files, and copies: files that are the same to the last byte. One of each always stays.
+  - **Apps:** tick apps to uninstall them with their settings, caches and data. **Left behind** lists files of apps that are long gone. Drag an app to the Trash
+    yourself, and Mint offers its files too (can be switched off).
+  - **Memory:** which apps hold how much. Those you haven't used for three hours (your choice) can be quit with one click, as with ⌘Q; an app with
+    unsaved work asks first. An app that plays, listens or is in front is never offered.
+  - **Put back:** everything Mint Clean put into the Trash and that is still there, each with **Put it back**. If something new has the name of your file or folder by now, the old one comes back next to it, as "Trip (put back)"; an app's data waits in the Trash until its place is free. It is there after you close the window or start the Mac again, too. What macOS asked your password for you take out of the Trash yourself.
+  - **Quick:** ⌃⌥L cleans up, ⌃⌥M frees memory, in a small panel at the top. You can change both, add your own for the others, and put them on
+    your notch: the widget **Room on your Mac** shows how much storage is free and how much memory is in use, with both buttons (Mint after 1.12).
+  - **Look:** Mint, Sky, Soap bubble, Sunset or Rose, dark, light or as your Mac.
+  - For everything on your disk, switch on Hey Mint in System Settings ▸ Privacy & Security ▸ Full Disk Access. Without it, what some apps keep for
+    themselves is left out.
 - **Mint Touch** (from Get more): the edges and corners of the trackpad, and the frame of your screen, do what you choose. Its window opens the
   first time; later it is under **Edges, corners and taps** on the app's page.
   - **Slide along an edge:** the right one is the volume and the bottom one the brightness. Any edge can also be the keyboard light, the next or last
