@@ -6,6 +6,7 @@ import os
 import re
 
 import pytest
+from cost import cpu_seconds
 
 try:
     from mint.core import untrusted
@@ -482,9 +483,8 @@ def test_the_handler_shape_is_described_even_when_webkit_is_already_loaded(monke
     assert data_view._described
 
 
-def test_nothing_escapes_the_navigation_handler(monkeypatch):
-    monkeypatch.setattr(data_view, "_nav", None)
-    nav = data_view._delegate()
+def test_nothing_escapes_the_navigation_handler():
+    nav = data_view._delegate()                  # (kept: an Objective-C class can only be made once per process)
 
     class Broken:
         def request(self):
@@ -569,11 +569,11 @@ def test_a_reference_uuid_is_kept():
 
 @pytest.mark.serial                     # measures time: runs alone, not next to parallel workers
 def test_trimming_a_huge_list_is_quick():
-    import time as _time
     data = {"nodes": [{"title": f"t{i}", "n": i} for i in range(60000)]}
-    started = _time.monotonic()
-    out = connector_agent.compact(json.dumps(data), limit=2000)
-    assert _time.monotonic() - started < 3 and len(out) <= 2000
+    raw, done = json.dumps(data), []
+    assert cpu_seconds(lambda: done.append(connector_agent.compact(raw, limit=2000)), 3) < 3
+    out = done[-1]
+    assert len(out) <= 2000
     parsed = json.loads(out)
     assert parsed["_mint_total_in_this_page"] == 60000 and parsed["_mint_shown"] == len(parsed["nodes"]) > 10
 

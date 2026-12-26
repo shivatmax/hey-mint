@@ -783,7 +783,8 @@ def _allowed(item: dict, action: dict, values: dict) -> str:
     from mint.tools.harness import _asked
     key = (item["id"], action["id"], json.dumps(values, sort_keys=True))
     pending = _state.get("pending")
-    if pending and pending["key"] == key and request and request != pending["asked"] and _YES.match(request):
+    if (pending and pending["key"] == key and time.time() - pending.get("at", 0) < 300 and request
+            and request != pending["asked"] and _YES.match(request)):
         _state["pending"] = None
         return ""
     def says(word: str) -> bool:                    # a whole word ("note" is not "notes"), not "don't <word>"
@@ -802,7 +803,7 @@ def _allowed(item: dict, action: dict, values: dict) -> str:
         ok = bool(request) and any(says(w) for w in verbs)
     if ok:
         return ""
-    _state["pending"] = {"key": key, "asked": request}
+    _state["pending"] = {"key": key, "asked": request, "at": time.time()}
     what = ", ".join(action["risk"]) or "changes things"
     return (f"NOT DONE: '{action['title']}' {what}, and the user's request didn't ask for that. Ask them "
             f"(“Should I {action['title'].lower()}?”) and run it again only after their yes.")
@@ -833,6 +834,9 @@ def run(cid: str, wanted: str, values: dict | None = None) -> str:
         return blocked
     ok, out = _execute(item, action, values)
     if not ok:
+        if action["changes"] and out.startswith("it took more than"):
+            return (f"UNVERIFIED: {item['name']} · {action['title']}: {out}, so it may or may not have been done. "
+                    "Do NOT run it again: look in the app first, and tell the user.")
         return f"FAILED: {item['name']} · {action['title']}: {out}"
     return f"DONE: {item['name']} · {action['title']}: {out[:3000] or 'done'}" + _after(item, action)
 

@@ -64,6 +64,7 @@ final class LiteSupervisor {
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONUNBUFFERED"] = "1"
         environment["MINT_LITE"] = "1"
+        environment["MINT_APP_PATH"] = Bundle.main.bundlePath      // MintRecorder, MintScreen, the updater: as for the full Mint
         child.environment = environment
         child.standardInput = FileHandle.nullDevice
         child.terminationHandler = { [weak self] done in

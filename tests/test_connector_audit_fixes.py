@@ -467,3 +467,18 @@ def test_only_a_real_dead_sign_in_clears_the_tokens(monkeypatch, status, body, d
         with pytest.raises(mcp_client.McpError):
             auth.refresh()
         assert saved["tokens"]["refresh_token"] == "r"
+
+
+def test_a_script_that_timed_out_is_unverified_not_failed(monkeypatch):
+    from mint.tools import connector_maker, connectors, harness
+    item = {"name": "Acme", "id": "acme", "actions": []}
+    action = {"id": "add", "title": "Add a row", "changes": True, "params": [], "kind": "applescript"}
+    monkeypatch.setattr(connectors, "custom", lambda cid: item)
+    monkeypatch.setattr(connector_maker, "_match_action", lambda i, w: action)
+    monkeypatch.setattr(connector_maker, "check_action", lambda a, t, compile_it: action)
+    monkeypatch.setattr(connector_maker, "_target", lambda i: {})
+    monkeypatch.setattr(connector_maker, "_allowed", lambda *a: "")
+    monkeypatch.setattr(connector_maker, "_execute", lambda *a: (False, "it took more than 30 s"))
+    assert connector_maker.run("acme", "add").startswith("UNVERIFIED")
+    monkeypatch.setattr(harness, "_osascript", lambda script, timeout=20.0: (False, "timed out after 30s"))
+    assert harness.run_applescript({"script": 'tell application "Notes" to count notes'}).startswith("UNVERIFIED")

@@ -130,6 +130,7 @@ def test_health_of_a_good_and_a_missing_voiceprint(tmp_path, monkeypatch):
     good = tmp_path / "good.json"
     good.write_text(json.dumps({"features": voicelock.FEATURES, "centroid": [1.0, 0.0]}))
     monkeypatch.setattr(voicelock, "lock", voicelock.VoiceLock(good))
+    monkeypatch.setattr(voicelock, "MODEL", good)        # the speaker model is there (a download: test_slim_addons)
     assert voicelock.health()["state"] == "on"
 
 
@@ -149,14 +150,23 @@ def test_record_samples_releases_capture_and_stream_on_error(monkeypatch):
             closed.append("close")
 
     class Audio:
+        def get_default_input_device_info(self):
+            return {"index": 0, "name": "Microphone", "maxInputChannels": 1, "defaultSampleRate": 48000.0}
+
+        def get_device_count(self):
+            return 0
+
         def open(self, **k):
             return Stream()
 
         def terminate(self):
             closed.append("terminate")
 
-    fake = types.SimpleNamespace(PyAudio=Audio, paInt16=8)
+    fake = types.SimpleNamespace(PyAudio=Audio, paInt16=8, paFloat32=1)
     monkeypatch.setitem(sys.modules, "pyaudio", fake)
+    clock = [0.0]                               # a slow open on a busy Mac must not use up the take before the read
+    monkeypatch.setattr(wake_train, "time", types.SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
     with pytest.raises(OSError):
         wake_train.record_samples(n=1, seconds=1.0)
     assert not wake_train.capturing()

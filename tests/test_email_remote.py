@@ -1341,3 +1341,18 @@ def test_mail_scripts_ask_whether_mail_runs_and_compile_only_then(monkeypatch):
     assert 'tell application \\"Mail\\"' in script and "\n" not in script.split("run script ", 1)[1].split("\n")[0][1:-1]
     monkeypatch.setattr(email_remote, "osascript", lambda script, timeout=60: (True, "6"))
     assert email_remote.mail_osascript("x") == (True, "6")
+
+
+def test_a_phone_request_does_not_end_while_its_tool_still_runs(tmp_path):
+    """Ending it lifted the read-only rule for the tools that came after."""
+    from mint.app import telegram
+    bridge = telegram.Bridge(state_path=tmp_path / "t.json", audit_path=tmp_path / "a.log", token=lambda: "",
+                             setting=lambda key: key == "telegram_read_only")
+    request = bridge.request = telegram.Request("tidy my downloads", "text", 1)
+    request.start_tool("desktop", {})
+    request.last_event = request.started = time.monotonic() - telegram.SILENT_END - 5
+    bridge._tick()
+    assert bridge.gate("press_key", {"key": "delete", "modifiers": ["cmd"]}).startswith("NOT DONE")
+    request.end_tool("desktop", {}, "done")
+    bridge._tick()
+    assert bridge.request is None

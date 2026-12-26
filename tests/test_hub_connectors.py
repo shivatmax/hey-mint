@@ -326,3 +326,53 @@ def test_catalog_lookup_by_alias_and_part():
     assert hub.get("sheets").id == "google"
     assert hub.get("linear").kind == "oauth"
     assert hub.get("nothing like it") is None
+
+
+def test_a_change_with_no_answer_is_not_reported_as_failed(monkeypatch):
+    """"FAILED: couldn't reach" made the model send it again, though the app may have done it."""
+    import socket
+    import threading
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()                      # takes the request, never answers
+    held = []                              # (a socket let go of would close: that is not "no answer")
+    threading.Thread(target=lambda: held.extend(listener.accept() for _ in range(2)), daemon=True).start()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/mcp"
+
+    class Slow:
+        def call(self, name, args):
+            mcp_client.request("POST", url, {}, b"{}", timeout=0.3)
+
+    service = type("S", (), {"id": "x", "name": "Tracker", "kind": "token"})()
+    monkeypatch.setattr(hub, "get", lambda _id: service)
+    monkeypatch.setattr(hub, "client", lambda s, sub: Slow())
+    monkeypatch.setattr(hub, "allowed", lambda t, a: "")
+    for read, starts in ((False, "UNVERIFIED"), (True, "FAILED")):
+        monkeypatch.setattr(hub, "find_tool", lambda full, read=read: {"service": "x", "sub": "", "name": "create_issue",
+                                                                       "read": read})
+        assert hub.call("x.create_issue", {}).startswith(starts)
+    listener.close()
+
+
+def test_an_old_yes_does_not_run_an_old_action(monkeypatch):
+    from mint.tools import connector_maker
+    t = {"read": False, "risk": ["deletes"], "name": "delete_issue", "full": "x.delete_issue", "app": "X"}
+    action = {"changes": True, "risk": ["deletes"], "id": "wipe", "title": "Delete all", "asks": []}
+    now = {"t": 1000.0}
+    hub._pending.clear()
+    connector_maker._state["pending"] = None
+    monkeypatch.setattr(time, "time", lambda: now["t"])
+    said = {"words": "show my issues"}
+    monkeypatch.setattr(connector_maker, "_request", lambda: said["words"])
+    asks = (lambda: hub.allowed(t, {}, said["words"]),
+            lambda: connector_maker._allowed({"id": "c"}, action, {}))
+    for ask in asks:
+        said["words"] = "show my issues"
+        assert ask().startswith("NOT DONE")
+        now["t"] += 3600
+        said["words"] = "yes"
+        assert ask().startswith("NOT DONE")
+        now["t"] += 30
+        said["words"] = "yes please"
+        assert ask() == ""

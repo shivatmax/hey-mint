@@ -127,7 +127,7 @@ class _Session:
 def sessions(monkeypatch):
     _Session.made = []
     delay = {"s": 0.0}
-    monkeypatch.setattr(claude_plan, "seeing_session", lambda system, which=None: _Session(delay["s"]))
+    monkeypatch.setattr(claude_plan, "seeing_session", lambda system, which=None, **_: _Session(delay["s"]))
     monkeypatch.setattr(claude_plan, "model", lambda: "claude-haiku-5-5")
     monkeypatch.setattr(claude_plan, "_ensure_reaper", lambda: None)
     monkeypatch.setattr(claude_plan, "_start_fresh_spare", lambda which: None)   # no background Claude in tests
@@ -331,7 +331,7 @@ def test_no_spare_starts_after_quitting(monkeypatch):
 
         def _kill(self):
             self.closed = True
-    monkeypatch.setattr(claude_plan, "seeing_session", lambda system, which=None: S())
+    monkeypatch.setattr(claude_plan, "seeing_session", lambda system, which=None, **_: S())
     monkeypatch.setattr(claude_plan, "_ensure_reaper", lambda: None)
     claude_plan.close_looks()                    # quitting
     claude_plan._start_fresh_spare("claude-haiku-5-5")
@@ -356,7 +356,7 @@ def test_no_spare_after_a_limit_and_close_all_closes_it(monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr(claude_plan, "seeing_session", lambda system, which=None: Over())
+    monkeypatch.setattr(claude_plan, "seeing_session", lambda system, which=None, **_: Over())
     monkeypatch.setattr(claude_plan, "model", lambda: "claude-haiku-5-5")
     claude_plan._fresh["session"] = None
     with pytest.raises(claude_plan.ClaudeError):

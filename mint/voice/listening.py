@@ -39,6 +39,31 @@ STALE = 30.0          # a request "being answered" with no word from the server 
 # Mint's last words asked the user something: a short reply is the answer.
 ASKS = re.compile(r"\?\s*$|\b(should i|shall i|do you want|want me to|would you like|which one|or should)\b", re.I)
 
+# ... and offered to do something, so that a yes is a request. Only a clear offer: a yes to "Email sent successfully, okay?"
+# taken for a new request would make a real send look undone (and be done twice); one missed changes nothing.
+_LEAD = r"(?:^|[,;:–—-]\s)\W*(?:(?:and|or|so|ok(?:ay)?|at|on|to|for|in|by|with)\b\W*)*"          # where a sentence starts
+_ACT = (r"(?:send|email|text|message|call|reply|book|order|add|save|share|post|make|delete|remove|move|open|set|create|write|"
+        r"draft|forward|remind|do (?:it|that|the same))\b")
+_REPORTS = r"(?!\w+ (?:was |is |has been )?(?:sent|made|done|set|logged|added|saved|booked|posted|shared|placed|forwarded|delivered)\b)"
+_ASKED = (_LEAD + r"(?:(?:should|shall) (?:i|we)\b(?! help)|should it (?:also |now )?(?:go|send|include|be sent)\b|"
+          r"(?:do you |would you )?(?:want|like) me to\b(?! help)|do you want the same\b|(?:do you want to|would you like to|"
+          r"(?:can|could|may) i)(?: also)? " + _ACT + r"|kya (?:main|mai|mein|aap chah\w+)\b|क्या मैं|"
+          r"if you(?:'d)? (?:like|want),? i(?:'ll| can| could| will)(?: also)? " + _ACT +
+          r"|i(?:'ll| can| could| will) (?:also |always |just )?(?:be (?:happy|glad) to )?" + _ACT +
+          r"[^.?!]*\bif you(?:'d)? (?:like|want)\b)")
+_OFFERS = re.compile(_ASKED + r"|\b(?:kar|bhej|laga|bana|bata) ?d(?:oo|u)n\W*(?:kya\W*)?$|(?:दू|करू|भेजू|लगाऊ|बनाऊ)[ँं]\W*(?:क्या\W*)?$|"
+                     # ("Send it to Sam too?"; not "Email sent to Alex, all good?")
+                     + _LEAD + r"(?:ready to " + _ACT + "|" + _REPORTS + _ACT + r"[^,;:]*,? (?:too|as well)\?)", re.I)
+_OPEN_ENDED = re.compile(r"\b(?:anything|something else|(?:aur|or) kuch|kuch (?:aur|or)|kya kya)\b|(?:और|कोई) (?:कुछ|क्या)|कुछ और|"
+                         r"^\W*(?:(?:and|or|so|ok(?:ay)?|at|on|to|for|in|by|with)\b\W*)*(?:what|which|who|where|when|how|kaun)\b", re.I)
+
+
+def offered(said: str) -> bool:
+    """Mint's last words offered to do one thing ("Should I email Sam too?")."""
+    parts = [p for p in re.split(r"(?<=[.!?।])\s+", str(said or "").replace("’", "'").strip()) if p][-3:]
+    last = next((p for p in reversed(parts) if "?" in p or _OFFERS.search(p)), "")       # (it may end with a full stop)
+    return bool(_OFFERS.search(last)) and not _OPEN_ENDED.search(last)
+
 
 def follow_up_seconds() -> float:
     """The follow-up window from settings: 0 = sleep as soon as Mint is done."""

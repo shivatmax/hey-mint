@@ -146,7 +146,8 @@ class Session:
     @property
     def project(self) -> str:
         if self.app == "mint":
-            return self.title or "Background job"
+            from mint.ui import labels
+            return labels.job_title(self.title, 60) if self.title else "Background job"
         name = os.path.basename(self.cwd.rstrip("/")) if self.cwd else ""
         return name or ("Claude Code" if self.app == "claude" else "Codex")
 
@@ -181,6 +182,11 @@ class _File:
 def _agent_processes() -> bool:
     """A Claude Code (`claude`) or Codex (`codex`) process is running. True when it can't be told (no pgrep)."""
     import subprocess
+
+    from mint.core import procs
+    asked = procs.any_running("claude", "codex")      # the kernel, in this process: no pgrep to start every 10 s
+    if asked is not None:
+        return asked
     try:
         return subprocess.run(["pgrep", "-xq", "claude|codex"], timeout=3).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
@@ -729,14 +735,15 @@ class Watcher:
                 return
             message = d.get("message") or {}
             if kind == "assistant":
-                self._claude_assistant(s, message, when or time.time())
+                self._claude_assistant(s, message, when or time.time(), api_error=bool(d.get("isApiErrorMessage")))
             elif kind == "user":
                 self._claude_user(s, d, message, when or time.time())
-            elif kind == "system" and "error" in str(d.get("subtype") or d.get("level") or "").lower():
+            elif kind == "system" and d.get("subtype") != "api_error" and \
+                    "error" in str(d.get("subtype") or d.get("level") or "").lower():    # (api_error: it retries)
                 s.summary = _clip(str(d.get("content") or "Something went wrong."), 300)
                 self._set_state(s, "failed", when or time.time())
 
-    def _claude_assistant(self, s: Session, message: dict, when: float) -> None:
+    def _claude_assistant(self, s: Session, message: dict, when: float, api_error: bool = False) -> None:
         content = message.get("content") or []
         if isinstance(content, str):
             content = [{"type": "text", "text": content}]
@@ -761,7 +768,7 @@ class Watcher:
                 st.status = "ok"
             s.question = None
             s.approval = None
-            self._set_state(s, "done", when)
+            self._set_state(s, "failed" if api_error else "done", when)     # (out of retries, or signed out)
         elif tools or stop == "tool_use":
             if s.state not in ("waiting", "asking"):
                 self._set_state(s, "working", when)

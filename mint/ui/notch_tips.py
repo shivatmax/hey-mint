@@ -172,6 +172,7 @@ _classes: dict = {}
 def _scale_about_centre(layer, size, frm: float, to: float, preset: str = "snappy") -> None:
     """Scale a view's layer about its centre (a layer-backed view's anchor is its corner)."""
     import Quartz
+
     from mint.ui import kinetics
     w, h = size
 
@@ -339,6 +340,7 @@ class Strip:
 
     def _chip(self, key, clicked, closed):
         import AppKit
+
         from mint.ui import gfx
         chip_cls, act_cls, close_cls = _classes["chip"], _classes["act"], _classes["close"]
         _, symbol, rgb, label, why = tip(key)
@@ -424,6 +426,7 @@ class Strip:
     def _glide(self, chip, x: float) -> None:
         import AppKit
         import Quartz
+
         from mint.ui import kinetics
         if kinetics.reduce_motion():
             chip.setFrameOrigin_(AppKit.NSMakePoint(x, 0))
@@ -438,6 +441,7 @@ class Strip:
     def _leave(self, chip) -> None:
         """Shrink and fade away, then gone (it takes no clicks meanwhile)."""
         from PyObjCTools import AppHelper
+
         from mint.ui import kinetics
         chip.state = "leaving"
         chip.close.setEnabled_(False)
@@ -455,8 +459,8 @@ class Strip:
     def busy(self, key: str, on: bool) -> None:
         """Waiting: a ring spins round the chip's icon and its border breathes."""
         import Quartz
-        from mint.ui import gfx
-        from mint.ui import kinetics
+
+        from mint.ui import gfx, kinetics
         chip = self.chips.get(key)
         if chip is None or chip.state in ("done", "leaving"):
             return
@@ -504,8 +508,8 @@ class Strip:
         """Set up: the chip turns green, its icon becomes a tick, and it pops."""
         import AppKit
         import Quartz
-        from mint.ui import gfx
-        from mint.ui import kinetics
+
+        from mint.ui import gfx, kinetics
         chip = self.chips.get(key)
         if chip is None or chip.state in ("done", "leaving"):
             return

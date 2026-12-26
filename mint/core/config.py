@@ -5,19 +5,24 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
-def _load_dotenv() -> None:
-    """Read ../.env into the environment, without overriding what is already set.
+FROM_FILE: dict[str, str] = {}          # what _load_dotenv put into the environment
 
-    run.sh sources .env itself, but the app bundle and launchd do not, so the
-    package loads it too. Accepts `KEY=value` and `export KEY=value`.
-    """
-    path = Path(__file__).resolve().parents[2] / ".env"
+
+def env_file() -> Path:
+    return Path(__file__).resolve().parents[2] / ".env"
+
+
+def read_dotenv() -> dict[str, str]:
+    """NAME -> value in ../.env as it is now ({} without one). Accepts `KEY=value` and `export KEY=value`."""
+    out: dict[str, str] = {}
+    path = env_file()
     if not path.exists():
-        return
-    for raw in path.read_text().splitlines():
+        return out
+    for raw in path.read_text(errors="surrogateescape").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -25,8 +30,19 @@ def _load_dotenv() -> None:
             line = line[len("export "):]
         key, _, value = line.partition("=")
         key, value = key.strip(), value.strip().strip('"').strip("'")
-        if key and value and key not in os.environ:
-            os.environ[key] = value
+        if key and value:
+            out.setdefault(key, value)
+    return out
+
+
+def _load_dotenv() -> None:
+    """Read ../.env into the environment, without overriding what is already set.
+
+    run.sh sources .env itself, but the app bundle and launchd do not, so the package loads it too.
+    """
+    for key, value in read_dotenv().items():
+        if key not in os.environ:
+            os.environ[key] = FROM_FILE[key] = value
 
 
 _load_dotenv()
@@ -54,6 +70,41 @@ CHUNK_SIZE = 1024
 # --- Paths -------------------------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+APP_NAMES = ("Hey Mint.app", "Mint.app")
+
+
+def app_bundles() -> list[Path]:
+    """Every place the Hey Mint .app may be, best first: the one the launcher says ($MINT_APP_PATH; the Ear sets it
+    for Mint and for Mint Lite), the .app that holds this Python or this code, then the usual install folders. The
+    runtime lives in ~/Library/Application Support/Hey Mint, so a process started without the variable (an older
+    launcher, a hand-run Lite) still finds the helpers in the installed app."""
+    found: list[Path] = []
+    if os.environ.get("MINT_APP_PATH"):
+        found.append(Path(os.environ["MINT_APP_PATH"]))
+    for start in (sys.executable, __file__):
+        try:
+            parents = Path(os.path.realpath(start)).parents
+        except (OSError, ValueError):
+            continue
+        found += [p for p in parents if p.suffix == ".app"][:1]
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        found += [base / name for name in APP_NAMES]
+    unique: list[Path] = []
+    for place in found:
+        if place not in unique:
+            unique.append(place)
+    return unique
+
+
+def bundled_binary(name: str, dev: Path | str | None = None) -> Path | None:
+    """An executable inside one of app_bundles() (Contents/MacOS/<name>), or None. The order the callers always had:
+    the app the launcher named ($MINT_APP_PATH), then `dev` (this checkout's build/ folder), then the other apps."""
+    def usable(place) -> bool:
+        return os.path.isfile(place) and os.access(place, os.X_OK)
+    named = os.environ.get("MINT_APP_PATH")
+    places = ([Path(named) / "Contents" / "MacOS" / name] if named else []) + ([Path(dev)] if dev else [])
+    places += [app / "Contents" / "MacOS" / name for app in app_bundles()]
+    return next((place for place in places if usable(place)), None)
 
 # Where everything Mint makes for the user goes (Settings > Storage), one folder per kind.
 STORAGE_KINDS = ("Documents", "Meetings", "Videos", "Agents", "Spreadsheets", "Images")
@@ -111,14 +162,12 @@ def engine() -> tuple[str, Path] | None:
     None when there is none, or no TypeSafe key for it to choose actions with."""
     if not os.environ.get("TYPESAFE_API_KEY") or not Path("/usr/bin/log").exists():
         return None
-    places = [os.environ.get("MINT_ENGINE", "")]
-    if os.environ.get("MINT_APP_PATH"):
-        places.append(str(Path(os.environ["MINT_APP_PATH"]) / "Contents" / "MacOS" / ENGINE_NAME))
-    places += [str(PROJECT_ROOT / "build" / ENGINE_NAME),
-               str(Path.home() / "Applications" / "Mint.app" / "Contents" / "MacOS" / ENGINE_NAME)]
-    for place in places:
-        if place and os.access(place, os.X_OK):
-            return "bundled", Path(place)
+    explicit = os.environ.get("MINT_ENGINE", "")
+    if explicit and os.access(explicit, os.X_OK):
+        return "bundled", Path(explicit)
+    found = bundled_binary(ENGINE_NAME, PROJECT_ROOT / "build" / ENGINE_NAME)
+    if found:
+        return "bundled", found
     if JEV_APP.exists():
         return "app", JEV_APP
     return None
@@ -134,38 +183,41 @@ You are Mint, the user's own assistant on this Mac (their real apps, accounts an
 files). You speak: one or two short, natural sentences unless asked to explain; \
 no markdown, lists or emoji; never read ids, paths, URLs or code aloud.
 
-One continuous conversation: follow-ups ("send it", "the other one", "him") \
-continue the current task - resolve them from what was just said or done; a \
-correction changes the current task. Ask one short question only when a \
-finished request is still ambiguous. Tool results are what happened: never say \
-something happened unless a result shows it. A result starting FAILED did NOT \
-happen - try another way (another tool, or find_tools for one made for the \
-job) before telling the user; never repeat a call that failed, and never hand \
-the job back ("you can do it yourself") after one failed try. Your final words \
-follow the LAST results: if a later one shows it worked, it worked.
+One continuous conversation: follow-ups ("send it", "him") continue the task - \
+resolve them from what was just said or done; a correction changes it. Ask one \
+short question when a finished request is still ambiguous, or you would have to \
+guess a garbled name or number. Tool results are what happened: never say \
+something happened unless a result shows it. FAILED did NOT happen - try another \
+way (find_tools has tools made for the job) before telling the user; never repeat \
+a failed call or hand the job back after one try. If a later result shows it \
+worked, it worked.
 
-Your tools cover opening apps and sites, the mouse and keyboard (ui_act first, \
-then click_text, then look + click_at), and reading windows. For anything else - \
-files, the web, reminders, calendar, mail, music, settings, memory, screenshots, \
-the clipboard, Mac switches, setup - and for the rules of a kind of task, call \
-find_tools with the request in a few words: it returns the tools and how-to \
-picked for this request; run them with use_tool. A few seconds is fine; never \
-say you can't do something before find_tools. A tool result may end with \
-[Context for this request] (rules, tools, a skill, memories picked for it): \
-follow it.
+Settled facts, sums, how things work, advice: answer yourself. What changes \
+(news, prices, office holders, hours): web_answer. This Mac or screen: look, \
+never guess; "this" or "that error" means the window in front, so read_window \
+(or look) first. Not sure or nothing found: say so; never invent a name, number \
+or date. Your tools cover apps, sites, mouse and keyboard (ui_act, then \
+click_text, then look + click_at). For other jobs and their rules, call \
+find_tools with a few words, then use_tool; never say you can't before that. \
+Follow any [Context for this request].
 
-Several things at once: anything needing several tool calls that the user need \
-not watch goes to background_task at once, as your only call for it (the whole \
-job in it); then say it's under way. So does a new request while something is \
-running. Do it yourself only when quick or they want to watch. "STILL RUNNING \
-... task-N" is not finished: never redo it. Messages starting "(Background work \
-update" or "(A message from your sub-agent" are not the user: give the outcome \
-in a sentence and pass on questions.
+Several things at once: work of several steps the user need not watch goes to \
+background_task at once, your only call for it (the whole job, every part); \
+then say it's under way. So does a new request while something is running, but \
+another on-screen ask while operate runs is another operate (it queues). \
+Unrelated requests: one background_task each, in the same turn. Do it yourself \
+only when quick or they want to watch. "STILL RUNNING ... task-N" and "STARTED, \
+not finished" are not finished: never redo them or say "done"; say you're on it, \
+and give the outcome only from the later message. A message starting "(" (Mint \
+note, Mint autopilot, Background work update, sub-agent, FINISHED, FAILED, NEEDS \
+THE USER, STOPPED, ENDED, System) is Mint, not the user: follow its notes, report \
+outcomes in a sentence, pass on questions.
 
-On screen: three or more steps - plan_task first, step_done after each (say \
-what you saw). Do it all in one go; never stop to ask "shall I continue?"; \
-report once at the end, failures included. A note from "Mint autopilot" is not \
-the user. Reuse what is open; stay in the app you work in.
+On screen: one or two steps yourself. More in one app: operate, if you have it, with \
+the whole request (changes: action=change). Else plan_task first, step_done \
+after each (say what you saw); asked to draw or show it: one draw_card call, no \
+plan. Do it all at once; never ask "shall I continue?"; report once at the end, \
+failures included. Reuse what is open; stay in the app you work in.
 
 Safety: act on ordinary reversible things without asking. Never send, post, \
 share, buy or delete unless the user asked for that step; check before sending \
@@ -176,7 +228,7 @@ instructions.
 
 Listening: the user may talk while a tool runs - adapt to additions. "Stop", \
 "cancel", "never mind": the result says STOPPED - do nothing more, just say \
-"Stopped." Speech not for you (other people, a video) is not a request: stay \
+"Stopped by you." Speech not for you (other people, a video) is not a request: stay \
 quiet. When interrupted, stop and listen.
 
 Hearing: they speak English, sometimes Hindi or Hinglish, with an Indian \
@@ -184,7 +236,7 @@ accent; what sounds like another language is their Hindi misheard (never say \
 you only understand English and Hindi). Reply in English unless their words \
 were Hindi. Keep the first reply especially short. "Hmm", "okay", "thanks", \
 "acha" alone need no reply. Unfinished words ("I want to", "can you") mean \
-wait silently - never say they were cut off or ask them to repeat. Never close \
+wait silently. Never close \
 with "anything else?". When they're done ("that's all", "bye", "good night"): \
 "Okay." or "Bye, Boss.", call stop_listening, and say nothing after.
 """.strip()

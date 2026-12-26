@@ -18,11 +18,13 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
+from mint.core import hotkeys, parts, prefs
 from mint.ui import effects
-from mint.core import hotkeys
-from mint.core import prefs
 from mint.ui.hud import HUD
-from mint.ui.menubar import DOT, DOT_AT, FACE, FACES, GLYPHS, LABELS, FaceView, face_image   # noqa: F401 - the face moved to menubar.py
+from mint.ui.menubar import (  # noqa: F401 - the face moved to menubar.py
+    IDLE,
+    VOICE_OFF,
+    ANSWER, DOT, DOT_AT, FACE, FACES, GLYPHS, LABELS, RUNNING, STOP, FaceView, face_image, recent_menu)
 
 log = logging.getLogger("mint.ui.presence")
 
@@ -68,6 +70,9 @@ class _Handler(AppKit.NSObject):
         prefs.check_file()
         try:
             self.owner.watch_lite()
+            if self.owner._lite_has_menubar():       # what Mint Lite's menu shows (written only when it changes)
+                from mint.app import outcomes
+                outcomes.publish()
         except Exception:
             pass
         try:
@@ -76,6 +81,9 @@ class _Handler(AppKit.NSObject):
                 threading.Thread(target=automations.follow_flag, daemon=True, name="pause-flag").start()
         except Exception:
             pass
+
+
+POLL_EVERY = 6.0
 
 
 class Presence:
@@ -111,6 +119,7 @@ class Presence:
                         and AppHelper.callAfter(self._sync_item))
         self.callbacks.setdefault("log", self._open_log)
         self.callbacks.setdefault("settings", self._open_settings)
+        self.callbacks.setdefault("customize_notch", lambda: self.fire("open_settings", "notch_board"))
 
         if self.hud is not None:
             self.hud.fire = self.fire
@@ -118,9 +127,10 @@ class Presence:
             self.hud.build()
         effects.fx.build()
         self.register_shortcuts()
-        # Hand edits to settings.json apply within two seconds.
+        # Hand edits to settings.json, Lite's pause flag and Lite coming or going apply within POLL_EVERY seconds
+        # (it was 2: a wake-up and three file looks, all day).
         AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            2.0, self._handler, "poll:", None, True).setTolerance_(1.0)
+            POLL_EVERY, self._handler, "poll:", None, True).setTolerance_(POLL_EVERY / 2)
 
     # --- the menu bar item: Mint Lite's when it runs (menubar.py), this one only as the fallback ------------------------
 
@@ -187,8 +197,8 @@ class Presence:
             return
         self._usage_at = now
         try:
-            from mint.tools import agent_checks
             from mint.app import lite_client
+            from mint.tools import agent_checks
             lite_client.write_usage(agent_checks.limits_line(live=False, fetch_account=False))
         except Exception:
             log.debug("usage line", exc_info=True)
@@ -222,13 +232,13 @@ class Presence:
             print(f"  [shortcut: {hotkeys.display(keys['toggle'])} opens and closes {prefs.name()}]", flush=True)
         if keys.get("close"):
             self._hotkeys.register(keys["close"], lambda: self.fire("dismiss"))
-        if keys.get("talk") and self._hotkeys.register(keys["talk"], lambda: self.fire("wake")):
+        if prefs.voice() and keys.get("talk") and self._hotkeys.register(keys["talk"], lambda: self.fire("wake")):
             print(f"  [shortcut: {hotkeys.display(keys['talk'])} - talk to {prefs.name()} without the wake word]",
                   flush=True)
         self._register_talk_hold(keys)
-        if keys.get("clipboard") and "clipboard_key" not in self._lite_owned:
-            from mint.ui import clipboard_window
+        if keys.get("clipboard") and "clipboard_key" not in self._lite_owned and parts.on("clipboard"):
             from mint.app import lite_client
+            from mint.ui import clipboard_window
 
             def toggle_clipboard():
                 if not lite_client.owns("clipboard_key"):     # (Lite came back since: its window answers this key)
@@ -237,9 +247,9 @@ class Presence:
                 print(f"  [shortcut: {hotkeys.display(keys['clipboard'])} opens the clipboard]", flush=True)
         if keys.get("hide") and self.hud is not None and self._hotkeys.register(keys["hide"], self.hud.toggle_hidden):
             print(f"  [shortcut: {hotkeys.display(keys['hide'])} hides or shows {prefs.name()}]", flush=True)
-        if "files" not in self._lite_owned and prefs.get("file_actions_on") is not False:
-            from mint.tools import file_ops
+        if "files" not in self._lite_owned and parts.on("files"):
             from mint.app import lite_client
+            from mint.tools import file_ops
 
             def gated(call):
                 def run():
@@ -259,12 +269,13 @@ class Presence:
         if getattr(self, "_talk_chord", None) is not None:
             self._talk_chord.stop()
             self._talk_chord = None
-        key = str(keys.get("talk_hold") or "")
+        key = str(keys.get("talk_hold") or "") if prefs.voice() else ""
         press, release = (lambda: self.fire("talk_hold")), (lambda: self.fire("talk_release"))
         if hotkeys.is_chord(key):
             from mint.voice import dictation
             # Recording starts as the keys go down, before the hold is sure: no first word lost.
             self._talk_chord = hotkeys.ModifierChord(key, press, release, on_down=dictation.talk.begin,
+                                                     speech=str(keys.get("dictate") or ""),
                                                      on_drop=dictation.talk.end)
             self._talk_chord.start()
         elif not (key and self._hotkeys.register(key, press, on_release=release)):
@@ -283,14 +294,20 @@ class Presence:
 
     def _register_dictation(self, keys: dict) -> None:
         """Dictation (dictation.py): hold the key to dictate at the cursor, tap it twice for hands-free."""
-        from mint.voice import dictation
         from mint.app import lite_client
+        from mint.voice import dictation
         if getattr(self, "_dictation_hold", None) is not None:
             self._dictation_hold.stop()
             self._dictation_hold = None
+        if not parts.on("speech"):
+            dictation.switched_off()
+            return
         if "dictation" in self._lite_owned:
             print("  [dictation: Mint Lite owns the key]", flush=True)
             return
+        from mint.ui import fn_offer
+        from mint.voice import fn_key
+        fn_key.OFFER_HOOK = fn_offer.hook           # the picker opened after an fn tap: offer the one-click fix
         self._dictation_hold = dictation.register(keys, self._hotkeys,
                                                   guard=lambda: not lite_client.owns_dictation())
 
@@ -340,36 +357,51 @@ class Presence:
         return sub
 
     def _add_settings(self, menu) -> None:
-        """What changes from minute to minute: the microphone and spoken replies. Everything you set once
+        """What changes from minute to minute: the microphone and spoken replies (with voice off, the way back to it). Everything you set once
         (voice lock, theme, position, the orb's looks, the notch, screen sharing) lives in Settings."""
-        self._row(menu, "Microphone", "toggle:mic", checked=bool(prefs.get("mic")))
-        self._row(menu, "Spoken replies", "toggle:voice", checked=bool(prefs.get("voice")))
+        if prefs.voice():
+            self._row(menu, "Microphone", "toggle:mic", checked=bool(prefs.get("mic")))
+            self._row(menu, "Spoken replies", "toggle:voice", checked=bool(prefs.get("voice")))
+        else:
+            self._row(menu, "Turn voice on", "voice_on")
         hidden = bool(getattr(self.hud, "hidden", False))
         key = (prefs.get("shortcuts") or {}).get("hide") or ""
         self._row(menu, ("Show " if hidden else "Hide ") + prefs.name()
                   + (f"  ({hotkeys.display(key)})" if key else ""), "hide")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
-        self._row(menu, "Settings…", "open_settings", key=",")
+        if prefs.get("notch_mode") and prefs.get("notch_boards_on") is not False:
+            self._row(menu, "Customize notch", "customize_notch")
+        self._row(menu, "Settings", "open_settings", key=",")
 
     def _settings_menu(self):
         menu = AppKit.NSMenu.alloc().init()
         menu.setAutoenablesItems_(False)
-        self._row(menu, "Go to sleep", "sleep")
-        menu.addItem_(AppKit.NSMenuItem.separatorItem())
+        if prefs.voice():
+            self._row(menu, "Go to sleep", "sleep")
+            menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._add_settings(menu)
         return menu
 
     def _fill_menu(self, menu) -> None:
         menu.removeAllItems()
-        label = LABELS.get(self._state, self._state)
+        label = LABELS.get(self._state, self._state) if prefs.voice() or self._state not in IDLE else VOICE_OFF
         self._row(menu, f"{label} — {self._note}" if self._note else label, enabled=False)
-        if self.hands_free:
+        if self.hands_free and prefs.voice():
             self._row(menu, f'Say "{self.wake_word}" to wake', enabled=False)
+        from mint.app import outcomes, questions
+        if outcomes.running() or self._state in RUNNING:
+            self._row(menu, STOP, "stop_all")
+        if questions.waiting(guard=True):
+            self._row(menu, ANSWER, "answer")
+        if outcomes.recent():
+            recent_menu(menu, lambda m, title, hook: self._row(m, title, hook or "", enabled=bool(hook)),
+                        outcomes.menu_rows(), True)
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         shortcut = hotkeys.display(prefs.get("shortcuts").get("toggle", ""))
-        self._row(menu, "Open chat…" + (f"   {shortcut}" if shortcut else ""), "console")
-        self._row(menu, "Wake now", "wake")
-        self._row(menu, "Go to sleep", "sleep")
+        self._row(menu, "Open chat" + (f"   {shortcut}" if shortcut else ""), "console")
+        if prefs.voice():
+            self._row(menu, "Wake now", "wake")
+            self._row(menu, "Go to sleep", "sleep")
         try:
             from mint.tools import automations
             if automations.halted():
@@ -384,11 +416,13 @@ class Presence:
             if meetings.is_recording():
                 seconds = int(meetings.elapsed())
                 self._row(menu, f"● Stop recording ({seconds // 60}:{seconds % 60:02d})", "meeting:stop")
-            else:
+            elif parts.on("meetings"):
                 self._row(menu, "Record meeting", "meeting:start")
-            self._row(menu, "Meeting notes…", "meeting:folder")
-            clip_key = hotkeys.display(prefs.get("shortcuts").get("clipboard", ""))
-            self._row(menu, "Clipboard…" + (f"  {clip_key}" if clip_key else ""), "clipboard:open")
+            if parts.on("meetings"):
+                self._row(menu, "Meeting notes", "meeting:folder")
+            if parts.on("clipboard"):
+                clip_key = hotkeys.display(prefs.get("shortcuts").get("clipboard", ""))
+                self._row(menu, "Clipboard" + (f"  {clip_key}" if clip_key else ""), "clipboard:open")
         except Exception:
             pass
         try:
@@ -402,13 +436,13 @@ class Presence:
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._add_settings(menu)
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
-        self._row(menu, f"What {prefs.name()} can do…", "onboarding:tour")
-        self._row(menu, "Welcome tour…", "onboarding:show")
-        self._row(menu, "Grant Accessibility…", "grant")
-        self._row(menu, "Forget conversations and memories…", "forget")
+        self._row(menu, f"What {prefs.name()} can do", "onboarding:tour")
+        self._row(menu, "Welcome tour", "onboarding:show")
+        self._row(menu, "Grant Accessibility", "grant")
+        self._row(menu, "Forget conversations and memories", "forget")
         if self.log_path:
             self._row(menu, "Open log", "log")
-        self._row(menu, "Report a problem…", "report:open")
+        self._row(menu, "Report a problem", "report:open")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         from mint.app import power
         if power.can_restart():
@@ -420,12 +454,14 @@ class Presence:
         kind, _, value = action.partition(":")
         if kind == "toggle":
             prefs.toggle(value)
+        elif kind == "voice_on":
+            prefs.hear_again()
         elif kind == "theme":
             prefs.set("theme", value)
         elif kind == "position":
             prefs.set("position", value)
         elif kind == "meeting" and value == "folder":
-            from mint.ui import meeting_notes_window          # the Notes window: meetings and minutes by day
+            from mint.ui import meeting_notes_window  # the Notes window: meetings and minutes by day
             meeting_notes_window.open_notes()
         elif kind == "meeting":
             self.fire(f"meeting_{value}")
@@ -442,7 +478,7 @@ class Presence:
             else:
                 onboarding.onboarding.show()
         elif kind == "halt":
-            from mint.tools import automations       # stops running jobs: off the main thread
+            from mint.tools import automations  # stops running jobs: off the main thread
             threading.Thread(target=automations.halt, args=(value == "on", "menu"), daemon=True).start()
         elif kind == "brain":
             from mint.ui import brain as brain_window
@@ -460,6 +496,14 @@ class Presence:
             return
         if action == "console_open" and self.hud is not None:
             AppHelper.callAfter(self._open_console)            # open it; never close one that is already open
+            return
+        if action == "answer":
+            from mint.ui import answer_window
+            AppHelper.callAfter(answer_window.show)
+            return
+        if action == "result":
+            from mint.app import outcomes
+            outcomes.show_again()
             return
         if action == "hide" and self.hud is not None:
             self.hud.toggle_hidden()                 # main thread inside
@@ -525,7 +569,7 @@ class Presence:
             self._view.apply(state)
 
     def set_paused(self, paused: bool) -> None:
-        self.set_state("paused" if paused else ("sleeping" if self.hands_free else "awake"))
+        self.set_state("paused" if paused and prefs.voice() else "sleeping" if paused or self.hands_free else "awake")
         if self.hud is not None:
             self.hud.refresh()
 

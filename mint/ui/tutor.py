@@ -66,6 +66,9 @@ import re
 import threading
 import time
 
+from mint.app.pending_work import Report
+from mint.core import nudge
+
 log = logging.getLogger("mint.ui.tutor")
 
 POLL = 0.3                  # completion checks
@@ -900,7 +903,7 @@ def _show(view: dict, announce: bool) -> str:
         text = (f"FAILED: the lesson stopped - step {view['index'] + 1} could not be shown "
                 f"({str(error)[:80]}). Explain the rest in words instead.")
         if announce:
-            _notify("(Tutor) " + text)
+            _notify(Report("(Tutor) " + text, False))
         return text
 
 
@@ -975,7 +978,7 @@ def _present(view: dict, announce: bool) -> str:
             "'stop the lesson' -> tutor action=stop.")
     log.info("tutor step %d/%d %s -> %s", n, total, step, found["how"])
     if announce:
-        _notify(text)
+        _notify(Report(text, True))
     return text
 
 
@@ -986,6 +989,7 @@ def _end(lesson: dict) -> bool:
         if _lesson is not lesson:
             return False
         _lesson = None
+        nudge.poke()
         _gen += 1
     _clear()
     _input.stop()
@@ -997,7 +1001,7 @@ def _finish(lesson: dict, announce: bool) -> str:
     text = (f"(Tutor) All {len(lesson['steps'])} steps are done - '{lesson['task']}' is finished. "
             "Tell the user in one short, warm sentence.")
     if announce:
-        _notify(text)
+        _notify(Report(text, True))
     return text
 
 
@@ -1080,13 +1084,14 @@ def _watch(lesson: dict) -> None:
                     lesson["hints"] = lesson.get("hints", 0) + 1
                     if lesson["hints"] > MAX_HINTS:
                         _finish(lesson, announce=False)
-                        _notify("(Tutor) The lesson stopped after 10 minutes without progress. Say so briefly.")
+                        _notify(Report("(Tutor) The lesson stopped after 10 minutes without progress. Say so briefly.",
+                                       False))
                         return
                     step = lesson["steps"][lesson["index"]]
                     view = _begin(lesson)
                 if _show(view, announce=False).startswith("(Tutor)"):
-                    _notify(f"(Tutor) The user has not done step {view['index'] + 1} yet: '{step['say']}'. "
-                            "It is pointed at again. Give one short, friendly hint about where it is.")
+                    _notify(Report(f"(Tutor) The user has not done step {view['index'] + 1} yet: '{step['say']}'. "
+                                   "It is pointed at again. Give one short, friendly hint about where it is.", False))
         except Exception:
             log.exception("tutor watch failed")
 
@@ -1108,9 +1113,10 @@ def start(task: str, app: str = "") -> str:
     with _lock:
         ticket = _gen                    # a stop (or another start) while planning changes it
         _planning = (ticket, task)
+        nudge.poke()
     try:
-        from mint.tools import appfinder
         from mint.screen import axkit
+        from mint.tools import appfinder
         named, note = "", ""
         if app:
             name, _ = appfinder.resolve(app)
@@ -1144,14 +1150,17 @@ def start(task: str, app: str = "") -> str:
             if _gen != ticket:
                 return f"Stopped: the lesson '{task}' was cancelled while it was being planned."
             _planning = None
+            nudge.poke()
             lesson = _lesson = {"task": task, "app": lesson_app, "steps": steps, "index": 0, "rect": None,
                                 "ref": None, "how": "", "shown_at": time.monotonic(), "pid": None, "hints": 0,
                                 "source": made["source"], "started": time.time()}
+            nudge.poke()
             view = _begin(lesson)
     finally:
         with _lock:
             if _planning is not None and _planning[0] == ticket:
                 _planning = None
+                nudge.poke()
     _input.start()
     threading.Thread(target=_watch, args=(lesson,), daemon=True, name="tutor-watch").start()
     said = _show(view, announce=False)
@@ -1180,7 +1189,9 @@ def stop(quiet: bool = False) -> str:
     global _lesson, _gen, _planning
     with _lock:                              # never held during slow work, so this is quick
         lesson, _lesson = _lesson, None
+        nudge.poke()
         planning, _planning = _planning, None
+        nudge.poke()
         _gen += 1                            # queued draws, a finding watcher and a planning start see it
     _input.stop()
     if lesson is None:

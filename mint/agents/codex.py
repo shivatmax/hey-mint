@@ -237,6 +237,7 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
     folder = folder.expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=True)
     before = _snapshot(folder)
+    from mint.agents.claude_code import KILL_GRACE, _hard_kill, _stop
     model = (run.agent.get("models") or ["gpt-6-luna"])[0]
     auto = model == AUTO                       # Codex's own choice: no -m, so it runs what the user picked there
     if auto:
@@ -277,10 +278,10 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
             while True:
                 if run.stop or (run.inbox and getattr(run, "thread_id", None)):
                     interrupted = not run.stop
-                    _kill(process)
+                    await _stop(process)
                     break
                 if time.monotonic() - started > TIME_LIMIT:
-                    _kill(process)
+                    await _stop(process)
                     return "failed", f"Codex took longer than {TIME_LIMIT // 60} minutes and was stopped."
                 try:
                     line = await asyncio.wait_for(process.stdout.readline(), 0.5)
@@ -294,10 +295,12 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
                         error_text = message[6:]
                     else:
                         last_message = message
-        except asyncio.CancelledError:
-            _kill(process)
-            raise
-        await process.wait()
+            try:
+                await asyncio.wait_for(process.wait(), KILL_GRACE)
+            except asyncio.TimeoutError:
+                await _stop(process)
+        finally:
+            _hard_kill(process)        # nothing is left editing: a timeout, an error, what it started
         if run.stop:
             return "stopped", "Stopped on request."
         if interrupted:
@@ -329,16 +332,6 @@ async def run(hub, run, folder: Path) -> tuple[str, str]:
     return "done", (f"Codex ({model}) finished in {took}s, in {folder}. "
                     + (f"Files changed: {files}." if changed else "No files changed.") + show
                     + f"\nIts summary: {final[:1000]}")
-
-
-def _kill(process) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        try:
-            process.terminate()
-        except ProcessLookupError:
-            pass
 
 
 def _event(hub, run, line: str) -> str:

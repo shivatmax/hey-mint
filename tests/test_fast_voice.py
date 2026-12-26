@@ -4,6 +4,7 @@
 turn."""
 import json
 import time
+import types
 from types import SimpleNamespace as NS
 
 import pytest
@@ -107,8 +108,9 @@ def test_one_line_per_turn_has_model_timing_and_tool_hops(monkeypatch):
     m.printed = []
     m._print = m.printed.append
     monkeypatch.setattr(config, "MODEL", "models/gemini-3.1-flash-live-preview")
-    m._asked_at = time.monotonic() - 2.0
-    m._note_latency(time.monotonic() - 1.2)                     # the first output (the tool call) 0.8 s after the ask
+    monkeypatch.setattr(session, "time", types.SimpleNamespace(monotonic=lambda: 1000.0, time=time.time))
+    m._asked_at = 998.0
+    m._note_latency(998.8)                     # the first output (the tool call) 0.8 s after the ask
     m._turn_hops = [("weather", 0.9)]
     m._turn_mark("audio")
     m._turn_line("It is 21 degrees.")
@@ -161,12 +163,12 @@ def test_silence_and_stalls_try_the_next_model_first(keys3):
     assert live_models.choose("models/a-live") == "models/b-live"
 
 
-def test_a_dropped_connection_hops_a_key_once_then_blames_the_model(keys3):
+def test_a_dropped_connection_hops_a_key_once_and_never_blames_the_model(keys3):
     k1, k2 = keys3.ENVS[:2]
     live_models.record("disconnect", "models/a-live", k1, "1006")
     assert live_models.benched("models/a-live") == 0 and keys3.live_key("models/a-live")[0] == k2
-    live_models.record("disconnect", "models/a-live", k2, "1006")      # again soon: now it is the model's fault
-    assert live_models.benched("models/a-live") > 0
+    live_models.record("disconnect", "models/a-live", k2, "1006")      # again soon: the line, still not the model
+    assert live_models.benched("models/a-live") == 0
 
 
 def test_the_policy_is_one_table_and_one_key_falls_back_to_the_model(keys3, monkeypatch):
@@ -196,10 +198,10 @@ def test_a_turn_that_ended_unanswered_leaves_nothing_in_the_next_turn_line(monke
     assert "web_search" not in m.printed[0] and "first=0.5s" in m.printed[0]
 
 
-def test_a_second_drop_blames_the_model(keys3):
+def test_a_second_drop_blames_the_network(keys3):
     k1, k2 = keys3.ENVS[:2]
     assert live_models.record("disconnect", "models/a-live", k1, "1006") == "key"
-    assert live_models.record("disconnect", "models/a-live", k2, "1006") == "model"
+    assert live_models.record("disconnect", "models/a-live", k2, "1006") == "network"
 
 
 def test_blaming_the_model_never_offers_the_same_model_on_another_key(keys3, monkeypatch):

@@ -13,6 +13,7 @@ import pytest
 from mint.agents import agy_plan, claude_plan, codex_plan
 
 AGENTS = Path(claude_plan.__file__).parent
+STARTS = 3.0       # s before the call is given up
 
 
 def _gone(pid: int, wait: float = 3.0) -> bool:
@@ -33,8 +34,9 @@ def _gone(pid: int, wait: float = 3.0) -> bool:
 def _fake(tmp_path, body=""):
     exe = tmp_path / "cli"
     pidfile = tmp_path / "child.pid"
-    exe.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\n{body}wait\n")
+    exe.write_text(f"#!/bin/sh\n[ \"$1\" = first ] && exit 0\nsleep 30 &\necho $! > {pidfile}\n{body}wait\n")
     exe.chmod(0o755)
+    subprocess.run([str(exe), "first"], check=True, timeout=60)      # macOS checks a new script once, before its first run
     return exe, pidfile
 
 
@@ -51,7 +53,7 @@ def test_run_group_returns_the_output_and_raises_on_timeout_after_killing_the_gr
     assert (done.returncode, done.stdout.strip(), done.stderr.strip()) == (3, "out", "err")
     exe, pidfile = _fake(tmp_path)
     with pytest.raises(subprocess.TimeoutExpired):
-        claude_plan.run_group([str(exe)], timeout=1.0, stdin=subprocess.DEVNULL)
+        claude_plan.run_group([str(exe)], timeout=STARTS, stdin=subprocess.DEVNULL)
     assert _gone(int(pidfile.read_text())), "the process the CLI started is still running"
 
 
@@ -61,7 +63,7 @@ def test_one_shot_leaves_nothing_running_after_its_timeout(tmp_path, monkeypatch
     monkeypatch.setattr(claude_plan, "binary", lambda: str(exe))
     monkeypatch.setattr(claude_plan, "limited", lambda *a, **k: "")
     with pytest.raises(claude_plan.ClaudeError) as caught:
-        claude_plan._one_shot("hi", "sys", "sonnet", "", 1.0)
+        claude_plan._one_shot("hi", "sys", "sonnet", "", STARTS)
     assert caught.value.kind == "slow"
     assert _gone(int(pidfile.read_text()))
 
@@ -71,7 +73,7 @@ def test_one_shot_leaves_nothing_running_after_its_timeout(tmp_path, monkeypatch
 def test_every_status_and_sign_out_call_ends_its_group_when_it_hangs(tmp_path, monkeypatch, call):
     exe, pidfile = _fake(tmp_path)
     real = claude_plan.run_group
-    monkeypatch.setattr(claude_plan, "run_group", lambda args, timeout=None, **kw: real(args, timeout=1.0, **kw))
+    monkeypatch.setattr(claude_plan, "run_group", lambda args, timeout=None, **kw: real(args, timeout=STARTS, **kw))
     for mod in (claude_plan, codex_plan, agy_plan):
         monkeypatch.setattr(mod, "SUPPORT", tmp_path / "support", raising=False)
         monkeypatch.setattr(mod, "binary", lambda: str(exe))

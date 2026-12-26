@@ -1,0 +1,46 @@
+{
+  "id": "drops",
+  "name": "Mint Drops",
+  "version": "1.0.3",
+  "api": 1,
+  "mint": "1.8.0",
+  "macos": "14.2",
+  "about": "What you just copied, one click away",
+  "text": "Copy two things within a minute, screenshots too, and a small mint drop hangs at the top of the screen. A single copy brings no drop. Click it to see everything from the last two minutes. Click a thing to paste it, or pick several and paste them together. Drag the drop to where you like it.",
+  "privacy": "What you copy stays in memory and is forgotten after the time you choose. Nothing is saved or sent. What a password app marks as hidden never shows. Other things that look like a password, key or card number show as dots.",
+  "words": "copy paste clipboard screenshot recent shelf drops several multiple quick pasteboard tendedero",
+  "features": [
+    "Texts, links, pictures, files and screenshots, with previews",
+    "One click pastes where you are typing",
+    "Pick several and paste them in your order",
+    "Everything is forgotten after 2 minutes, or 1, 5 or 10",
+    "Works from the keyboard too"
+  ],
+  "kind": "files",
+  "symbol": "drop.fill",
+  "tint": "#22B58A",
+  "author": "Hey Mint",
+  "credits": "The idea of copies that hang from the top of the screen: Tendedero, by Alejandro Buján",
+  "needs": ["accessibility"],
+  "run": "MintDrops",
+  "commands": [
+    {"key": "open", "title": "Show what was just copied"},
+    {"key": "clear", "title": "Forget what was just copied"}
+  ],
+  "widget": [
+    {"command": "open", "title": "Just copied", "symbol": "doc.on.doc.fill"},
+    {"command": "clear", "title": "Forget", "symbol": "eraser.fill"},
+    {"switch": "drop", "title": "Show drop", "symbol": "drop.fill"}
+  ],
+  "settings": [
+    {"title": "The drop", "note": "Drag the drop to another place and it stays there.", "rows": [
+      {"key": "drop", "type": "switch", "title": "Show the drop", "hint": "It comes when you copy two things within a minute. Off: only the shortcut shows what you copied.", "default": true},
+      {"key": "shots", "type": "switch", "title": "Screenshots too", "hint": "One that macOS saves as a file shows when its small preview in the corner is gone.", "default": true},
+      {"key": "keep", "type": "choice", "title": "Forget things after", "default": "120", "options": [["60", "1 minute"], ["120", "2 minutes"], ["300", "5 minutes"], ["600", "10 minutes"]]}
+    ]},
+    {"title": "Paste", "rows": [
+      {"key": "click", "type": "choice", "title": "A click on a thing", "default": "paste", "options": [["paste", "Pastes it"], ["copy", "Only copies it"]]},
+      {"key": "keys_open", "type": "shortcut", "title": "Show what was just copied", "command": "open", "default": "ctrl+option+b"}
+    ]}
+  ]
+}

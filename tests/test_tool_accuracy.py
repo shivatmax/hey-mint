@@ -123,8 +123,15 @@ class _Ran:
         self.calls, self.code, self.err = [], code, err
 
     def __call__(self, argv, **kwargs):
+        if "repeat with i in" in argv[-1]:           # the Desktop icons' saved places (tidy.read_desktop): not counted
+            return subprocess.CompletedProcess(argv, 0, "ARR\tnot arranged\nICON\tNotes.app\t100\t100\n", "")
         self.calls.append(argv)
         return subprocess.CompletedProcess(argv, self.code, "", self.err)
+
+
+@pytest.fixture(autouse=True)
+def _snapshots_in_tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr(tidy, "JOURNALS", tmp_path / "tidy")
 
 
 def test_arrange_desktop_uses_finders_real_command(monkeypatch):

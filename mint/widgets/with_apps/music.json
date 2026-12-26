@@ -1,0 +1,29 @@
+{
+ "name": "Music",
+ "about": "The sound and the brightness, a timer, and the time. The player is beside them.",
+ "order": 3,
+ "apps": [
+  "com.spotify.client",
+  "com.apple.Music",
+  "com.apple.podcasts",
+  "com.tidal.desktop",
+  "com.deezer.deezer-desktop",
+  "com.amazon.music",
+  "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod",
+  "com.github.th-ch.youtube-music"
+ ],
+ "items": [
+  {
+   "w": "levels",
+   "size": "2x1"
+  },
+  {
+   "w": "timer",
+   "size": "1x1"
+  },
+  {
+   "w": "clock",
+   "size": "1x1"
+  }
+ ]
+}

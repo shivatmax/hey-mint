@@ -2,7 +2,9 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Shared test setup: nothing a test does is written to the real Mint folder, and nothing it runs can touch the
 real system (apps, processes, sound, settings): see system_guard.py."""
+import atexit
 import os
+import sys
 
 
 SECRET_NAME = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -30,19 +32,61 @@ def ignore_env_secrets(path: str, environ) -> None:
 
 ignore_env_secrets(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"), os.environ)
 
+
+def own_home() -> str:
+    """The user's real home folder; from here on HOME is an empty one made for this run, like in `make ci`. Three times
+    a test wrote or deleted the user's real files because one path was not redirected (22 Dec: logs, the undo journal,
+    the clipboard history): with this, a path nobody thought of is a scratch one too. Set before any mint module is
+    imported (they keep Path.home() at import). Workers and child processes inherit it. Checks that need the real Mac
+    (MINT_INTEGRATION=1) keep the real home."""
+    import tempfile
+    real = os.environ.get("MINT_TEST_REAL_HOME") or os.path.expanduser("~")
+    inherited = os.environ.get("MINT_TEST_REAL_HOME") and os.environ.get("HOME", "").startswith("/private/tmp/mint-test-home.")
+    if os.environ.get("MINT_INTEGRATION") or inherited:
+        return real
+    home = os.path.realpath(tempfile.mkdtemp(prefix="mint-test-home.", dir="/tmp"))      # short: sockets live in it
+    for folder in ("Desktop", "Documents", "Downloads", "Library/Application Support", "Library/Logs", "Library/Preferences"):
+        os.makedirs(os.path.join(home, folder))
+    os.environ.update(MINT_TEST_REAL_HOME=real, HOME=home)
+    _made_home.append(home)
+    atexit.register(remove_own_home)
+    return real
+
+
+_made_home: list[str] = []          # only in the process that made it: a worker or a child never removes it
+
+
+def remove_own_home() -> None:
+    import shutil
+    while _made_home:
+        home = _made_home.pop()
+        if home.startswith("/private/tmp/mint-test-home."):
+            shutil.rmtree(home, ignore_errors=True)
+
+
+_HOME = own_home()                          # the user's real one
+_RUN_HOME = os.path.expanduser("~")         # this run's (the same with MINT_INTEGRATION=1)
+
 import pytest  # noqa: E402
 import system_guard  # noqa: E402
+
+# settings.json: from the very first import (collection loads and migrates it) the run has its own temporary copy, so the
+# checkout's (or the user's) file is never written. Each test then gets a fresh one (_prefs_in_tmp below).
+import tempfile  # noqa: E402
+
+from mint.core import prefs as _session_prefs  # noqa: E402
+
+_session_prefs.PATH = __import__("pathlib").Path(tempfile.mkdtemp(prefix="mint-test-prefs-")) / "settings.json"
 from system_guard import SYSTEM_HITS
 
 # ---------------------------------------------------------------------------------------------------------------
 # Real files: the run must not change anything of the user's own Mint (the running app writes some itself: those
 # names are allowed). Compared at the start and the end of the session; a difference fails the run.
 # ---------------------------------------------------------------------------------------------------------------
-_HOME = os.path.expanduser("~")
-WATCHED = [os.path.join(_HOME, "Library", "Application Support", "Mint"),
-           os.path.join(_HOME, "Library", "Application Support", "Hey Mint"),
-           os.path.join(_HOME, "Library", "Logs", "Mint"),
-           os.path.join(_HOME, ".claude")]
+# The run's own home is watched too: a path a test forgot to redirect lands there, harmless, and still fails the run.
+WATCHED = [os.path.join(home, *part) for home in dict.fromkeys((_HOME, _RUN_HOME)) for part in (
+    ("Library", "Application Support", "Mint"), ("Library", "Application Support", "Hey Mint"),
+    ("Library", "Logs", "Mint"), (".claude",))]
 _SKIP_DIRS = {".venv", "node_modules", "projects", "shell-snapshots", "todos", "statsig", "ide", "cache",
               "file-history", "session-env", "telemetry", "plugins", "downloads", "paste-cache", "sessions",
               "debug", "backups", "history.jsonl", "__pycache__", "models", "speech-models", "meet-chrome",
@@ -79,7 +123,7 @@ def _snapshot() -> dict:
             dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
             for f in files:
                 p = os.path.join(dirpath, f)
-                if ".claude" in root and "mint" not in p.lower():
+                if ".claude" in root and "mint" not in os.path.relpath(p, root).lower():
                     continue                       # of ~/.claude only what is Mint's
                 try:
                     st = os.stat(p)
@@ -90,6 +134,8 @@ def _snapshot() -> dict:
 
 
 def _app_written(path: str) -> bool:
+    if _RUN_HOME != _HOME and path.startswith(_RUN_HOME + os.sep):      # no app runs there: only the real CLIs' own files
+        return "/Mint/claude/" in path or "/Mint/codex/" in path or "/Mint/agy/" in path
     rel = os.path.relpath(path, _HOME)
     return any(part == name or part.startswith(name) for name in APP_WRITTEN for part in rel.split(os.sep))
 
@@ -97,7 +143,7 @@ def _app_written(path: str) -> bool:
 SERIAL_FILES = {   # timing / footprint measurements: run alone, never next to other test workers (see `make test`)
     "test_mint_lite.py", "test_mint_lite_meetings.py", "test_mint_lite_stability.py", "test_perf_wakeups.py",
     "test_idle_tickers.py", "test_idle_cost.py", "test_battery_idle.py", "test_clipboard_pictures.py",
-    "test_menubar.py", "test_listening_cost.py",
+    "test_menubar.py", "test_listening_cost.py", "test_notch_standby.py",
 }
 
 
@@ -139,6 +185,9 @@ def _session_connection_paths() -> None:
     hub.DIR, hub.STATE, hub.BUILT_DIR = base, base / "state.json", base / "built"
     app_map.SUPPORT, app_map.MAP_FILE = base, base / "app-map.json"
     app_map.CLEANUP_FLAG = base / "cleanup-v1.json"
+    # A sign-in that answers after its test ended tells the outcome with a real notification (osascript): quiet
+    # for the whole run - the guard blocked it, but it failed whichever test happened to be running.
+    hub._tell = lambda text: None
 
 
 def pytest_configure(config):
@@ -155,6 +204,49 @@ def pytest_configure(config):
     _session_connection_paths()
     _before.update(_snapshot())
     _fakes_before[0] = _alias_rows()
+
+
+@pytest.fixture(autouse=True)
+def _forgetting_stays_in_tmp(tmp_path, monkeypatch):
+    """"Forget conversations" deletes the logs in ~/Library/Logs/Mint and what the operator learned: never in a test
+    (22 Dec: one that called it did, on the Mac it ran on)."""
+    from mint.knowledge import conversation
+    real_files, real_folders = conversation.forgotten_files, conversation.forgotten_folders
+    home = os.path.expanduser("~/Library")
+
+    def moved(paths):
+        return [tmp_path / "forgotten" / p.name if str(p).startswith(home) else p for p in paths]
+    monkeypatch.setattr(conversation, "forgotten_files", lambda: moved(real_files()))
+    monkeypatch.setattr(conversation, "forgotten_folders", lambda: moved(real_folders()))
+    real_clear = conversation.Memory.clear
+
+    def clear(self):
+        assert not str(conversation.HISTORY).startswith(str(conversation.config.PROJECT_ROOT)), \
+            "point conversation.HISTORY (and SUMMARY, the memory bank) at tmp first: this would forget for real"
+        real_clear(self)
+    monkeypatch.setattr(conversation.Memory, "clear", clear)
+    from mint.screen import repeat
+    monkeypatch.setattr(repeat, "_file", lambda: tmp_path / "forgotten" / "operator-repeats.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_review_left_behind():
+    """What a test says to the history leaves the learner a 25 s timer (or a job review waiting for quiet): it then
+    called llm.think in the middle of a later test (23 Dec: the meeting notes test counted that call as its own)."""
+    yield
+    learner = sys.modules.get("mint.knowledge.learner")
+    if learner is not None:
+        type(learner.learner).forget(learner.learner)
+
+
+@pytest.fixture(autouse=True)
+def _no_clipboard_watcher_left_behind(monkeypatch):
+    """Every call of the clipboard tool starts the watcher. One that outlived its test read this Mac's real clipboard into the
+    history of a later test (26 Dec). (It asks for monkeypatch, so that it ends while the test's own clipboard is still there.)"""
+    yield
+    clip = sys.modules.get("mint.tools.clipboard")
+    if clip is not None and clip._watch_thread is not None and clip._watch_thread.is_alive():
+        clip.stop_watching()
 
 
 @pytest.fixture(autouse=True)
@@ -204,6 +296,70 @@ def _no_live_codex(monkeypatch):
     monkeypatch.setattr(agent_watch, "codex_live", lambda *a, **k: None)
     monkeypatch.setattr(agent_watch, "LIVE", {})
     monkeypatch.setattr(agent_watch, "_live", {"wanted": 0.0, "at": -1e9, "busy": False, "failed": -1e9})
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _a_mac_just_set_up(monkeypatch):
+    """Which coding apps are here and what macOS does with the fn key: as on a Mac just set up (and on GitHub's runner), not
+    as on this one. 26 Dec: three Settings tests passed only where Claude Code was installed and the fn key was set to
+    "Do Nothing", so CI on main was red while `make ci` was green. A test that needs an app or a set key says so itself.
+    (Only agent_watch.installed and this process: not the lookups of the claude/codex commands, not a child process.)"""
+    from mint.tools import agent_watch
+    from mint.voice import fn_key
+    monkeypatch.setattr(agent_watch, "_installed", {"at": float("inf"), "apps": {"claude": False, "codex": False}})
+    monkeypatch.setattr(fn_key, "current_usage", lambda: None)              # never set: macOS opens Emoji & Symbols
+    real = fn_key.dictation_shortcut
+    monkeypatch.setattr(fn_key, "dictation_shortcut", lambda hotkeys="read": None if hotkeys == "read" else real(hotkeys))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _nobody_in_front(monkeypatch):
+    """The notch follows the app in front: in a test there is none, whatever is in front on this Mac. A test that needs one
+    sets notch_follow.follow.app itself."""
+    from mint.ui import notch_follow
+    monkeypatch.setattr(notch_follow, "_front", lambda: ("", 0))
+    monkeypatch.setattr(notch_follow, "follow", notch_follow.Follow())
+    notch_follow.follow.watcher = "none in a test"
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_teams_note(tmp_path, monkeypatch):
+    """The note of the Teams switches the speaker timeline turned on: a test never reads or writes the real one (a
+    leftover file there would make resume_pending run real Accessibility calls)."""
+    from mint.tools import meeting_ax, meetings
+    note = tmp_path / "teams-tree-ask.json"
+    monkeypatch.setattr(meetings, "NATIVE_NOTE", note)
+    monkeypatch.setattr(meeting_ax, "STATE_FILE", note)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_keyboard(monkeypatch):
+    """Which modifier keys are down: none, whatever is held on this Mac (25 Dec: fn, for a dictation, while the tests ran:
+    two hold-to-talk tests failed). A test sets hotkeys.real_flags itself; one about that function gets it from here."""
+    from mint.core import hotkeys
+    real = hotkeys.real_flags
+    monkeypatch.setattr(hotkeys, "real_flags", lambda: 0)
+    yield real
+
+
+@pytest.fixture(autouse=True)
+def _no_real_accessibility(monkeypatch):
+    """Whether Mint may read other apps' windows: never asked of this Mac in a test (it would import
+    ApplicationServices and call AXIsProcessTrusted). A test that needs "allowed" sets it itself."""
+    from mint.tools import meeting_ax
+    monkeypatch.setattr(meeting_ax, "trusted", lambda: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_account_name(monkeypatch):
+    """The Mac account's full name (the speaker timeline's own-name lookup): never this Mac's."""
+    from mint.tools import meeting_ax
+    monkeypatch.setattr(meeting_ax, "_account_full_name", lambda: "")
     yield
 
 
@@ -278,6 +434,53 @@ def _no_background_pointer(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _clean_agent_hub():
+    """The sub-agent hub is one object for the whole process: a report, a queued message or a run left by one test
+    made the updater (which waits for a sub-agent's report) refuse to install in every later test on that CI worker."""
+    try:
+        from mint.agents.runtime import hub
+    except ImportError:
+        yield
+        return
+    hub.runs, hub._outbox, hub._finished, hub._flush_handle = {}, [], [], None
+    yield
+    hub.runs, hub._outbox, hub._finished, hub._flush_handle = {}, [], [], None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _never_the_users_own_logs(tmp_path_factory):
+    """For the whole run: a thread that outlives its test (after the per-test paths are put back) still writes to a
+    throwaway folder (22 Dec: 272 fake steps in the user's tools.log, four fake requests in what-worked.json, a fake
+    entry in undo.jsonl). Never put back: such a thread may still run when the session ends."""
+    folder = tmp_path_factory.mktemp("own-logs")
+    try:
+        from mint.app import session
+        from mint.screen import operator, repeat
+        from mint.tools import clipboard, tidy, undo
+    except ImportError:                                         # pragma: no cover - the flat private layout
+        yield
+        return
+    session.TRACE = str(folder / "tools.log")
+    operator._memory_file = lambda: folder / "what-worked.json"
+    repeat._file = lambda: folder / "operator-repeats.json"
+    clipboard.STORE = folder / "clipboard"                       # its watcher, once started, runs until the end
+    undo.JOURNAL = folder / "undo.jsonl"
+    tidy.JOURNALS = folder / "tidy"
+    report_folder = operator._report_folder
+
+    def reports(run):
+        """Step reports go there too: past 30 the oldest are deleted, and those were the user's real ones."""
+        from mint.core import config
+        real, config.storage = config.storage, lambda *a, **k: folder
+        try:
+            return report_folder(run)
+        finally:
+            config.storage = real
+    operator._report_folder = reports
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _private_tool_log(tmp_path, monkeypatch):
     """Tool calls run by a test (fake jobs calling web_search "A") went into the user's real
     ~/Library/Logs/Mint/tools.log, mixed in with real requests: keep them in tmp."""
@@ -290,6 +493,28 @@ def _private_tool_log(tmp_path, monkeypatch):
             yield
             return
     monkeypatch.setattr(session, "TRACE", str(tmp_path / "tools.log"))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _private_undo_log(tmp_path, monkeypatch):
+    """Mint's undo journal (tidy, files, settings...) is the user's real one: a test that records an action must not
+    add to it (7 Dec: a Desktop-icon test did)."""
+    from mint.tools import undo
+    monkeypatch.setattr(undo, "JOURNAL", tmp_path / "undo-journal" / "undo.jsonl")
+
+
+@pytest.fixture(autouse=True)
+def _no_background_connector_guides(monkeypatch):
+    """A connect flow in a test must not start connector_guide.ensure_later's background thread: it outlives the test
+    and calls Gemini inside a later one (make ci, 11 Dec: "guide-tasky" in test_doctor). Tests of ensure_later patch
+    in their own."""
+    try:
+        from mint.tools import connector_guide
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(connector_guide, "ensure_later", lambda cid: None)
     yield
 
 
@@ -307,8 +532,105 @@ def _no_addon_downloads(tmp_path, monkeypatch):
             yield
             return
     monkeypatch.setenv("MINT_EXTRAS_DIR", str(tmp_path / "extras"))
+    monkeypatch.setenv("MINT_APPS_DIR", str(tmp_path / "mint-apps"))      # (nor the user's Mint apps, nor their list)
+    monkeypatch.setattr("mint.tools.mint_apps._looked", [float("inf")])
     monkeypatch.setattr(extras, "ensure", lambda pack, say=None: False)
+    if hasattr(extras, "fetch"):                             # the voice model (28 MB from GitHub), likewise
+        monkeypatch.setattr(extras, "fetch", lambda item, say=None: False)
+        monkeypatch.setattr(extras, "fetch_in_background", lambda *items: None)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _stop_switch_cleared():
+    """A test that says "stop" (session.stop_everything) leaves control.stopped() on - in the app it stays on until
+    the next request starts. A test is a new request: the switch is cleared after each one, so verify and the screen
+    operator in the same process are not told "STOPPED by the user" (11 Dec, a parallel CI run)."""
+    yield
+    try:
+        from mint.app import control
+    except ImportError:
+        return
+    control.resume()
+
+
+@pytest.fixture(autouse=True)
+def _conversation_offline(monkeypatch):
+    """The shared conversation memory never summarises in the background during a test (a summary is a Gemini call
+    in a thread, landing in whichever test runs then: 11 Dec, test_tool_storm's sessions, then test_never_silent
+    with its fake keys, hit the network guard), and what one test's sessions said is not pending in the next.
+    Tests of summarising make their own Memory() with their own HISTORY."""
+    try:
+        from mint.knowledge.conversation import memory
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(memory, "summarize_in_background", lambda: None)
+    yield
+    with memory._lock:
+        memory._pending, memory._pending_chars = [], 0.0
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_app_scan():
+    """Building the Connectors page starts a deep scan that runs `sdef` (10 s timeout) on every app installed on
+    this Mac. On CI (7 Dec) a test that runs threads inline did that scan on the main thread and the 3.12 job hung
+    for 15+ minutes, with 17 more scans left running by earlier page builds. Tests never read this Mac's apps'
+    scripting dictionaries: whole session, so a thread that outlives its test is covered too. A test that needs
+    one patches connectors.scripting_definition itself."""
+    try:
+        from mint.tools import connectors
+    except ImportError:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(connectors, "scripting_definition", lambda path: None)
+        yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_meeting_state():
+    """Meeting detection never reads this Mac for real: who holds the microphone and plays sound (CoreAudio), the
+    browsers' tabs (an Apple Event to the user's Chrome), the calendar, and the installed MintRecorder's
+    `meeting-status`. With real readings the run depended on the Mac: while the user was in a Google Meet, a lookup
+    whose test had ended (its fake undone) asked the real Chrome for its tabs - three guard hits put on
+    test_mint_lite_stability on CI-like `make ci` (11 Dec). Whole session, so a thread that outlives its test is
+    covered too. Tests of these readers fake what is under them (subprocess, _read_tabs...) themselves."""
+    try:
+        from mint.tools import meetings
+        from mint.voice import devices
+    except ImportError:
+        yield
+        return
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(devices, "mic_users", lambda exclude_pids=None: [])
+        mp.setattr(devices, "output_bundles", lambda: set())
+        mp.setattr(meetings, "_read_tabs", lambda name: [])
+        mp.setattr(meetings, "_calendar_title", lambda: "")
+        mp.setattr(meetings, "_recorder_json", lambda *args, timeout=5: {})
+        yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _chrome_spawn_guarded():
+    """meet_call.spawn starts Chrome with posix_spawn through ctypes, past the subprocess guard: the same check here
+    (a Chrome of a test needs --use-mock-keychain and its own profile, see system_guard.CHROME_TEST_FLAGS). Mint's own
+    web Chrome (cdp) gets the flag for the whole run."""
+    try:
+        from mint.app import meet_call
+        from mint.tools import cdp
+    except ImportError:
+        yield
+        return
+    real = meet_call.spawn
+
+    def spawn(args, fds=None):
+        system_guard.check_spawn(args)
+        return real(args, fds)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(meet_call, "spawn", spawn)
+        mp.setattr(cdp, "EXTRA_FLAGS", list(system_guard.CHROME_TEST_FLAGS))
+        yield
 
 
 SESSION_TELEGRAM: dict | None = None
@@ -422,6 +744,7 @@ def pytest_unconfigure(config):
     status = getattr(config, "_mint_exit_status", None)
     if status is None:
         return
+    remove_own_home()                   # (os._exit skips atexit)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(int(status))
@@ -483,6 +806,11 @@ def _no_live_claude(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_watch, "_claude_live", {"reading": None, "loaded": False, "busy": False,
                                                       "started": -1e9, "auto": -1e9})
     yield
+    # A read this test left running ends while its files are still the temporary ones, not in the next test's time.
+    import threading
+    for thread in threading.enumerate():
+        if thread.name == "claude-account":
+            thread.join(5)
 
 
 @pytest.fixture(autouse=True)
@@ -500,6 +828,19 @@ def _private_usage(tmp_path, monkeypatch):
     monkeypatch.setattr(usage, "PATH", tmp_path / "usage.json")
     monkeypatch.setattr(usage, "_days", {})
     monkeypatch.setattr(usage, "_save_soon", lambda: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _meetings_are_set_up(monkeypatch):
+    """Whether a call may be recorded depends on this Mac's keys, voice model and plans (meeting_needs.py): in tests all is
+    there. tests/test_meeting_needs.py puts the real check back."""
+    try:
+        from mint.tools import meeting_needs
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(meeting_needs, "missing", lambda fresh=False, ask=False: "")
     yield
 
 
@@ -529,6 +870,19 @@ def _no_real_banners(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_browsers(monkeypatch):
+    """No test asks the browsers running on this Mac about their tabs (Apple events, no subprocess to guard)."""
+    try:
+        from mint.tools import browser_tabs
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(browser_tabs, "instances", lambda bundle: [])
+    monkeypatch.setattr(browser_tabs, "_ask", lambda pid, what: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _private_lite_dir(monkeypatch):
     """Mint Lite's files (lite.pid, lite.sock, meeting-ready.json, the recording marker) go to a scratch folder for
     every test, not the package root - a release commits that root. A short /tmp path: a socket path is limited to
@@ -539,6 +893,23 @@ def _private_lite_dir(monkeypatch):
     monkeypatch.setenv("MINT_LITE_DIR", folder)
     yield
     shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _prefs_in_tmp(monkeypatch, tmp_path):
+    """No test can write the checkout's (or the user's) settings.json: prefs reads and writes a fresh file in the test's own
+    temporary folder, and the cache it keeps is put back afterwards."""
+    from mint.core import prefs
+    saved_values, saved_mtime = dict(prefs._values), prefs._mtime
+    monkeypatch.setattr(prefs, "PATH", tmp_path / "settings.json")
+    from mint.app import job_store
+    monkeypatch.setattr(job_store, "STORE", tmp_path / "jobs.json")       # nor its jobs.json
+    prefs._values.clear()
+    prefs._mtime = None
+    yield
+    prefs._values.clear()
+    prefs._values.update(saved_values)
+    prefs._mtime = saved_mtime
 
 
 @pytest.fixture(autouse=True)
@@ -568,3 +939,17 @@ def _ddg_quiet(monkeypatch):
         return
     monkeypatch.setattr(agent_tools, "_ddg_state", {"last": 0.0, "blocked_until": 0.0})
     monkeypatch.setattr(agent_tools, "DDG_GAP", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_second_look_at_the_real_screen(monkeypatch):
+    """Right before a click the operator compares its picture with the screen: a test's picture is made up."""
+    from mint.screen import stale
+    monkeypatch.setattr(stale, "_grab", lambda shot, area: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_yes_left_from_another_test(monkeypatch):
+    """A yes to "may I bring it to the front?" holds for a while: never from one test into the next."""
+    from mint.screen import operator
+    monkeypatch.setattr(operator, "_space_ok", [-1e9])

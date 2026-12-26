@@ -1,0 +1,44 @@
+{
+  "id": "quit",
+  "name": "Mint Quit",
+  "version": "1.0.1",
+  "api": 1,
+  "mint": "1.8.0",
+  "macos": "14.2",
+  "about": "Close the last window, quit the app",
+  "text": "Close an app's last window with the red button or ⌘W, and the app quits too, instead of staying open in the Dock. It asks you to save first, as always.",
+  "privacy": "It looks at which windows are open, not at what is in them. It hears keys only while you hold ⌘, and keeps nothing.",
+  "credits": "Its rules for when not to quit an app come from CloseQuit by MehbubRashid (MIT).",
+  "words": "quit close red button cross x last window swift quit redquits exit app dock cmd w",
+  "features": [
+    "The red button and ⌘W quit the app with its last window",
+    "Minimised windows and other desktops count as open",
+    "Music and calls go on: an app that plays sound stays",
+    "You choose the apps that never quit"
+  ],
+  "kind": "windows",
+  "symbol": "xmark.circle",
+  "tint": "#E5604D",
+  "author": "Hey Mint",
+  "needs": ["accessibility"],
+  "run": "MintQuit",
+  "commands": [],
+  "widget": [
+    {"switch": "red", "title": "Red button", "symbol": "xmark.circle"},
+    {"switch": "keys", "title": "With ⌘W", "symbol": "command"},
+    {"switch": "sound", "title": "Keep music", "symbol": "music.note"}
+  ],
+  "settings": [
+    {"title": "When you close the last window", "note": "Only when you close it yourself. The app quits the normal way, so it still asks you to save.", "rows": [
+      {"key": "red", "type": "switch", "title": "With the red button", "default": true},
+      {"key": "keys", "type": "switch", "title": "With ⌘W", "default": true},
+      {"key": "wait", "type": "choice", "title": "The app quits", "hint": "Open a window again before that, and it stays.", "default": "0",
+       "options": [["0", "At once"], ["5", "After 5 seconds"], ["60", "After a minute"]]}
+    ]},
+    {"title": "Apps that stay open", "note": "Finder and apps that live in the menu bar never quit.", "rows": [
+      {"key": "sound", "type": "switch", "title": "Apps that play sound", "hint": "Music or a call goes on without its window.", "default": true},
+      {"key": "keep", "type": "apps", "title": "These apps", "hint": "Closing their last window leaves them running.",
+       "default": ["com.anthropic.claudefordesktop", "com.docker.docker"]}
+    ]}
+  ]
+}

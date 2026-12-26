@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Settings ▸ Dictation: speech to text on this Mac (local_speech.py - Handy's engine and models) or Gemini.
+"""Settings ▸ Mint apps ▸ Dictation: speech to text on this Mac (local_speech.py - Handy's engine and models) or Gemini.
 
 - Recent dictations (first, a tinted tile): the last three with a one-click Copy; See all opens the whole history
   (Copy, Again, Delete, Clear history).
@@ -20,7 +20,7 @@ import time
 import AppKit
 from PyObjCTools import AppHelper
 
-from mint.core import prefs
+from mint.core import parts, prefs
 from mint.ui import feel
 
 ENGINES = [("auto", "Automatic", ("sparkles", (0.55, 0.45, 0.95)), "On this Mac once a model is downloaded"),
@@ -35,8 +35,7 @@ _told = [0.0]
 
 def facts() -> dict:
     """Settings' reader thread: model files, downloads, the engine, the history."""
-    from mint.voice import dictation
-    from mint.voice import local_speech
+    from mint.voice import dictation, local_speech
     return {"models": local_speech.status(), "engine_ok": local_speech.engine_available(),
             "engine_now": dictation.engine(), "history": dictation.history(200),
             "loaded": local_speech._engine.model_id, "handy_words": handy_words(), "local_ready": local_speech.ready()}
@@ -79,15 +78,17 @@ def _fix_fn(win) -> None:
 
     def done(state: str) -> None:
         _fn["state"] = state                                     # fixed | relogin | failed
+        fn_key.record("done" if state in ("fixed", "relogin") else "declined", relogin=state == "relogin")
         AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
-    fn_key.fix(done)
+    globe, shortcut = fn_key.problems((prefs.get("shortcuts") or {}).get("dictate"))
+    fn_key.fix(done, globe=globe or not shortcut, shortcut=shortcut)
     win.refresh(keep_scroll=True)
 
 
 def _fn_wanted() -> bool:
     from mint.voice import fn_key
     key = (prefs.get("shortcuts") or {}).get("dictate")
-    return key == "fn" and (_fn["state"] in ("fixed", "relogin", "working", "failed") or fn_key.needs_fix(key))
+    return key == "fn" and (_fn["state"] in ("fixed", "relogin", "working", "failed") or any(fn_key.problems(key)))
 
 
 def _fn_row(win, page) -> None:
@@ -257,10 +258,43 @@ def _more_rows(p, facts: dict, name: str) -> None:
     _meetings_rows(p, facts, name)
 
 
-def page(win, page, facts: dict) -> None:
+def _language_row(win, page) -> None:
     from mint.voice import local_speech
+    win._row_popup(page, "speech_language", "Language you speak", local_speech.LANGUAGES,
+                   "Detect it: the model works it out. Pick one when it guesses wrong (English-only models ignore "
+                   "this).", w=200)
+
+
+def _words_row(win, page) -> None:
+    win._row_text(page, "dictation_words", "Names, product words, jargon", "Brightlane, Ishaan, Rohan",
+                  "Comma-separated. Near-misses are corrected (“Bright Lane” → “Brightlane”), in both engines.",
+                  w=280)
+
+
+def still_here(win, page, facts: dict) -> None:
+    """Dictation is off or was removed: what is on this Mac all the same - the last words, and a model's 700 MB."""
+    if facts.get("history"):
+        _recent_card(win, page, facts)
+    meetings = parts.on("meetings")                      # (they are written down with the same model and words)
+    if meetings or any(m.get("installed") and not m.get("role") for m in facts.get("models", [])):
+        _model_card(win, page, facts)
+    if meetings:
+        page.section("For your meetings", ("video.fill", MODEL_RGB))
+        _language_row(win, page)
+        _words_row(win, page)
+        _meetings_rows(page, facts, prefs.name())
+        page.end()
+
+
+def page(win, page, facts: dict) -> None:
     from mint.voice import speech_text
     name = prefs.name()
+
+    on = win._feature_head(page, "speech")
+    page.end()
+    if not on:
+        still_here(win, page, facts)
+        return
 
     if _fn_wanted():
         page.section("The fn key")
@@ -271,7 +305,7 @@ def page(win, page, facts: dict) -> None:
 
     page.section("How you dictate")
     key = _key_name()
-    win._row_buttons(page, "Dictate key", [("Change…", 90, lambda: win.select("shortcuts"))],
+    win._row_buttons(page, "Dictate key", [("Change", 90, lambda: win.select("shortcuts"))],
                      f"Hold {key} and talk; let go and it's typed where your cursor is.")
     now = facts.get("engine_now")
     if now == "local" and not facts.get("local_ready"):
@@ -284,17 +318,13 @@ def page(win, page, facts: dict) -> None:
                   size=12, alpha=0.7)
     win._row_popup(page, "dictation_engine", "Written down by", ENGINES, w=220, on_change=lambda: win.refresh(
         keep_scroll=True))
-    win._row_popup(page, "speech_language", "Language you speak", local_speech.LANGUAGES,
-                   "Detect it: the model works it out. Pick one when it guesses wrong (English-only models ignore "
-                   "this).", w=200)
+    _language_row(win, page)
     page.end()
 
     _model_card(win, page, facts)
 
     page.section("Words to spell exactly")
-    win._row_text(page, "dictation_words", "Names, product words, jargon", "Brightlane, Ishaan, Rohan",
-                  "Comma-separated. Near-misses are corrected (“Bright Lane” → “Brightlane”), in both engines.",
-                  w=280)
+    _words_row(win, page)
     handy = facts.get("handy_words") or []
     mine = {w.lower() for w in speech_text.words_from(prefs.get("dictation_words"))}
     missing = [w for w in handy if w.lower() not in mine]
@@ -306,7 +336,7 @@ def page(win, page, facts: dict) -> None:
     page.section("More")
     win._more(page, "Storage and more", lambda p: _more_rows(p, facts, name),
               "How many dictations to keep, the recordings, speaker labels, meeting transcripts, “um” skipping.",
-              "Show…")
+              "Show")
     page.end()
 
 

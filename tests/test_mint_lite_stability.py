@@ -679,7 +679,7 @@ def test_a_failed_marker_write_is_retried_and_a_long_dictation_keeps_it_fresh(mo
     me.touch_marker()
     assert not lite_client.dictating_path().exists(), "a frame after the end must not bring the marker back"
     import inspect
-    assert "LEVEL_HOOK = self.touch_marker" in inspect.getsource(lite.Lite.init)
+    assert "LEVEL_HOOK = self.touch_marker" in inspect.getsource(lite.Lite._load)
 
 
 def test_a_marker_retry_never_brings_back_a_marker_a_stop_removed(monkeypatch):

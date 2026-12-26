@@ -217,7 +217,7 @@ enum Packaged {
             alert.informativeText = "Mint talks through Google's Gemini Live, so it needs your own Gemini API key "
                 + "(free to create). Keys stay on this Mac, in a file only you can read." + warning
             alert.addButton(withTitle: "Start Mint")
-            alert.addButton(withTitle: "Get a Gemini key…")
+            alert.addButton(withTitle: "Get a Gemini key")
             alert.addButton(withTitle: "Quit")
             let stack = NSStackView()
             stack.orientation = .vertical

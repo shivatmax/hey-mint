@@ -109,7 +109,7 @@ def _v2_at_start(meta: dict) -> None:
 def _v2_spawn(command: str, folder: Path):
     """A detached worker (`live` / `review`) for a meeting folder, logging where the notes worker logs."""
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
-    out = open(M.worker_log(), "ab")
+    out = M.logs.open_capped(M.worker_log())
     try:
         proc = subprocess.Popen([sys.executable, "-m", M.worker_module(), command, str(folder)], stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=out, env=env, cwd=str(M.config.PROJECT_ROOT), start_new_session=True)
@@ -134,6 +134,74 @@ def _v2_live_start(rec: dict, folder: Path) -> None:
         M.log.info("live suggestions", exc_info=True)
 
 
+def _v2_active_start(rec: dict, folder: Path) -> None:
+    """Who the call window shows speaking, for naming voices afterwards: Google Meet in Chrome (meeting_active,
+    `meeting_speaker_timeline`) or the Zoom, Teams and Webex apps (meeting_ax, the preview `meeting_speaker_timeline_apps`).
+    Each switch is its own."""
+    try:
+        active = _v2("meeting_active") if _v2_pref("meeting_speaker_timeline", True) is not False else None
+        if active is not None and active.wanted(M.on_call()):
+            try:
+                tabs = M._read_tabs("Google Chrome")
+                known = [str(((M._read_meta(folder).get("event") or {}).get("url")) or "")]
+                hint_url, hint_title = active.hint_for(tabs, known)
+            except Exception:
+                hint_url = hint_title = ""
+            sampler = active.Sampler(folder, rec.get("started") or time.time(), hint_url=hint_url,
+                                     hint_title=hint_title)
+            rec["active"] = sampler
+            sampler.start()
+            _v2_stopped_meanwhile(rec, sampler)
+            return
+        _v2_ax_start(rec, folder)
+    except Exception:
+        M.log.info("speaker timeline", exc_info=True)
+
+
+def _v2_stopped_meanwhile(rec: dict, sampler) -> None:
+    """The recording was stopped between the check that started this reader and its start: nobody else would stop it."""
+    if rec.get("stopping"):
+        rec.pop("active", None)
+        sampler.stop()
+
+
+def _v2_ax_start(rec: dict, folder: Path) -> None:
+    """Zoom, Teams or Webex app: note who the call window shows speaking (meeting_ax, Accessibility). Nothing starts
+    unless Mint already has the permission; it is never asked for during a call."""
+    if _v2_pref("meeting_speaker_timeline_apps", False) is not True:
+        return                                  # a preview, off until the user turns it on: nothing runs
+    try:
+        ax = _v2("meeting_ax")
+        if ax is None:
+            return
+        try:
+            from mint.core import prefs
+            pref_name = str(prefs.get("user_name") or "")
+        except Exception:
+            pref_name = ""
+        try:
+            meta = M._read_meta(folder)
+        except Exception:
+            meta = {}
+        mine = ax.own_names(prefs_name=pref_name, meta=meta)
+        sampler = ax.sampler_for(M.on_call(), folder, rec.get("started") or time.time(), my_names=mine)
+        if sampler is not None:
+            rec["active"] = sampler
+            sampler.start()
+            _v2_stopped_meanwhile(rec, sampler)
+    except Exception:
+        M.log.info("native speaker timeline", exc_info=True)
+
+
+def _v2_active_stop(rec: dict) -> None:
+    sampler = rec.pop("active", None)
+    if sampler is not None:
+        try:
+            sampler.stop()
+        except Exception:
+            M.log.info("speaker timeline", exc_info=True)
+
+
 def _v2_live_stop(rec: dict) -> None:
     proc = rec.pop("live_proc", None)
     try:
@@ -151,6 +219,8 @@ def _v2_name_speakers(folder: Path, meta: dict, report: dict) -> bool:
     """Before the notes: voices Mint knows (stable labels of a local transcript only), then the calendar's attendees
     where the talk makes it clear - never a guess. True when transcript.md changed."""
     changed = False
+    if _v2("meeting_speakers").load(folder):
+        return False             # the voices of the whole call were named from evidence while transcribing
     voices = _v2("meeting_voices") if _v2_pref("meeting_voice_profiles", True) is not False else None
     if voices is not None:
         try:
@@ -205,6 +275,12 @@ def _v2_after_notes(folder: Path, meta: dict) -> None:
             minutes.update_day(dt.date.fromisoformat(str(meta.get("started") or "")[:10]))
         except Exception:
             M.log.info("minutes", exc_info=True)
+    ask = _v2("meeting_ask")        # last: embeddings are a slow, optional nicety (time-boxed) - never before the minutes
+    if ask is not None:
+        try:
+            ask.embed_in_background(folder)     # a thread: "Notes ready", the review and the lock never wait for it
+        except Exception:
+            M.log.info("meeting_ask.embed_meeting", exc_info=True)
 
 
 def _v2_has_items(folder: Path, held: bool = False) -> bool:
@@ -255,6 +331,25 @@ def _v2_spawn_review(folder: Path) -> None:
         M.log.info("review worker", exc_info=True)
 
 
+def _v2_running(folder: Path) -> bool:
+    """An item of this meeting is being done right now (its thread lives in the review process). A "running" item
+    left by a process that died is stale after RUNNING_STALE and does not count."""
+    items, review = _v2("meeting_items"), _v2("meeting_review")
+    try:
+        return items is not None and review is not None and any(
+            i.get("status") == "running" and review._age(i) < review.RUNNING_STALE for i in items.items(folder))
+    except Exception:
+        return False
+
+
+def _v2_receipts_pending(folder: Path) -> bool:
+    review = _v2("meeting_review")
+    try:
+        return review is not None and review.receipts_pending(folder)
+    except Exception:
+        return False
+
+
 REVIEW_MAX = 3 * 3600.0          # a review panel nobody closes: its process ends after this
 
 
@@ -293,10 +388,13 @@ def _v2_worker(command: str, folder: Path) -> int:
             time.sleep(2)
             window = sys.modules.get(next((n for n in sys.modules if n.endswith("meeting_review_window")), ""))
             showing = bool(getattr(window, "_open", None)) if window is not None else False
+            closed = getattr(window, "closed_once", None) if window is not None else None
             if showing:
                 seen = True
-            elif seen or time.time() - started > 120:
+            elif seen or (closed is not None and closed.is_set()) or time.time() - started > 120:
                 break                                # closed - or it never managed to open
+        while time.time() - started < REVIEW_MAX and (_v2_running(folder) or _v2_receipts_pending(folder)):
+            time.sleep(2)                            # closed mid-action: let a send finish and its receipt be written
         try:
             fcntl.flock(held, fcntl.LOCK_UN)         # a later review of this meeting may open now
         except OSError:

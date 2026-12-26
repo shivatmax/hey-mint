@@ -178,5 +178,5 @@ def test_a_rebuild_keeps_the_rows_that_look_the_same_and_50_rebuilds_cost_under_
     report = json.loads(done.stdout.strip().splitlines()[-1])
     assert report["rows"] == 101 and report["same"] is True, report
     assert report["growth"] <= 2.0, report
-    assert report["reused"] >= 98, report                      # (a minute-old "ago" label may change one or two)
-    assert report["total"] == 101, report
+    assert report["total"] < 25, report                        # (only the rows in sight are built: there may be thousands)
+    assert report["reused"] >= report["total"] - 3, report     # (a minute-old "ago" label may change one or two)

@@ -9,15 +9,24 @@
     │ Yesterday         │                                          │
     │ This week         │ [Open in editor] [Play audio] [Review    │
     │ Earlier this month│  items] [Delete meeting]                 │
-    │ [ Older… ]        │                                          │
+    │ [ Older ]        │                                          │
     └───────────────────┴──────────────────────────────────────────┘
 
 The view-model (NotesModel and the functions above it) is plain Python: rows, grouping by day, search, tabs, action
 item status. The AppKit window below is a thin shell over it and is built lazily, on the main thread only.
 Not in screenshots (sharingType none, as Mint's other windows).
 
-open_notes(query=None, date=None) opens it from any thread -> the title shown, "" (just opened) or False (the
-query / date matched nothing; the window still opens).
+open_notes(query=None, date=None, key=None, folder=None, line=None, kind="transcript") opens it from any thread -> the
+title shown, "" (just opened) or False (the query / date matched nothing; the window still opens). `key` opens that
+meeting (a live one on its live tab). With `folder` it opens that meeting, on the transcript (or the notes) with `line`
+marked and scrolled to: a source of an answer from "Ask". "Ask" (left, under the list) answers the question typed in
+the search field from every recorded meeting (meeting_ask) and shows the answer with a menu of its sources.
+
+While a call is being recorded, the Transcript tab of that meeting is the LIVE transcript (live.jsonl, written by
+meeting_live.py; see meeting_live_log.py): "Live, rough - the full transcript comes after the call." It refreshes
+every few seconds, only while the window is visible and that page is showing, and follows the newest line unless
+the user scrolled up. The transcript written after the call replaces it and stays the source of truth. An answer from
+"Ask" replaces the page until a meeting or a tab is picked; a marked source line applies to the real transcript only.
 """
 
 from __future__ import annotations
@@ -27,6 +36,7 @@ import json
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,6 +47,7 @@ OLDER = "Older"
 TABS = ("notes", "transcript", "items")
 TAB_TITLES = {"notes": "Notes", "transcript": "Transcript", "items": "Action items"}
 MAX_TEXT = 300_000
+MARK = "▶ "                          # in front of the line a source points at
 STATUS_WORDS = {"suggested": "to do", "approved": "approved", "running": "running", "done": "done",
                 "skipped": "skipped", "failed": "failed", "expired": "expired"}
 AUDIO_NAMES = ("audio.m4a", "others.m4a", "you.m4a", "audio.wav", "others.wav", "you.wav", "video.mp4")
@@ -44,6 +55,8 @@ AUDIO_NAMES = ("audio.m4a", "others.m4a", "you.m4a", "audio.wav", "others.wav", 
 
 # --- rows --------------------------------------------------------------------------------------------------------
 
+LIVE_GRACE = 30.0                    # seconds a live page survives the recorder not naming its folder (stop window)
+LIVE_EVERY = 2.0                     # seconds between live-transcript refreshes (only while it is on screen)
 SEARCH_DELAY = 0.25                  # seconds of quiet after a keystroke before the search runs
 
 
@@ -280,6 +293,127 @@ def audio_file(folder: Path) -> Path | None:
     return None
 
 
+def meeting_status(folder: Path) -> str:
+    try:
+        data = json.loads((Path(folder) / "meta.json").read_text())
+        return str(data.get("status") or "") if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def live_on() -> bool:
+    """Live text is switched on (the same switch as the live suggestions)."""
+    try:
+        from mint.core import prefs
+        return prefs.get("meeting_live") is not False
+    except Exception:
+        return False
+
+
+def _recorder() -> tuple[str, set[str]]:
+    """(the folder name being recorded - or stopped, until its notes start - "" if none, names whose notes are being
+    written), from the recorder itself (here or in Mint Lite), never from meta.json."""
+    recording, writing = "", set()
+    try:
+        from mint.tools import meetings
+        if meetings.lite_owns():
+            state = meetings.remote_state()
+            if state.get("folder") and (state.get("recording") or state.get("phase") == "stopping"):
+                recording = Path(str(state["folder"])).name
+            writing = {Path(str(k)).name for k in (state.get("processing") or {})}
+        else:
+            with meetings._lock:
+                folder = meetings._rec.get("folder")
+                if folder and (meetings.is_recording() or meetings._rec.get("stopping")):
+                    recording = Path(str(folder)).name              # stopping: not yet in _processing
+                writing = {Path(k).name for k in meetings._processing}
+    except Exception:
+        log.debug("active meetings", exc_info=True)
+    return recording, writing
+
+
+def active_names() -> set[str]:
+    """Names of the meeting folders the recorder is working on right now: the one recording (or being stopped) and
+    those whose notes are being written. Meetings whose meta.json only says so (a crash) are not in it."""
+    recording, writing = _recorder()
+    return writing | ({recording} if recording else set())
+
+
+def recording_name() -> str:
+    """The folder name of the call being recorded now ("" when none)."""
+    return _recorder()[0]
+
+
+def live_available(folder: Path) -> bool:
+    """live.jsonl has text."""
+    from mint.tools import meeting_live_log
+    return meeting_live_log.exists(folder)
+
+
+def live_signature(folder: Path) -> tuple:
+    from mint.tools import meeting_live_log
+    try:
+        st = meeting_live_log.path(folder).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def live_markdown(row: Row, recording: bool = True) -> str:
+    from mint.tools import meeting_live_log
+    return meeting_live_log.markdown(meeting_live_log.read(row.path), recording=recording)
+
+
+def live_script(markdown: str, force: bool = False) -> str:
+    """JavaScript for the open live page: swap everything under the title for the new text, then scroll to the end -
+    unless the reader scrolled up (within ~48 px of the end counts as at the end). `force` always scrolls (first
+    paint). The text is escaped by data_view (no markup survives) and passed as a JSON string."""
+    from mint.ui import data_view
+    body = data_view.markdown_html(markdown or "", ())
+    return ("(function(h,force){var m=document.querySelector('main');if(!m)return false;"
+            "var s=document.scrollingElement||document.documentElement;"
+            "var end=s.scrollHeight-s.scrollTop-s.clientHeight<48;"
+            "var t=m.querySelector('h1');"
+            "if(t){while(t.nextSibling)m.removeChild(t.nextSibling);t.insertAdjacentHTML('afterend',h);}"
+            "else{m.innerHTML=h;}"
+            "if(force||end)window.scrollTo(0,s.scrollHeight);return true;})("
+            + json.dumps(body) + "," + ("true" if force else "false") + ")")
+
+
+_MD_PREFIX = re.compile(r"[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ xX]\][ \t]+)?")
+
+
+def search_is_stale(typed: str, text: str) -> bool:
+    """A finished search is dropped when the box holds other words now (typed on, or the window set them itself)."""
+    return text != typed
+
+
+def mark_line(text: str, line: int) -> str:
+    """`text` with line number `line` (1-based) marked, so a source's line is easy to find."""
+    rows = text.split("\n")                       # the same line numbers meeting_ask counts
+    if 1 <= line <= len(rows) and rows[line - 1].strip():
+        row = rows[line - 1]
+        prefix = _MD_PREFIX.match(row).end()          # after "- ", "1. ", "> ", "## ": a list stays a list
+        rows[line - 1] = row[:prefix] + MARK + row[prefix:].lstrip()
+    return "\n".join(rows)
+
+
+def answer_markdown(result: dict) -> str:
+    """The answer and its sources as the page text."""
+    from mint.tools import meeting_ask
+    if not result.get("ok"):
+        return f"_{(result.get('why') or 'No recorded meeting covers that.').capitalize()}._"
+    out = [result["answer"], ""]
+    if result["citations"]:
+        out += ["**Sources** (pick one in the menu to open it)", ""]
+        for c in result["citations"]:
+            try:
+                out.append(f"- {meeting_ask.describe(c)}: _{c['quote'][:140]}_")
+            except Exception:
+                log.debug("a source line", exc_info=True)             # an odd citation: leave its line out
+    return "\n".join(out)
+
+
 def page_html(title: str, markdown: str) -> str:
     """The page for the right pane (Mint's answer-page look; no script, nothing may load)."""
     from mint.ui import data_view
@@ -319,7 +453,15 @@ class NotesModel:
         self.show_older = False
         self.selected: str | None = None
         self.tab = "notes"
+        self.focus: tuple[int, str] | None = None    # (line, "transcript" | "notes") of the source being shown
+        self._ask_seq = 0                            # bumped by every question and every pick: older answers are stale
+        self.answer: dict | None = None              # the last answer from "Ask": shown instead of a meeting
         self._hits: set[str] | None = None
+        self._live_sig: tuple | None = None
+        self.live_first = True
+        self.live_gen = 0                              # which page the pending first paint belongs to
+        self.clock = time.monotonic
+        self._seen: dict[str, float] = {}              # folder name -> when the recorder was last seen on it
 
     # time and window
     def now(self) -> dt.datetime:
@@ -384,15 +526,80 @@ class NotesModel:
     # selection
     def select(self, key: str | None) -> None:
         self.selected = key
+        self.live_reset()
+        self.focus = None
+        self.answer = None
+        self._ask_seq += 1
         if self.current() is not None and self.current().kind == "minutes":
             self.tab = "notes"
+        elif self.live_recording():
+            self.tab = "transcript"                        # a call in progress: the live words are what there is
+
+    def search_landed(self, query: str, keys: set[str] | None) -> None:
+        """A (debounced) search result arrived. While an answer is on screen or being asked for, the selection is not
+        re-picked from it (that would drop the answer): the list changes, the page stays."""
+        self.apply_hits(query, keys)
+        if self.answer is None and self.selected not in {r.key for r in self.flat()}:
+            self.select_first()
+
+    def highlighted(self) -> str | None:
+        """The row the list highlights: none while an answer is on the page (the selected meeting is hidden)."""
+        return None if self.answer is not None else self.selected
+
+    def marked(self) -> bool:
+        """The page really has a marked source line (not the live view, not an answer)."""
+        return bool(self.focus and self.answer is None and MARK in self.markdown())
+
+    def show_source(self, folder, line: int = 0, kind: str = "transcript") -> bool:
+        """Open the meeting in `folder` on its transcript (or notes) with `line` marked. False when it is not listed."""
+        name = Path(str(folder)).name
+        row = next((r for r in self.rows if r.kind == "meeting" and (r.key == name or str(r.path) == str(folder))), None)
+        if row is None:
+            return False
+        if self.group_hidden(row):
+            self.show_older = True
+        self.query, self._hits = "", None
+        self.select(row.key)
+        self.tab = "notes" if kind == "notes" else "transcript"
+        try:
+            line = int(line or 0)
+        except (TypeError, ValueError, OverflowError):
+            line = 0                                 # not a line number: just open the meeting
+        self.focus = (line, self.tab) if line > 0 else None
+        return True
+
+    def pick_source(self, n: int) -> bool:
+        """Open source number `n` of the answer on screen (by its number, not by a menu position). The answer stays
+        when that meeting cannot be shown."""
+        answer = self.answer
+        cite = next((c for c in (answer or {}).get("citations") or [] if c["n"] == int(n)), None)
+        if cite is None or not self.show_source(cite["folder"], cite["line"], cite["kind"]):
+            self.answer = answer
+            return False
+        return True
+
+    def show_answer(self, result: dict) -> None:
+        self.answer = result
+
+    def begin_ask(self) -> int:
+        """A question was asked: show "looking..." and -> the token its answer must bring back."""
+        self._ask_seq += 1
+        self.answer = {"ok": False, "why": "looking through your meetings..."}
+        return self._ask_seq
+
+    def finish_ask(self, token: int, result: dict) -> bool:
+        """Show the answer unless a newer question or a picked meeting has come since. -> shown."""
+        if token != self._ask_seq:
+            return False
+        self.answer = result
+        return True
 
     def current(self) -> Row | None:
         return self.row(self.selected)
 
     def select_first(self) -> Row | None:
         rows = self.flat()
-        self.selected = rows[0].key if rows else None
+        self.select(rows[0].key if rows else None)
         return rows[0] if rows else None
 
     def select_day(self, day: dt.date) -> Row | None:
@@ -403,7 +610,7 @@ class NotesModel:
             return None
         if self.group_hidden(found[0]):
             self.show_older = True
-        self.selected = found[0].key
+        self.select(found[0].key)                    # (a pick like any other: focus, answer and live state reset)
         return found[0]
 
     def group_hidden(self, row: Row) -> bool:
@@ -411,10 +618,19 @@ class NotesModel:
 
     def set_tab(self, tab: str) -> None:
         if tab in TABS:
+            if self.answer is not None:
+                self.live_reset()                    # the live page was replaced: its next paint starts over
+            had = self.answer is not None
+            self.answer = None                       # the tab belongs to a meeting: leave the answer
+            self._ask_seq += 1
+            if had and self.selected not in {r.key for r in self.flat()}:
+                self.select_first()                  # a search dropped it from the list: do not bring it back
             self.tab = tab if not (self.current() and self.current().kind == "minutes") else "notes"
 
     # content
     def heading(self) -> str:
+        if self.answer is not None:
+            return "Answer"
         row = self.current()
         if row is None:
             return ""
@@ -424,28 +640,112 @@ class NotesModel:
         return found or row.title
 
     def markdown(self) -> str:
+        if self.answer is not None:
+            return answer_markdown(self.answer)
         row = self.current()
         if row is None:
             return "Pick a meeting on the left."
         if row.kind == "minutes":
             return _read(row.path) or "No minutes for this day."
         if self.tab == "transcript":
-            text = strip_title(_read(row.path / "transcript.md"))[1]
+            raw = _read(row.path / "transcript.md")
+            if not strip_title(raw)[1] and self.live_mode(row):
+                return live_markdown(row, self.live_mode(row) == "recording")     # no transcript yet: the live view
+            if self.focus and self.focus[1] == "transcript":
+                raw = mark_line(raw, self.focus[0])                               # a source's line, in the real one
+            text = strip_title(raw)[1]
             return text or "There is no transcript for this meeting."
         if self.tab == "items":
             return items_markdown(read_items(row.path))
         text = _read(row.path / "notes.md")
+        if text and self.focus and self.focus[1] == "notes":
+            text = mark_line(text, self.focus[0])
         if not text:
             return f"No notes yet ({row.status or 'unknown state'})."
         return strip_title(text)[1]
+
+    # live transcript
+    def live_mode(self, row: Row | None = None) -> str:
+        """"recording": this meeting is being recorded right now and live text is on; "after": its notes are being
+        written and live text was kept; "": no live view (a finished, failed or interrupted meeting - whatever
+        meta.json still says - and live text switched off). The recorder's real state decides, not the file."""
+        row = row or self.current()
+        if not (row and row.kind == "meeting") or not live_on():
+            return ""
+        now = self.clock()
+        if row.key in active_names():
+            self._seen[row.key] = now
+        elif now - self._seen.get(row.key, -1e9) > LIVE_GRACE:
+            return ""                                  # (a short gap - the stop window - is not the end of the call)
+        if strip_title(_read(row.path / "transcript.md"))[1]:
+            return ""
+        if row.status == "recording":
+            return "recording"
+        if row.status in ("recorded", "transcribing") and live_available(row.path):
+            return "after"
+        return ""
+
+    def live_recording(self) -> bool:
+        """The selected meeting is recording now with live text on: open it on the live Transcript tab."""
+        return self.live_mode() == "recording"
+
+    def live_showing(self) -> bool:
+        """True while the Transcript tab shows live text, i.e. the page that needs refreshing."""
+        row = self.current()
+        return bool(row and self.answer is None and self.tab == "transcript" and self.live_mode(row))
+
+    def live_reset(self) -> None:
+        """The next page is a new one: its next poll sends everything and scrolls to the end."""
+        self._live_sig = None
+        self.live_first = True
+        self.live_gen += 1
+
+    def live_ack(self, ok: bool, gen: int | None = None) -> None:
+        """The page said whether the update landed (False: it had not loaded yet): until it did, send it again. An
+        answer from an older page (`gen` is not the current one) is ignored."""
+        if gen is not None and gen != self.live_gen:
+            return
+        if ok:
+            self.live_first = False
+        else:
+            self._live_sig = None
+
+    def live_poll(self) -> str | None:
+        """The live page's new markdown when something changed since the last call (or None). Reads two small files:
+        for the refresh timer, which runs only while the window is visible and live text is on screen."""
+        row = self.current()
+        if row is None or self.answer is not None:
+            return None                                # an answer is on the page: nothing live to refresh
+        status = meeting_status(row.path)
+        if status and status != row.status:
+            row.status = status
+        mode = self.live_mode(row) if self.tab == "transcript" else ""
+        if not mode:
+            return None
+        sig = (mode, row.status, live_signature(row.path))
+        if sig == self._live_sig:
+            return None
+        self._live_sig = sig
+        return live_markdown(row, mode == "recording")
+
+    def tabs_visible(self) -> bool:
+        """A day's "Minutes" row has no transcript or action items of its own: the tabs are hidden there (a meeting shows
+        them) instead of three tabs with two of them dead."""
+        row = self.current()
+        return not (row is not None and row.kind == "minutes")
 
     def tabs(self) -> list[tuple[str, str, bool]]:
         """(id, title, enabled)."""
         minutes = bool(self.current() and self.current().kind == "minutes")
         return [(t, TAB_TITLES[t], t == "notes" or not minutes) for t in TABS]
 
+    def actionable(self) -> Row | None:
+        """The meeting Delete / Open in editor / Play audio / Review act on: none while an answer is on screen (the
+        selected meeting is hidden then)."""
+        return None if self.answer is not None else self.current()
+
     def buttons(self) -> dict[str, bool]:
-        row = self.current()
+        row = self.actionable()
         if row is None:
             return {"editor": False, "audio": False, "review": False, "delete": False}
         meeting = row.kind == "meeting"
@@ -520,6 +820,11 @@ def delete_meeting(row: Row | None, trasher=trash, root: Path | None = None) -> 
         return f"NOT DONE: {why}"
     if not trasher(row.path):
         return "FAILED: macOS would not move the folder to the Trash; nothing was deleted."
+    try:
+        from mint.tools import meeting_ask
+        meeting_ask.forget_in_background(row.path)   # its text leaves the "ask my meetings" index (never blocks the delete)
+    except Exception:
+        log.debug("forgetting the deleted meeting", exc_info=True)
     return f"DONE: moved '{row.title}' to the Trash. Put it back from the Trash if you change your mind."
 
 
@@ -543,13 +848,21 @@ def _parse_date(value) -> dt.date | None:
         return None
 
 
-def resolve_open(model: NotesModel, query=None, date=None) -> str | bool:
+def resolve_open(model: NotesModel, query=None, date=None, key=None) -> str | bool:
     """Point the model at a query and / or day. -> the heading shown, "" when nothing was asked, False when the
     query / day matched nothing (the model then shows its list)."""
-    if not query and not date:
+    if not query and not date and not key:
         model.search("")
         model.select_first()
         return ""
+    if key and not query and not date:
+        model.search("")
+        if model.row(key) is None:
+            model.select_first()
+            return False
+        model.show_older = model.show_older or model.group_hidden(model.row(key))
+        model.select(key)
+        return model.heading()
     day = _parse_date(date)
     if date and day is None and not query:
         query = str(date)
@@ -557,7 +870,10 @@ def resolve_open(model: NotesModel, query=None, date=None) -> str | bool:
         model.search(str(query))
         if day is not None:
             rows = [r for r in model.visible() if r.day == day] or model.visible()
-            model.selected = rows[0].key if rows else None
+            if rows:
+                model.select(rows[0].key)
+            else:
+                model.selected = None
         else:
             model.select_first()
         if model.selected is None and model.visible() == []:
@@ -580,39 +896,47 @@ def resolve_open(model: NotesModel, query=None, date=None) -> str | bool:
 _state: dict = {"window": None}
 
 
-def open_notes(query=None, date=None):
+def open_notes(query=None, date=None, key=None, folder=None, line=None, kind="transcript"):
     """Open the Notes window from any thread. -> see the module doc."""
+    try:
+        line = int(line) if line not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        line = None
     model = NotesModel()
     try:
         model.set_rows(load_rows())
     except Exception:
         log.exception("reading the meetings")
-    result = resolve_open(model, query, date)
+    if folder:
+        result = model.heading() if model.show_source(folder, line or 0, kind) else False
+    else:
+        result = resolve_open(model, query, date, key)
     try:
         from PyObjCTools import AppHelper
-        AppHelper.callAfter(_show, query, date)
+        AppHelper.callAfter(_show, query, date, key, (folder, line, kind) if folder else None)
     except Exception:
         log.exception("Notes window")
         raise
     return result
 
 
-def _show(query, date) -> None:
+def _show(query, date, key=None, source=None) -> None:
     try:
         window = _state["window"]
         if window is None:
             window = _state["window"] = _make_window()
-        window.show(query, date)
+        window.show(query, date, key, source)
     except Exception:
         log.exception("Notes window")
 
 
-def _make_window():
-    import AppKit
+def _target_class():
+    """The window's delegate and target, defined once: Objective-C class names are global, and a second definition (the
+    window closed and opened again) is an error."""
+    if "target" in _state:
+        return _state["target"]
     import objc
     from Foundation import NSObject
-    W, H = 1020, 700
-    LIST_W = 300
 
     class MintNotesTarget(NSObject):
         def initWithOwner_(self, owner):
@@ -646,8 +970,37 @@ def _make_window():
         def act_(self, sender):
             self.owner.button(str(sender.identifier() or ""))
 
+        def live_(self, timer):
+            self.owner.live_tick()
+
+        def scrollMark_(self, sender):
+            self.owner.scroll_to_mark()
+
+        def sourceItem_(self, sender):
+            self.owner.source_picked(int(sender.tag()))
+
         def windowWillClose_(self, note):
             _state["window"] = None
+            owner, self.owner = self.owner, None
+            if owner is not None:
+                owner.let_go()
+    _state["target"] = MintNotesTarget
+    return MintNotesTarget
+
+
+def _make_window():
+    import AppKit
+    import Foundation
+    import objc
+    try:                                     # tell PyObjC the shape of WebKit's completion block (as data_view does)
+        objc.registerMetaDataForSelector(
+            b"WKWebView", b"evaluateJavaScript:completionHandler:",
+            {"arguments": {3: {"callable": {"retval": {"type": b"v"},
+                                            "arguments": {0: {"type": b"^v"}, 1: {"type": b"@"}, 2: {"type": b"@"}}}}}})
+    except Exception:
+        log.debug("javascript block metadata", exc_info=True)
+    W, H = 1020, 700
+    LIST_W = 300
 
     class NotesWindow:
         def __init__(self) -> None:
@@ -656,6 +1009,8 @@ def _make_window():
             self.gate = ReloadGate()
             self._pending: tuple | None = None
             self._search_later = Debouncer(self._search_work)
+            self._live_timer = None
+            self.closed = False
             self._build()
 
         # --- building
@@ -671,7 +1026,7 @@ def _make_window():
             import os
             win.setSharingType_(AppKit.NSWindowSharingReadOnly if os.environ.get("MINT_CAPTURE")
                                 else AppKit.NSWindowSharingNone)
-            self.target = MintNotesTarget.alloc().initWithOwner_(self)
+            self.target = _target_class().alloc().initWithOwner_(self)
             win.setDelegate_(self.target)
             self.win = win
             root = win.contentView()
@@ -701,9 +1056,12 @@ def _make_window():
             self.count = AppKit.NSTextField.labelWithString_("")
             self.count.setFont_(AppKit.NSFont.systemFontOfSize_(11))
             self.count.setTextColor_(AppKit.NSColor.secondaryLabelColor())
-            self.count.setFrame_(AppKit.NSMakeRect(12, 14, 150, 18))
+            self.count.setFrame_(AppKit.NSMakeRect(12, 14, 100, 18))
             root.addSubview_(self.count)
-            self.older = self._button("Older…", "older", AppKit.NSMakeRect(LIST_W - 96, 10, 84, 26))
+            self.ask_button = self._button("Ask", "ask", AppKit.NSMakeRect(116, 10, 70, 26))
+            self.ask_button.setToolTip_("Answer the question typed above from all your recorded meetings")
+            root.addSubview_(self.ask_button)
+            self.older = self._button("Older", "older", AppKit.NSMakeRect(LIST_W - 96, 10, 84, 26))
             root.addSubview_(self.older)
             divider = AppKit.NSBox.alloc().initWithFrame_(AppKit.NSMakeRect(LIST_W, 0, 1, h))
             divider.setBoxType_(AppKit.NSBoxSeparator)
@@ -743,6 +1101,10 @@ def _make_window():
                 self.buttons[ident] = b
                 x += width + 8
             self.buttons["delete"].setAutoresizingMask_(AppKit.NSViewMinXMargin)
+            self.sources = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(
+                AppKit.NSMakeRect(LIST_W + 16, 12, 330, 26), True)
+            self.sources.setHidden_(True)
+            root.addSubview_(self.sources)
             win.center()
 
         def _button(self, title, ident, frame):
@@ -755,15 +1117,33 @@ def _make_window():
             return b
 
         # --- showing
-        def show(self, query, date) -> None:
-            self._pending = (query, date)
+        def show(self, query, date, key=None, source=None) -> None:
+            self._pending = (query, date, key, source)
             self.search_field.setStringValue_(str(query or ""))
+            self._typed = str(query or "")           # a search typed before this open is stale now ...
+            self._search_later.cancel()              # ... and one still waiting is dropped
             AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
             self.win.makeKeyAndOrderFront_(None)
             self.reload()
 
+        def let_go(self) -> None:
+            """Closed: the web view (a process of its own, ~29 MB) and all that points back here go too; opening Notes
+            again builds a new window. What still runs (a load, a search, a question) finds `closed` and does nothing."""
+            self.closed = True
+            self.live_stop()
+            self._search_later.cancel()
+            self._search_later.fn = lambda *_: None      # (it pointed back here: all of it goes now, not at some later clean-up)
+            AppKit.NSObject.cancelPreviousPerformRequestsWithTarget_(self.target)
+            self.web.stopLoading()
+            self.web.setNavigationDelegate_(None)
+            self.search_field.setDelegate_(None)
+            self.table.setDataSource_(None)
+            self.table.setDelegate_(None)
+            self.win.setDelegate_(None)
+            self.win.setContentView_(None)
+
         def reload(self) -> None:
-            if not self.gate.request():
+            if self.closed or not self.gate.request():
                 return                                  # one is running: it reloads again when it ends
 
             def deliver(rows):
@@ -773,14 +1153,18 @@ def _make_window():
             load_in_background(load_rows, deliver, self.gate.reset)
 
         def _loaded(self, rows) -> None:
+            if self.closed:
+                return
             rows, again = self.gate.finish(rows)
             if again:
                 self.reload()                           # something changed meanwhile (a delete): read it fresh
             self.model.set_rows(rows)
-            query, date = self._pending or (None, None)
+            query, date, key, source = self._pending or (None, None, None, None)
             self._pending = None
-            if query or date:
-                resolve_open(self.model, query, date)
+            if source:
+                self.model.show_source(*source)
+            elif query or date or key:
+                resolve_open(self.model, query, date, key)
             elif self.model.selected is None:
                 self.model.select_first()
             self.render()
@@ -793,7 +1177,7 @@ def _make_window():
                 self.lines += [("row", r.label, r.key) for r in rows]
             self.table.reloadData()
             for i, line in enumerate(self.lines):
-                if line[2] == self.model.selected:
+                if line[2] == self.model.highlighted():
                     self.table.selectRowIndexes_byExtendingSelection_(AppKit.NSIndexSet.indexSetWithIndex_(i),
                                                                       False)
                     self.table.scrollRowToVisible_(i)
@@ -801,18 +1185,65 @@ def _make_window():
             else:
                 self.table.deselectAll_(None)
             self.count.setStringValue_(self.model.summary())
-            self.older.setTitle_("Hide older" if self.model.show_older else "Older…")
+            self.older.setTitle_("Hide older" if self.model.show_older else "Older")
             self.older.setHidden_(not older and not self.model.show_older)
             self.render_page()
 
         def render_page(self) -> None:
+            if self.closed:
+                return
             model = self.model
             for i, (_t, _title, enabled) in enumerate(model.tabs()):
                 self.tabs.setEnabled_forSegment_(enabled, i)
             self.tabs.setSelectedSegment_(TABS.index(model.tab))
+            self.tabs.setHidden_(not model.tabs_visible())
             for ident, on in model.buttons().items():
                 self.buttons[ident].setEnabled_(on)
             self.web.loadHTMLString_baseURL_(page_html(model.heading(), model.markdown()), None)
+            model.live_reset()
+            self.live_sync()
+            self.sources.setHidden_(not (model.answer and model.answer.get("citations")))
+            if model.marked():                           # the page loads, then the marked line scrolls into view
+                AppKit.NSObject.cancelPreviousPerformRequestsWithTarget_(self.target)
+                self.target.performSelector_withObject_afterDelay_(b"scrollMark:", None, 0.4)
+
+        # --- the live transcript: a refresh timer that exists only while live text is on screen
+        def live_sync(self) -> None:
+            if self.model.live_showing():
+                if self._live_timer is None:
+                    self._live_timer = Foundation.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                        LIVE_EVERY, self.target, b"live:", None, True)
+            else:
+                self.live_stop()
+
+        def live_stop(self) -> None:
+            if self._live_timer is not None:
+                self._live_timer.invalidate()
+                self._live_timer = None
+
+        def _on_screen(self) -> bool:
+            try:
+                return bool(self.win.isVisible() and not self.win.isMiniaturized()
+                            and int(self.win.occlusionState()) & int(AppKit.NSWindowOcclusionStateVisible))
+            except Exception:
+                return bool(self.win.isVisible())
+
+        def live_tick(self) -> None:
+            if not self._on_screen():
+                return                                  # hidden / minimised / covered: nothing to draw
+            try:
+                markdown = self.model.live_poll()
+                if markdown is None:
+                    if not self.model.live_showing():   # the real transcript has arrived (or another page is up)
+                        self.render_page()
+                        self.reload()
+                    return
+                gen = self.model.live_gen
+                self.web.evaluateJavaScript_completionHandler_(
+                    live_script(markdown, force=self.model.live_first),
+                    lambda result, error: self.model.live_ack(error is None and bool(result), gen))
+            except Exception:
+                log.debug("live refresh", exc_info=True)
 
         # --- actions
         def picked(self, index: int) -> None:
@@ -832,11 +1263,9 @@ def _make_window():
             AppHelper.callAfter(self._searched, text, keys)
 
         def _searched(self, text: str, keys) -> None:
-            if text != getattr(self, "_typed", text):
+            if self.closed or search_is_stale(getattr(self, "_typed", text), text):
                 return                                  # typed on since: a newer search is coming
-            self.model.apply_hits(text, keys)
-            if self.model.selected not in {r.key for r in self.model.flat()}:
-                self.model.select_first()
+            self.model.search_landed(text, keys)
             self.render()
 
         def tab_chosen(self, index: int) -> None:
@@ -844,8 +1273,10 @@ def _make_window():
             self.render_page()
 
         def button(self, ident: str) -> None:
-            row = self.model.current()
-            if ident == "older":
+            row = self.model.actionable()
+            if ident == "ask":
+                self.ask()
+            elif ident == "older":
                 self.model.show_older = not self.model.show_older
                 self.render()
             elif ident == "editor" and row is not None:
@@ -856,13 +1287,69 @@ def _make_window():
                 if found:
                     AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.fileURLWithPath_(str(found)))
             elif ident == "review" and row is not None:
-                try:
-                    from mint.tools import meeting_review
-                    meeting_review.open_review(row.path)
-                except Exception:
-                    log.exception("review items")
+                def review(path=row.path):           # it may ask a model for the items: never on the main thread
+                    try:
+                        from mint.tools import meeting_review
+                        meeting_review.open_review(path)
+                    except Exception:
+                        log.exception("review items")
+                threading.Thread(target=review, name="notes-review", daemon=True).start()
             elif ident == "delete" and row is not None:
                 self.confirm_delete(row)
+
+        def scroll_to_mark(self) -> None:
+            try:
+                self.web.evaluateJavaScript_completionHandler_(
+                    "var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);var n;"
+                    f"while(n=w.nextNode()){{if(n.nodeValue.indexOf('{MARK.strip()}')>=0)"
+                    "{n.parentElement.scrollIntoView({block:'center'});break;}}", None)
+            except Exception:
+                log.debug("scroll to the marked line", exc_info=True)
+
+        def ask(self) -> None:
+            question = str(self.search_field.stringValue() or "").strip()
+            if not question:
+                self.model.show_answer({"ok": False, "why": "type a question in the search box, then press Ask"})
+                self.render_page()
+                return
+            token = self.model.begin_ask()
+            self.render_page()
+
+            def work():
+                from PyObjCTools import AppHelper
+                try:
+                    from mint.tools import meeting_ask
+                    result = meeting_ask.ask(question)
+                except Exception:
+                    log.exception("ask your meetings")
+                    result = {"ok": False, "why": "something went wrong, try again"}
+                AppHelper.callAfter(self._answered, token, result)
+            threading.Thread(target=work, name="notes-ask", daemon=True).start()
+
+        def _answered(self, token: int, result: dict) -> None:
+            if self.closed or not self.model.finish_ask(token, result):
+                return                                   # (closed), a newer question, or another meeting was picked meanwhile
+            self.sources.removeAllItems()
+            if result.get("citations"):
+                from mint.tools import meeting_ask
+                self.sources.addItemWithTitle_("Open a source")
+                for c in result["citations"]:
+                    try:
+                        # each item carries its own source number and action: a pull-down's index is not reliable
+                        item = self.sources.menu().addItemWithTitle_action_keyEquivalent_(
+                            meeting_ask.describe(c)[:70], b"sourceItem:", "")
+                        item.setTag_(int(c["n"]))
+                        item.setTarget_(self.target)
+                    except Exception:
+                        log.debug("a source menu item", exc_info=True)     # skip it: the answer still shows
+            self.render_page()
+
+        def source_picked(self, n: int) -> None:
+            if self.model.pick_source(n):
+                self.search_field.setStringValue_("")       # the question is answered: the box and model.query agree
+                self._typed = ""
+                self.sources.setHidden_(True)
+                self.render()
 
         def confirm_delete(self, row: Row) -> None:
             why = deletable(row)

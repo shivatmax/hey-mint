@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Settings ▸ Meetings: the per-app / per-site recording rules (meeting_rules.py).
+"""Settings ▸ Mint apps ▸ Meetings: the per-app / per-site recording rules (meeting_rules.py).
 
-One row per app or site with a pop-up (Always record / Ask / Never), an "Add a site…" row, "Record when the event
+One row per app or site with a pop-up (Always record / Ask / Never), an "Add a site" row, "Record when the event
 title has…" rows, the outside-people switch and "Show recording log". The logic (what rows there are, their
 labels, what a change does) is plain Python and tested without AppKit; `build_rules_rows` is the thin AppKit part,
 called from the Meetings section of settings_window.py:
@@ -14,11 +14,11 @@ called from the Meetings section of settings_window.py:
 from __future__ import annotations
 
 try:
-    from mint.tools import meeting_rules
     from mint.core import prefs
+    from mint.tools import meeting_rules
 except ImportError:  # pragma: no cover
-    from mint.tools import meeting_rules
     from mint.core import prefs
+    from mint.tools import meeting_rules
 
 MODE_OPTIONS = [("auto", "Always record"), ("ask", "Ask me"), ("never", "Never")]
 MODE_TITLES = dict(MODE_OPTIONS)
@@ -52,7 +52,7 @@ def apply_change(key: str, mode: str) -> str:
 
 
 def add_site(text: str, mode: str = "ask") -> str:
-    """"Add a site…": a domain or a full link (meet.example.com, https://meet.example.com/abc)."""
+    """"Add a site": a domain or a full link (meet.example.com, https://meet.example.com/abc)."""
     host = meeting_rules.host_of(text)
     if not host or not meeting_rules._is_domain(host):
         return "FAILED: type a site like meet.example.com."
@@ -95,8 +95,8 @@ def build_rules_rows(win, page, refresh=None) -> None:
     page after a row is added or removed (default: win.refresh(keep_scroll=True))."""
     import AppKit
 
-    from mint.ui import settings_art
     from mint.ui import settings as sw
+    from mint.ui import settings_art
 
     def redraw():
         (refresh or (lambda: win.refresh(keep_scroll=True)))()
@@ -138,7 +138,7 @@ def build_rules_rows(win, page, refresh=None) -> None:
         if row["custom"]:
             win._row_buttons(page, "", [("Remove " + row["title"], 130,
                                          lambda d=row["key"][5:]: (remove_site(d), redraw()))])
-    entry_row("Add a site…", "meet.example.com", "Add", lambda text: add_site(text))
+    entry_row("Add a site", "meet.example.com", "Add", lambda text: add_site(text))
     page.end("A site you add is recognised from the address of the browser tab.")
 
     page.section("Calendar events")
@@ -151,7 +151,7 @@ def build_rules_rows(win, page, refresh=None) -> None:
             redraw()
         popup_row(row["title"], row["mode"], MODE_OPTIONS, changed)
         win._row_buttons(page, "", [("Remove", 90, lambda m=row["match"]: (remove_event_rule(m), redraw()))])
-    entry_row("Record when the event title has…", "standup", "Add", lambda text: add_event_rule(text, "auto"))
+    entry_row("Record when the event title has", "standup", "Add", lambda text: add_event_rule(text, "auto"))
     card, top, x, h = page.row("Ask first when outsiders are on it",
                                "Even with Always record, Mint asks if the event has people from outside your "
                                "company, so nobody is recorded unaware.", control_w=38)

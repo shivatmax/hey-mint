@@ -130,6 +130,34 @@ def read_usage() -> str:
         return ""
 
 
+def work_path() -> Path:
+    """What Lite's menu shows of the full Mint: {"pid", "running", "asks", "recent": [rows]} (app/outcomes.py)."""
+    return lite_dir() / "menu-work.json"
+
+
+def write_work(state: dict) -> None:
+    try:
+        path = work_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(dict(state, pid=os.getpid()), f)
+    except OSError:
+        pass
+
+
+def read_work() -> dict:
+    """The last thing the full Mint wrote; a Mint that is gone runs nothing and asks nothing (its rows stay)."""
+    try:
+        state = json.loads(work_path().read_text())
+        if not isinstance(state, dict):
+            return {}
+    except (OSError, ValueError):
+        return {}
+    live = alive(int(state.get("pid") or 0))
+    return {"running": live and bool(state.get("running")), "asks": live and bool(state.get("asks")),
+            "recent": [str(r)[:80] for r in state.get("recent") or []][:10]}
+
+
 def busy_path() -> Path:
     return lite_dir() / "lite.clipboard"
 

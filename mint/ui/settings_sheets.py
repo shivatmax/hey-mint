@@ -88,6 +88,7 @@ class SheetBuilder(_sw.SettingsWindow):
         if keep_scroll and old is not None:
             scroll_y = old.contentView().bounds().origin.y
         self._handlers.clear()
+        self._drawn = {}
         self._ended_handlers.clear()
         self.extra_buttons = []
         width = self.width
@@ -183,5 +184,6 @@ def open_sheet(win, title: str, build, width: float = WIDTH, present: bool = Tru
     if present and getattr(win, "window", None) is not None and sheet.panel is not None:
         sheet.presented = True
         _OPEN["sheet"] = sheet
+        sheet._watch_prefs()
         win.window.beginSheet_completionHandler_(sheet.panel, None)
     return sheet

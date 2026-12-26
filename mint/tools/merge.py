@@ -11,19 +11,37 @@ kept the wrong copy (bench hard-acme-merge).
 
 from __future__ import annotations
 
+import itertools
 import os
 import shutil
 from pathlib import Path
+
+# Folders that are one document or app to the user: moved whole, never taken apart.
+_PACKAGES = {".app", ".band", ".bundle", ".fcpbundle", ".framework", ".graffle", ".imovielibrary", ".key",
+             ".logicx", ".mpkg", ".musiclibrary", ".numbers", ".pages", ".photoslibrary", ".pkg", ".playground",
+             ".rtfd", ".scriv", ".sketch", ".sparsebundle", ".tvlibrary", ".xcodeproj", ".xcworkspace"}
+
+
+def _same(a: Path, b: Path) -> bool:
+    """One and the same on disk ("Acme" and "acme" are, on the usual Mac disk)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _within(path: Path, folder: Path) -> bool:
+    real = path.resolve()
+    return any(_same(p, folder) for p in (real, *real.parents))
 
 
 def _free(path: Path) -> Path:
     if not path.exists():
         return path
-    for n in range(2, 100):
+    for n in itertools.count(2):
         other = path.with_name(f"{path.stem} {n}{path.suffix}")
         if not other.exists():
             return other
-    return path
 
 
 def merge_folders(args: dict) -> str:
@@ -39,7 +57,7 @@ def merge_folders(args: dict) -> str:
             return f"FAILED: {why}"
         if not folder.is_dir():
             return f"FAILED: {harness_tools._short(folder)} is not a folder."
-        if folder.resolve() == target.resolve() or target.resolve() in folder.resolve().parents:
+        if folder.resolve() == target.resolve() or _within(folder, target):
             continue
         sources.append(folder)
     if not sources:
@@ -54,8 +72,10 @@ def merge_folders(args: dict) -> str:
     with undo.together("file", f"merging {len(sources)} folder(s) into {target.name}"):
         for source in sources:
             for root, dirs, files in os.walk(source):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
-                for name in sorted(files):
+                whole = [d for d in dirs if Path(d).suffix.lower() in _PACKAGES]
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in whole
+                           and not _same(Path(root) / d, target)]          # the target may be inside a source
+                for name in sorted(files + whole):
                     if name.startswith("."):
                         continue
                     path = Path(root) / name
@@ -88,6 +108,8 @@ def merge_folders(args: dict) -> str:
             for source in sources:
                 for root, dirs, files in sorted(os.walk(source, topdown=False), key=lambda t: -len(t[0])):
                     folder = Path(root)
+                    if target.resolve() in folder.resolve().parents or _same(folder, target):
+                        continue
                     try:
                         leftovers = [p for p in folder.iterdir() if p.name != ".DS_Store"]
                         if not leftovers:

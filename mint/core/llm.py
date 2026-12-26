@@ -49,8 +49,8 @@ def _make_client():
     if _client_cache is None:
         from google import genai
         from google.genai import types
-        from mint.core import config
-        from mint.core import gemini_keys
+
+        from mint.core import config, gemini_keys
         # Fails over between the two Gemini keys by itself (gemini_keys.py).
         _client_cache = gemini_keys.client(http_options=types.HttpOptions(timeout=CALL_TIMEOUT * 1000))
     return _client_cache
@@ -244,6 +244,18 @@ HURRY = ("pointing", "translate screen", "rewrite", "dictation")
 # judges 1-5: document translation Haiku 3.8-4.0, Sonnet 4.3-4.8): Sonnet when the chosen model is Haiku. The live
 # screen translation ("translate screen") stays on the faster model.
 STRONGER = {"translate": "claude-sonnet-5-5"}
+
+
+def check_brain() -> None:
+    """Ask the chosen plan once whether it is signed in (blocking: 0.3-1 s, up to ~20 s when it hangs). For a process that has just
+    started and is about to think: it knows nothing yet, and "unknown" goes to Gemini - which may have no key at all."""
+    try:
+        from mint.agents import agy_plan, claude_plan, codex_plan
+        for plan in (claude_plan, codex_plan, agy_plan):
+            if _brain_scope() and plan.enabled():
+                plan.status()
+    except Exception:
+        log.info("checking the thinking brain", exc_info=True)
 
 
 def claude_model(kind: str = "") -> str:

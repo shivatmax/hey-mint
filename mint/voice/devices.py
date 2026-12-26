@@ -9,6 +9,8 @@
                      reboots and replugging; UIDs do not).
 * mic_users()      - other apps capturing audio right now (macOS 14+ process
                      objects): the call or meeting Mint should step aside for.
+* others_playing() - other apps playing sound right now (a video, music): Mint
+                     waits for "Hey Mint" without voice processing then.
 * unduck(device)   - lift the flat -15 dB duck macOS applies to everything else
                      on the output while a voice-processing unit runs.
 
@@ -22,6 +24,8 @@ import ctypes
 import logging
 import os
 import struct
+import sys
+import threading
 
 log = logging.getLogger("mint.voice.devices")
 
@@ -117,6 +121,57 @@ def default_device(output: bool) -> int | None:
     return _uint(SYSTEM, "dOut" if output else "dIn ")
 
 
+def sample_rate(device: int | None) -> float | None:
+    """The rate a device runs at now."""
+    value = _get(device, "nsrt", ctypes.c_double) if device else None
+    return value[0] if value and value[0] > 0 else None
+
+
+_Listener = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p)
+_ca.AudioObjectAddPropertyListener.argtypes = [ctypes.c_uint32, ctypes.POINTER(_Address), _Listener, ctypes.c_void_p]
+_ca.AudioObjectAddPropertyListener.restype = ctypes.c_int32
+_input_watchers: dict[object, object] = {}
+_inputs_seen: list = [None]
+
+
+def _inputs() -> tuple:
+    """The default microphone and every one connected. (Not aggregates: macOS makes private ones as Mint's own audio
+    starts, which would look like a change each time.)"""
+    return (default_device(output=False),
+            tuple(sorted(d["uid"] for d in devices() if d["inputs"] and d["transport"] != "aggregate")))
+
+
+@_Listener
+def _inputs_changed(_object, _count, _addresses, _data) -> int:
+    try:
+        now = _inputs()
+        if now != _inputs_seen[0]:
+            _inputs_seen[0] = now
+            for told in list(_input_watchers.values()):
+                told()
+    except Exception:
+        log.debug("a microphone watcher failed", exc_info=True)
+    return 0
+
+
+_listening = threading.Event()
+
+
+def watch_inputs(told):
+    """Call `told()` (a CoreAudio thread) when another microphone becomes the default, or one comes or goes. -> stop()."""
+    key = object()
+    _input_watchers[key] = told
+    if not _listening.is_set():                # listeners for good: taking one away can race with its last call
+        _listening.set()
+        _inputs_seen[0] = _inputs()
+        for selector in ("dIn ", "dev#"):
+            address = _Address(_fourcc(selector), GLOBAL, 0)
+            status = _ca.AudioObjectAddPropertyListener(SYSTEM, ctypes.byref(address), _inputs_changed, None)
+            if status:
+                log.warning("changes of the microphones can't be watched (%s: %s)", selector, status)
+    return lambda: _input_watchers.pop(key, None)
+
+
 def builtin_mic() -> dict | None:
     """The Mac's own microphone, if it has one."""
     return next((d for d in devices() if d["transport"] == "built-in" and d["inputs"] > 0), None)
@@ -140,8 +195,12 @@ def is_private_listening(device: dict | None) -> bool:
         word in name for word in ("headphone", "airpods", "headset", "earpods", "buds"))
 
 
+MINT_APPS = "io.github.shivatmax.heymint.app."      # (tools/mint_apps.py SIGNED_AS)
+
+
 def mic_users(exclude_pids: set[int] | None = None) -> list[dict]:
-    """Other processes capturing audio now: [{pid, bundle, name}]."""
+    """Other processes capturing audio now: [{pid, bundle, name}]. Not Mint Sound: it listens to the apps whose volume
+    it changes, which macOS counts the same as a microphone. (Mint Studio does record with it.)"""
     exclude = set(exclude_pids or ()) | {os.getpid()}
     count = _size(SYSTEM, "prs#") // 4
     processes = _get(SYSTEM, "prs#", ctypes.c_uint32, count=count) or []
@@ -154,6 +213,8 @@ def mic_users(exclude_pids: set[int] | None = None) -> list[dict]:
         if pid in exclude:
             continue
         bundle = _cfstring(process, "pbid")
+        if (bundle or "").lower() == MINT_APPS + "sound":
+            continue
         users.append({"pid": pid, "bundle": bundle, "name": _app_name(pid, bundle)})
     return users
 
@@ -163,6 +224,55 @@ def output_bundles() -> set[str]:
     count = _size(SYSTEM, "prs#") // 4
     processes = _get(SYSTEM, "prs#", ctypes.c_uint32, count=count) or []
     return {b.lower() for b in (_cfstring(p, "pbid") for p in processes if _uint(p, "piro")) if b}
+
+
+_libproc = None
+
+
+def _pid_path(pid: int) -> str:
+    """The executable of a process (libproc proc_pidpath), "" when it can't be read."""
+    global _libproc
+    try:
+        if _libproc is None:
+            _libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        buf = ctypes.create_string_buffer(4096)
+        n = _libproc.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(4096))
+        return buf.value.decode("utf-8", "replace") if n > 0 else ""
+    except Exception:
+        return ""
+
+
+def _is_mint(pid: int, bundle: str) -> bool:
+    """One of Mint's own processes (the app, Mint Lite, its workers): its sound is not "another app's"."""
+    if pid == os.getpid() or pid == os.getppid():
+        return True
+    low = (bundle or "").lower()
+    if "heymint" in low or "hey mint" in low:
+        return True
+    path = _pid_path(pid)
+    return "/Hey Mint.app/" in path or "/Hey Mint/" in path or os.path.dirname(path) == os.path.dirname(
+        os.path.realpath(sys.executable))
+
+
+def others_playing() -> list[str]:
+    """Other apps playing sound right now (kAudioProcessPropertyIsRunningOutput), Mint's own processes left out:
+    a video, music, a game. -> their bundle ids (or "process N"). [] when nothing else plays or CoreAudio can't say."""
+    try:
+        count = _size(SYSTEM, "prs#") // 4
+        processes = _get(SYSTEM, "prs#", ctypes.c_uint32, count=count) or []
+    except Exception:
+        return []
+    playing = []
+    for process in processes:
+        if not _uint(process, "piro"):          # kAudioProcessPropertyIsRunningOutput
+            continue
+        pid = _get(process, "ppid", ctypes.c_int32)
+        pid = pid[0] if pid else -1
+        bundle = _cfstring(process, "pbid")
+        if pid <= 0 or _is_mint(pid, bundle):
+            continue
+        playing.append(bundle or f"process {pid}")
+    return playing
 
 
 def _app_name(pid: int, bundle: str) -> str:

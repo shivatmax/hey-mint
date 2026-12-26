@@ -2,9 +2,9 @@
 // Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // MintRecorder - bot-free meeting recording for Mint.
 //
-//   MintRecorder record --out <folder> [--seconds N] [--no-mic] [--no-system]
+//   MintRecorder record --out <folder> [--seconds N] [--no-mic] [--no-system] [--mic UID] [--bluetooth-mic]
 //       others.wav = everything the Mac plays (all processes but this one: the call's other people)
-//       you.wav    = the default microphone
+//       you.wav    = the microphone (MicChoice.swift; --mic and --bluetooth-mic carry what Mint's Settings say)
 //       16 kHz mono 16-bit PCM, streamed to disk. One JSON line per event on stdout:
 //       {"event":"started",...} {"event":"level","others":0.1,"you":0.2,"seconds":12}
 //       {"event":"warning","message":...} {"event":"error","message":...} {"event":"stopped","seconds":N}
@@ -13,8 +13,9 @@
 //   MintRecorder meeting-status [--ignore pid,pid]
 //                                does a call look active? meeting apps running, mic in use, by whom
 //                                (this process and its parent are never counted as mic users)
+//                                call_pids: the call app's processes on the mic; call_windows: its window titles
 //
-// Build: xcrun swiftc -O launcher/recorder/*.swift -o build/MintRecorder \
+// Build: xcrun swiftc -O launcher/recorder/*.swift launcher/ear/PlainMic.swift -o build/MintRecorder \
 //          -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/recorder/Info.plist
 
 import AppKit
@@ -130,7 +131,8 @@ func meetingStatus() -> [String: Any] {
     // Not us, not our parent (Mint itself keeps the mic open for its wake word), nor --ignore pids.
     var ignored: Set<Int32> = [getpid(), getppid()]
     for pid in (option("--ignore") ?? "").split(separator: ",") { if let p = Int32(pid) { ignored.insert(p) } }
-    let clients = tapsSupported ? audioClients().filter { !ignored.contains($0.pid) } : []
+    // (nor Mint Sound: it listens to the apps it makes quieter, which counts as a microphone)
+    let clients = tapsSupported ? audioClients().filter { !ignored.contains($0.pid) && $0.bundleID != mintApps + "sound" } : []
     let micUsers = clients.filter(\.input)
     let micUserNames = Set(micUsers.map { client -> String in
         appFor(bundle: client.bundleID) ?? browserFor(bundle: client.bundleID)
@@ -158,10 +160,46 @@ func meetingStatus() -> [String: Any] {
     // meeting site - reading tabs needs AppleScript (and its permission), which is Mint's side: it reads
     // "browser_on_mic" and checks the tabs itself (meetings.py _call_active). Never a voice chat in a browser.
     out["call_likely"] = callApp != nil
+    // WHICH processes hold the mic for the call app: Mint binds a recording to them, so a second call in another
+    // app (or another Zoom process) is never merged into it. And the titles of every window of that app, the
+    // minimised and other-desktop ones too: a meeting window gone for a few seconds ends the call.
+    // Every call app on the mic (call_app is only the first one, which can flip between two apps).
+    var callApps: [String: [Int]] = [:]
+    for user in micUsers {
+        guard let name = appFor(bundle: user.bundleID) else { continue }
+        if let chat = chatPrefix(user.bundleID), !outputBundles.contains(where: { $0.hasPrefix(chat) }) { continue }
+        callApps[name, default: []].append(Int(user.pid))
+    }
+    out["call_apps"] = callApps.mapValues { Array(Set($0)).sorted() }
+    if let callApp {
+        let holders = micUsers.filter { appFor(bundle: $0.bundleID) == callApp }
+        out["call_pids"] = Array(Set(holders.map { Int($0.pid) })).sorted()
+        out["call_windows"] = windowTitles(ofApp: callApp)
+    }
     out["browser_on_mic"] = browserOnMic != nil
     out["call_app"] = callApp ?? (browserOnMic != nil ? "browser" : NSNull())
     if let input { out["input_device"] = deviceName(input) }
     return out
+}
+
+/// Titles of the windows (normal layer, any desktop, minimised too) of the running apps that belong to the call app
+/// `name`. Titles of other apps' windows are empty without the Screen Recording permission: then the list holds only
+/// empty strings and Mint concludes nothing from it.
+func windowTitles(ofApp name: String) -> [String] {
+    var pids = Set<Int32>()
+    for app in NSWorkspace.shared.runningApplications {
+        if let id = app.bundleIdentifier, appFor(bundle: id) == name { pids.insert(app.processIdentifier) }
+    }
+    guard !pids.isEmpty,
+          let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    else { return [] }
+    var titles: [String] = []
+    for row in rows {
+        guard let pid = row[kCGWindowOwnerPID as String] as? Int32, pids.contains(pid),
+              (row[kCGWindowLayer as String] as? Int) == 0 else { continue }
+        titles.append(row[kCGWindowName as String] as? String ?? "")
+    }
+    return titles
 }
 
 // --- record ------------------------------------------------------------------------------------
@@ -217,13 +255,12 @@ final class Session {
             }
             if permission == "denied" || permission == "restricted" {
                 warnings.append("no microphone: permission is \(permission)")
-            } else if defaultDevice(input: true) == nil {
-                warnings.append("no microphone: no input device")
             } else {
                 do {
                     let track = try Track(name: "you", url: folder.appendingPathComponent("you.wav"), started: started)
-                    let capture = MicCapture()
-                    try capture.start(into: track)
+                    let capture = MicCapture(track: track, options: MicOptions(
+                        chosenUID: option("--mic") ?? "", bluetoothAllowed: args.contains("--bluetooth-mic")))
+                    try capture.start()
                     you = track
                     mic = capture
                 } catch {
@@ -238,13 +275,16 @@ final class Session {
         }
         var info: [String: Any] = ["event": "started", "folder": folder.path, "rate": Int(outRate),
                                    "system_audio": others != nil, "mic": you != nil]
-        if let input = defaultDevice(input: true), you != nil { info["input_device"] = deviceName(input) }
+        if let name = mic?.deviceNamed { info["input_device"] = name }
         emit(info)
         for warning in warnings { emit(["event": "warning", "message": warning]) }
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 2, repeating: 2)
-        timer.setEventHandler { [weak self] in self?.report() }
+        timer.setEventHandler { [weak self] in
+            self?.report()
+            self?.check()
+        }
         timer.resume()
         self.timer = timer
     }
@@ -254,6 +294,13 @@ final class Session {
     func report() {
         emit(["event": "level", "others": round3(others?.takeLevel() ?? 0), "you": round3(you?.takeLevel() ?? 0),
               "seconds": Int(seconds.rounded())])
+    }
+
+    /// Devices come and go during a call.
+    func check() {
+        guard !stopping else { return }
+        mic?.check()
+        if #available(macOS 14.2, *), let others { (tap as? SystemTap)?.check(into: others) }
     }
 
     func stop(_ why: String) {
@@ -329,7 +376,7 @@ case "meeting-status":
     emit(meetingStatus())
 default:
     FileHandle.standardError.write("""
-    usage: MintRecorder record --out <folder> [--seconds N] [--no-mic] [--no-system]
+    usage: MintRecorder record --out <folder> [--seconds N] [--no-mic] [--no-system] [--mic UID] [--bluetooth-mic]
            MintRecorder check
            MintRecorder meeting-status [--ignore pid,...]
 

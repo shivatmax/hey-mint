@@ -997,6 +997,20 @@ def test_type_text_ladder_keys_then_paste(typing):
     assert out.startswith("UNVERIFIED via the real mouse/keyboard")
 
 
+def test_type_text_never_pastes_the_rest_after_the_focus_moved(typing, monkeypatch):
+    typing.field = _focused("")
+    typing.field.refuse_write = True
+
+    def interrupted(text, pid=None, gap=0):
+        monkeypatch.setattr(fastinput, "why_stopped", lambda: "the user switched to another app")
+        return 4
+
+    monkeypatch.setattr(fastinput, "type_unicode", interrupted)
+    out = skills.type_text("hello there", press_return=True)
+    assert out.startswith("PARTIAL") and "only 4 of 11 characters" in out, out
+    assert typing.pasted == [] and "return" not in typing.keys
+
+
 def test_type_text_refuses_passwords_and_skips_chromium(typing):
     typing.field = _focused("", AXSubrole="AXSecureTextField")
     assert skills.type_text("hunter2").startswith("FAILED") and typing.ax.writes == []
@@ -1112,3 +1126,93 @@ def test_live_textedit_types_in_the_background_without_the_cursor():
         subprocess.run(["osascript", "-e", 'tell application "TextEdit" to close every document saving no'],
                        check=False)
         app.terminate()
+
+
+# --- stop said while Mint was still choosing, slow fields, and whose window is scrolled ----------------------
+
+@pytest.fixture
+def unstopped():
+    from mint.app import control
+    control.resume()
+    yield control
+    control.resume()
+
+
+def test_stop_said_while_choosing_means_nothing_is_pressed(world, monkeypatch, unstopped):
+    button = Node("AXButton", actions=["AXPress"], AXTitle="Send")
+    world.chosen = _el(button, "AXButton", "Send")
+
+    def slow_choice(target, action, inv):
+        unstopped.stop()                      # "stop", said while the vision model was looking
+        unstopped.resume()                    # ... and the next words already heard
+        return world.chosen, inv, "vision"
+    monkeypatch.setattr(ground, "ground", slow_choice)
+    out = ground.act("click", "Send")
+    assert out.startswith("STOPPED"), out
+    assert not world.ax.done and world.clicks == []
+
+
+def test_stop_said_after_typing_means_it_is_not_sent(world, monkeypatch, unstopped):
+    field = Node("AXTextField", AXValue="", AXFocused=True)
+    world.chosen = _el(field, "AXTextField", "Message")
+    sleeps = []
+    monkeypatch.setattr(ground.time, "sleep", lambda s: sleeps.append(s) or (s == 0.3 and unstopped.stop()))
+    out = ground.act("type", "Message", text="see you at five", press_return=True)
+    assert "return" not in world.keys and world.clicks == []
+    assert "stop" in out.lower() and "not sent" in out, out
+
+
+def test_a_field_slow_to_show_the_keys_is_not_given_the_words_twice(world, monkeypatch):
+    field = Node("AXTextField", AXValue="", AXFocused=True)
+    field.refuse_write = True
+    world.chosen = _el(field, "AXTextField", "Search")
+    pending = []
+    monkeypatch.setattr(fastinput, "type_unicode", lambda text, pid=None, gap=0: pending.append(text) or len(text))
+
+    def sleep(seconds):
+        if pending and sum(sleeps) > 0.2:                 # the app catches up a little later
+            field.attrs["AXValue"] = pending.pop()
+        if pending:
+            sleeps.append(seconds)
+    sleeps = []
+    monkeypatch.setattr(ground.time, "sleep", sleep)
+    out = ground.act("type", "Search", text="weather")
+    assert world.pasted == [], out
+    assert out.startswith("CONFIRMED via key events"), out
+
+
+def test_scrolling_a_side_bar_never_reads_or_scrolls_another_app(monkeypatch, unstopped):
+    scrolls, asked = [], []
+    monkeypatch.setattr(ground.Quartz, "CGEventPost", lambda tap, event: scrolls.append(event))
+    monkeypatch.setattr(ground.time, "sleep", lambda s: None)
+    hit = _el(Node("AXButton"), "AXButton", "New chat")
+    hit["box"] = (10, 300, 80, 30)
+
+    def inventory(app=None, **kwargs):            # without an app: whatever is in front (not the target)
+        asked.append(app)
+        return _inv([hit], pid=555, app="Other") if app is None else _inv([], pid=app.processIdentifier())
+    monkeypatch.setattr(ground, "inventory", inventory)
+    monkeypatch.setattr(ground, "AppKit", types.SimpleNamespace(NSRunningApplication=types.SimpleNamespace(
+        runningApplicationWithProcessIdentifier_=lambda pid: App(pid, "Chat"))))
+    monkeypatch.setattr(ground, "owner_at", lambda x, y: 555)          # the other app's window lies on top
+    assert ground._scroll_region_search("New chat in the sidebar", "click", _inv([], pid=100)) is None
+    assert scrolls == []
+    monkeypatch.setattr(ground, "owner_at", lambda x, y: 100)
+    assert ground._scroll_region_search("New chat in the sidebar", "click", _inv([], pid=100)) is None
+    assert scrolls and all(app is not None and app.processIdentifier() == 100 for app in asked)
+
+
+def test_stop_during_a_real_click_never_leaves_the_button_down(monkeypatch, unstopped):
+    from mint.screen import bg_pointer
+    kinds = []
+    monkeypatch.setattr(ground.Quartz, "CGEventPost",
+                        lambda tap, event: kinds.append(ground.Quartz.CGEventGetType(event)))
+    monkeypatch.setattr(bg_pointer, "click", lambda *a, **k: bg_pointer.Sent())
+    monkeypatch.setattr(effect, "pointer_at", lambda: (5.0, 5.0))
+    monkeypatch.setattr(effect, "give_pointer_back", lambda was, at: False)
+    monkeypatch.setattr(axkit, "note_click", lambda *a: None)
+    monkeypatch.setattr(ground, "owner_at", lambda x, y: 100)
+    monkeypatch.setattr(ground.time, "sleep", lambda s: s == 0.045 and unstopped.stop())
+    ground.mouse_click(10, 10, spark=False)
+    down, up = ground.Quartz.kCGEventLeftMouseDown, ground.Quartz.kCGEventLeftMouseUp
+    assert kinds.count(down) == kinds.count(up) == 1

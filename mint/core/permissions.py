@@ -39,9 +39,11 @@ EXTRA = (
      "To work inside Notes, Mail, Music and other apps. macOS asks once for each app.", False),
 )
 ALL = PERMISSIONS + EXTRA
+# Never Mint's own: an added app has it in its own name (tools/mint_apps.ITS_OWN). Only its title, symbol and pane are here.
+OF_APPS = (("camera", "camera.fill", (0.3, 0.78, 0.6), "Camera", "", False),)
 PANES = {"microphone": "Privacy_Microphone", "accessibility": "Privacy_Accessibility", "screen": "Privacy_ScreenCapture",
          "input": "Privacy_ListenEvent", "calendar": "Privacy_Calendars", "reminders": "Privacy_Reminders",
-         "files": "Privacy_AllFiles", "automation": "Privacy_Automation"}
+         "files": "Privacy_AllFiles", "automation": "Privacy_Automation", "camera": "Privacy_Camera"}
 # Missing one of these breaks something people use every day: Settings ▸ General asks for them at the top.
 IMPORTANT = ("microphone", "accessibility", "screen", "calendar")
 # What stops working without it ({name}: the assistant's name), in plain words.
@@ -54,6 +56,15 @@ LOSES = {
     "reminders": "{name} can't read or add your reminders.",
     "files": "{name} can't search or open files in protected folders, Safari bookmarks or past notifications.",
     "automation": "{name} can't work inside Notes, Mail, Music and similar apps.",
+}
+# The same with "Notch and chat" off: what is left of Mint that needs it.
+LOSES_RESTING = {
+    "screen": "Mint Peek can't show your windows.",
+    "input": "The dictation key doesn't work.",
+    "calendar": "Meeting notes don't know a call's name from your calendar.",
+    "files": "File Actions can't open files in protected folders.",
+    "reminders": "Tasks from a meeting can't go into Reminders.",
+    "automation": "Only for the notch and chat, which are off.",
 }
 # What it is for, in Settings' words.
 FOR = {
@@ -74,7 +85,7 @@ _store = [None]          # the EventKit store a calendar/reminders request runs 
 
 
 def title(kind: str) -> str:
-    return next((t for k, _, _, t, _, _ in ALL if k == kind), kind)
+    return next((t for k, _, _, t, _, _ in ALL + OF_APPS if k == kind), kind)
 
 
 def status(kind: str, asked=(), wait: float = 2.0) -> str:
@@ -115,6 +126,7 @@ def status(kind: str, asked=(), wait: float = 2.0) -> str:
 
 _blind_seen = {"at": -1e9, "blind": False}
 BLIND_RECHECK = 30.0        # seconds a "can it really see?" answer is kept (it takes a picture)
+MAIN_WAIT = 0.2             # s: the longest the main thread waits for it
 _blind_lock = threading.Lock()
 _blind_job: dict = {"thread": None, "done": None, "started": -1e9}
 
@@ -125,6 +137,8 @@ def screen_blind(wait: float = 2.0) -> bool:
     thread (one at a time, at most every BLIND_RECHECK s), and this waits at most `wait` seconds for it - else the
     last answer (not blind, before the first) stands. Settings passes wait=0: a permission row never waits on it."""
     import time
+    if threading.current_thread() is threading.main_thread():
+        wait = min(wait, MAIN_WAIT)          # a click or a timer: the last answer, and the probe carries on behind
     now = time.monotonic()
     with _blind_lock:
         if now - _blind_seen["at"] < BLIND_RECHECK:
@@ -155,9 +169,13 @@ def screen_blind(wait: float = 2.0) -> bool:
 KIND_TIMEOUT = 3.0          # snapshot(): one permission that takes longer than this doesn't hold the others
 
 
-def snapshot(asked=(), kinds=None, wait: float = 0.0) -> dict:
+CHECKING = "checking"       # no answer from macOS yet: neither allowed nor refused
+
+
+def snapshot(asked=(), kinds=None, wait: float = 0.0, timeout: float | None = None) -> dict:
     """{kind: status} for every permission (or `kinds`). Off the main thread (Automation asks other apps). The kinds
-    are read side by side, each given KIND_TIMEOUT: a slow one keeps its last answer ("ask" before the first).
+    are read side by side, each given `timeout` (KIND_TIMEOUT): a slow one keeps its last answer (CHECKING before
+    the first).
     `wait`: see status() - 0 by default, so the screen probe never holds a page."""
     import time
     kinds = list(kinds or [k for k, *_ in ALL])
@@ -178,10 +196,10 @@ def snapshot(asked=(), kinds=None, wait: float = 0.0) -> dict:
             threads.append(thread)
     for thread in threads:
         thread.start()
-    deadline = time.monotonic() + KIND_TIMEOUT
+    deadline = time.monotonic() + (KIND_TIMEOUT if timeout is None else timeout)
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
-    return {kind: out.get(kind, _last_status.get(kind, "denied" if kind in asked else "ask")) for kind in kinds}
+    return {kind: out.get(kind, _last_status.get(kind, "denied" if kind in asked else CHECKING)) for kind in kinds}
 
 
 _last_status: dict = {}
@@ -189,8 +207,53 @@ _inflight: dict = {}         # kind -> the thread asking about it now (one at a 
 _inflight_lock = threading.Lock()
 
 
+def loses(kind: str, name: str) -> str:
+    """What stops working without it, now."""
+    from mint.core import parts, prefs
+    if not prefs.assistant() and kind in ("microphone", "accessibility") or not prefs.voice() and kind == "microphone":
+        lost = _resting(kind)
+        words = ", and ".join(lost) if lost else "Nothing you have switched on needs it"
+        return f"{words[0].upper()}{words[1:]}."
+    part = {"input": "speech", "calendar": "meetings", "reminders": "meetings", "files": "files"}.get(kind)
+    if not prefs.assistant() and part and not parts.on(part):
+        apps = _apps(kind)
+        return f"{apps} can't use it." if apps else f"Only for {parts.NAMES[part]}, which {'is off' if parts.has(part) else 'you removed'}."
+    return (LOSES if prefs.assistant() else LOSES_RESTING)[kind].format(name=name)
+
+
+def _apps(kind: str) -> str:
+    """The add-ons that are switched on and need it: "Mint Peek and Mint Quit", "" when there is none."""
+    from mint.tools import mint_apps
+    names = [app.name for app in mint_apps.installed().values() if kind in app.needs and mint_apps.is_on(app.id)]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _resting(kind: str) -> list[str]:
+    """What is switched on, with "Notch and chat" (or, for the microphone, "Voice") off, and doesn't work without it."""
+    from mint.core import parts, prefs
+    speech, meetings = parts.on("speech"), parts.on("meetings")
+    if kind == "microphone":
+        who = " and ".join([*(["dictation"] if speech else []), *(["meeting notes"] if meetings else [])])
+        return [f"{who} can't hear you"] if who else []
+    apps = _apps("accessibility")
+    return [*(["dictation can't type"] if speech else []),
+            *(["the clipboard can't paste for you"] if parts.on("clipboard") else []),
+            *(["Mint Windows can't move windows"] if parts.on("windows") else []),
+            *([f"{apps} can't work"] if apps else [])]
+
+
+def mic_needed() -> bool:
+    """Does anything that is switched on use the microphone?"""
+    from mint.core import prefs
+    return (prefs.assistant() and prefs.voice()) or bool(_resting("microphone"))
+
+
 def missing_important(statuses: dict) -> list[str]:
-    return [kind for kind in IMPORTANT if statuses.get(kind, "allowed") != "allowed"]
+    from mint.core import prefs
+    needed = IMPORTANT if prefs.assistant() else [k for k in ("microphone", "accessibility") if _resting(k)]
+    if not mic_needed():
+        needed = [k for k in needed if k != "microphone"]
+    return [kind for kind in needed if statuses.get(kind, "allowed") not in ("allowed", CHECKING)]
 
 
 def _full_disk() -> str:
@@ -249,7 +312,10 @@ def ask(kind: str, asked: set, done=None) -> None:
         asked.add(kind)
         threading.Thread(target=_ask_automation, args=(first,), daemon=True, name="permissions-automation").start()
         return
-    current = status(kind, asked)
+    if any(kind == k for k, *_ in OF_APPS):
+        open_pane(kind)
+        return
+    current = status(kind, asked, wait=0.0)          # a click: never wait for the screen probe
     if current == "allowed":
         return
     first = kind not in asked

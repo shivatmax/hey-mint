@@ -1,0 +1,68 @@
+{
+  "id": "clean",
+  "name": "Mint Clean",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.9.0",
+  "macos": "14.2",
+  "about": "Free up storage and memory",
+  "text": "Finds what your Mac can do without: caches, logs, old installers, copies, and files of apps you removed. You see everything first, it goes to the Trash, and one click puts it back. It also shows what fills the disk, uninstalls apps with all their files, and quits apps that hold memory nobody uses.",
+  "privacy": "It reads names, sizes and dates of files. It compares what is in them only when you look for copies. Nothing is sent anywhere.",
+  "credits": "Which folders are safe to clean, and which never, follows PureMac by its contributors (MIT). The code is written anew.",
+  "words": "clean cleaner cleanup cleanmymac junk cache caches storage disk space full free up ram memory uninstall remove app leftovers duplicates copies big large files trash speed slow optimize",
+  "features": [
+    "Cleans caches, logs, old installers and developer downloads",
+    "Shows what fills the disk, big files and copies",
+    "Uninstalls apps with everything they kept",
+    "Finds apps that hold memory while you don't use them",
+    "Everything can be put back until you free the space",
+    "Tells you when the disk is nearly full"
+  ],
+  "kind": "mac",
+  "symbol": "bubbles.and.sparkles.fill",
+  "tint": "#35B98D",
+  "author": "Hey Mint",
+  "needs": [],
+  "run": "MintClean",
+  "commands": [
+    {"key": "open", "title": "Open Mint Clean"},
+    {"key": "quick", "title": "Clean up quickly"},
+    {"key": "free", "title": "Free up memory"},
+    {"key": "scan", "title": "Look for everything that can go"},
+    {"key": "storage", "title": "Show what fills the disk"},
+    {"key": "apps", "title": "Uninstall an app"},
+    {"key": "memory", "title": "Show which apps hold the memory"}
+  ],
+  "widget": [
+    {"command": "quick", "title": "Clean up", "symbol": "bubbles.and.sparkles.fill"},
+    {"command": "free", "title": "Free memory", "symbol": "memorychip.fill"},
+    {"command": "storage", "title": "Storage", "symbol": "internaldrive.fill"},
+    {"command": "apps", "title": "Uninstall", "symbol": "trash.fill"},
+    {"command": "open", "title": "Open", "symbol": "macwindow"}
+  ],
+  "settings": [
+    {"title": "Mint Clean", "rows": [
+      {"key": "window", "type": "button", "title": "Clean up, storage, apps and memory", "label": "Open", "command": "open"}
+    ]},
+    {"title": "Look", "rows": [
+      {"key": "theme", "type": "choice", "title": "Colours", "default": "mint", "options": [["mint", "Mint"], ["sky", "Sky"], ["bubble", "Soap bubble"], ["sunset", "Sunset"], ["rose", "Rose"]]},
+      {"key": "look", "type": "choice", "title": "Window", "default": "mac", "options": [["mac", "As my Mac"], ["dark", "Dark"], ["light", "Light"]]}
+    ]},
+    {"title": "Shortcuts", "rows": [
+      {"key": "keys_quick", "type": "shortcut", "title": "Clean up quickly", "command": "quick", "default": "ctrl+option+l"},
+      {"key": "keys_free", "type": "shortcut", "title": "Free up memory", "command": "free", "default": "ctrl+option+q"},
+      {"key": "keys_open", "type": "shortcut", "title": "Open Mint Clean", "command": "open", "default": ""},
+      {"key": "keys_storage", "type": "shortcut", "title": "Show what fills the disk", "command": "storage", "default": ""},
+      {"key": "keys_apps", "type": "shortcut", "title": "Uninstall an app", "command": "apps", "default": ""}
+    ]},
+    {"title": "Cleaning", "note": "Your own files and apps always go to the Trash first.", "rows": [
+      {"key": "after", "type": "choice", "title": "Caches and logs", "default": "trash", "options": [["trash", "Go to the Trash first"], ["now", "Are deleted at once"]], "hint": "Deleted at once, the space is free right away, but they can't be put back."},
+      {"key": "gone", "type": "switch", "title": "When I throw an app away, offer its files", "default": true},
+      {"key": "low", "type": "choice", "title": "Tell me when the disk is nearly full", "default": "10", "options": [["0", "Never"], ["5", "Under 5 GB free"], ["10", "Under 10 GB free"], ["25", "Under 25 GB free"], ["50", "Under 50 GB free"]]}
+    ]},
+    {"title": "Memory", "rows": [
+      {"key": "idle", "type": "choice", "title": "An app counts as unused", "default": "3", "options": [["1", "After an hour"], ["3", "After 3 hours"], ["8", "After 8 hours"]]},
+      {"key": "keep", "type": "apps", "title": "Never offer to quit these", "default": []}
+    ]}
+  ]
+}

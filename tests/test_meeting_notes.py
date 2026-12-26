@@ -718,8 +718,10 @@ def test_view_model_tabs_and_content(world):
     m.select("minutes-2026-12-05")
     assert m.tab == "notes" and "remind me about pricing" in m.markdown()
     assert [t[2] for t in m.tabs()] == [True, False, False]
+    assert m.tabs_visible() is False                  # no dead Transcript / Action items tabs on a day's minutes
     assert m.buttons() == {"editor": True, "audio": False, "review": False, "delete": False}
     m.select("2026-12-04 15.30 Acme demo")
+    assert m.tabs_visible() is True
     assert m.buttons()["audio"] is False and m.buttons()["review"] is False
     m.set_tab("items")
     assert m.markdown() == "No action items were found for this meeting."
@@ -847,3 +849,466 @@ def test_reset_clears_loading_after_a_failed_delivery():
     g.request()
     g.reset()
     assert g.request() is True
+
+
+def test_outcomes_are_cut_at_a_word_with_an_ellipsis_not_mid_word():
+    text = "What exactly are you hoping to find in the pricing sheet before Friday's call with Acme about the renewal terms"
+    got = minutes.cut(text, 60)
+    assert got.endswith("…") and len(got) <= 60 and not got[:-1].endswith("are y") and text.startswith(got[:-1].rstrip())
+    assert got == minutes.cut(got, 60) or len(minutes.cut(got, 60)) <= 60
+    assert minutes.cut("short one", 60) == "short one"
+    assert minutes.cut("x" * 500, 40) == "x" * 39 + "…"            # no space to cut at: a hard cut, still marked
+    assert minutes.OUTCOME_MAX > 110 and minutes.REQUEST_MAX > 200
+
+
+def test_outcome_stopped_by_the_user_and_questions_are_not_recorded_as_results():
+    mint = lambda text: {"role": "mint", "text": text}  # noqa: E731
+    assert minutes._outcome([mint("Stopped.")]) == "stopped by you"
+    assert minutes._outcome([mint("Stopped")]) == "stopped by you"
+    assert minutes._outcome([mint("What exactly are you hoping to send?")]) == "asked a question"
+    assert minutes._outcome([mint("Sent it to Alex.")]) == "Sent it to Alex."
+    assert minutes._outcome([mint("FAILED: no mail account is connected")]) == "failed: no mail account is connected"
+    long = "I opened the pricing sheet and compared every plan with last quarter and wrote the summary " * 4
+    out = minutes._outcome([mint(long)])
+    assert out.endswith("…") and len(out) <= minutes.OUTCOME_MAX
+
+
+def test_a_long_request_is_kept_whole_up_to_the_new_limit(world):
+    long = "remind me to " + "call the people at Acme about the renewal terms and the pricing " * 3
+    write_history(world, [("2026-12-05 09:10", "user", long.strip()), ("2026-12-05 09:10", "mint", "Done, noted.")])
+    got = minutes.requests_of(dt.date(2026, 12, 5))
+    assert got[0]["text"] == " ".join(long.split()) or got[0]["text"].endswith("…")
+    assert len(got[0]["text"]) > 200
+
+
+# --- the live transcript in the Notes window ---------------------------------------------------------------------
+
+REAL_ACTIVE_NAMES = nw.active_names
+REAL_RECORDING_NAME = getattr(nw, "recording_name", None)
+ACTIVE = set()           # folder names the (faked) recorder is working on right now
+LIVE_ON = [True]
+
+
+@pytest.fixture(autouse=True)
+def _live_env(monkeypatch):
+    ACTIVE.clear()
+    LIVE_ON[:] = [True]
+    monkeypatch.setattr(nw, "active_names", lambda: set(ACTIVE), raising=False)
+    monkeypatch.setattr(nw, "live_on", lambda: LIVE_ON[0], raising=False)
+
+
+def live_world(world, status="recording", transcript="", lines=("Hello there.",), active=True):
+    from mint.tools import meeting_live_log as ll
+    folder = make_meeting(world, "2026-12-05 14.00", "Acme call", status=status, transcript=transcript)
+    if active:
+        ACTIVE.add(folder.name)
+    for i, text in enumerate(lines):
+        ll.append(folder, "Them" if i % 2 == 0 else "You", i * 20.0, text)
+    listing = [{"name": folder.name, "title": "Acme call", "folder": str(folder), "started": "2026-12-05T14:00:00",
+                "seconds": 0, "status": status}]
+    model = nw.NotesModel(nw.load_rows(lambda limit: listing, [], world["tmp"]), NOW, 30)
+    return model, folder
+
+
+def test_a_recording_meeting_opens_on_the_live_transcript_marked_rough(world):
+    model, _f = live_world(world)
+    model.select_first()
+    assert model.tab == "transcript" and model.live_showing()
+    text = model.markdown()
+    assert text.startswith("> Live, rough - the full transcript comes after the call.") and "Hello there." in text
+
+
+def test_live_poll_returns_text_only_when_something_changed(world):
+    from mint.tools import meeting_live_log as ll
+    model, folder = live_world(world)
+    model.select_first()
+    assert "Hello there." in model.live_poll()
+    assert model.live_poll() is None                       # nothing new: no redraw
+    ll.append(folder, "You", 70.0, "Second line.")
+    assert "Second line." in model.live_poll() and model.live_poll() is None
+    model.live_reset()
+    assert model.live_poll() is not None                   # a fresh page always gets its first paint
+
+
+def test_live_poll_follows_the_meeting_status_and_the_final_transcript(world):
+    model, folder = live_world(world)
+    model.select_first()
+    model.live_poll()
+    (folder / "meta.json").write_text(json.dumps({"title": "Acme call", "status": "transcribing"}))
+    text = model.live_poll()
+    assert "being written" in text and "comes after the call" not in text
+    (folder / "transcript.md").write_text("# t\n[0:05] **You:** the real words")
+    assert not model.live_showing() and model.live_poll() is None
+    assert "the real words" in model.markdown() and "Live" not in model.markdown()
+
+
+def test_a_finished_meeting_with_a_transcript_never_shows_live_text(world):
+    model, _f = live_world(world, status="done", transcript="# t\nfull transcript")
+    model.select_first()
+    model.set_tab("transcript")
+    assert not model.live_showing() and model.markdown() == "full transcript" and model.live_poll() is None
+
+
+def test_other_meetings_and_tabs_have_no_live_refresh(world):
+    model = model_for(world)
+    model.select_first()
+    assert not model.live_showing() and model.live_poll() is None
+    model2, _f = live_world(world)
+    model2.select_first()
+    model2.set_tab("notes")
+    assert not model2.live_showing() and model2.live_poll() is None     # nothing to refresh on the Notes tab
+
+
+def test_before_the_first_words_the_page_says_so(world):
+    from mint.tools import meeting_live_log as ll
+    model, folder = live_world(world, lines=())
+    assert not ll.exists(folder)
+    model.select_first()
+    assert model.tab == "transcript" and model.live_showing()
+    assert "Words appear here" in model.markdown() and "Live, rough" in model.markdown()
+    ll.append(folder, "Them", 1, "First words.")
+    assert "First words." in model.live_poll()
+
+
+def test_the_live_script_swaps_the_text_and_keeps_the_readers_place():
+    js = nw.live_script("> Live, rough\n\n**You** `0:05`  hi </script> \"quoted\"", force=False)
+    assert "scrollTo" in js and "<48" in js.replace(" ", "") and js.rstrip().endswith(",false)")
+    assert "&lt;/script&gt;" in js and nw.live_script("x", force=True).rstrip().endswith(",true)")
+    assert nw.live_script("", False).count("(function(h,force)") == 1
+
+
+def test_the_live_tool_needs_a_recording_and_the_pref(world, monkeypatch):
+    meetings = _real("meetings", "mint.tools.meetings")
+    monkeypatch.setattr(nw, "recording_name", lambda: None)
+    assert mw.tool({"action": "live"}).startswith("NOT DONE: no call is being recorded")
+    monkeypatch.setattr(nw, "recording_name", lambda: "2026-12-05 14.00 Acme call")
+    world["values"]["meeting_live"] = False
+    assert "switched off" in mw.tool({"action": "live"})
+    world["values"]["meeting_live"] = True
+    seen = []
+    monkeypatch.setattr(nw, "open_notes", lambda q=None, d=None, key=None: seen.append(key) or "Acme call")
+    text = mw.tool({"action": "live"})
+    assert text.startswith("DONE") and "live transcript" in text and "rough" in text
+    assert seen == ["2026-12-05 14.00 Acme call"]               # it asked for THAT meeting, not "the newest"
+    monkeypatch.setattr(nw, "open_notes", lambda q=None, d=None, key=None: False)
+    assert mw.tool({"action": "live"}).startswith("NOT DONE")   # not selected: not reported as done
+    assert meetings
+
+
+@pytest.mark.parametrize("status", ["failed", "partial", "done", "unknown", "stopping"])
+def test_a_finished_meeting_without_a_transcript_does_not_show_live_text_or_run_a_timer(world, status):
+    model, _f = live_world(world, status=status, active=False)
+    model.select_first()
+    model.set_tab("transcript")
+    assert not model.live_showing() and model.live_poll() is None
+    assert model.markdown() == "There is no transcript for this meeting."
+
+
+def test_an_interrupted_recording_is_not_live_even_though_meta_says_recording(world):
+    model, _f = live_world(world, status="recording", active=False)      # the recorder is not on this folder
+    model.select_first()
+    assert model.tab == "notes" and not model.live_recording() and not model.live_showing()
+    assert "No notes yet" in model.markdown()
+    model.set_tab("transcript")
+    assert not model.live_showing() and model.live_poll() is None
+
+
+def test_a_stale_transcribing_status_with_no_notes_worker_is_not_live(world):
+    model, _f = live_world(world, status="transcribing", active=False)
+    model.select_first()
+    model.set_tab("transcript")
+    assert not model.live_showing()
+
+
+def test_live_text_switched_off_means_no_forced_tab_and_no_waiting_text(world):
+    LIVE_ON[0] = False
+    model, folder = live_world(world, lines=())
+    (folder / "you.wav").write_bytes(b"RIFF")
+    model.select_first()
+    assert model.tab == "notes" and not model.live_showing()
+    model.set_tab("transcript")
+    assert "Words appear here" not in model.markdown() and not model.live_showing()
+
+
+def test_the_first_paint_is_resent_until_the_page_confirms_it(world):
+    model, _f = live_world(world)
+    model.select_first()
+    assert model.live_poll() is not None and model.live_first
+    model.live_ack(False)                                  # the page had not loaded: nothing was drawn
+    assert model.live_first and model.live_poll() is not None
+    model.live_ack(True)
+    assert not model.live_first and model.live_poll() is None
+
+
+def test_the_script_reports_whether_it_found_the_page():
+    js = nw.live_script("hi", True)
+    assert "return false" in js and "return true" in js
+
+
+def fake_recorder(monkeypatch, folder, **rec):
+    meetings = _real("meetings", "mint.tools.meetings")
+    monkeypatch.setattr(meetings, "lite_owns", lambda: False)
+    monkeypatch.setattr(meetings, "_rec", {"folder": folder, "proc": None, **rec})
+    monkeypatch.setattr(meetings, "_processing", {})
+
+
+def test_a_recording_that_is_being_stopped_still_counts_as_active(world, monkeypatch):
+    folder = world["meetings"] / "2026-12-05 14.00 Acme call"
+    fake_recorder(monkeypatch, folder, stopping=True)               # is_recording() is False now
+    assert REAL_ACTIVE_NAMES() == {folder.name}
+    assert REAL_RECORDING_NAME() == folder.name
+    fake_recorder(monkeypatch, folder)                              # not recording, not stopping: gone
+    assert REAL_ACTIVE_NAMES() == set()
+
+
+def test_a_moment_without_the_folder_does_not_tear_the_live_page_down(world):
+    model, folder = live_world(world)
+    now = [100.0]
+    model.clock = lambda: now[0]
+    model.select_first()
+    assert model.live_mode() == "recording"
+    ACTIVE.clear()                                    # the stop window: neither recording nor processing yet
+    now[0] += 5
+    assert model.live_mode() == "recording" and model.live_showing()
+    ACTIVE.add(folder.name)
+    (folder / "meta.json").write_text(json.dumps({"title": "Acme call", "status": "transcribing"}))
+    model.live_poll()
+    assert model.live_mode() == "after"               # and the "being written" view does appear
+    ACTIVE.clear()
+    now[0] += 3600                                    # a real, lasting loss (a crash): the page does go back
+    assert model.live_mode() == "" and not model.live_showing()
+
+
+def test_open_notes_can_select_a_given_meeting(world):
+    model = model_for(world)
+    assert nw.resolve_open(model, None, None, key="2026-12-04 15.30 Acme demo") == "Acme demo"
+    assert model.selected == "2026-12-04 15.30 Acme demo"
+    model.select_first()
+    first = model.selected
+    assert nw.resolve_open(model, None, None, key="no such meeting") is False and model.selected == first
+
+
+def test_a_live_meeting_picked_by_key_opens_on_its_live_tab(world):
+    model, folder = live_world(world)
+    model.select("something else")
+    assert nw.resolve_open(model, None, None, key=folder.name) == "Acme call"
+    assert model.tab == "transcript" and model.live_showing()
+
+
+def test_an_ack_from_the_previous_page_does_not_count_for_the_new_one(world):
+    model, _f = live_world(world)
+    model.select_first()
+    model.live_poll()
+    old_page = model.live_gen
+    model.live_reset()                                # the page was reloaded meanwhile
+    model.live_poll()
+    model.live_ack(True, old_page)                    # the late answer of the old page
+    assert model.live_first
+    model.live_ack(True, model.live_gen)
+    assert not model.live_first
+
+
+@pytest.fixture(autouse=True)
+def _private_ask_index(tmp_path, monkeypatch):
+    """Deleting a meeting also forgets it in the "ask my meetings" index: that index lives in a tmp folder here."""
+    from mint.tools import meeting_context
+    monkeypatch.setattr(meeting_context, "support_dir", lambda: tmp_path / "ask-support")
+
+
+def test_ask_and_the_live_view_work_together(world):
+    """A recording meeting shows its live words; an answer replaces the page (and the refresh stops); picking the
+    meeting (or a tab) returns to its live view; a marked source line never touches the live page."""
+    model, folder = live_world(world)
+    model.select(folder.name)
+    assert model.live_showing() and "Hello there." in model.markdown()
+    token = model.begin_ask()
+    assert model.finish_ask(token, {"ok": True, "answer": "It moved.", "citations": []})
+    assert model.heading() == "Answer" and not model.live_showing()
+    assert model.live_poll() is None                          # the refresh has nothing to draw on an answer page
+    assert not any(model.buttons().values())
+    gen = model.live_gen
+    model.select(folder.name)                                 # pick the meeting: the answer goes, live state restarts
+    assert model.answer is None and model.live_gen > gen and model.live_first
+    assert model.live_showing() and "Hello there." in model.markdown()
+    assert model.live_poll() is not None
+    # a source line in a meeting with no transcript yet: no mark, the live view stays
+    model.focus = (3, "transcript")
+    assert nw.MARK not in model.markdown() and "Hello there." in model.markdown()
+    # a tab click while an answer is up also brings the live page back with a fresh first paint
+    model.finish_ask(model.begin_ask(), {"ok": True, "answer": "x", "citations": []})
+    gen = model.live_gen
+    model.set_tab("transcript")
+    assert model.answer is None and model.live_gen > gen and model.live_showing()
+
+
+def test_open_notes_takes_both_the_live_key_and_the_ask_source(world, monkeypatch):
+    model, folder = live_world(world)
+    assert nw.resolve_open(model, key=folder.name) == model.heading()
+    assert model.selected == folder.name and model.tab == "transcript"
+    import inspect
+    params = inspect.signature(nw.open_notes).parameters
+    assert {"query", "date", "key", "folder", "line", "kind"} <= set(params)
+
+
+# --- audit of the rebased window: each of these failed before the fix -------------------------------------------
+
+def _two_days(world):
+    a = make_meeting(world, "2026-12-05 14.00", "Acme call", status="done", transcript="# T\n\n[0:01] **Sam:** one\n\n[0:02] **Sam:** two\n\n[0:03] **Sam:** three\n\n[0:04] **Sam:** four\n")
+    b = make_meeting(world, "2026-12-04 10.00", "Other call", status="done", transcript="# T\n\n[0:01] **Alex:** a\n\n[0:02] **Alex:** b\n\n[0:03] **Alex:** c\n\n[0:04] **Alex:** d\n")
+    listing = [{"name": f.name, "title": t, "folder": str(f), "started": s, "seconds": 0, "status": "done"}
+               for f, t, s in ((a, "Acme call", "2026-12-05T14:00:00"), (b, "Other call", "2026-12-04T10:00:00"))]
+    return nw.NotesModel(nw.load_rows(lambda limit: listing, [], world["tmp"]), NOW, 30), a, b
+
+
+def test_opening_a_day_drops_a_source_mark_and_an_answer(world):
+    model, a, b = _two_days(world)
+    assert model.show_source(a, 4, "transcript") and model.focus == (4, "transcript")
+    nw.resolve_open(model, date="2026-12-04")
+    assert model.selected == b.name and model.focus is None and nw.MARK not in model.markdown()
+    model.finish_ask(model.begin_ask(), {"ok": True, "answer": "x", "citations": []})
+    nw.resolve_open(model, date="2026-12-05")
+    assert model.answer is None and model.selected == a.name
+    model.finish_ask(model.begin_ask(), {"ok": True, "answer": "x", "citations": []})
+    nw.resolve_open(model, query="Other", date="2026-12-04")
+    assert model.answer is None
+
+
+def test_a_search_landing_after_ask_keeps_the_answer(world):
+    model, a, b = _two_days(world)
+    model.select(a.name)
+    token = model.begin_ask()
+    model.search_landed("zzz", set())                      # a debounced search arrives: the list empties
+    assert model.finish_ask(token, {"ok": True, "answer": "kept", "citations": []})
+    assert model.answer is not None
+    model.search_landed("Other", {b.key if hasattr(b, "key") else b.name})
+    assert model.answer is not None
+    model.select(a.name)
+    model.search_landed("zzz", set())                      # without an answer the selection still follows the list
+    assert model.selected is None
+
+
+def test_no_table_row_is_highlighted_while_an_answer_shows(world):
+    model, a, _b = _two_days(world)
+    model.select(a.name)
+    assert model.highlighted() == a.name
+    model.finish_ask(model.begin_ask(), {"ok": True, "answer": "x", "citations": []})
+    assert model.highlighted() is None
+
+
+def test_the_mark_scroll_is_for_a_page_with_a_mark(world):
+    model, a, _b = _two_days(world)
+    assert model.show_source(a, 5, "transcript") and model.marked()
+
+
+def test_the_mark_scroll_is_not_scheduled_on_the_live_view(world):
+    live, folder = live_world(world)
+    live.select(folder.name)
+    live.focus = (3, "transcript")                          # a stale focus on a live page
+    assert nw.MARK not in live.markdown() and not live.marked()
+
+
+def test_a_bad_line_number_is_ignored(world, monkeypatch):
+    model, a, _b = _two_days(world)
+    assert model.show_source(a, "abc", "transcript") and model.focus is None
+    from PyObjCTools import AppHelper
+    monkeypatch.setattr(AppHelper, "callAfter", lambda *a, **k: None)
+    monkeypatch.setattr(nw, "load_rows", lambda *a, **k: model.rows)
+    assert nw.open_notes(folder=str(a), line="abc") not in (False, None)
+    assert nw.open_notes(folder=str(a), line=None) is not False
+
+
+# --- second audit of the window: each of these failed before the fix --------------------------------------------
+
+def test_the_mark_goes_after_the_markdown_prefix_and_keeps_lists_whole(world):
+    import re
+    md = "# Title\n\n- one\n- two\n- three\n\n1. a\n2. b\n\n> quote\n\n## Head\n"
+    rows = md.split("\n")
+    for number, expect in ((3, f"- {nw.MARK}one"), (4, f"- {nw.MARK}two"), (7, f"1. {nw.MARK}a"),
+                           (10, f"> {nw.MARK}quote"), (12, f"## {nw.MARK}Head")):
+        marked = nw.mark_line(md, number)
+        assert marked.split("\n")[number - 1] == expect
+        assert len(marked.split("\n")) == len(rows)
+    html = nw.page_html("T", nw.mark_line(md, 4))
+    assert len(re.findall(r"<ul", html)) == 1
+    assert re.search(r"<li>[^<]*" + nw.MARK.strip() + r"[^<]*two", html)
+    assert nw.mark_line("[0:03] **Sam:** hi", 1) == nw.MARK + "[0:03] **Sam:** hi"
+
+
+def test_a_tab_click_after_a_search_does_not_show_a_meeting_the_list_dropped(world):
+    model, a, b = _two_days(world)
+    model.select(a.name)
+    model.finish_ask(model.begin_ask(), {"ok": True, "answer": "x", "citations": []})
+    model.search_landed("Other", {b.name})                 # the list now shows only the other meeting
+    model.set_tab("transcript")
+    assert model.answer is None and model.selected == b.name
+    model.select(a.name)
+    model.finish_ask(model.begin_ask(), {"ok": True, "answer": "x", "citations": []})
+    model.search_landed("zzz", set())                      # nothing is listed
+    model.set_tab("notes")
+    assert model.selected is None and not any(model.buttons().values())
+
+
+def test_an_odd_citation_does_not_stop_the_answer_from_showing(world):
+    good = {"n": 2, "folder": "/m/x", "title": "Plan", "date": "2026-12-01", "kind": "transcript", "line": 3,
+            "stamp": "0:03", "quote": "q"}
+    text = nw.answer_markdown({"ok": True, "answer": "It moved [2].", "citations": [{"n": 1}, good]})
+    assert "It moved [2]." in text and "Plan" in text
+
+
+def test_a_search_typed_before_an_open_is_stale():
+    assert nw.search_is_stale("old words", "") and not nw.search_is_stale("same", "same")
+
+
+def test_a_huge_line_number_is_ignored(world, monkeypatch):
+    model, a, _b = _two_days(world)
+    assert model.show_source(a, float("inf"), "transcript") and model.focus is None
+    from PyObjCTools import AppHelper
+    monkeypatch.setattr(AppHelper, "callAfter", lambda *a, **k: None)
+    monkeypatch.setattr(nw, "load_rows", lambda *a, **k: model.rows)
+    assert nw.open_notes(folder=str(a), line=float("inf")) not in (False, None)
+
+
+def _open_and_close_notes(monkeypatch, meanwhile=lambda window: None):
+    """Weak references to a Notes window, its page and its delegate, after it was opened, used and closed."""
+    import weakref
+
+    import objc
+    with objc.autorelease_pool():
+        window = nw._state["window"] = nw._make_window()
+        window._loaded([])
+        assert window.win.delegate() is window.target
+        gone = [weakref.ref(window), objc.WeakRef(window.win), objc.WeakRef(window.web)]
+        meanwhile(window)
+        window.win.close()
+        assert nw._state["window"] is None
+        late = window._loaded, window._searched, window._answered, window.live_sync
+        monkeypatch.setattr(window.model, "live_showing", lambda: True)
+        late[0]([])                                              # what was still running ends after the close
+        late[1]("acme", [])
+        late[2](1, {"ok": True, "citations": []})
+        window.render_page()
+        assert window._live_timer is None
+        del window, late
+        monkeypatch.undo()
+    return gone
+
+
+def test_the_notes_window_opens_again_and_a_closed_one_is_gone(world):
+    """Dec 2026: its delegate class was defined anew for each window, which Objective-C refuses. And each closed window
+    held on to its web page, a process of its own."""
+    import gc
+
+    import AppKit
+    from PyObjCTools import AppHelper  # noqa: F401 - (loaded before the windows are counted)
+    before = sum(str(w.title()) == "Notes" for w in AppKit.NSApplication.sharedApplication().windows())
+    gc.collect()
+    gc.disable()                                                 # gone at once, not when Python next cleans up
+    try:
+        for _ in range(3):
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(nw, "load_rows", lambda *a, **k: [])
+                window, win, web = _open_and_close_notes(patch)
+            assert window() is None and win() is None and web() is None
+    finally:
+        gc.enable()
+    assert sum(str(w.title()) == "Notes" for w in AppKit.NSApplication.sharedApplication().windows()) == before

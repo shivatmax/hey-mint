@@ -71,8 +71,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from mint.agents import claude_plan
-from mint.agents import codex
+from mint.agents import claude_plan, codex
 
 log = logging.getLogger("mint.agents")
 

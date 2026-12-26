@@ -18,6 +18,9 @@ from pathlib import Path
 from mint.core import config
 
 SAY_NOTIFICATION = "local.mint.say"
+# Settings the voice session only reads when it connects: its voice and words, and which tools it has.
+RECONNECT_KEYS = ("voice_name", "speaking_style", "reply_language", "personality", "operator_enabled",
+                  "see_while_talking")
 LOG_DIR = Path.home() / "Library" / "Logs" / "Mint"
 
 
@@ -83,6 +86,8 @@ def _parse() -> argparse.Namespace:
                              "open -n ~/Applications/Mint.app --args --tool NAME '{...}'")
     parser.add_argument("--doctor", action="store_true",
                         help="Check the key, permissions, runtime and setup; print a checklist and exit.")
+    parser.add_argument("--json", action="store_true",
+                        help="With --doctor: print the checks as JSON (no keys, names or home paths).")
     return parser.parse_args()
 
 
@@ -278,7 +283,13 @@ def _log_to_file() -> Path:
     path = LOG_DIR / "mint.log"
     stream = _open_log(path)
     sys.stdout = sys.stderr = stream
-    print(f"\n==== Mint started {time.strftime('%Y-%m-%d %H:%M:%S')} ====", flush=True)
+    stamp = time.strftime('%Y-%m-%d %H:%M:%S')
+    if os.environ.get("MINT_EAR_RELOAD") == "unload":
+        # The Ear loads Mint again after it unloaded itself to free memory: not a restart, so no "started" banner
+        # (twenty-five of them in a day read as crashes).
+        print(f"[reloaded {stamp} - Mint had unloaded itself while idle]", flush=True)
+    else:
+        print(f"\n==== Mint started {stamp} ====", flush=True)
     return path
 
 
@@ -361,10 +372,38 @@ def run_pending_opens(lines, fire, now: float | None = None, launch_reason: str 
     return done
 
 
+async def stop_all(mint) -> None:
+    """The menu bar's "Stop what I'm doing": everything spoken "stop" ends, and the background jobs too."""
+    from mint.agents.runtime import hub
+    hub.cancel("all")
+    await mint.stop_everything("menu")
+
+
 def halt_from_menu(on: bool) -> None:
     """The menu bar icon (Mint Lite) asked to pause or resume everything: automations.halt stops running jobs, so off the main thread."""
     from mint.tools import automations
     threading.Thread(target=automations.halt, args=(on, "menu bar"), daemon=True).start()
+
+
+SHOWS_MINT_REASONS = ("notch", "settings")      # a click on the Ear's resting notch / the app icon: something must show
+
+
+def peek_if_hidden(reason: str, hud) -> bool:
+    """Mint was started because the user clicked its notch (or the app icon). A Mint set to stay hidden would load
+    into a plain black notch and look dead (the notch "crashed"): bring it out for the moment, as a reply does.
+    It hides again by itself when it falls asleep. True when it was brought out."""
+    if reason not in SHOWS_MINT_REASONS or hud is None or not getattr(hud, "hidden", False):
+        return False
+    hud.set_hidden(False, peek=True)
+    return True
+
+
+def hover_start(reason: str, notch_ui) -> bool:
+    """Mint was started by the pointer resting on the Ear's notch (reason "notch"): its notch opens the hover at once
+    if the pointer is still there. (A click starts it the same way; the pointer is on the notch then too.)"""
+    if reason != "notch" or notch_ui is None or not hasattr(notch_ui, "start_hovered"):
+        return False
+    return bool(notch_ui.start_hovered())
 
 
 def reopen_response(setup_unfinished: bool, resume_setup, fire) -> str:
@@ -381,7 +420,7 @@ def main() -> int:
     args = _parse()
     if args.doctor:
         from mint.app import doctor
-        return doctor.run(verbose=args.verbose)
+        return doctor.run(verbose=args.verbose, as_json=args.json)
     if os.path.exists(os.path.expanduser("~/Library/Application Support/Mint/profile-memory")) and not args.say:
         _memory_profile()
 
@@ -486,17 +525,16 @@ def main() -> int:
         stay), the last days' minutes, the search index; the brief before calendar meetings when turned on."""
         time.sleep(60)
         log = logging.getLogger("mint.tools.meetings")
-        from mint.tools import meeting_context
         from mint.core import prefs
+        from mint.tools import meeting_context
         try:
-            if prefs.get("meeting_brief"):
+            if prefs.get("meeting_brief"):       # (it rests by itself while Mint Meetings is off)
                 meeting_context.start_watch()
         except Exception:
             log.exception("meeting brief")
         while True:
             try:
-                from mint.tools import meeting_window
-                from mint.tools import minutes
+                from mint.tools import meeting_window, minutes
                 steps = ((meeting_window, "sweep"), (minutes, "update_recent"), (meeting_context, "reindex_all"))
             except Exception:
                 log.exception("meetings upkeep")
@@ -509,6 +547,26 @@ def main() -> int:
             time.sleep(24 * 3600)
     if not args.text:
         threading.Thread(target=meetings_upkeep, name="meetings-upkeep", daemon=True).start()
+
+    def fetch_addons() -> None:
+        """What this user relies on but the app doesn't carry (the voice lock's model, the Claude add-on): got
+        quietly after an update or on a new Mac. Nothing runs when all of it is there."""
+        time.sleep(10)
+        try:
+            from mint.core import extras
+            extras.fetch_in_background(*extras.needed())
+        except Exception:
+            logging.getLogger("mint.core.extras").exception("fetching add-ons")
+    threading.Thread(target=fetch_addons, name="fetch-addons", daemon=True).start()
+
+    def tidy_old_files() -> None:
+        time.sleep(90)
+        try:
+            from mint.core import housekeeping
+            housekeeping.run()
+        except Exception:
+            logging.getLogger("mint.core.housekeeping").exception("removing old files")
+    threading.Thread(target=tidy_old_files, name="old-files", daemon=True).start()
 
     from mint.tools import fastinput
     if not args.text and not fastinput.has_accessibility():
@@ -535,11 +593,10 @@ def main() -> int:
 
     # With the menu bar and HUD, Cocoa owns the main thread (it will run nowhere
     # else) and the session runs on a worker thread beside it.
-    from mint.ui import presence as ui
-
     # Started by Mint Ear (Mint.app)? Take the hand-over first: it holds what the
     # microphone heard while this app was not loaded (mint/app/ear.py).
     from mint.app import ear
+    from mint.ui import presence as ui
     ear_link = ear.connect()
     presence = ui.Presence(wake_word=args.wake_word, hands_free=hands_free,
                            show_hud=not args.no_hud,
@@ -583,6 +640,7 @@ def main() -> int:
     presence.on("dismiss", in_session(dismiss))
     presence.on("sleep", in_session(dismiss))     # the moon button and "Go to sleep"
     presence.on("stop", in_session(lambda: mint.stop_everything("button")))
+    presence.on("stop_all", in_session(lambda: stop_all(mint)))     # the menu's Stop: screen work, jobs and speech
     presence.on("new_session", in_session(lambda: mint.new_session("button")))
 
     async def compact():
@@ -591,17 +649,42 @@ def main() -> int:
             presence.chat_note(result)
     presence.on("compact", in_session(compact))
 
-    from mint.core import prefs
+    from mint.core import parts, prefs
 
     def setting_changed(key, value):
         if key == "mic":
-            mint.set_paused(not value)
-        elif key == "voice":
-            mint.set_voice(bool(value))
+            mint.set_paused(not prefs.hears())
+        elif key == "voice_on":
+            mint.set_paused(not prefs.hears())
+            mint.set_voice(prefs.speaks())
             presence.refresh()
-        elif key in ("shortcuts", "file_actions_on"):
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(presence.register_shortcuts)      # (the talk keys are the voice's)
+            revoice_later()                           # (the model is told whether the user talks or types)
+            if not prefs.voice():
+                presence.fire("talk_release")         # (the talk keys held right now: nobody sees them let go)
+            if prefs.voice():
+                mint.refresh_voice_lock()             # (left alone while it was off)
+                threading.Thread(target=own_wake_word, daemon=True, name="wake-word-for-name").start()
+        elif key == "assistant_on":
+            if value is False and power.can_restart():
+                power.restart("Notch and chat was switched off", code=power.SWITCHED_CODE)
+            elif value is False:                 # run from a terminal: nobody is there to open Settings again
+                power.quit_fully(reason="Notch and chat was switched off")
+        elif key == "voice":
+            mint.set_voice(prefs.speaks())
+            presence.refresh()
+        elif key == "shortcuts" or key in parts.SWITCHED.values() or key == parts.PREF:
             from PyObjCTools import AppHelper
             AppHelper.callAfter(presence.register_shortcuts)
+            if key in (parts.SWITCHED["clipboard"], parts.PREF):        # (installed by itself: its switch may be on already)
+                from mint.tools import clipboard as clip_tools
+                clip_tools.switched()
+            if key == parts.SWITCHED["meetings"] and not value:
+                from mint.tools import meetings
+                threading.Thread(target=meetings.switched_off, daemon=True, name="meetings-off").start()
+        elif key.startswith("clipboard_") and "mint.tools.clipboard" in sys.modules:
+            sys.modules["mint.tools.clipboard"].rule_changed(key)
         elif key == "listen_while_working":
             mint.listen_while_working = bool(value)
         elif key in ("voice_lock", "wake_phrase", "wake_models", "quiet_while_waiting", "wake_sensitivity"):
@@ -612,7 +695,7 @@ def main() -> int:
             mint.apply_audio_settings()
         elif key == "assistant_name":
             rename_later()
-        elif key in ("voice_name", "speaking_style", "reply_language", "personality"):
+        elif key in RECONNECT_KEYS:
             revoice_later()                   # applies at a reconnect, once Mint is quiet
 
     # A new voice or speaking style (Settings, or set_voice): once the typing
@@ -642,11 +725,19 @@ def main() -> int:
         rename_timer[0].start()
 
     def rename_now():
+        print(f"  [assistant renamed: {prefs.name()}]", flush=True)
+        presence.refresh()
+        own_wake_word()
+        mint.refresh_voice_lock()           # reloads the wake model for the name
+        restart = getattr(mint, "new_session", None)
+        if restart is not None and mint.loop is not None:
+            asyncio.run_coroutine_threadsafe(restart("rename"), mint.loop)
+
+    def own_wake_word():
+        """Build "Hey <name>" if there is none yet. (Not while voice is off: when it goes on.)"""
         from mint.voice import wake
         name = prefs.name()
-        print(f"  [assistant renamed: {name}]", flush=True)
-        presence.refresh()
-        if not wake.ready(name):
+        if prefs.voice() and not wake.ready(name):
             presence.action(f"Setting up “Hey {name}”…")
             try:
                 report = wake.train_name(name, progress=presence.action)
@@ -659,13 +750,10 @@ def main() -> int:
             except Exception as error:
                 print(f"  [could not set up 'Hey {name}': {error}; 'Hey Mint' still works]", flush=True)
                 presence.action(f"Could not set up “Hey {name}” - “Hey Mint” still works")
-        mint.refresh_voice_lock()           # reloads the wake model for the name
-        restart = getattr(mint, "new_session", None)
-        if restart is not None and mint.loop is not None:
-            asyncio.run_coroutine_threadsafe(restart("rename"), mint.loop)
+            mint.refresh_voice_lock()
 
     prefs.on_change(setting_changed)
-    if not prefs.get("mic"):
+    if not prefs.hears():
         mint.set_paused(True)
 
     def train_voice(plain: bool = False):
@@ -673,6 +761,7 @@ def main() -> int:
         voiceprint, recorded through the plain microphone (no echo cancellation) - Mint then waits for "Hey Mint"
         on the plain mic with the voice lock still on (voicelock.plain)."""
         from PyObjCTools import AppHelper
+
         from mint.voice import enroll
 
         if mint.enroller is not None:
@@ -683,8 +772,10 @@ def main() -> int:
             presence.action(f"{busy_with} is using the microphone - end the call, then train your voice")
             print(f"  [voice training not started: {busy_with} is using the microphone]", flush=True)
             return
-        if not prefs.get("mic"):
-            prefs.set("mic", True)              # enrolment needs the microphone
+        if not prefs.hears():
+            prefs.hear_again()                  # enrolment needs the microphone
+        from mint.core import extras
+        extras.fetch_in_background(extras.VOICE_MODEL)      # ready by the time the sentences are read
         # Record through the microphone this voiceprint will be checked on: echo cancellation (on speakers) for the
         # usual one, the plain mic for the low-power one - a voiceprint checked through the other mic turned the
         # user away (7-8 Oct).
@@ -738,7 +829,7 @@ def main() -> int:
             return
         mint.refresh_voice_lock()           # also reloads the wake word: back to the general model
         try:
-            from mint.tools import meeting_voices        # the voices Mint learned from meetings go too
+            from mint.tools import meeting_voices  # the voices Mint learned from meetings go too
             meeting_voices.forget_all()
         except Exception:
             logging.getLogger("mint.tools.meetings").exception("forgetting meeting voices")
@@ -750,9 +841,18 @@ def main() -> int:
     def open_settings(page=None, anchor=""):    # page: a Settings page key ("accounts"...), else the last one;
                                                 # anchor: a part of that page to scroll to ("telegram")
         from PyObjCTools import AppHelper
+
         from mint.ui.settings import SettingsWindow
 
         def show():
+            if not page:
+                prefs.check_file()                      # (Lite may just have written settings_goto)
+            if page == "notch_board" or not page and prefs.get("settings_goto") == "notch_board":
+                from mint.ui import notch_studio        # "Customize your notch" is a window of its own
+                if not page:
+                    prefs.set("settings_goto", "")
+                notch_studio.open_studio()
+                return
             if settings_window[0] is None:
                 settings_window[0] = SettingsWindow({
                     "train_voice": lambda: presence.fire("train_voice"),
@@ -765,7 +865,7 @@ def main() -> int:
                                              + getattr(mint.audio, "status", "")),
                     "mic_test": lambda on_level, on_done: __import__("mint.voice.mictest", fromlist=["run"]).run(
                         mint, on_level, on_done),
-                    "mic_on": lambda: prefs.set("mic", True),
+                    "mic_on": prefs.hear_again,
                 })
             settings_window[0].show(page)
             if anchor:
@@ -773,7 +873,7 @@ def main() -> int:
         AppHelper.callAfter(show)
 
     presence.on("open_settings", open_settings)
-    from mint.tools import setup_guide               # "connect Telegram": Settings at Telegram (setup_guide.open_setup)
+    from mint.tools import setup_guide  # "connect Telegram": Settings at Telegram (setup_guide.open_setup)
     setup_guide.set_opener(lambda page, anchor="": presence.fire("open_settings", page, anchor))
 
     # Meeting notes from the menu bar: one click starts a silent recording of the call and your mic.
@@ -815,7 +915,8 @@ def main() -> int:
             alert = AppKit.NSAlert.alloc().init()
             alert.setMessageText_("Forget your conversations and what Mint remembers?")
             alert.setInformativeText_("This deletes everything you and Mint said on this Mac, its search index, "
-                                      "Mint's notes, and the facts it remembered about you. Your settings, skills and "
+                                      "Mint's notes, the facts it remembered about you and the screen steps it kept to "
+                                      "repeat. Your settings, skills and "
                                       "voice training stay. This can't be undone.")
             alert.addButtonWithTitle_("Forget")
             alert.addButtonWithTitle_("Cancel")
@@ -866,9 +967,11 @@ def main() -> int:
                 "local.mint.debug", None, NSOperationQueue.mainQueue(), debug))
 
     observers: list = []
+    from mint.core import pools
+    pools.install_thread_pools()            # before the session's threads start
 
     def worker():
-        loop = asyncio.new_event_loop()
+        loop = pools.new_event_loop()       # it looks at windows and apps all day: what that leaves is freed each pass
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(mint.run())
@@ -910,6 +1013,13 @@ def main() -> int:
         if ear_link is not None:
             ear_link.send("READY")
         reason = ear_link.reason if ear_link is not None else os.environ.get("MINT_EAR_REASON", "")
+        peek_if_hidden(reason, getattr(presence, "hud", None))
+        try:
+            from mint.ui import notch as notch_ui
+            if notch_ui.enabled():
+                hover_start(reason, notch_ui.notch)
+        except Exception:
+            logging.getLogger("mint").debug("hover start", exc_info=True)
         if reason == "console" and not files_waiting:
             presence.fire("console")
         elif reason == "settings":
@@ -923,7 +1033,8 @@ def main() -> int:
         observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
             "local.mint.open", "talk", __import__("Foundation").NSOperationQueue.mainQueue(),
             lambda _note: presence.fire("wake")))
-        for what, action in (("console", "console_open"), ("sleep", "sleep")):       # the icon's "Open chat…" / "Go to sleep"
+        for what, action in (("console", "console_open"), ("sleep", "sleep"),        # the icon's "Open chat" / "Go to sleep"
+                             ("stop", "stop_all"), ("answer", "answer"), ("result", "result")):
             observers.append(NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
                 "local.mint.open", what, __import__("Foundation").NSOperationQueue.mainQueue(),
                 lambda _note, action=action: presence.fire(action)))
@@ -941,7 +1052,7 @@ def main() -> int:
         # First run: the welcome window (name, voice, permissions, shortcuts, a tour).
         # Later runs still ask for Accessibility once if it is missing, like macOS apps do.
         from mint.ui import onboarding
-        if onboarding.needed():
+        if onboarding.due():
             onboarding.resume()
         elif not fastinput.has_accessibility():
             fastinput.request_accessibility()
@@ -965,6 +1076,11 @@ def main() -> int:
         except Exception:
             logging.getLogger("mint").exception("pending opens")
         lite_client.write_mint_pid()
+        try:
+            from mint.app import use_server
+            use_server.start()                  # other AI apps' jobs: a socket, refused until the user turns it on
+        except Exception:
+            logging.getLogger("mint").exception("the socket for other apps")
         # Last: the main thread's heartbeat for Mint.app's watchdog (a hung Mint is restarted, its
         # stack logged) - see ear.py.
         from mint.app import ear

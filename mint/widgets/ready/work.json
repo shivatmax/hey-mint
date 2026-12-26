@@ -1,0 +1,28 @@
+{
+ "name": "Work",
+ "about": "Meetings, to-dos and your windows.",
+ "cols": 5,
+ "rows": 2,
+ "items": [
+  {
+   "w": "calendar",
+   "size": "2x2"
+  },
+  {
+   "w": "reminders",
+   "size": "2x1"
+  },
+  {
+   "w": "clock",
+   "size": "1x1"
+  },
+  {
+   "w": "windows",
+   "size": "2x1"
+  },
+  {
+   "w": "timer",
+   "size": "1x1"
+  }
+ ]
+}

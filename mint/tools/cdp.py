@@ -29,7 +29,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from mint.core import config
+from mint.core import config, logs
 
 log = logging.getLogger("mint.tools.cdp")
 
@@ -38,6 +38,9 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 USER_CHROME = Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
 WINDOW = (1280, 860)
 IDLE_QUIT = 10 * 60          # Mint's own Chrome quits after this long with no task (memory back)
+# Added to the command line of Mint's own Chrome. Empty in the app (its profile keeps its sign-ins in the Keychain);
+# the tests set --use-mock-keychain, so a test's Chrome never asks the Keychain (tests/system_guard.py).
+EXTRA_FLAGS: list[str] = []
 
 
 class CDPError(Exception):
@@ -227,6 +230,7 @@ def chrome_window_titles() -> list[str]:
     """The titles of the user's Chrome windows, as macOS shows them (they carry the profile name)."""
     try:
         from AppKit import NSRunningApplication
+
         from mint.screen import axkit
         apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.google.Chrome")
         titles = []
@@ -333,7 +337,7 @@ def _start_bridge(wait: float = 6.0) -> bool:
     package = __name__.rsplit(".", 1)[0]
     log_path = config.PROJECT_ROOT / "chrome-bridge.log"
     try:
-        with open(log_path, "ab") as out:
+        with logs.open_capped(log_path) as out:
             sp.Popen([sys.executable, "-m", f"{package}.chrome_bridge"], stdin=sp.DEVNULL, stdout=out,
                      stderr=out, start_new_session=True, close_fds=True,
                      env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
@@ -589,7 +593,7 @@ def _launch_own(headless: bool) -> Browser:
     args = [path, f"--user-data-dir={PROFILE}", "--no-first-run", "--no-default-browser-check", "--lang=en-US",
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
             "--disable-backgrounding-occluded-windows", "--disable-features=Translate,MediaRouter",
-            "--password-store=basic", f"--window-size={width},{height}"]
+            "--password-store=basic", f"--window-size={width},{height}", *EXTRA_FLAGS]
     if headless:
         args.append("--headless=new")
     elif os.environ.get("MINT_WEB_WINDOW_POS"):           # tests: a real window, placed off screen
@@ -768,7 +772,10 @@ def _attach_user_chrome() -> Browser:
         raise ConsentNeeded(SETUP_STEPS, "toggle")
     if state != "ready":
         raise ConsentNeeded(MESSAGES.get(state, MESSAGES["closed"]), state)
-    port, path = _active_port()
+    found = _active_port()
+    if found is None:                                     # Chrome quit since the look above
+        raise ConsentNeeded(MESSAGES["closed"], "closed")
+    port, path = found
     url = f"ws://127.0.0.1:{port}{path}"
     if _start_bridge():
         try:

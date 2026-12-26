@@ -1,0 +1,36 @@
+{
+ "name": "At home",
+ "about": "The weather, music and a glass of water.",
+ "cols": 4,
+ "rows": 2,
+ "items": [
+  {
+   "w": "weather",
+   "size": "2x1"
+  },
+  {
+   "w": "music",
+   "size": "2x1"
+  },
+  {
+   "w": "counter",
+   "size": "1x1"
+  },
+  {
+   "w": "battery",
+   "size": "1x1"
+  },
+  {
+   "w": "switches",
+   "size": "2x1",
+   "set": {
+    "which": [
+     "dark_mode",
+     "night_shift",
+     "mute",
+     "keep_awake"
+    ]
+   }
+  }
+ ]
+}

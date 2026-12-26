@@ -20,6 +20,7 @@ import logging
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -178,7 +179,14 @@ def quit_fully(*_args, reason: str = "") -> None:
     threading.Thread(target=_shutdown, args=(reason,), name="mint-quit", daemon=True).start()
 
 
+SWITCHED_CODE = 79     # "Notch and chat" was switched on or off: Mint.app starts what is wanted now, onto Settings (main.swift)
 RESTART_CODE = 76      # Mint.app (the Ear) starts Mint again at once (the same code as notch.RESTART_CODE)
+
+
+def putting_in() -> bool:
+    """An update is being put in: nothing else may end this process (updater.putting_in)."""
+    updater = sys.modules.get("mint.app.updater")
+    return updater is not None and updater.putting_in()
 
 
 def can_restart() -> bool:
@@ -187,15 +195,22 @@ def can_restart() -> bool:
     return ear.managed()
 
 
-def restart(reason: str = "") -> str:
+def restart(reason: str = "", code: int = RESTART_CODE) -> str:
     """Start Mint again (Settings, the menu): the same clean-up as quitting - the conversation is
-    still folded into memory - then exit with RESTART_CODE, and Mint.app starts it again. Any
+    still folded into memory - then exit with `code` (RESTART_CODE), and Mint.app starts it again. Any
     thread. If Mint is too stuck to get here, Mint.app's own "Restart Mint" (its menu-bar item
     while Mint doesn't respond, or ⌃⌥⌘M) does it from outside."""
     if not can_restart():
         return "Mint isn't running from Mint.app, so nothing would start it again: quit it and start it yourself."
     if _quitting.is_set():
         return "Already quitting."
+    if putting_in():                           # it quits by itself, and the new Mint opens; if that fails, now
+        def later() -> None:
+            while putting_in():
+                time.sleep(0.5)
+            restart(reason, code)
+        threading.Thread(target=later, name="mint-restart-later", daemon=True).start()
+        return "Installing the update - Mint restarts with it."
     _quitting.set()
 
     def run() -> None:
@@ -217,7 +232,7 @@ def restart(reason: str = "") -> str:
         AppHelper.callAfter(save)
         done.wait(10.0)                        # a stuck main thread can't save: go anyway
         logging.shutdown()
-        os._exit(RESTART_CODE)
+        os._exit(code)
     threading.Thread(target=run, name="mint-restart", daemon=True).start()
     return "Restarting Mint - back in a few seconds."
 

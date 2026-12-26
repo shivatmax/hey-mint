@@ -75,6 +75,11 @@ def _failed(out: str, app: str) -> str:
     return "FAILED: " + skills._automation_hint(re.sub(r"^(FAILED:\s*)+", "", str(out)), app)
 
 
+def _not_changed(out: str, app: str) -> str:
+    """_failed for a script that changes something: no answer in time is not a failure (see everyday)."""
+    return skills._not_changed(re.sub(r"^(FAILED:\s*)+", "", str(out)), app)
+
+
 def _request() -> str:
     try:
         from mint.app import live
@@ -312,8 +317,9 @@ def _pick_folder(folders: list[dict], wanted: str) -> dict | None:
     return next((f for f in live if f["name"] == real), None) if real else None
 
 
-def _find_note(note: str, folder: str = "") -> tuple[dict | None, str]:
-    """The note the user means (not in Recently Deleted), or a sentence saying why not."""
+def _find_note(note: str, folder: str = "", change: bool = False) -> tuple[dict | None, str]:
+    """The note the user means (not in Recently Deleted), or a sentence saying why not. `change`: two notes with
+    that very title are a question, never the first of them."""
     rows, problem = _catalog()
     if rows is None:
         return None, problem
@@ -338,6 +344,14 @@ def _find_note(note: str, folder: str = "") -> tuple[dict | None, str]:
     if len(hits) > 1 and not exact:
         names = [f"'{rows[i]['name']}' ({rows[i]['folder']})" for i in hits[:6]]
         return None, f"More than one note matches '{note}': {', '.join(names)}. Ask the user which one."
+    if len(hits) > 1 and change:
+        folders = list(dict.fromkeys(rows[i]["folder"] for i in hits))
+        name = rows[hits[0]]["name"]
+        if len(folders) > 1:
+            return None, (f"NOT DONE: {len(hits)} notes are called '{name}', in the folders {', '.join(folders)}. Ask the "
+                          "user which folder's note they mean.")
+        return None, (f"NOT DONE: {len(hits)} notes in '{folders[0]}' are called '{name}' and Mint can't tell which is "
+                      "meant. Ask the user to rename one, or to do it in Notes.")
     return rows[hits[0]], ""
 
 
@@ -375,7 +389,7 @@ tell application "Notes"
     return (name of n) & "{F}" & (plaintext of n)
 end tell""")
     if not ok:
-        return False, _failed(out, "Notes"), ""
+        return False, _not_changed(out, "Notes"), ""
     name, _, text = out.partition(F)
     return True, name, text
 
@@ -437,7 +451,7 @@ tell application "Notes"
     return "OK{F}" & was
 end tell""")
     if not ok:
-        return _failed(out, "Notes")
+        return _not_changed(out, "Notes")
     if out == "GONE":
         return f"FAILED: the note '{title}' isn't in Notes any more (Recently Deleted empties after 30 days)."
     if out == "NOFOLDER":
@@ -642,7 +656,7 @@ def _change_note(note: str, folder: str, change, summary: str, check=None) -> tu
     """Read the note, change its body with `change(body) -> (new body, problem)`, write it, verify
     (`check(plain text after, name after) -> problem`), and keep the old body for undo.
     -> (problem or "", the note's name before the change)."""
-    row, problem = _find_note(note, folder)
+    row, problem = _find_note(note, folder, change=True)
     if row is None:
         return problem, ""
     got, problem = _note_get(row["id"])
@@ -724,7 +738,7 @@ def notes_rename(note: str, title: str, folder: str = "") -> str:
 def notes_move(note: str, folder: str, create_folder: bool = False) -> str:
     if not str(folder or "").strip():
         return "Move it to which folder?"
-    row, problem = _find_note(note)
+    row, problem = _find_note(note, change=True)
     if row is None:
         return problem
     folders, problem = _note_folders()
@@ -740,7 +754,7 @@ def notes_move(note: str, folder: str, create_folder: bool = False) -> str:
         ok, out = _osa(f'tell application "Notes"\nset f to make new folder with properties {{name:{_q(label)}}}\n'
                        f'return id of f\nend tell')
         if not ok:
-            return _failed(out, "Notes")
+            return _not_changed(out, "Notes")
         target = {"id": out.strip(), "name": label}
     if target["id"] == row["folder_id"]:
         return f"'{row['name']}' is already in '{target['name']}'."
@@ -752,7 +766,7 @@ tell application "Notes"
     return item 1 of ids
 end tell""")
     if not ok:
-        return _failed(out, "Notes")
+        return _not_changed(out, "Notes")
     now_id = out.strip() or row["id"]
     undo.record("note_move", f"moving the note '{row['name']}' to '{target['name']}'",
                 {"kind": "note_move", "id": now_id, "title": row["name"], "folder_id": row["folder_id"],
@@ -763,7 +777,7 @@ end tell""")
 def notes_delete(note: str, folder: str = "") -> str:
     if not _asked_to_delete():
         return _not_asked(f"the note '{note}'")
-    row, problem = _find_note(note, folder)
+    row, problem = _find_note(note, folder, change=True)
     if row is None:
         return problem
     ok, out = _osa(f"""
@@ -782,7 +796,7 @@ tell application "Notes"
     return out
 end tell""")
     if not ok:
-        return _failed(out, "Notes")
+        return _not_changed(out, "Notes")
     undo.record("note_delete", f"deleting the note '{row['name']}'",
                 {"kind": "note_move", "id": out.strip() or row["id"], "title": row["name"],
                  "folder_id": row["folder_id"], "folder": row["folder"], "was_deleted": True})
@@ -849,7 +863,8 @@ def _reminder_store():
     return skills._event_store(EventKit.EKEntityTypeReminder)
 
 
-def _fetch(store, predicate) -> list:
+def _fetch(store, predicate, sure: bool = False) -> list:
+    """sure: a TimeoutError when Reminders doesn't answer, not an empty list."""
     done, found = threading.Event(), []
 
     def got(items):
@@ -857,7 +872,8 @@ def _fetch(store, predicate) -> list:
         done.set()
 
     store.fetchRemindersMatchingPredicate_completion_(predicate, got)
-    done.wait(20)
+    if not done.wait(20) and sure:
+        raise TimeoutError("Reminders doesn't answer")
     return found
 
 
@@ -897,7 +913,8 @@ def _reminder_snapshot(item) -> dict:
 def _set_due(item, when: dt.datetime | None, date_only: bool = False, alarms: list[str] | None = None) -> None:
     import EventKit
     for alarm in list(item.alarms() or []):
-        item.removeAlarm_(alarm)
+        if alarm.structuredLocation() is None:          # "when I get home" is not about the date
+            item.removeAlarm_(alarm)
     if when is None:
         item.setDueDateComponents_(None)
         return
@@ -957,8 +974,8 @@ def _list_named(store, name: str) -> tuple[object | None, str]:
     return lists[titles.index(real)], ""
 
 
-def _open_items(store, calendars) -> list:
-    return _fetch(store, store.predicateForIncompleteRemindersWithDueDateStarting_ending_calendars_(None, None, calendars))
+def _open_items(store, calendars, sure: bool = False) -> list:
+    return _fetch(store, store.predicateForIncompleteRemindersWithDueDateStarting_ending_calendars_(None, None, calendars), sure)
 
 
 def _done_items(store, calendars, days: int = 60) -> list:
@@ -1672,7 +1689,7 @@ def safari_tool(args: dict) -> str:
         ok, out = _osa(f'tell application "Safari" to add reading list item {_q(url)}'
                        + (f" with title {_q(title)}" if title else ""))
         if not ok:
-            return _failed(out, "Safari")
+            return _not_changed(out, "Safari")
         undo.record("safari", f"adding '{title or url}' to Safari's Reading List", None,
                     "Safari can't remove Reading List items by script; right-click it in the Reading List > Remove Item.")
         return f"Added '{title or url}' to Safari's Reading List."
@@ -1787,7 +1804,7 @@ end tell""", timeout=300)
             if not any(folder.iterdir()):
                 folder.rmdir()
             if not ok:
-                return _failed(out, "Photos")
+                return _not_changed(out, "Photos")
             return f"No photos from {label}." if out.strip() == "0" else "FAILED: Photos exported nothing."
         undo.record("photos", f"exporting {len(files)} photos to {folder.name}",
                     {"kind": "file_trash", "path": str(folder), "mtime": folder.stat().st_mtime})
@@ -1933,7 +1950,7 @@ tell application "Numbers"
 end tell"""
     ok, out = _osa(script, timeout=120)
     if not ok:
-        return _failed(out, app)
+        return _not_changed(out, app)
     for _ in range(20):
         if target.exists():
             break

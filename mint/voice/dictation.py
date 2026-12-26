@@ -21,13 +21,16 @@ The island shows it: a waveform while you talk, "Writing…", then "✓ Pasted".
 from __future__ import annotations
 
 import io
+import itertools
 import json
-import os
 import logging
+import os
 import threading
 import time
 import wave
 from pathlib import Path
+
+from mint.core import nudge
 
 log = logging.getLogger("mint.voice.dictation")
 
@@ -41,6 +44,26 @@ _lock = threading.RLock()
 _state: dict = {"mode": "idle"}        # idle | recording | writing | done | failed
 _levels: list[float] = []
 RING_SECONDS = 0.5                     # what the mic heard just before the key went down
+ENGINE_QUIET = 0.8                     # no frame from Mint's engine this long: it has stopped (every 0.1 s running)
+ENGINE_SILENT = 5.0                    # nothing but zeros this long after real sound: it is not hearing (a pause
+                                       # can be exact zeros with voice processing)
+
+
+class _Plain(bytes):
+    """A piece from the plain microphone: much quieter than Mint's processed stream, so levelled on its own."""
+
+
+def _levelled(chunks: list[bytes]) -> bytes:
+    """The pieces joined, the plain mic's brought up to a speaking level (Mint's own are left as they are)."""
+    mixed = any(not isinstance(c, _Plain) for c in chunks)
+    parts = []
+    for plain, run in itertools.groupby(chunks, key=lambda c: isinstance(c, _Plain)):
+        pcm = b"".join(run)
+        if plain:
+            # Next to Mint's stream the gain stays modest (raw is ~6x quieter): a stretch of bare room is not speech.
+            pcm = level_up(pcm, MIXED_GAIN) if mixed else level_up(pcm)
+        parts.append(pcm)
+    return b"".join(parts)
 
 
 class Capture:
@@ -56,6 +79,7 @@ class Capture:
         self.on = False
         self.chunks: list[bytes] = []
         self.real_at = 0.0                 # last real (not all-zero) frame from Mint's engine
+        self.frame_at = 0.0                # last frame of any kind from it
         self.stream = None
         self.began = 0.0
         self.lock = threading.RLock()
@@ -78,11 +102,13 @@ class Capture:
         with self.lock:
             if self.on:
                 return False
-            self.on, self.stream, self.real_at = True, None, 0.0
+            self.on, self.stream, self.real_at, self.frame_at = True, None, 0.0, 0.0
+            self._waiting, self._plain_at = [], 0.0    # engine frames heard while the plain mic still had the hold
             self.used_plain, self.mic_error = False, ""
             self.gen = getattr(self, "gen", 0) + 1     # a plain-mic thread from an earlier hold stops feeding
-            self.began = time.monotonic()
-            self.chunks = list(_ring)
+            self.began, self.began_wall = time.monotonic(), time.time()
+            # (an engine that stopped leaves its last half second behind, from before the mic was turned off)
+            self.chunks = list(_ring) if self.began - _ring_at[0] < ENGINE_QUIET else []
             self._bytes = sum(map(len, self.chunks))
         self._changed(True)
         threading.Thread(target=self._plain_mic_if_needed, args=(self.gen,), daemon=True,
@@ -94,54 +120,94 @@ class Capture:
             if not self.on:
                 return
             if not plain:
-                if self.stream is not None or not any(pcm):
-                    return                 # the plain mic took over, or the engine is still starting (zeros)
+                self.frame_at = time.monotonic()
+                if not any(pcm):
+                    return                 # the engine is still starting (zeros)
                 self.real_at = time.monotonic()
-            # At most MAX_SECONDS: a key stuck down (or a lost key-up) filled memory without end and kept Mint deaf
-            # (audit, Dec 2026). Full, the capture stops itself - what it holds stays for end() - so Mint's stream
-            # goes back to Mint and a plain microphone opened for it closes.
-            limit = int(MAX_SECONDS * RATE) * 2
-            room = limit - self._bytes
-            if room > 0:
-                piece = pcm[:room - room % 2]
-                self.chunks.append(piece)
-                self._bytes += len(piece)
-            if self._bytes < limit:
+                if self.stream is not None:
+                    self._waiting.append((self.real_at, pcm))    # added when the plain mic's thread hands over
+                    return
+            else:
+                self._plain_at = time.monotonic()
+                pcm = _Plain(pcm)
+            if not self._add(pcm):
                 return
-            self.on = False
             hook = self.on_full
         self._changed(False)
         log.info("%s: stopped at %.0f s (the most a capture keeps)", self.name, MAX_SECONDS)
         if hook is not None:
             threading.Thread(target=hook, daemon=True, name=f"{self.name}-full").start()
 
+    def _add(self, pcm: bytes) -> bool:
+        """(Under the lock.) Keep a piece. -> the capture is now full, and off."""
+        # At most MAX_SECONDS: a key stuck down (or a lost key-up) filled memory without end and kept Mint deaf
+        # (audit, Dec 2026). Full, the capture stops itself - what it holds stays for end() - so Mint's stream
+        # goes back to Mint and a plain microphone opened for it closes.
+        limit = int(MAX_SECONDS * RATE) * 2
+        room = limit - self._bytes
+        if room > 0:
+            piece = pcm if len(pcm) <= room else type(pcm)(pcm[:room - room % 2])
+            self.chunks.append(piece)
+            self._bytes += len(piece)
+        if self._bytes < limit:
+            return False
+        self.on = False
+        return True
+
+    def _take_over(self) -> None:
+        """(Under the lock.) The plain mic is done: the frames Mint's engine sent meanwhile follow it, and the stretch
+        both heard is cut from the plain mic's end."""
+        waiting, self._waiting = getattr(self, "_waiting", []), []
+        self.stream = None
+        if not waiting:
+            return
+        at, first = waiting[0]
+        twice = int(max(0.0, self._plain_at - (at - len(first) / 2 / RATE)) * RATE) * 2
+        while twice > 0 and self.chunks and isinstance(self.chunks[-1], _Plain):
+            last = self.chunks.pop()
+            self._bytes -= len(last)
+            if len(last) > twice:
+                self.chunks.append(_Plain(last[:-twice]))
+                self._bytes += len(last) - twice
+            twice -= len(last)
+        for _, pcm in waiting:
+            self._add(pcm)
+
+    def slept(self) -> bool:
+        """The Mac slept since this began: the wall clock ran on, the running clock did not."""
+        began = getattr(self, "began_wall", 0.0)
+        return bool(began) and (time.time() - began) - (time.monotonic() - self.began) > 2.0
+
     def end(self) -> bytes:
         with self.lock:
+            if getattr(self, "_waiting", None):
+                self._take_over()          # let go during the handover
             was_on, self.on = self.on, False
-            pcm, self.chunks, self._bytes = b"".join(self.chunks), [], 0
+            chunks, self.chunks, self._bytes = self.chunks, [], 0
         if was_on:
             self._changed(False)
-        if getattr(self, "used_plain", False):
-            pcm = level_up(pcm)            # the raw mic is quiet: a normal speaking level for the check and the model
-        return pcm
+        return _levelled(chunks)
 
     def peek(self, seconds: float) -> bytes:
         """A copy of the last `seconds` heard so far (the capture goes on) - for live previews only."""
         with self.lock:
-            data = b"".join(self.chunks)
-            plain = getattr(self, "used_plain", False)
-        data = data[-int(seconds * RATE) * 2:]
-        data = data[len(data) % 2:]
-        return level_up(data) if plain and data else data
+            chunks = list(self.chunks)
+        keep, size = [], int(seconds * RATE) * 2
+        while chunks and size > 0:
+            piece = chunks.pop()
+            if len(piece) > size:
+                piece = type(piece)(piece[-size:])
+            keep.append(piece)
+            size -= len(piece)
+        return _levelled(keep[::-1])
 
     def describe(self, pcm: bytes) -> str:
         """For the log: where the sound came from and how loud it was (a silent capture is otherwise a mystery)."""
-        import numpy as np
-        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768 if pcm else np.zeros(1, np.float32)
+        from mint.voice import loud
         source = (f"plain mic {self.device}".rstrip() if getattr(self, "used_plain", False)
                   else ("Mint's engine" if self.real_at else "none"))
-        return (f"source {source}, peak {float(np.abs(samples).max()):.3f}, "
-                f"rms {float(np.sqrt(np.mean(samples * samples))):.4f}{getattr(self, 'mic_error', '')}")
+        return (f"source {source}, peak {loud.peak(pcm):.3f}, "
+                f"rms {loud.level(pcm):.4f}{getattr(self, 'mic_error', '')}")
 
     def seconds(self) -> float:
         with self.lock:
@@ -155,9 +221,10 @@ class Capture:
         if gen is None:
             gen = getattr(self, "gen", 0)
         mine = lambda: self.on and getattr(self, "gen", 0) == gen    # noqa: E731 - this hold, still going
-        with self.lock:
-            if not mine() or self.real_at:
-                return                     # Mint's engine is feeding real sound
+        def engine_heard(since: float = 0.0) -> bool:      # real sound after `since`, and still coming
+            now = time.monotonic()
+            return (self.real_at > since and now - getattr(self, "frame_at", 0.0) < ENGINE_QUIET
+                    and now - self.real_at < ENGINE_SILENT)
         try:
             import pyaudio
         except Exception as error:
@@ -165,6 +232,12 @@ class Capture:
             return
         reopened = 0
         while True:
+            # Watched for the whole hold: with the mic off the engine rests a few seconds after a reply, and a
+            # rebuild or a pulled microphone stops it too - the rest of what was said was lost ("nothing heard").
+            while mine() and engine_heard():
+                time.sleep(0.1)
+            if not mine():
+                return
             audio = stream = None
             try:
                 audio = pyaudio.PyAudio()            # a fresh PortAudio each time: it lists the devices of now
@@ -176,18 +249,19 @@ class Capture:
                     audio.terminate()
                 return
             with self.lock:
-                if not mine() or self.real_at:
+                if not mine() or engine_heard():
                     stream.close()
                     audio.terminate()
-                    return
+                    continue
                 self.stream = stream
+                opened = time.monotonic()
                 self.used_plain = True
                 self.chunks = [c for c in self.chunks if any(c)]
                 self._bytes = sum(map(len, self.chunks))
             log.info("%s: plain microphone %s (Mint's audio engine is off or starting)", self.name, self.device)
             failed = None
             try:
-                while mine():
+                while mine() and not engine_heard(opened):
                     pcm = read()
                     if not mine():
                         break                      # let go (and maybe held again) during the read
@@ -205,6 +279,11 @@ class Capture:
                 except Exception:
                     pass
                 audio.terminate()
+            with self.lock:
+                if getattr(self, "gen", 0) == gen:
+                    self._take_over()              # Mint's engine records again (or the plain mic failed)
+            if failed is None and mine():
+                continue
             if failed is None or not mine() or reopened >= 2:
                 if failed is not None and mine():
                     self.mic_error = f", the microphone stopped: {failed}"
@@ -214,12 +293,11 @@ class Capture:
             time.sleep(0.15)
 
     def _tell_level(self, pcm: bytes) -> None:
-        import numpy as np
-        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
-        if samples.size:
+        from mint.voice import loud
+        if pcm:
             try:
                 # The raw mic is ~6x quieter than Mint's processed stream (level_up): the bars move as they do there.
-                self.on_level(min(1.0, float(np.sqrt(np.mean(samples * samples))) * 6))
+                self.on_level(min(1.0, loud.level(pcm) * 6))
             except Exception:
                 pass
 
@@ -232,8 +310,8 @@ def _plain_input(audio) -> dict:
     default = audio.get_default_input_device_info()
     want = ""
     try:
-        from mint.voice import devices as audio_devices
         from mint.core import prefs
+        from mint.voice import devices as audio_devices
         uid = str(prefs.get("input_device") or "")
         chosen = audio_devices.device_by_uid(uid) if uid else None
         if chosen is None:
@@ -260,7 +338,7 @@ def _open_plain(audio, pyaudio):
     MacBook's built-in mic is three raw capsules at 48 kHz; opened as 1 channel at 16 kHz it gave one capsule, so
     quiet that real speech counted as "nothing heard" (4 Dec: four tries in a row).
     -> (stream, read() -> 0.05 s of PCM, the device's name)."""
-    import numpy as np
+    from mint.voice import loud
     info = _plain_input(audio)
     name = str(info.get("name") or "")
     try:
@@ -274,14 +352,7 @@ def _open_plain(audio, pyaudio):
         return stream, lambda: stream.read(800, exception_on_overflow=False), name
 
     def read() -> bytes:
-        block = np.frombuffer(stream.read(rate // 20, exception_on_overflow=False), dtype=np.float32)
-        mono = block[: block.size - block.size % channels].reshape(-1, channels).mean(axis=1)
-        if rate % RATE == 0:
-            step = rate // RATE
-            mono = mono[: mono.size - mono.size % step].reshape(-1, step).mean(axis=1)
-        else:
-            mono = np.interp(np.arange(0, mono.size, rate / RATE), np.arange(mono.size), mono)
-        return (np.clip(mono, -1, 1) * 32767).astype(np.int16).tobytes()
+        return loud.mono(stream.read(rate // 20, exception_on_overflow=False), channels, rate, RATE)
     return stream, read, name
 
 
@@ -289,24 +360,15 @@ TARGET_LEVEL = 0.08                       # the loudness speech is brought to (r
 MAX_GAIN = 30.0
 
 
-def level_up(pcm: bytes) -> bytes:
+MIXED_GAIN = 6.0
+
+
+def level_up(pcm: bytes, most: float = 0.0) -> bytes:
     """A clip from the raw microphone at a normal speaking level: its speech (the loudest tenths of a second) is
     brought to TARGET_LEVEL, never more than MAX_GAIN, and never clipped. Silence stays silence (the relative
     check in _spoken still tells the room from words)."""
-    import numpy as np
-    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
-    if samples.size < 1600:
-        return pcm
-    frames = samples[: samples.size // 1600 * 1600].reshape(-1, 1600)
-    loud = np.sqrt(np.mean(frames * frames, axis=1))
-    speech = float(np.percentile(loud, 90))
-    peak = float(np.abs(samples).max())
-    if speech <= 1e-5 or peak <= 1e-5:
-        return pcm
-    gain = min(MAX_GAIN, TARGET_LEVEL / speech, 0.95 / peak)
-    if gain <= 1.0:
-        return pcm
-    return (np.clip(samples * gain, -1, 1) * 32767).astype(np.int16).tobytes()
+    from mint.voice import loud
+    return loud.brought_up(pcm, TARGET_LEVEL, most or MAX_GAIN)
 
 
 def tighten(pcm: bytes, longest: float = 0.6) -> bytes:
@@ -362,15 +424,15 @@ LEVEL_HOOK = None                       # Mint Lite: called with each frame's le
 
 
 def _level(pcm: bytes) -> None:
-    import numpy as np
+    from mint.voice import loud
     if LEVEL_HOOK is not None:
         try:
             LEVEL_HOOK()
         except Exception:
             pass
-    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+    now = loud.level(pcm)
     with _lock:
-        _levels.append(float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0)
+        _levels.append(now)
         del _levels[:-120]
 
 
@@ -422,7 +484,7 @@ def _picker_baseline() -> None:
 def prime() -> None:
     """The dictation key went down: record from now, quietly - it may still turn out to be a tap or a shortcut."""
     with _lock:
-        if _state.get("mode") in ("recording", "writing"):
+        if _state.get("mode") == "recording":
             return
     _picker_baseline()
     if _rec.begin():
@@ -445,14 +507,20 @@ def unprime() -> None:
 
 
 def start(hands_free: bool = False) -> None:
+    from mint.core import parts
+    if not parts.on("speech"):                         # (switched off while the key was going down)
+        unprime()
+        return
     with _lock:
-        if _state.get("mode") in ("recording", "writing"):
+        if _state.get("mode") == "recording":          # (the one before may still be being written: that goes on)
             return
         if not _rec.on:
             _levels.clear()
         _state.clear()
-        _state.update(mode="recording", started=time.time(), hands_free=hands_free, app=_front_app(),
+        _jobs[0] += 1
+        _state.update(job=_jobs[0], mode="recording", started=time.time(), hands_free=hands_free, app=_front_app(),
                       app_pid=_front_pid(), picker_before=_baseline[0] if time.time() - _baseline[1] < 3.0 else "fresh")
+        nudge.poke()
     if _state.get("picker_before") == "fresh":        # (no key-down just before: look now)
         _picker_baseline()
         _state["picker_before"] = _baseline[0]
@@ -466,11 +534,15 @@ def cancel() -> None:
         recording = _state.get("mode") == "recording"
         if recording:
             _state.update(mode="idle")
+            nudge.poke()
     _rec.end()
     if recording:
         _live_stop()
         _live_view("cancel")
         print(f"  {time.strftime('%H:%M:%S')} [dictation: cancelled]", flush=True)
+
+
+_handing = [0]                         # finish() on its way from "that was all" to having the words
 
 
 def finish() -> None:
@@ -479,18 +551,39 @@ def finish() -> None:
         if _state.get("mode") != "recording":
             return
         _state.update(mode="writing", stopped=time.time())
-    _live_stop()                       # previews end the instant the key is let go
-    _live_view("working")
-    pcm = _rec.end()
-    view_gen = _state.get("view_gen")
+        _handing[0] += 1
+        nudge.poke()
+    try:
+        _live_stop()                   # previews end the instant the key is let go
+        _live_view("working")
+        slept = getattr(_rec, "slept", bool)()  # held while the Mac slept: nobody waits for a paste any more
+        pcm = _rec.end()
+    finally:
+        with _lock:
+            _handing[0] -= 1
+    _state["slept"] = slept
+    job = dict(_state)                          # its own app, times and pill: a newer dictation may start meanwhile
+    before = _writer[0]
 
     def run():
-        _tls.view_gen = view_gen                # (this thread's calls belong to this dictation's pill)
+        _tls.job, _tls.view_gen = job, job.get("view_gen")
         try:
+            if before is not None:
+                before.join()                   # typed in the order they were said
             _write(pcm)
         finally:
-            _tls.view_gen = None
-    threading.Thread(target=run, daemon=True, name="dictation").start()
+            _tls.job = _tls.view_gen = None
+    _writer[0] = threading.Thread(target=run, daemon=True, name="dictation")
+    _writer[0].start()
+
+
+def _job() -> dict:
+    """The dictation this thread writes down."""
+    return getattr(_tls, "job", None) or _state
+
+
+_jobs = [0]
+_writer: list = [None]                          # the thread writing the newest dictation down
 
 
 _rec.on_full = finish          # full at MAX_SECONDS: written down and pasted as if the key had been let go
@@ -513,6 +606,15 @@ def tap() -> bool:
     if hands_free:
         finish()
     return hands_free
+
+
+def switched_off() -> None:
+    """Mint Dictation was switched off: what is being said is still typed, and a key that just went down records nothing."""
+    finish()
+    until = time.monotonic() + 1.0
+    while _handing[0] and time.monotonic() < until:        # (the key was let go at this very moment: those words first)
+        time.sleep(0.005)
+    unprime()
 
 
 def toggle() -> None:
@@ -561,6 +663,23 @@ def register(keys: dict, hot=None, guard=None):
     return hold
 
 
+def _tell(title: str, text: str) -> None:
+    from mint.tools import everyday
+    threading.Thread(target=everyday.notify, args=(title, text), daemon=True, name="dictation-note").start()
+
+
+def _elsewhere() -> bool:
+    """Must ⌘V wait? The user is already dictating again in another app, or the Mac slept in between: the words would
+    land where they were not said."""
+    job = _job()
+    if job.get("slept"):
+        return True
+    if job.get("job") == _state.get("job") or not job.get("app_pid"):
+        return False
+    front = _front_pid()
+    return bool(front) and front != job["app_pid"]
+
+
 def _end(mode: str, **extra) -> None:
     if mode == "failed":
         # One short reason line for EVERY failed dictation (some paths logged nothing: "Didn't catch that" left no
@@ -570,7 +689,20 @@ def _end(mode: str, **extra) -> None:
               f"{' (' + why + ')' if why else ''}]", flush=True)
     note = extra.pop("note", "")              # (carried to the pill, not kept in the state)
     with _lock:
-        _state.update(mode=mode, ended=time.time(), **extra)
+        newer = _job().get("job") != _state.get("job")
+        if not newer:
+            _state.update(mode=mode, ended=time.time(), **extra)
+            nudge.poke()
+    if newer:                                   # a newer dictation is on: its state and pill are not touched
+        if mode == "failed":
+            _tell("The dictation before this one wasn't written", str(extra.get("error") or ""))
+        elif mode == "done" and not extra.get("pasted", True):
+            if note == "copied":
+                _tell("The dictation before this one is on the clipboard", "Press ⌘V where you want it.")
+            else:
+                _tell("The dictation before this one wasn't pasted",
+                      "It is in Settings ▸ Mint apps ▸ Dictation ▸ Recent dictations." if _keep() else "Please say it again.")
+        return
     if mode == "done":
         _live_view("done", extra.get("text", ""), bool(extra.get("pasted", True)), *((note,) if note else ()))
     elif mode == "failed":
@@ -667,9 +799,8 @@ def _live_stop() -> None:
 
 def _preview_text(pcm: bytes) -> str | None:
     """Words in `pcm` for display: the local model + Handy's tidy-up only (no AI tidy, no Gemini)."""
-    from mint.voice import local_speech
     from mint.core import prefs
-    from mint.voice import speech_text
+    from mint.voice import local_speech, speech_text
     words = speech_text.words_from(prefs.get("dictation_words"))
     language = str(prefs.get("speech_language") or "auto")
     audio = pcm if len(pcm) >= PAD_TO * 2 else pcm + bytes(PAD_TO * 2 - len(pcm))
@@ -711,15 +842,12 @@ def _preview_gemini(pcm: bytes) -> str | None:
 def _new_speech(pcm: bytes, seconds: float) -> bool:
     """Is there speech in the last `seconds` of `pcm` (what came since the previous preview)? Loudness against the
     room heard in the whole window, so a quiet hold - or silence after the words - is not worth a model run."""
-    import numpy as np
-    samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
-    frames = samples[: samples.size // 1600 * 1600].reshape(-1, 1600)
-    if not frames.size:
+    from mint.voice import loud
+    levels = loud.levels(pcm, 1600)
+    if not levels:
         return False
-    loud = np.sqrt(np.mean(frames * frames, axis=1))
-    floor = float(np.percentile(loud, 10))
-    newest = loud[-max(1, int(seconds * 10)):]
-    return int((newest > max(0.015, min(floor * 3, 0.04))).sum()) >= 2
+    need = max(0.015, min(loud.percentile(levels, 10) * 3, 0.04))
+    return sum(one > need for one in levels[-max(1, int(seconds * 10)):]) >= 2
 
 
 def _live_loop(gen: int, mode: str = "local", view_gen=None) -> None:
@@ -802,14 +930,12 @@ def _wav(pcm: bytes) -> bytes:
 
 def _spoken(pcm: bytes) -> bool:
     """Was anything said? (A near-silent tap must not become made-up text.)"""
-    import numpy as np
-    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
-    if samples.size < RATE * 0.35:
+    from mint.voice import loud
+    if len(pcm) // 2 < RATE * 0.35:
         return False
-    frames = samples[: samples.size // 1600 * 1600].reshape(-1, 1600)
-    loud = np.sqrt(np.mean(frames * frames, axis=1))
-    floor = float(np.percentile(loud, 10))            # the room, between words
-    return int((loud > max(0.015, floor * 3)).sum()) >= 3
+    levels = loud.levels(pcm, 1600)
+    need = max(0.015, loud.percentile(levels, 10) * 3)     # over the room, between words
+    return sum(one > need for one in levels) >= 3
 
 
 _TIDY = """Rewrite this dictated text the way the speaker meant to write it, as {style}.
@@ -904,25 +1030,28 @@ def _outcome(result) -> str:
 
 
 def _paste(text: str, app_pid=None, before="state") -> str:
-    """-> PASTED; COPIED (the picker would not close / the app did not come back: the text is on the clipboard, ⌘V was
+    """-> PASTED; COPIED (the picker would not close / the app did not come back / _elsewhere: the text is on the clipboard, ⌘V was
     NOT pressed); FAILED (no Accessibility). `app_pid`: where to paste (default: the app the dictation began in);
     `before`: the picker snapshot from the start (default: the dictation's; None for a re-paste - no fn tap of ours)."""
     import AppKit
 
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
     if not fastinput.has_accessibility():
         return FAILED
     try:
         # A tap of fn can open the Emoji & Symbols picker, and the paste would land in its search field.
         from mint.voice import fn_key
-        pid = _state.get("app_pid") if app_pid is None else app_pid
-        snapshot = _state.get("picker_before") if before == "state" else before
-        stuck = fn_key.dismiss_picker(pid or None, before=snapshot) == fn_key.STUCK
+        pid = _job().get("app_pid") if app_pid is None else app_pid
+        snapshot = _job().get("picker_before") if before == "state" else before
+        closed = fn_key.dismiss_picker(pid or None, before=snapshot)
+        stuck = closed == fn_key.STUCK
+        if closed is not None:
+            fn_key.picker_seen()                       # our fn tap opened it: offer the one-click fix (asked at most daily)
     except Exception:
         log.debug("emoji picker guard", exc_info=True)
         stuck = True                                    # (unsure what is in front: never paste blind)
-    if stuck:
+    if stuck or (app_pid is None and _elsewhere()):
         # The picker won't close or the app didn't come back: ⌘V would land in the wrong place. Keep the text on the
         # clipboard (nothing is restored) and say so.
         try:
@@ -959,8 +1088,8 @@ def prefs_get(key: str):
 def engine() -> str:
     """Who writes dictation down: "local" (a speech model on this Mac, local_speech.py - Handy's engine) or
     "gemini". Setting dictation_engine: "auto" (default) = local once a model is downloaded, "local", "gemini"."""
-    from mint.voice import local_speech
     from mint.core import prefs
+    from mint.voice import local_speech
     choice = str(prefs.get("dictation_engine") or "auto")
     if choice == "gemini":
         return "gemini"
@@ -977,9 +1106,8 @@ PAD_TO = 20000                          # samples: Handy pads clips under ~1 s w
 def transcribe_local(pcm: bytes, app: str = "", model_id: str | None = None) -> tuple[str, dict]:
     """On this Mac: the speech model, then Handy's tidy-up (your words, fillers, stutters) and, if asked for in
     Settings, the same AI clean-up as Gemini dictation. -> (text, {"engine", "model", "raw", "ms", "language"})."""
-    from mint.voice import local_speech
     from mint.core import prefs
-    from mint.voice import speech_text
+    from mint.voice import local_speech, speech_text
     words = speech_text.words_from(prefs.get("dictation_words"))
     audio = pcm if len(pcm) >= PAD_TO * 2 else pcm + bytes(PAD_TO * 2 - len(pcm))
     language = str(prefs.get("speech_language") or "auto")
@@ -1014,6 +1142,9 @@ def _write(pcm: bytes) -> None:
         print(f"  {time.strftime('%H:%M:%S')} [dictation: the microphone sent only silence for {seconds:.1f}s "
               "(audio engine starting?) - nothing sent to Gemini]", flush=True)
         return
+    if not pcm and _job().get("stopped", 0) - _job().get("started", 0) >= 2.0:    # held, and not one frame came
+        _end("failed", error="The microphone didn't start - try again", why="no audio at all")
+        return
     if not _spoken(pcm):
         _end("failed", error="Didn't hear anything", why=f"{'too short' if seconds < 0.35 else 'too quiet'}, {seconds:.1f}s")
         print(f"  {time.strftime('%H:%M:%S')} [dictation: nothing heard in {seconds:.1f}s (too quiet) - nothing "
@@ -1025,8 +1156,8 @@ def _write(pcm: bytes) -> None:
     if engine() == "local":
         try:
             if not local_speech_ready():
-                raise FileNotFoundError("no speech model is downloaded (Settings ▸ Dictation)")
-            text, info = transcribe_local(pcm, _state.get("app", ""))
+                raise FileNotFoundError("no speech model is downloaded (Settings ▸ Mint apps ▸ Dictation)")
+            text, info = transcribe_local(pcm, _job().get("app", ""))
         except Exception as error:
             log.exception("local dictation")
             if str(prefs_get("dictation_engine") or "auto") == "local":
@@ -1039,7 +1170,7 @@ def _write(pcm: bytes) -> None:
             text, info = None, {"engine": "gemini", "fallback": str(error)[:120]}
     if text is None:
         try:
-            text = transcribe(pcm, _state.get("app", ""))
+            text = transcribe(pcm, _job().get("app", ""))
         except Exception as error:
             log.exception("dictation")
             _end("failed", error=gemini_reason(error), why=type(error).__name__)
@@ -1137,9 +1268,11 @@ def _save_rows(rows: list[dict], known: set | None = None) -> None:
 
 
 def _remember(text: str, seconds: float, pcm: bytes = b"", info: dict | None = None) -> None:
-    """History (Settings ▸ Dictation): the text, how it was heard and - unless switched off - the recording, so it
+    """History (Settings ▸ Mint apps ▸ Dictation): the text, how it was heard and - unless switched off - the recording, so it
     can be transcribed again with another model. Kept: the newest `dictation_history_keep` (50)."""
-    from mint.core import prefs
+    from mint.core import parts, prefs
+    if not parts.has("speech"):                      # removed while this one was written: it may have been told to delete them all
+        return
     with _lock:
         try:
             row = {"at": time.time(), "seconds": round(seconds, 1), "text": text}

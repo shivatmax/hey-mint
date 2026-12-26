@@ -43,7 +43,7 @@ def _audio():
     a._build_lock, a.resting, a.suspended, a._closed, a._deferred, a.playing = threading.RLock(), False, False, \
         False, False, False
     calls = []
-    a._teardown = lambda: calls.append("teardown")
+    a._teardown = lambda keep_observers=False: calls.append("teardown")
     a.restart = lambda reason: calls.append("restart")
     return a, calls
 
@@ -53,7 +53,7 @@ def test_the_audio_engine_rests_while_the_mic_is_off():
     a.rest()
     assert a.resting and calls == ["teardown"]
     a.rest()                                        # once
-    a.wake()
+    a.wake()                                        # no graph to start again: a rebuild
     assert not a.resting and calls == ["teardown", "restart"]
     a.playing = True
     a.rest()                                        # never while Mint is talking
@@ -63,11 +63,16 @@ def test_the_audio_engine_rests_while_the_mic_is_off():
     assert not a.resting
 
 
-def test_a_calm_notch_looks_less_often_and_wakes_at_once():
+def test_a_calm_notch_looks_less_often_and_wakes_at_once(monkeypatch):
     try:
         from mint.ui import notch
+        from mint.ui.emotes import emotes
     except ImportError:
         from mint import notch
+        from mint.emotes import emotes
+    # Not the real mouse button (someone may be using this Mac), nor an emote another test played a moment ago.
+    monkeypatch.setattr(notch, "_mouse_down", lambda: False)
+    monkeypatch.setattr(emotes, "last_played", float("-inf"), raising=False)
     n = notch.Notch.__new__(notch.Notch)
     n.cx, n.nw, n.top, n.nh = 700.0, 200.0, 900.0, 32.0
     n.size, n.ear = (264, 32), 6.0                  # compact: the notch and its wings
@@ -80,12 +85,9 @@ def test_a_calm_notch_looks_less_often_and_wakes_at_once():
     now = time.monotonic()
     assert not n._stirring(hud, far, now)
     assert not n._stirring(hud, under, now)         # near is not on: the hover zone (gfx.HotZone) says when it is
-    pressed = notch._mouse_down
-    try:
-        notch._mouse_down = lambda: True
-        assert n._stirring(hud, under, now)         # ...unless dragging something to it (no hover during a drag)
-    finally:
-        notch._mouse_down = pressed
+    monkeypatch.setattr(notch, "_mouse_down", lambda: True)
+    assert n._stirring(hud, under, now)             # ...unless dragging something to it (no hover during a drag)
+    monkeypatch.setattr(notch, "_mouse_down", lambda: False)
     assert n._stirring(hud, on, now)
     hud._state = "speaking"
     assert n._stirring(hud, far, now)

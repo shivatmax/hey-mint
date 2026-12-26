@@ -30,33 +30,53 @@ fi
 
 [[ -f .env ]] || cp .env.example .env
 
-# Replace the key line, leaving every other setting alone.
+# Replace the key line, leaving every other setting alone, here and in the installed app: keys saved in its Settings
+# (another provider's, a Telegram bot token) live only in its own copy.
 python3 - "$KEY" <<'PY'
-import pathlib, re, sys
+import os, pathlib, re, sys
 
 key = sys.argv[1]
-path = pathlib.Path(".env")
-text = path.read_text()
 line = f"export GEMINI_API_KEY={key}"
+AS_IS = {"encoding": "utf-8", "errors": "surrogateescape"}      # odd bytes in the file go back as they were
 
-if re.search(r"(?m)^\s*(export\s+)?GEMINI_API_KEY=.*$", text):
-    text = re.sub(r"(?m)^\s*(export\s+)?GEMINI_API_KEY=.*$", line, text, count=1)
-else:
-    text = text.rstrip("\n") + "\n" + line + "\n"
 
-path.write_text(text)
-path.chmod(0o600)   # the key is a secret; keep it to this user
+def with_key(text):
+    old = r"(?m)^[ \t]*(export[ \t]+)?GEMINI_API_KEY[ \t]*=.*$"
+    if re.search(old, text):
+        return re.sub(old, lambda _: line, text)
+    return text.rstrip("\n") + "\n" + line + "\n"
+
+
+def save(path, text):
+    """In one step, so a full disk can't leave an empty file, and readable only by this user: keys are secrets."""
+    path = path.resolve()                               # a link stays a link
+    new = path.with_name(path.name + ".new")
+    new.unlink(missing_ok=True)
+    try:
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", **AS_IS) as out:
+            out.write(text)
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+path = pathlib.Path(".env")
+text = with_key(path.read_text(**AS_IS))
+save(path, text)
 print(f"Wrote {key[:12]}...{key[-4:]} to .env")
 
 # The installed app keeps its own copy; update it too so it does not go stale.
 runtime = pathlib.Path.home() / "Library/Application Support/Mint/.env"
 if runtime.parent.exists():
-    runtime.write_text(text)
-    runtime.chmod(0o600)
+    save(runtime, with_key(runtime.read_text(**AS_IS)) if runtime.exists() else text)
     print("Updated the installed Mint.app as well (restart it to use the new key).")
 PY
 
 echo
+if ! .venv/bin/python -c "from google import genai" 2>/dev/null; then      # a fresh clone: nothing to check it with
+  echo "Saved, not checked yet. Next: ./install.sh builds the app, or \"make setup\" prepares this folder."
+  exit 0
+fi
 echo "Checking the key against the API…"
 
 set -a; source .env; set +a

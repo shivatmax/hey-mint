@@ -4,7 +4,7 @@
 
     Finder ▸ right-click ▸ Quick Actions ▸ "Mint File Actions"   (a Quick Action Mint puts in ~/Library/Services)
     ⌃⌥F                                                           (the files selected in Finder; prefs shortcuts.files)
-    the notch shelf ▸ right-click ▸ "Convert & More…"
+    the notch shelf ▸ right-click ▸ "Convert & More"
     "give me the first 3 pages of this PDF", "make this under 1 MB", "turn these into one PDF"   (the transform_file tool)
 
 All open the same small panel (file_panel.py): what can be done with these files, grouped (Convert to, Make smaller,
@@ -151,29 +151,29 @@ OPS: list[Op] = [
        symbol="arrow.down.right.and.arrow.up.left"),
     Op("compress", "Much smaller", "Make smaller", _k("pdf", "image", "video"), {"level": "strong"},
        symbol="arrow.down.right.and.arrow.up.left"),
-    Op("compress", "Under a size…", "Make smaller", _k("pdf", "image", "video"), ask="e.g. 1 MB, 500 KB",
+    Op("compress", "Under a size", "Make smaller", _k("pdf", "image", "video"), ask="e.g. 1 MB, 500 KB",
        ask_key="target", symbol="scalemass"),
     # Pages (PDF)
-    Op("pages", "Keep pages…", "Pages", _k("pdf"), ask="1-3, first 3, last 2, odd, 2,5,7", ask_key="pages",
+    Op("pages", "Keep pages", "Pages", _k("pdf"), ask="1-3, first 3, last 2, odd, 2,5,7", ask_key="pages",
        symbol="doc.on.doc"),
-    Op("remove_pages", "Remove pages…", "Pages", _k("pdf"), ask="e.g. 2, 4-6, last", ask_key="pages",
+    Op("remove_pages", "Remove pages", "Pages", _k("pdf"), ask="e.g. 2, 4-6, last", ask_key="pages",
        symbol="minus.square"),
     Op("split", "Split into pages", "Pages", _k("pdf"), symbol="square.split.2x1"),
     Op("rotate", "Rotate right", "Pages", _k("pdf"), {"degrees": 90}, symbol="rotate.right"),
     Op("merge", "Merge into one PDF", "Pages", _k("pdf", "image"), many=True, symbol="square.stack"),
     # Edit
-    Op("resize", "Resize…", "Edit", _k("image"), ask="50%, 1920, 1080x1080", ask_key="size",
+    Op("resize", "Resize", "Edit", _k("image"), ask="50%, 1920, 1080x1080", ask_key="size",
        symbol="arrow.up.left.and.arrow.down.right"),
     Op("rotate", "Rotate right", "Edit", _k("image"), {"degrees": 90}, symbol="rotate.right"),
     Op("remove_background", "Remove background", "Edit", _k("image"), need="macos14", symbol="person.crop.rectangle"),
     Op("strip", "Remove location & details", "Edit", _k("image", "video"), symbol="location.slash"),
-    Op("trim", "Keep a part…", "Edit", _k("video", "audio"), ask="first 30s, 0:10-0:45, last 1 min",
+    Op("trim", "Keep a part", "Edit", _k("video", "audio"), ask="first 30s, 0:10-0:45, last 1 min",
        ask_key="range", need="ffmpeg", symbol="scissors"),
     Op("mute", "Remove sound", "Edit", _k("video"), need="ffmpeg", symbol="speaker.slash"),
     # Smart
     Op("text", "Copy out the text", "Smart", _k("pdf", "image"), symbol="text.viewfinder"),
     Op("summarize", "Summarise", "Smart", _k("pdf", "document", "slides"), ai=True, symbol="sparkles"),
-    Op("translate", "Translate…", "Smart", _k("pdf", "document"), ask="Hindi, Spanish, French…",
+    Op("translate", "Translate", "Smart", _k("pdf", "document"), ask="Hindi, Spanish, French…",
        ask_key="language", ai=True, symbol="character.bubble"),
     Op("tables", "Tables to Excel", "Smart", _k("pdf", "image", "document"), ai=True, symbol="tablecells"),
     # Files
@@ -207,7 +207,7 @@ def formats_for(kinds: set[str], paths: list[Path] | None = None) -> list[tuple[
 
 def ops_for(paths: list[Path], cfg: dict | None = None) -> list[Op]:
     """The actions that fit these files, in panel order (not counting Convert to: formats_for). The AI ones
-    (Summarise, Translate, Tables) are left out when the user turned them off (Settings ▸ File actions)."""
+    (Summarise, Translate, Tables) are left out when the user turned them off (Settings ▸ Mint apps ▸ Files)."""
     if not paths:
         return []
     kinds = {kind(p) for p in paths}
@@ -256,10 +256,10 @@ WHEEL_DEFAULTS = {
 _STAND_IN = {"convert:jpg": "convert:png", "convert:mp4": "convert:gif", "convert:mp3": "convert:m4a",
              "convert:m4a": "convert:mp3", "convert:png": "convert:jpg"}
 _LABELS = {"text": "Copy text", "compress:medium": "Smaller", "compress:strong": "Much smaller",
-           "compress:target": "Under a size…", "split": "Split pages", "pages": "Keep pages…",
-           "remove_pages": "Remove pages…", "rotate": "Rotate", "summarize": "Summarise", "translate": "Translate…",
+           "compress:target": "Under a size", "split": "Split pages", "pages": "Keep pages",
+           "remove_pages": "Remove pages", "rotate": "Rotate", "summarize": "Summarise", "translate": "Translate",
            "tables": "Tables", "remove_background": "Remove background", "strip": "Strip details",
-           "resize": "Resize…", "trim": "Trim…", "mute": "Remove sound", "zip": "Zip", "unzip": "Unzip"}
+           "resize": "Resize", "trim": "Trim", "mute": "Remove sound", "zip": "Zip", "unzip": "Unzip"}
 
 
 @dataclass(frozen=True)
@@ -269,7 +269,7 @@ class WheelItem:
     full: str                # the whole name, in the centre while the wedge is hovered
     symbol: str              # an SF Symbol
     group: str               # Convert to | Make smaller | Pages | Edit | Smart | Files (the colour)
-    op: str = ""             # what the worker runs ("" for the Choose files… wedge)
+    op: str = ""             # what the worker runs ("" for the Choose files wedge)
     params: dict = field(default_factory=dict)
     ask: str = ""            # needs a value typed in: the hint
     ask_key: str = ""
@@ -305,7 +305,8 @@ def settings() -> dict:
 
 
 def enabled() -> bool:
-    return bool(settings().get("file_actions_on", True))
+    from mint.core import parts
+    return parts.on("files")
 
 
 def selection_key(paths: list[Path]) -> str:
@@ -328,7 +329,7 @@ def selection_key(paths: list[Path]) -> str:
 
 
 def wheel_blocked(paths: list[Path], cfg: dict | None = None) -> bool:
-    """A selection with a kind the user switched off (Settings ▸ File actions ▸ Works on)."""
+    """A selection with a kind the user switched off (Settings ▸ Mint apps ▸ Files ▸ Works on)."""
     if not paths:
         return False
     on = set(kinds_on((({**SETTINGS, **(cfg or {})}) if cfg is not None else settings()).get("file_actions_kinds")))
@@ -359,7 +360,7 @@ def _item(key: str, paths: list[Path], cfg: dict) -> WheelItem | None:
         full = op.label
         if name == "merge":
             only_images = kinds == {"image"}
-            label = "Make one PDF…" if only_images else "Merge…"
+            label = "Make one PDF" if only_images else "Merge"
             full = "Make one PDF" if only_images else "Merge PDFs"
         elif name == "text" and many:
             full = "Copy all text"
@@ -389,14 +390,15 @@ def available_keys(paths: list[Path], cfg: dict | None = None, every_format: boo
     return keys
 
 
-def wheel_ops(paths: list[Path], cfg: dict | None = None) -> list[WheelItem]:
+def wheel_ops(paths: list[Path], cfg: dict | None = None, asks: bool = True) -> list[WheelItem]:
     """The wedges for these files: the user's own wheel for this kind of selection (settings), else the default.
     Actions that don't fit, whose tool is missing or that are AI while AI is off are skipped. At most the number of
-    slots (4-8, default 6). No files: one wedge, "Choose files…". A kind that is switched off: nothing (the wheel
+    slots (4-8, default 6). asks=False: without the ones that need something typed ("Under a size" becomes "Smaller"), for a
+    file that is let go on an action. No files: one wedge, "Choose files". A kind that is switched off: nothing (the wheel
     says so: wheel_blocked)."""
     c = {**SETTINGS, **(cfg if cfg is not None else settings())}
     if not paths:
-        return [WheelItem("choose", "Choose files…", "Choose files…", "folder", "Files")]
+        return [WheelItem("choose", "Choose files", "Choose files", "folder", "Files")]
     if wheel_blocked(paths, c):
         return []
     sel = selection_key(paths)
@@ -414,6 +416,8 @@ def wheel_ops(paths: list[Path], cfg: dict | None = None) -> list[WheelItem]:
             if not isinstance(key, str):
                 continue
             item = _item(key, paths, c) or (_item(_STAND_IN[key], paths, c) if key in _STAND_IN else None)
+            if item is not None and item.ask and not asks:
+                item = _item("compress:medium", paths, c) if item.key == "compress:target" else None
             if item is None or any(w.key == item.key for w in out):
                 continue
             out.append(item)
@@ -1038,10 +1042,7 @@ def result_text(result: dict) -> str:
 
 def clean_paths(paths) -> tuple[list[Path], str]:
     """(the files that exist, at most MAX_FILES; a note when some were left out)."""
-    out: list[Path] = []
-    for p in _clean(paths):
-        if p not in out:
-            out.append(p)
+    out = _clean(paths)
     if len(out) > MAX_FILES:
         return out[:MAX_FILES], f"Only the first {MAX_FILES} of {len(out)} files are used."
     return out, ""
@@ -1049,19 +1050,21 @@ def clean_paths(paths) -> tuple[list[Path], str]:
 
 def _clean(paths) -> list[Path]:
     """Existing files and folders by full path (a list only; relative paths and the disk's root are not taken)."""
-    out: list[Path] = []
+    out: dict[Path, None] = {}                       # (in order, each once)
     if isinstance(paths, (str, bytes)) or not isinstance(paths, (list, tuple)):
-        return out
+        return []
     for raw in paths:
-        text = str(raw or "").strip()
+        text = str(raw or "")
+        if not os.path.exists(os.path.expanduser(text)):    # (a file's name may end in a space: that is not the one without)
+            text = text.strip()
         if not text:
             continue
         p = Path(os.path.expanduser(text))
         if not p.is_absolute() or len(p.parts) < 2:
             continue
-        if p.exists() and p not in out:
-            out.append(p)
-    return out                       # capped (with a note) where they are used: clean_paths
+        if p.exists():
+            out[p] = None
+    return list(out)                 # capped (with a note) where they are used: clean_paths
 
 
 def has_requests() -> bool:
@@ -1109,7 +1112,7 @@ def _off_notice() -> None:
     def run() -> None:
         try:
             from mint.tools.everyday import notify
-            notify("File actions are off", "Turn them on in Settings ▸ File actions.")
+            notify("File actions are off", "Turn them on in Settings ▸ Mint apps ▸ Files.")
         except Exception:
             log.debug("off notice", exc_info=True)
     threading.Thread(target=run, daemon=True, name="file-off").start()
@@ -1127,6 +1130,15 @@ def listen() -> None:
 
 
 _observer = None
+
+
+def stop_listening() -> None:
+    """Main thread: the full Mint takes the requests again (Mint Lite had them while Notch and chat was off)."""
+    from Foundation import NSDistributedNotificationCenter
+    global _observer
+    if _observer is not None:
+        NSDistributedNotificationCenter.defaultCenter().removeObserver_(_observer)
+        _observer = None
 
 
 def open_panel(paths: list[Path] | None = None, text: str = "") -> None:
@@ -1337,17 +1349,23 @@ def setup() -> None:
         listen()
     except Exception:
         log.exception("file actions: listen")
+    threading.Thread(target=sync_quick_action, daemon=True, name="file-actions-setup").start()
 
-    def sync() -> None:
-        try:
-            from mint.core import prefs
-            if prefs.get("file_actions_finder") is False:
-                remove_quick_action()
-            else:
+
+_syncing = threading.Lock()
+
+
+def sync_quick_action() -> None:
+    """Finder's right-click item is there while File Actions is on and its own switch too. (Not on the main thread.)"""
+    try:
+        from mint.core import prefs
+        with _syncing:
+            if enabled() and prefs.get("file_actions_finder") is not False:
                 install_quick_action()
-        except Exception:
-            log.exception("file actions: quick action")
-    threading.Thread(target=sync, daemon=True, name="file-actions-setup").start()
+            else:
+                remove_quick_action()
+    except Exception:
+        log.exception("file actions: quick action")
 
 
 # --- the tool (voice and chat) -----------------------------------------------------------------------------------
@@ -1382,6 +1400,9 @@ def _tool_entry(args: dict) -> str:
     if not paths:
         return "Those files aren't there any more."
     action = str(args.get("action") or "").strip()
+    if (args.get("show") or not action) and not enabled():       # (a conversion that is asked for works all the same)
+        from mint.core import parts
+        return f"NOT DONE: {parts.off_words('files')}"
     if args.get("show") or not action:
         open_panel(paths, action)
         return (f"Showing what can be done with {paths[0].name if len(paths) == 1 else f'{len(paths)} files'}. "
@@ -1394,8 +1415,10 @@ def _tool_entry(args: dict) -> str:
     if result is None:
         def later(res: dict) -> None:
             try:
+                from mint.app.pending_work import report
                 from mint.tools.work import _notify_mint
-                _notify_mint(f"(Mint's file action, not the user.) {result_text(res)} Tell the user briefly.")
+                _notify_mint(report(f"(Mint's file action, not the user.) {result_text(res)} Tell the user briefly.",
+                                    bool(res.get("ok"))))
             except Exception:
                 pass
         threading.Thread(target=lambda: later(job.wait() or {}), daemon=True, name="file-job-later").start()

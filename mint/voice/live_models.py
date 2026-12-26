@@ -10,8 +10,9 @@ gemini-3.1-flash-live (0.55-0.85 s) were idle and quick.
 
 So Mint keeps a pool, best first, and benches a model that misbehaves:
 
-    strike(model, why)   a stall, slow answers, a server error, deafness: benched for 5 min, then 20 min, 1 h,
-                         5 h, a day, a week as the strikes add up. Good answers and quiet days forgive them.
+    strike(model, why)   a stall, slow answers, a server error, deafness: benched for 2 min, then 10 min, 30 min,
+                         1 h as the strikes add up. Good answers and quiet days forgive them. A network fault is
+                         not the model's and is not a strike. A model that refuses Mint (retire) is out for a week.
     tokens(model, n)     a turn's tokens; near the per-minute limit the model rests a minute (not a strike).
     choose(current)      the model to use: the current one while it's fine, else the best one not benched.
 
@@ -42,7 +43,8 @@ THINKING_LEVEL = "LOW"        # a thinking model refuses a session without a lev
 # Live models that are not for a conversation (or, 2.5 native audio, too old for Mint's tools and prompt).
 NOT_FOR_TALK = ("transcribe", "translate", "robotics", "native-audio", "tts", "embedding", "image")
 DISCOVER_EVERY = 24 * 3600
-BENCH = (5 * 60, 20 * 60, 3600, 5 * 3600, 24 * 3600, 7 * 24 * 3600)
+BENCH = (2 * 60, 10 * 60, 30 * 60, 3600)     # short: with day-long benches the best model sat out after one bad hour
+RETIRED = 7 * 24 * 3600
 FORGIVE_AFTER = 24 * 3600     # a day without a strike clears a model's record
 GOOD_TO_FORGIVE = 12          # this many good answers in a row take one strike off
 TPM_LIMIT = 65_000            # input tokens a minute per model (the key's limit; pref live_tpm_limit overrides)
@@ -136,7 +138,7 @@ def strike(model: str, why: str, now: float | None = None) -> float:
     return seconds
 
 
-def retire(model: str, why: str, seconds: float = BENCH[-1]) -> None:
+def retire(model: str, why: str, seconds: float = RETIRED) -> None:
     """The model refuses Mint's session outright (not found, settings refused): set it aside for a week."""
     now = time.time()
     with _lock:
@@ -233,7 +235,7 @@ def ready(model: str, env: str, now: float | None = None) -> bool:
 def record(kind: str, model: str, env: str, why: str) -> str:
     """Trouble of `kind` (FAILURE_POLICY) on `model` with key `env`: set aside what the policy blames - the
     (model, key) pair, or (also when no other key exists to hop to) the model on every key. Returns "key" or
-    "model": what was blamed."""
+    "model": what was blamed - or "network", for a dropped connection that another key would not help."""
     policy = FAILURE_POLICY.get(kind, "model")
     try:
         from mint.core import gemini_keys
@@ -250,6 +252,8 @@ def record(kind: str, model: str, env: str, why: str) -> str:
         log.warning("voice model %s on %s set aside %s s (%s)", _short(model), gemini_keys.label(env),
                     KEY_BENCH.get(kind, 90), why[:100])
         return "key"
+    if kind == "disconnect":
+        return "network"                       # the line, not the model
     strike(model, why)
     return "model"
 

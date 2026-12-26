@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -38,25 +39,58 @@ log = logging.getLogger("mint.core.custom")
 PATH = config.PROJECT_ROOT / "custom.json"
 _cache: dict = {}
 _mtime: float = -1.0
+_problem = ""          # why the file as it is now can't be read, in plain words ("" = fine)
+_said = ""             # the problem already told to the user
+
+# A comma before } or ] - the commonest slip in a file edited by hand (6-22 Dec: 84 launches ran without it).
+# Strings are matched first, so commas inside them stay.
+_TRAILING = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
+
+
+def _parse(text: str) -> dict:
+    try:
+        found = json.loads(text)
+    except json.JSONDecodeError as error:
+        try:
+            found = json.loads(_TRAILING.sub(lambda m: m.group(1) or "", text))
+        except json.JSONDecodeError:
+            raise error from None
+    if not isinstance(found, dict):
+        raise ValueError("not a set of named settings")
+    return found
 
 
 def get() -> dict:
     """The current custom.json, re-read if it has changed. {} if absent or invalid."""
-    global _cache, _mtime
+    global _cache, _mtime, _problem, _said
     try:
         mtime = PATH.stat().st_mtime
     except FileNotFoundError:
-        _cache, _mtime = {}, -1.0
+        _cache, _mtime, _problem = {}, -1.0, ""
         return _cache
     if mtime != _mtime:
         try:
-            _cache = json.loads(PATH.read_text())
-        except json.JSONDecodeError as error:
-            # Keep the last good version rather than silently dropping everything.
-            print(f"  [custom.json is not valid JSON, keeping the previous version: {error}]",
+            _cache = _parse(PATH.read_text(encoding="utf-8-sig"))
+            _problem = _said = ""
+        except (OSError, ValueError) as error:
+            # Keep the last good version rather than silently dropping everything. The file is never rewritten.
+            print(f"  [custom.json can't be read, keeping the previous version: {error}]",
                   file=sys.stderr, flush=True)
+            line = getattr(error, "lineno", 0)
+            _problem = ("Mint can't read your custom.json file" + (f" (look near line {line})" if line else "")
+                        + ", so changes in it are not being used. Fix it and save; Mint has not changed it.")
         _mtime = mtime
     return _cache
+
+
+def unsaid_problem() -> str:
+    """What to tell the user about an unreadable file: each problem once, "" otherwise."""
+    global _said
+    get()
+    if not _problem or _problem == _said:
+        return ""
+    _said = _problem
+    return _problem
 
 
 def alias(text: str) -> str:
@@ -117,8 +151,8 @@ def prompt_addendum() -> str:
     except Exception as error:
         print(f"  [skills/memories unavailable: {error}]", file=sys.stderr, flush=True)
     try:
-        from mint.tools import diet as tool_diet
         from mint.agents import orchestrator
+        from mint.tools import diet as tool_diet
         if not tool_diet.enabled():                  # with the diet on, find_tools serves the roster and rules
             parts += [orchestrator.prompt_text(), orchestrator.PROMPT]
     except Exception:

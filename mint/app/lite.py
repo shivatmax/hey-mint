@@ -9,7 +9,11 @@ the speech model on this Mac, pasting and the dictation history - all of it dict
 Mint's echo-cancelled stream the capture uses the plain microphone path (it mixes the channels and levels speech).
 
 The clipboard (L1b): the watcher and the history (clip_tools), the window and its shortcut (clipboard_window, Control-Option-V by
-default); File actions: the wheel (Control-Option-F, file_ops.hotkey) and the full card (Control-Option-Shift-F, file_ops.hotkey_all); the full Mint reads the same history file and asks Lite over the socket to open the window.
+default); window layouts: their shortcuts and the drag to a screen edge (lite_windows); File actions: the wheel (Control-Option-F, file_ops.hotkey) and the full card (Control-Option-Shift-F, file_ops.hotkey_all); the full Mint reads the same history file and asks Lite over the socket to open the window.
+
+Each of the four can be switched off (core/parts.on: Settings ▸ General, or its own page): then its code isn't loaded, its
+shortcut and its row in the menu are gone, and nothing watches for it. Lite goes on saying that the job is its own ("owns"), so
+that the full Mint doesn't take it over.
 
 Only what these need is imported (AppKit/Quartz, hotkeys, prefs, dictation, dictation_live, local_speech's client, clip_tools,
 clipboard_window, safe_paths).
@@ -25,9 +29,11 @@ from __future__ import annotations
 
 import atexit
 import errno
+import functools
 import json
 import logging
 import os
+import pathlib
 import select
 import signal
 import socket
@@ -42,7 +48,8 @@ log = logging.getLogger("mint.app.lite")
 EXIT_ALREADY_RUNNING = 78          # another Lite holds the key: the Ear tries again later (with its backoff)
 MAX_LINE = 64 * 1024
 PING_WAIT = 5.0                    # the ping is answered by the main thread: a wedged main loop fails it
-JOBS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar")   # what Lite owns (lite.pid): the full Mint does these only when Lite is gone
+JOBS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar", "windows")   # what Lite owns (lite.pid): the full Mint does these only when Lite is gone
+CLIPBOARD_FILE = pathlib.Path.home() / "Library" / "Application Support" / "Mint" / "clipboard" / "history.json"    # (clipboard.STORE, not imported for this)
 KEY_RETRY = (3.0, 10.0, 30.0)  # the full Mint's fallback may still hold the shortcut for a moment after Lite is back
 
 
@@ -246,6 +253,20 @@ class Server:
 
 # --- the helper itself -----------------------------------------------------------------------------------------------------
 
+def unfinished_meetings() -> float | None:
+    """Meetings whose notes or audio aren't done: how many seconds ago the last of them was touched, None when there are none.
+    (Read here, so that the meetings code isn't loaded to ask.)"""
+    from mint.core import config
+    touched = []
+    for meta in config.storage("Meetings").glob("*/meta.json"):
+        try:
+            if json.loads(meta.read_text()).get("status") in ("recording", "recorded", "transcribing", "failed", "partial"):
+                touched.append(max(p.stat().st_mtime for p in (meta, *meta.parent.glob("*.wav"))))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return max(0.0, time.time() - max(touched)) if touched else None
+
+
 class Lite:
     def __init__(self, getppid=os.getppid, parent: int | None = None, hotkeys_on: bool = True, trusted=None,
                  menubar_on: bool | None = None, bar=None) -> None:
@@ -277,9 +298,17 @@ class Lite:
         self._activity_lock = threading.Lock()
         self.heartbeat_mode = ""
         self.closed = False
-        self.meetings = None
+        self.upkeep = None                         # upkeep.py's process, while it runs
+        self.meetings = None                       # lite_meetings.Service; stays once it was needed
+        self.running_parts: set = set()            # which of parts.SWITCHED run now (follow_parts)
+        self.clipboard_was_off = False             # what was copied then isn't kept, also not when it is on again
+        self._parts_lock = threading.Lock()
+        self._load_lock = threading.RLock()
+        self.windows = None                        # lite_windows.Service: window layouts, their shortcuts, the drag to an edge
+        self.apps = None                           # lite_apps.Service: the Mint apps that were added, a program each
         self.handlers = {"ping": self._ping, "status": self._status, "open_clipboard": self._open_clipboard,
-                         "close_clipboard": self._close_clipboard, "face": self._face}
+                         "close_clipboard": self._close_clipboard, "face": self._face, "work": self._work,
+                         **{f"meeting_{what}": functools.partial(self._no_meetings, what) for what in ("start", "stop", "show", "status")}}
         self.pid_file = lite_client.pid_path()
 
     # --- ownership --------------------------------------------------------------------------------------------------------
@@ -308,7 +337,8 @@ class Lite:
         that key (or is still trying to: the full Mint's fallback lets go of it when it sees the claim)."""
         return [j for j in JOBS if not (j == "clipboard_key" and not self.clip_claim)
                 and not (j == "files" and not self.files_claim)
-                and not (j == "menubar" and self.menubar is None)]
+                and not (j == "menubar" and self.menubar is None)
+                and not (j == "windows" and self.windows is None)]
 
     def publish_owns(self) -> None:
         """Write lite.pid again (a new file: Mint looks at once) when what Lite owns changed."""
@@ -326,6 +356,39 @@ class Lite:
         except Exception:
             return True
 
+    def offer_fn_fix(self) -> None:
+        """fn is the dictation key and macOS gives it another job (emoji, input source, its own dictation): one plain question,
+        once (voice/fn_key.should_offer remembers the answer). Also when the picker opens after an fn tap (the paste guard)."""
+        from mint.voice import fn_key
+
+        def ask(reason):
+            if not self._offer_due(reason):
+                return
+            from mint.ui import fn_offer
+            fn_offer.hook(reason)
+        fn_key.OFFER_HOOK = ask
+        if self.hold is not None and self._dictate_is_fn():
+            threading.Timer(4.0, lambda: self.running and self._on_main(self._offer_now)).start()
+
+    @staticmethod
+    def _dictate_is_fn() -> bool:
+        from mint.core import prefs
+        return (prefs.get("shortcuts") or {}).get("dictate") == "fn"
+
+    def _offer_due(self, reason: str) -> bool:
+        """Cheap (fn_key only, no AppKit window code): Lite holds the dictation key (the full Mint asks when it holds it) and
+        fn still has another job and nothing was answered."""
+        from mint.core import prefs
+        from mint.voice import fn_key
+        return (self.hold is not None and self._dictate_is_fn()
+                and fn_key.should_offer((prefs.get("shortcuts") or {}).get("dictate"), reason))
+
+    def _offer_now(self) -> None:
+        if not self._offer_due("auto"):
+            return
+        from mint.ui import fn_offer
+        fn_offer.at_start()
+
     def on_trust_change(self) -> None:
         """Accessibility may have been granted (the welcome window, System Settings): monitors made before it get no events,
         so the keys are registered again - once."""
@@ -333,6 +396,8 @@ class Lite:
             self.untrusted = False
             say("Accessibility granted: the keys are armed")
             self.register()
+            if self._dictate_is_fn():
+                self._on_main(self._offer_now)         # a permission step just finished: the moment to ask about fn too
 
     def watch_trust(self) -> None:
         from Foundation import NSDistributedNotificationCenter
@@ -368,6 +433,9 @@ class Lite:
             log.debug("settings check", exc_info=True)
         if self.untrusted:
             self.on_trust_change()                 # (the notification may have been missed)
+        safe(self.look_after)()
+        safe(self.old_copies)()
+        safe(self.old_meetings)()
         self.trim()
 
     TRIM_EVERY = 300.0                             # s between two hand-backs of freed memory (on the heartbeat)
@@ -427,9 +495,8 @@ class Lite:
         return timer
 
     def activity_wanted(self) -> bool:
-        from mint.voice import dictation
-        from mint.tools import meetings
-        return bool(dictation._rec.on or meetings.is_recording())
+        dictation, meetings = sys.modules.get("mint.voice.dictation"), sys.modules.get("mint.tools.meetings")     # (off: not loaded)
+        return bool((dictation is not None and dictation._rec.on) or (meetings is not None and meetings.is_recording()))
 
     def update_activity(self) -> None:
         """While a dictation or a recording runs, macOS must not nap this process (App Nap would delay the key and the meeting
@@ -499,64 +566,188 @@ class Lite:
         """Everything except the run loop (also what --selftest and the tests run)."""
         import AppKit
 
-        from mint.tools import clipboard as clip_tools
-        from mint.voice import dictation
-        from mint.core import hotkeys
-        from mint.core import prefs
+        from mint.core import hotkeys, parts, prefs
         app = AppKit.NSApplication.sharedApplication()
         app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
         from mint.ui import editmenu
         editmenu.install(app)                      # Cmd-V, Cmd-C, Cmd-A, Cmd-Z in the clipboard window's and File Actions' fields
         lite_client._in_lite[0] = True             # (its own holds of the pasteboard lock are not "the full Mint is using it")
-        clip_tools.LITE = True                     # the history's watcher and the window live here; no Mint-only modules
         self.claim()
-        dictation.NO_SDK = True                    # Gemini dictation over plain HTTPS: google.genai (~70 MB) never loads here
-        dictation.PILL_ALWAYS = True               # no island here: the pill is the feedback
-        dictation._rec.on_change = self._marker
-        dictation.LEVEL_HOOK = self.touch_marker
-        from mint.ui import clipboard_window
-        from mint.voice import dictation_live
-        from mint.tools import file_ops
-        from mint.voice import local_speech      # noqa: F401 - imported now: first use is not slower
+        for key in parts.SWITCHED:
+            if parts.on(key):
+                self.load(key)
+        from mint.app import lite_apps, lite_windows
         if self.hotkeys_on:
             self.hot = hotkeys.HotKeys()
+        self.windows = lite_windows.Service(self.hot, say)
+        self.handlers.update(self.windows.handlers())
+        self.apps = lite_apps.Service(self.hot, say)
+        self.windows.added = self.apps             # (their shortcuts come after the layouts')
+        self.handlers.update(self.apps.handlers())
+        if self.hotkeys_on:
             self.register()
         prefs.on_change(self._prefs_changed)
         self.sync_menubar()
-        from mint.app import lite_meetings
-        from mint.tools import meetings
-        meetings.LITE = True                       # recordings end in a notes worker, not in this process
-        self.meetings = lite_meetings.Service()
-        meetings.on_change(self.update_activity)     # a recording (or the end of one) holds / lets go of the no-nap activity
-        self.handlers.update(self.meetings.handlers())
         self.server = Server(lite_client.sock_path(), self.handlers)
         self.server.start()
         return self
 
+    # --- the four apps that can be switched off (parts.SWITCHED) ----------------------------------------------------------
+
+    def _no_meetings(self, what: str, request: dict) -> dict:
+        """The full Mint asks about meetings and none were loaded here (Service.handlers() replaces this)."""
+        from mint.core import parts
+        if parts.on("meetings"):                   # switched on a moment ago
+            self.load("meetings")
+            return self.handlers[f"meeting_{what}"](request)
+        return {"ok": True, "text": parts.off_words("meetings"), **({"recording": False, "phase": ""} if what == "status" else {})}
+
+    def load(self, key: str) -> None:
+        """The code of one that is on, set up for this process (first use is not slower then). Any number of times, on any thread."""
+        with self._load_lock:
+            self._load(key)
+
+    def _load(self, key: str) -> None:
+        if key == "clipboard":
+            from mint.tools import clipboard as clip_tools
+            clip_tools.LITE = True                 # the history's watcher and the window live here; no Mint-only modules
+            from mint.ui import clipboard_window  # noqa: F401
+        elif key == "speech":
+            from mint.voice import dictation
+            dictation.NO_SDK = True                # Gemini dictation over plain HTTPS: google.genai (~70 MB) never loads here
+            dictation.PILL_ALWAYS = True           # no island here: the pill is the feedback
+            dictation._rec.on_change = self._marker
+            dictation.LEVEL_HOOK = self.touch_marker
+            from mint.voice import (
+                dictation_live,  # noqa: F401
+                local_speech,  # noqa: F401
+            )
+        elif key == "files":
+            from mint.tools import file_ops  # noqa: F401
+        elif key == "meetings" and self.meetings is None:
+            from mint.app import lite_meetings
+            from mint.tools import meetings
+            meetings.LITE = True                   # recordings end in a notes worker, not in this process
+            self.meetings = lite_meetings.Service()
+            meetings.on_change(self.update_activity)     # a recording (or the end of one) holds / lets go of the no-nap activity
+            self.handlers.update(self.meetings.handlers())
+
+    def follow_parts(self) -> None:
+        """Start what is on and stop what isn't, as the settings say now. Not on the main thread (a recording takes a moment to
+        end); one at a time, so that off and on again ends as it should."""
+        from mint.core import parts
+        stopped = False
+        with self._parts_lock:
+            self.clipboard_was_off = self.clipboard_was_off or not parts.on("clipboard")
+            for key in parts.SWITCHED:
+                want = parts.on(key) and not self.stopped.is_set()
+                if want == (key in self.running_parts):
+                    continue
+                try:
+                    (self._start_part if want else self._stop_part)(key)
+                except Exception:
+                    log.warning("%s: %s", "starting" if want else "stopping", key, exc_info=True)
+                (self.running_parts.add if want else self.running_parts.discard)(key)
+                stopped = stopped or not want
+        if stopped:
+            self.trim(force=True)
+
+    def _start_part(self, key: str) -> None:
+        self.load(key)
+        if key == "clipboard":
+            from mint.tools import clipboard as clip_tools
+            clip_tools.start_watching(was_off=self.clipboard_was_off)     # the history (also what Mint's clipboard tools read)
+        elif key == "speech":
+            from mint.voice import dictation
+            threading.Thread(target=dictation.expire_audio, daemon=True, name="lite-expire").start()
+        elif key == "files" and self.running:
+            _file_ops().sync_quick_action()        # Finder's right-click item is back (at a start the full Mint, or setup(), sees to it)
+        elif key == "meetings":
+            self.meetings.start()                  # calls: detect, offer, record; the notes come from a worker
+
+    def _stop_part(self, key: str) -> None:
+        if key == "clipboard":
+            from mint.tools import clipboard as clip_tools
+            from mint.ui import clipboard_window
+            clip_tools.stop_watching()
+            clip_tools.HISTORY[:] = [h for h in clip_tools.HISTORY if not h.get("secret")]     # (they were only here)
+            self._on_main(clipboard_window.window.close)
+        elif key == "speech":
+            from mint.voice import dictation, local_speech
+            dictation.switched_off()
+            if str(dictation._state.get("mode", "idle")) not in ("recording", "writing"):
+                local_speech._engine.stop()        # the model goes now, not in a few minutes
+        elif key == "files":
+            _file_ops().sync_quick_action()        # a job under way goes on
+        elif key == "meetings":
+            self.meetings.rest()
+            self._meetings_at = 0.0                # (whatever is unfinished now is looked at soon: old_meetings)
+
+    COPIES_EVERY = 86400.0                         # s between two looks at what one that is off has kept
+    MEETING_RESTS = 180.0                          # s an unfinished meeting is left alone first (meetings.RESUME_AFTER and a bit)
+    _copies_at = _meetings_at = 0.0
+
+    def old_copies(self) -> bool:
+        """On the heartbeat. How long copies are kept also counts for what was copied before Mint Clipboard was switched off, and
+        nothing else looks at that file then. -> whether it looked."""
+        from mint.core import parts
+        now = time.monotonic()
+        if parts.on("clipboard") or (self._copies_at and now - self._copies_at < self.COPIES_EVERY):
+            return False
+        self._copies_at = now
+        try:
+            if CLIPBOARD_FILE.stat().st_size <= 2:           # "[]"
+                return False
+        except OSError:
+            return False
+
+        def work() -> None:
+            from mint.tools import clipboard as clip_tools
+            clip_tools.LITE = True
+            clip_tools.expire()
+        threading.Thread(target=safe(work), daemon=True, name="lite-old-copies").start()
+        return True
+
+    def old_meetings(self) -> bool:
+        """The same for Mint Meetings: a recording from before it was switched off still gets its notes (a crash, no network), and
+        failed ones don't keep their audio for ever. -> whether there was something."""
+        from mint.core import parts
+        now = time.monotonic()
+        if parts.on("meetings") or (self._meetings_at and now - self._meetings_at < self.COPIES_EVERY):
+            return False
+        touched = unfinished_meetings()
+        if touched is not None and touched < self.MEETING_RESTS:
+            return False                           # (just now, or still being written: look again on the next beat)
+        self._meetings_at = now
+        if touched is None:
+            return False
+
+        def work() -> None:
+            self.load("meetings")
+            from mint.tools import meetings
+            meetings.resume_pending()
+        threading.Thread(target=safe(work), daemon=True, name="lite-old-meetings").start()
+        return True
+
     def start_background(self) -> None:
         """The threads of a running Lite (not in the tests)."""
-        from mint.tools import clipboard as clip_tools
-        from mint.voice import dictation
-        from mint.core import powerstate
-        from mint.core import prefs
+        from mint.core import powerstate, prefs
         powerstate.start()                         # the display and screen-lock notices: watchers sleep through the night
         self.parent.start()
         self.watch_wake()
         self.watch_trust()
-        clip_tools.start_watching()                # the history (also what Mint's clipboard tools read)
-        if self.meetings is not None:
-            self.meetings.start()                  # calls: detect, offer, record; the notes come from a worker
+        self.follow_parts()                        # the clipboard's history, the calls
         FileWatch(prefs.PATH, prefs.check_file).start()
         self.start_heartbeat()
-        threading.Thread(target=dictation.expire_audio, daemon=True, name="lite-expire").start()
+        self.offer_fn_fix()
+        self._on_main(self.windows.start)          # (the window shortcuts, unless Rectangle has them)
+        self._on_main(self.apps.start)
+        self._on_main(self.follow_talk)
         self._trimmed = time.monotonic() - self.TRIM_EVERY + 45   # the first hand-back after the start-up burst
 
     def register(self) -> None:
         """(Re)register the dictation key and the clipboard shortcut from settings.json (main thread)."""
-        from mint.ui import clipboard_window
-        from mint.voice import dictation
-        from mint.core import hotkeys
-        from mint.core import prefs
+        from mint.core import hotkeys, parts, prefs
         if self.hold is not None:
             self.hold.stop()
             self.hold = None
@@ -564,12 +755,18 @@ class Lite:
             self.hot.clear()
         keys = prefs.get("shortcuts") or {}
         self.untrusted = self.hot is not None and not self.trusted()
-        self.hold = dictation.register(keys, self.hot)
-        if self.hold is None and not keys.get("dictate") and not keys.get("dictate_toggle"):
+        if parts.on("speech"):
+            self.load("speech")
+            from mint.voice import dictation
+            self.hold = dictation.register(keys, self.hot)
+        else:
+            say("dictation is off (Settings > Mint apps)")
+        if parts.on("speech") and self.hold is None and not keys.get("dictate") and not keys.get("dictate_toggle"):
             say("no dictation key is set (Settings > Shortcuts)")
-        key = keys.get("clipboard")
+        key = keys.get("clipboard") if parts.on("clipboard") else ""
         self.clip_key_ok = self.clip_claim = True
         if key and self.hot is not None:
+            from mint.ui import clipboard_window
             self.clip_key_ok = bool(self.hot.register(key, safe(clipboard_window.toggle)))
             if self.clip_key_ok:
                 say(f"{hotkeys.display(key)} opens the clipboard")
@@ -577,13 +774,15 @@ class Lite:
         # neither is registered while the File Actions switch is off (settings "file_actions_on").
         self.files_pending = []
         self.files_key_ok = self.files_claim = True
-        if prefs.get("file_actions_on") is not False and self.hot is not None:
+        if parts.on("files") and self.hot is not None:
             from mint.tools import file_ops
             for name, callback in (("files", safe(file_ops.hotkey)), ("files_all", safe(file_ops.hotkey_all))):
                 if keys.get(name):
                     self.files_pending.append((keys[name], callback))
             self.files_pending = [(k, c) for k, c in self.files_pending if not self._register_files_key(k, c)]
             self.files_key_ok = not self.files_pending
+        if self.windows is not None:
+            self.windows.register()                # after Mint's own: those win (and then the added apps')
         self.clip_key = key or ""
         self.cancel_retry()
         if not (self.clip_key_ok and self.files_key_ok):
@@ -599,11 +798,11 @@ class Lite:
 
     def retry_keys(self) -> None:
         """Register again only the shortcuts that were taken (the dictation hold and the keys that work are not touched)."""
-        from mint.ui import clipboard_window
         from mint.core import hotkeys
         if self.hot is None:
             return
         if not self.clip_key_ok and self.clip_key:
+            from mint.ui import clipboard_window
             self.clip_key_ok = bool(self.hot.register(self.clip_key, safe(clipboard_window.toggle)))
             if self.clip_key_ok:
                 say(f"{hotkeys.display(self.clip_key)} opens the clipboard")
@@ -647,11 +846,19 @@ class Lite:
     def menu_hooks(self) -> dict:
         """What the menu's rows do. Talk and Settings ask the Ear (through the full Mint when it is up) - they load the full
         Mint when it is resting; Clipboard and File actions are Lite's own windows; Quit ends the whole app."""
-        from mint.ui import clipboard_window
         from mint.tools import file_ops
+
+        def clipboard() -> None:
+            from mint.ui import clipboard_window
+            clipboard_window.show()
         return {"talk": safe(lambda: file_ops._post_open("talk")),
-                "clipboard": safe(clipboard_window.show),
+                "stop": safe(lambda: file_ops._post_open("stop")),
+                "answer": safe(lambda: file_ops._post_open("answer")),
+                "result": safe(lambda: file_ops._post_open("result")),
+                "clipboard": safe(clipboard),
                 "files": safe(file_ops.hotkey),
+                "window": safe(lambda key: self.windows.press(key)),
+                "window_settings": safe(lambda: file_ops.open_settings("windows")),
                 "notes": safe(self.open_notes),
                 "record": safe(self.toggle_recording),
                 "chat": safe(lambda: file_ops._post_open("console")),
@@ -661,7 +868,11 @@ class Lite:
                 "log": self._background(lambda: self.open_log()),
                 "report": self._background(lambda: self.report_problem()),
                 "pause": safe(self.toggle_pause),
+                "mic_on": safe(self.mic_on),
                 "settings": safe(lambda: file_ops.open_settings("general")),
+                "customize_notch": safe(lambda: file_ops.open_settings("notch_board")),
+                "voice_on": safe(self.voice_on),
+                "talk_on": safe(self.talk_on),
                 "quit": safe(self.quit_app)}
 
     @staticmethod
@@ -684,7 +895,8 @@ class Lite:
             from mint.ui import menubar
             self.menubar = menubar.MenuBarItem(self.menu_hooks(), bar=self.bar, paused=self.paused,
                                             recording=self.recording_seconds, usage=self.usage_line,
-                                            check=self.check_mint)
+                                            check=self.check_mint, mic=self.mic_enabled, hidden=self.stay_hidden,
+                                            work=lite_client.read_work, talk=prefs.assistant, voice=prefs.voice)
             self.publish_owns()                    # the full Mint must know the icon is Lite's BEFORE it can be seen
             try:
                 self.menubar.show()
@@ -702,6 +914,76 @@ class Lite:
         elif self.menubar is not None:
             self.menubar.refresh()                 # (the face / glyph pref may have changed)
         self.publish_owns()
+
+    @staticmethod
+    def mic_enabled() -> bool:
+        from mint.core import prefs
+        return prefs.get("mic") is not False
+
+    @staticmethod
+    def stay_hidden() -> bool:
+        from mint.core import prefs
+        return bool(prefs.get("stay_hidden"))
+
+    def mic_on(self) -> None:
+        """"Turn microphone on": the same setting as Settings' (pref "mic"). The full Mint, when up, follows it by itself
+        (set_paused); with only the Ear running its settings.json watch restarts the listener."""
+        from mint.core import prefs
+        prefs.set("mic", True)
+        if self.menubar is not None:
+            self.menubar.refresh()
+
+    def voice_on(self) -> None:
+        """"Turn voice on": the switch in Settings ▸ General, and its microphone. Followed like mic_on."""
+        from mint.core import prefs
+        prefs.hear_again()
+        if self.menubar is not None:
+            self.menubar.refresh()
+
+    @staticmethod
+    def talk_on() -> None:
+        """"Turn on the notch and chat": the switch in Settings ▸ General. The Ear sees settings.json change and starts Mint."""
+        from mint.core import prefs
+        prefs.set("assistant_on", True)
+
+    def follow_talk(self) -> None:
+        """Main thread, at start and when the switch moves. While Notch and chat is off Finder's "Mint File Actions" is Lite's to
+        answer (the full Mint does it otherwise)."""
+        from mint.core import prefs
+        if prefs.assistant():
+            _file_ops().stop_listening()
+        else:
+            _file_ops().setup()
+
+    def look_after(self) -> bool:
+        """On the heartbeat. While Notch and chat is off nobody else looks for new versions or removes old recordings: a small
+        process does it twice a day in a quiet moment, and ends (upkeep.py). -> whether it was started now."""
+        from mint.core import prefs
+        if prefs.assistant() or not self.parent.watching():
+            return False
+        if self.upkeep is not None:
+            if self.upkeep.poll() is None:
+                return False
+            self.upkeep = None
+        from mint.app import upkeep
+        if not upkeep.due(self.idle()) or self.activity_wanted():
+            return False
+        upkeep.stamp().touch()
+        import subprocess
+        try:
+            out = sys.stdout.fileno()              # lite.log
+        except (AttributeError, OSError, ValueError):
+            out = None
+        self.upkeep = subprocess.Popen([sys.executable, "-m", "mint.app.upkeep", str(self.parent.parent)], stdin=subprocess.DEVNULL,
+                                       stdout=out, stderr=out, start_new_session=True)   # (installing a new Mint it outlives this Lite)
+        return True
+
+    @staticmethod
+    def idle() -> float:
+        """Seconds since somebody touched the Mac."""
+        import Quartz
+        return float(Quartz.CGEventSourceSecondsSinceLastEventType(Quartz.kCGEventSourceStateCombinedSessionState,
+                                                                   Quartz.kCGAnyInputEventType))
 
     @staticmethod
     def pause_flag():
@@ -728,6 +1010,8 @@ class Lite:
             path.unlink(missing_ok=True)
         if loaded:                                 # the full Mint also stops running jobs; its follow_flag settles any race
             _file_ops()._post_open("pause" if on else "resume")
+        if self.menubar is not None:
+            self.menubar.refresh()                 # the icon dims (or not) at once
 
     @staticmethod
     def post_note(name: str, what=None) -> None:
@@ -762,8 +1046,8 @@ class Lite:
 
     def recording_seconds(self):
         try:
-            from mint.tools import meetings
-            return meetings.elapsed() if meetings.is_recording() else None
+            meetings = sys.modules.get("mint.tools.meetings")
+            return meetings.elapsed() if meetings is not None and meetings.is_recording() else None
         except Exception:
             return None
 
@@ -771,8 +1055,10 @@ class Lite:
         """Record meeting / Stop recording: Lite owns the meetings, so it does it (off the main thread: starting takes a moment)."""
         if self.meetings is None:
             return
-        call = self.meetings.cmd_stop if self.recording_seconds() is not None else self.meetings.cmd_start
-        threading.Thread(target=safe(lambda: call({})), daemon=True, name="lite-record").start()
+        if self.recording_seconds() is None:
+            self.meetings.record()                        # (says in the pill why, when it does not start)
+            return
+        threading.Thread(target=safe(lambda: self.meetings.cmd_stop({})), daemon=True, name="lite-record").start()
 
     @staticmethod
     def open_log() -> None:
@@ -803,6 +1089,20 @@ class Lite:
         except Exception:
             log.debug("asking the Ear to quit", exc_info=True)
         self.quit()
+
+    def _work(self, _request: dict) -> dict:
+        """What stopping this Lite now would cut off (updater.lite_work, upkeep.hold): {"what": "" or a few words}."""
+        if self.activity_wanted():
+            return {"ok": True, "what": "dictating or recording"}
+        meetings = sys.modules.get("mint.tools.meetings")
+        if meetings is not None and meetings.busy():
+            return {"ok": True, "what": "writing meeting notes"}
+        files = sys.modules.get("mint.tools.file_ops")
+        if files is not None and files.running():
+            return {"ok": True, "what": "working on files"}
+        if self.apps is not None and self.apps.at_work():
+            return {"ok": True, "what": "a Mint app is making files, or paused while it does"}
+        return {"ok": True, "what": ""}
 
     def _face(self, request: dict) -> dict:
         """The full Mint says what it is doing ({"state", "pid"}); Lite draws it on the one icon."""
@@ -849,12 +1149,28 @@ class Lite:
             self.menubar.set_state("sleeping", False)
 
     def _prefs_changed(self, key: str, value) -> None:
-        if key in ("menubar_icon", "menubar_face"):
+        if key in ("menubar_icon", "menubar_face", "mic", "voice_on", "stay_hidden", "assistant_on"):
             from PyObjCTools import AppHelper
             AppHelper.callAfter(safe(self.sync_menubar))
-        if key in ("shortcuts", "file_actions_on"):
+        if key == "assistant_on":
+            AppHelper.callAfter(safe(self.follow_talk))
+        from mint.core import parts
+        if key in parts.SWITCHED.values() or key == parts.PREF:       # (installed by itself: its switch may be on already)
+            threading.Thread(target=safe(self.follow_parts), daemon=True, name="lite-parts").start()
+        elif key.startswith("clipboard_") and "mint.tools.clipboard" in sys.modules and parts.on("clipboard"):
+            sys.modules["mint.tools.clipboard"].rule_changed(key)
+        if key == "shortcuts" or key in parts.SWITCHED.values() or key == parts.PREF:
             from PyObjCTools import AppHelper
             AppHelper.callAfter(safe(self.register, on_error=self.publish_owns))
+        if (key.startswith("window_") or key in ("mint_parts", "notch_mode", "notch_drag_windows")) and self.windows is not None:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(safe(lambda: self.windows.prefs_changed(key)))
+        elif key == "mint_apps" and self.apps is not None:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(safe(self.apps.prefs_changed))
+        elif key in ("voice", "voice_loudness", "voice_on", "assistant_on") and self.apps is not None:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(safe(self.apps.voice_changed))
 
     # --- requests -----------------------------------------------------------------------------------------------------------
 
@@ -870,7 +1186,9 @@ class Lite:
         return answer if done.wait(PING_WAIT) else {"ok": False, "error": "the main thread does not answer"}
 
     def model_loaded(self) -> bool:
-        from mint.voice import local_speech
+        local_speech = sys.modules.get("mint.voice.local_speech")
+        if local_speech is None:
+            return False
         engine = local_speech._engine
         try:
             proc = engine.proc
@@ -879,32 +1197,34 @@ class Lite:
             return False
 
     def _open_clipboard(self, request: dict) -> dict:
+        from mint.core import parts
+        if not parts.on("clipboard"):
+            return {"ok": False, "error": parts.off_words("clipboard")}
         from mint.ui import clipboard_window
         clipboard_window.show()                    # (hops to the main thread itself)
         return {"ok": True}
 
     def _close_clipboard(self, request: dict) -> dict:
         from PyObjCTools import AppHelper
-
-        from mint.ui import clipboard_window
-        AppHelper.callAfter(clipboard_window.window.close)
+        clipboard_window = sys.modules.get("mint.ui.clipboard_window")
+        if clipboard_window is not None:
+            AppHelper.callAfter(clipboard_window.window.close)
         return {"ok": True}
 
     def _meeting_line(self) -> str:
-        from mint.tools import meetings
-        return meetings.phase()
+        meetings = sys.modules.get("mint.tools.meetings")
+        return meetings.phase() if meetings is not None else ""
 
     def _status(self, request: dict) -> dict:
-        from mint.tools import clipboard as clip_tools
-        from mint.ui import clipboard_window
-        from mint.voice import dictation
         from mint.core import prefs
-        mode = str(dictation._state.get("mode", "idle"))
+        clip_tools, clipboard_window, dictation = (sys.modules.get(f"mint.{name}") for name in
+                                                   ("tools.clipboard", "ui.clipboard_window", "voice.dictation"))
+        mode = str(dictation._state.get("mode", "idle")) if dictation is not None else "off"
         return {"ok": True, "pid": self.pid, "uptime": round(time.time() - self.started, 1),
-                "dictating": bool(dictation.capturing() or mode in ("recording", "writing")), "mode": mode,
+                "dictating": bool((dictation is not None and dictation.capturing()) or mode in ("recording", "writing")), "mode": mode,
                 "model_loaded": self.model_loaded(), "key": str((prefs.get("shortcuts") or {}).get("dictate") or ""),
-                "owns": list(JOBS), "meeting": self._meeting_line(), "clipboard_entries": len(clip_tools.HISTORY),
-                "clipboard_window": bool(clipboard_window.window.panel is not None
+                "owns": list(JOBS), "meeting": self._meeting_line(), "clipboard_entries": len(clip_tools.HISTORY) if clip_tools is not None else 0,
+                "clipboard_window": bool(clipboard_window is not None and clipboard_window.window.panel is not None
                                          and clipboard_window.window.panel.isVisible())}
 
     # --- end ----------------------------------------------------------------------------------------------------------------
@@ -916,15 +1236,23 @@ class Lite:
         self.closed = True
         self.stopped.set()
         self.cancel_retry()
+        if self.upkeep is not None and self.upkeep.poll() is None:
+            self.upkeep.terminate()                # Quit Hey Mint is all of it. (Putting a new Mint in, it doesn't listen.)
         if self.hold is not None:
             try:
                 self.hold.stop()
             except Exception:
                 pass
+        if self.windows is not None:
+            self.windows.stop()
+        if self.apps is not None:
+            self.apps.stop()
+        if self._parts_lock.acquire(timeout=20):   # (one that is being switched off: its recording is just ending)
+            self._parts_lock.release()
         if self.meetings is not None:
             self.meetings.stop()                   # a recording in progress ends properly; its notes follow
         try:
-            from mint.tools import file_ops
+            file_ops = _file_ops()
             file_ops.stop_all()                    # File Actions workers must not outlive the Lite that has their window
         except Exception:
             log.debug("stopping the file workers", exc_info=True)
@@ -984,9 +1312,10 @@ class Lite:
         threading.Thread(target=wait, daemon=True, name="lite-sigterm").start()
 
     def recording_now(self) -> bool:
+        """A recording runs, or is just starting or ending."""
         try:
-            from mint.tools import meetings
-            return bool(meetings.is_recording())
+            meetings = sys.modules.get("mint.tools.meetings")
+            return meetings is not None and bool(meetings.is_recording() or meetings._rec)
         except Exception:
             return False
 
@@ -994,6 +1323,8 @@ class Lite:
         from PyObjCTools import AppHelper
         atexit.register(self.cleanup)
         self.watch_sigterm()
+        from mint.core import pools
+        pools.install_thread_pools()               # a thread's AppKit calls leave autoreleased objects nobody frees
         self.start_background()
         self.running = True
         say(f"ready (pid {self.pid})")
@@ -1004,7 +1335,7 @@ class Lite:
 # --- --selftest: everything but the run loop, then the numbers -----------------------------------------------------------------
 
 HEAVY_NAMES = {"llm", "video", "tidy", "work_tools", "runtime", "skillbook", "session", "notch", "tools", "registry", "vision", "harness", "harness_tools", "extra_tools", "live", "main",
-               "island", "hud", "orb", "chat", "settings", "memory", "conversation"}
+               "island", "hud", "orb", "chat", "settings", "memory", "conversation", "notch_board", "notch_studio"}
 
 
 def heavy_loaded() -> list[str]:
@@ -1085,6 +1416,23 @@ def log_to_file() -> str:
     return str(path)
 
 
+SPARE, AGAIN = "MallocSpaceEfficient", "MINT_LITE_AGAIN"
+
+
+def spare_memory() -> None:
+    """Start over in the mode macOS runs its own small background services in: its allocator then keeps few freed pages and
+    small gaps (after a dictation 44 MB -> 37, after the first start of an update, which compiles everything, 108 -> 40).
+    macOS reads it before Python begins, so this process replaces itself, once: same pid, same command line. What Lite
+    starts doesn't get it. A macOS that doesn't know it changes nothing."""
+    done = os.environ.pop(AGAIN, None)
+    if os.environ.pop(SPARE, None) is not None or done:
+        return
+    try:
+        os.execve(sys.executable, sys.orig_argv, {**os.environ, SPARE: "1", AGAIN: "1"})
+    except OSError:
+        log.debug("Mint Lite goes on as it is", exc_info=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if "--selftest" in argv:
@@ -1106,4 +1454,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    spare_memory()
     raise SystemExit(main())

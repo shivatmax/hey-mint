@@ -83,20 +83,24 @@ def update(limit_seconds: float = 25.0) -> tuple[dict, int]:
         known = {str(p) for p in shots}
         index = {k: v for k, v in index.items() if k in known}          # deleted ones go
         todo = [p for p in shots if index.get(str(p), {}).get("mtime") != int(p.stat().st_mtime)]
+        busy = set(_indexing.get("paths") or ()) if _indexing["running"] else set()     # the background's to read
+        waiting = sum(str(p) in busy for p in todo)
+        todo = [p for p in todo if str(p) not in busy]
         started = time.monotonic()
         for n, path in enumerate(todo):
             if time.monotonic() - started > limit_seconds:
                 _save(index)
                 rest = todo[n:]
                 if rest and not _indexing["running"]:
+                    _indexing.update(running=True, paths={str(p) for p in rest})
                     threading.Thread(target=_background, args=(rest,), daemon=True, name="screenshot-index").start()
-                return index, len(rest)
+                return index, waiting + len(rest)
             try:
                 index[str(path)] = {"mtime": int(path.stat().st_mtime), "text": read_text(path)[:4000]}
             except Exception as error:
                 log.info("%s: %s", path.name, error)
         _save(index)
-        return index, 0
+        return index, waiting
 
 
 def _background(paths: list[Path]) -> None:
@@ -113,7 +117,7 @@ def _background(paths: list[Path]) -> None:
                 _save(index)
             _indexing["done"] += 1
     finally:
-        _indexing["running"] = False
+        _indexing.update(running=False, paths=set())
 
 
 def _score(query: str, path: str, text: str) -> float:

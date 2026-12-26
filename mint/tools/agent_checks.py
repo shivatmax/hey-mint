@@ -24,8 +24,8 @@ import re
 import shlex
 import time
 
-from mint.tools import agent_watch
 from mint.core import prefs
+from mint.tools import agent_watch
 
 log = logging.getLogger("mint.tools.agent_checks")
 

@@ -313,7 +313,7 @@ def build_prompt(template_id: str, title_hint: str = "", when: str = "unknown", 
         f"# <a short, specific title for the meeting{title_hint}>\n"
         f"**Date:** {when} · **Length:** {length}\n"
         "**Attendees:** <\"You\" and the names of people who spoke or were addressed; never list or count labels\n"
-        "like \"Others (2)\"; omit the line if nobody is identifiable>\n\n"
+        "like \"Others (2)\" or \"Person (2)\" (another voice in the room); omit the line if nobody is identifiable>\n\n"
         + prompt_for(template_id) + "\n\nTranscript:\n")
 
 

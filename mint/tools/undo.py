@@ -40,7 +40,7 @@ DAY = 24 * 3600
 _lock = threading.RLock()
 _local = threading.local()          # per thread: records being caught (a batch, or an undo running)
 _INVERSES: dict = {}
-_FAILED = ("FAILED", "REFUSED", "NOT DONE", "CAN'T", "Can't")
+_FAILED = ("FAILED", "REFUSED", "NOT ", "NEEDS PERMISSION", "PARTIAL", "CAN'T", "Can't")
 
 
 def inverse(kind: str):
@@ -104,9 +104,10 @@ def _update(entry_id: str, **changes) -> None:
         _save(rows)
 
 
-def record(kind: str, summary: str, inverse: dict | None = None, why: str = "") -> None:
+def record(kind: str, summary: str, inverse: dict | None = None, why: str = "", once: str = "") -> None:
     """Note something Mint just did. `inverse` puts it back; None = it can't be undone, and `why` says
-    why. Never raises: a journal problem must not break the action itself."""
+    why. `once`: the one entry under that name moves to now. Never raises: a journal problem must not break the action
+    itself."""
     try:
         caught = getattr(_local, "caught", None)
         if caught is not None:
@@ -114,14 +115,44 @@ def record(kind: str, summary: str, inverse: dict | None = None, why: str = "") 
             return
         json.dumps(inverse)
         entry = {"id": uuid.uuid4().hex[:8], "at": time.time(), "kind": kind, "summary": summary,
-                 "inverse": inverse, "why": why, "undone": False}
+                 "inverse": inverse, "why": why, "undone": False, **({"once": once} if once else {})}
         with _lock:
-            rows = _load()
+            rows = [r for r in _load() if not once or r.get("once") != once]
             rows.append(entry)
             _save(rows)
         log.info("undo: recorded %s: %s", kind, summary)
     except Exception as error:
         log.info("undo: could not record %s: %s", kind, error)
+
+
+def drop(once: str) -> None:
+    """Take back the entry recorded under that name: nothing came of it."""
+    try:
+        with _lock:
+            _save([r for r in _load() if r.get("once") != once])
+    except Exception as error:
+        log.info("undo: could not drop %s: %s", once, error)
+
+
+def forget(kind: str) -> None:
+    """Nothing of this kind can be undone any more: what it would put back is deleted ("Clear everything" of Mint Clipboard)."""
+    def without(spec):
+        if not isinstance(spec, dict) or spec.get("kind") != "steps":
+            return None if isinstance(spec, dict) and spec.get("kind") == kind else spec
+        steps = [s for s in map(without, spec.get("steps") or ()) if s is not None]
+        return {**spec, "steps": steps} if steps else None              # (the other steps of one request stay)
+    try:
+        with _lock:
+            rows = _load()
+            kept = [{**r, "inverse": without(r.get("inverse"))} for r in rows]
+            kept = [new for new, r in zip(kept, rows, strict=True) if new["inverse"] is not None or r.get("inverse") is None]
+            if kept != rows:
+                _save(kept)
+            if kind == "clipboard" and (JOURNAL.parent / "undo").is_dir():
+                for picture in (JOURNAL.parent / "undo").glob("clip-*.png"):
+                    picture.unlink(missing_ok=True)
+    except Exception as error:
+        log.info("undo: could not forget %s: %s", kind, error)
 
 
 @contextmanager
@@ -289,6 +320,7 @@ def front() -> tuple[str, str]:
     """(app, window title) in front."""
     try:
         import AppKit
+
         from mint.screen import axkit
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         window = axkit.focused_window(app.processIdentifier()) if app is not None else None
@@ -399,6 +431,12 @@ def _wifi(spec: dict) -> str:
     return macctl.wifi("on" if spec.get("on") else "off")
 
 
+@inverse("switch")
+def _switch(spec: dict) -> str:
+    from mint.tools import switches
+    return switches.turn(str(spec.get("key")), bool(spec.get("on")))
+
+
 @inverse("window_frame")
 def _window_frame(spec: dict):
     from mint.tools import mac as macctl
@@ -415,6 +453,7 @@ def _window_fullscreen(spec: dict):
 def _app_keys(spec: dict):
     """⌘Z (or ⌘⇧Z to redo) in the app it happened in - only if that window is still the one in front."""
     import AppKit
+
     from mint.tools import fastinput
     app, title = str(spec.get("app") or ""), str(spec.get("title") or "")
     running = next((a for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications()
@@ -457,6 +496,7 @@ def _tidy(spec: dict) -> str:
 @inverse("reminder_delete")
 def _reminder_delete(spec: dict) -> str:
     import EventKit
+
     from mint.tools import everyday as skills
     store, problem = skills._event_store(EventKit.EKEntityTypeReminder)
     if problem:
@@ -471,6 +511,7 @@ def _reminder_delete(spec: dict) -> str:
 @inverse("event_delete")
 def _event_delete(spec: dict) -> str:
     import EventKit
+
     from mint.tools import everyday as skills
     store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
     if problem:
@@ -510,10 +551,12 @@ def _file_move(spec: dict):
     now, was = Path(spec["from"]), Path(spec["to"])
     if not now.exists():
         return f"FAILED: {_short(str(now))} isn't there any more."
-    if was.exists():
+    recased = now.parent == was.parent and now.name.casefold() == was.name.casefold() and was.exists() \
+        and os.path.samefile(now, was)          # only the capitals differ: "there" is the file itself
+    if was.exists() and not recased:
         return f"FAILED: something new is at {_short(str(was))} now, and Mint won't overwrite it."
     was.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(now), str(was))
+    os.rename(now, was) if recased else shutil.move(str(now), str(was))
     return f"{_short(str(now))} is back at {_short(str(was))}.", {"kind": "file_move", "from": str(was), "to": str(now)}
 
 
@@ -586,8 +629,9 @@ def _folder_remove(spec: dict) -> str:
     path = Path(spec["path"])
     if not path.is_dir():
         return f"FAILED: {_short(str(path))} is already gone."
-    if any(path.iterdir()):
+    if any(p.name != ".DS_Store" for p in path.iterdir()):
         return f"FAILED: {path.name} has things in it now, so Mint left it."
+    (path / ".DS_Store").unlink(missing_ok=True)          # Finder leaves one as soon as it shows the folder
     path.rmdir()
     return f"removed the empty folder {path.name}."
 
@@ -606,7 +650,7 @@ def _clipboard(spec: dict):
 
 SETTINGS = {"spoken_replies": "voice", "microphone": "mic", "face": "face", "effects": "cursor_effects",
             "word_animation": "word_animation", "listen_while_working": "listen_while_working",
-            "activity_timeline": "timeline", "instant_commands": "instant_commands",
+            "activity_timeline": "timeline", "screen_memory": "screen_memory", "instant_commands": "instant_commands",
             "storage_folder": "storage_folder", "screenshot_to": "screenshot_to", "theme": "theme",
             "position": "position"}
 _seen: dict = {}
@@ -625,7 +669,9 @@ def watch_settings() -> None:
         from mint.core import prefs
         if _seen:
             return
-        _seen.update({key: prefs.get(key) for key in SETTINGS.values()})
+        from mint.core import own_settings
+        keys = [*SETTINGS.values(), *(s.key for s in own_settings.SWITCHES if s.level != own_settings.SAFER)]
+        _seen.update({key: prefs.get(key) for key in keys})
         prefs.on_change(_on_setting)
     except Exception as error:
         log.info("undo: can't watch settings: %s", error)
@@ -638,8 +684,21 @@ def after_preference(args: dict, result: str) -> None:
     if setting == "activity_timeline" and value in {"clear", "delete", "forget", "erase"}:
         record("setting", "deleting the activity timeline", None, "the timeline was deleted, not set aside.")
         return
-    key = SETTINGS.get(setting)
+    from mint.core import own_settings, prefs
+    found = own_settings.find(setting)
+    key = SETTINGS.get(setting) or (found.key if found and found.level != own_settings.SAFER else None)
     change = _changes.pop(key, None) if key else None
+    if key == "voice_on":       # its microphone can go on with it; neither is guessed from what changed lately (by hand, perhaps)
+        values = own_settings.take_voice_was()
+        if values:
+            _changes.pop("mic", None)
+            record("setting", f"turning Voice {'on' if prefs.voice() else 'off'}", {"kind": "prefs", "values": values})
+        return
+    if key == "notch_home_side":
+        values = own_settings.take_calendar_was()
+        if values:
+            record("setting", "changing what is beside Mint in the notch", {"kind": "prefs", "values": values})
+        return
     if not change or time.time() - change[2] > 30:
         return
     old, new, _ = change
@@ -651,6 +710,14 @@ def after_preference(args: dict, result: str) -> None:
 def _prefs(spec: dict):
     from mint.core import prefs
     values = spec.get("values") or {}
+    if values.get("screen_memory") and not prefs.get("screen_memory"):
+        from mint.knowledge import screen_memory
+        if not screen_memory.user_asked("on"):        # never widened by an undo alone: the user's own words only
+            return screen_memory.REFUSED.format(what="turn screen memory on"), None
+    from mint.core import parts
+    for part, switch in parts.SWITCHED.items():
+        if switch in values and not parts.has(part):      # (on and yet not there: it would never start)
+            return f"FAILED: {parts.off_words(part)}", None
     now = {key: prefs.get(key) for key in values}
     for key, value in values.items():
         prefs.set(key, value)

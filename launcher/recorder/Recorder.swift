@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 // Recording: the system audio (a global Core Audio process tap, all processes but this one)
-// and the microphone (AVAudioEngine), each converted to 16 kHz mono 16-bit PCM and streamed
+// and one microphone (PlainMic), each converted to 16 kHz mono 16-bit PCM and streamed
 // to its own WAV file. Both tracks are kept on the same clock: a gap (device change, tap
 // restart) is filled with silence, and at the end the shorter file is padded, so a time in
 // one file is the same moment in the other.
@@ -185,16 +185,48 @@ final class SystemTap {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "mint.recorder.tap", qos: .userInitiated)
+    private var clock: String?                          // the output device the tap keeps time with
+    private var id = UUID(), leftOut: [AudioObjectID] = []       // the programs the tap doesn't hear
 
-    /// Starts the tap; throws a readable message when it cannot.
-    func start(into track: Track) throws {
-        var exclude: [AudioObjectID] = []
-        if let me = processObject(pid: getpid()) { exclude.append(me) }
-        let description = CATapDescription(monoGlobalTapButExcludeProcesses: exclude)
-        description.uuid = UUID()
+    private static func about(_ id: UUID, without: [AudioObjectID]) -> CATapDescription {
+        let description = CATapDescription(monoGlobalTapButExcludeProcesses: without)
+        description.uuid = id
         description.name = "Mint meeting recorder"
         description.isPrivate = true
         description.muteBehavior = .unmuted
+        return description
+    }
+    private static func own() -> [AudioObjectID] { (processObject(pid: getpid()).map { [$0] } ?? []) + soundObjects() }
+
+    /// Mint Sound came or went during the recording: the tap goes on, without it.
+    private func leaveOut() {
+        let now = Self.own()
+        guard tapID != kAudioObjectUnknown, now != leftOut else { return }
+        var addr = address(kAudioTapPropertyDescription), description = Self.about(id, without: now)
+        let err = withUnsafeMutablePointer(to: &description) {
+            AudioObjectSetPropertyData(tapID, &addr, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), $0)
+        }
+        if err == noErr { leftOut = now }
+    }
+
+    /// The output device changed (earbuds in or out): the tap's clock went with it, so make the tap again on the new one.
+    func check(into track: Track) {
+        guard let output = defaultDevice(input: false), let uid = readString(output, kAudioDevicePropertyDeviceUID),
+              uid != clock else { return leaveOut() }
+        let had = aggregateID != kAudioObjectUnknown
+        stop()
+        do {
+            try start(into: track)
+        } catch {
+            clock = nil                                 // (again in two seconds)
+            if had { emit(["event": "warning", "message": "system audio lost: \(error); trying again"]) }
+        }
+    }
+
+    /// Starts the tap; throws a readable message when it cannot.
+    func start(into track: Track) throws {
+        (id, leftOut) = (UUID(), Self.own())
+        let description = Self.about(id, without: leftOut)
         var err = AudioHardwareCreateProcessTap(description, &tapID)
         guard err == noErr else { throw "could not create the audio tap (error \(err))" }
 
@@ -220,6 +252,7 @@ final class SystemTap {
         ]
         if let output = defaultDevice(input: false), let uid = readString(output, kAudioDevicePropertyDeviceUID) {
             info[kAudioAggregateDeviceMainSubDeviceKey] = uid
+            clock = uid
         }
         err = AudioHardwareCreateAggregateDevice(info as CFDictionary, &aggregateID)
         guard err == noErr else {
@@ -283,61 +316,149 @@ final class SystemTap {
     }
 }
 
-// --- Microphone: AVAudioEngine on the default input device ---------------------------------
+// --- Microphone: one device, nothing else ---------------------------------------------------
 
+/// How the microphone is picked (see MicChoice.swift), from the command line.
+struct MicOptions {
+    var chosenUID = ""
+    var bluetoothAllowed = false
+}
+
+/// Main thread only.
 final class MicCapture {
-    private var engine = AVAudioEngine()
-    private weak var track: Track?
-    private var observer: NSObjectProtocol?
+    private let track: Track
+    private let options: MicOptions
+    private var mic: PlainMic?
+    private var device: AudioDeviceID?
+    private var other = 0                               // checks in a row that wanted another microphone
+    /// Would not open, or opened and gave nothing: left alone until then, four times as long each time.
+    private var refused: [AudioDeviceID: (until: Date, times: Int)] = [:]
+    private var next: (mic: PlainMic, device: AudioDeviceID, turn: Int, since: Date)?      // opened, not heard from yet
+    private var turns = 0
+    private let lock = NSLock()
+    private var heardAt = Date()                        // these three are written on the audio thread too
+    private var heardAny = false
+    private var turn = 0                                // which microphone may write: the last one heard from
 
-    func start(into track: Track) throws {
+    init(track: Track, options: MicOptions) {
         self.track = track
-        try startEngine()
-        // The default input changed (headset plugged in...): start again on the new one.
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-                                                          object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.engine.inputNode.removeTap(onBus: 0)
-            self.engine.stop()
-            self.engine = AVAudioEngine()
-            do {
-                try self.startEngine()
-                emit(["event": "warning", "message": "microphone changed; recording from the new one"])
-            } catch {
-                emit(["event": "warning", "message": "microphone lost: \(error)"])
+        self.options = options
+    }
+
+    private func pick() -> AudioDeviceID? {
+        var facts = MicFacts<AudioDeviceID>(fallback: defaultDevice(input: true), builtIn: builtInMic(),
+                                            bluetoothAllowed: options.bluetoothAllowed)
+        if let fallback = facts.fallback, isBluetooth(fallback) {
+            facts.fallbackIsBluetooth = true
+            // Open here already: then the question is whether anybody else still has a microphone open.
+            facts.fallbackInUse = fallback == device ? othersOnMicrophone() : deviceRunningSomewhere(fallback)
+        }
+        if !options.chosenUID.isEmpty { facts.chosen = inputDevice(uid: options.chosenUID) }
+        facts.lidClosed = lidClosed()
+        return chooseMic(facts.without(isRefused)) ?? chooseMic(facts)
+    }
+
+    private func isRefused(_ device: AudioDeviceID) -> Bool { refused[device].map { $0.until > Date() } ?? false }
+
+    private func refuse(_ device: AudioDeviceID) {
+        let times = refused[device]?.times ?? 0
+        refused[device] = (Date() + min(3600, 30 * pow(4, Double(times))), times + 1)
+    }
+
+    var deviceNamed: String? { device.map(deviceName) }
+
+    func start() throws {
+        var problem: Error = "no microphone input"
+        for _ in 0..<3 {
+            guard let wanted = pick(), !isRefused(wanted) else { break }
+            do { return try open(wanted) } catch { problem = error }
+        }
+        throw problem
+    }
+
+    /// The one in use goes on until the new one is heard (`settle`): one that opens and gives nothing costs no sound.
+    private func open(_ wanted: AudioDeviceID) throws {
+        other = 0
+        turns += 1
+        let mine = turns
+        var rate = 0.0
+        do {
+            guard let made = PlainMic(device: wanted, heard: { [weak self] samples in
+                guard let self else { return }
+                self.lock.lock()
+                let first = self.turn < mine
+                if first { self.turn = mine }
+                let current = self.turn == mine
+                if current { (self.heardAt, self.heardAny) = (Date(), true) }
+                self.lock.unlock()
+                if current { self.track.feed(Array(samples), rate: rate) }
+                if first { DispatchQueue.main.async { [weak self] in self?.settle() } }
+            }) else { throw "it could not be read" }
+            rate = made.rate
+            if let problem = made.start(onChange: { [weak self] in self?.check() }) { throw problem }
+            if mic == nil {
+                lock.lock()
+                (heardAt, heardAny) = (Date(), false)
+                lock.unlock()
+                (mic, device) = (made, wanted)
+            } else {
+                next = (made, wanted, mine, Date())
             }
+        } catch {
+            refuse(wanted)
+            throw error
         }
     }
 
-    private func startEngine() throws {
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw "no microphone input" }
-        let rate = format.sampleRate
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-            guard let track = self?.track, let data = buffer.floatChannelData else { return }
-            let frames = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
-            var mono = [Float](repeating: 0, count: frames)
-            let stride = buffer.stride
-            for c in 0..<channels {
-                let ch = data[c]
-                for f in 0..<frames { mono[f] += ch[f * stride] }
-            }
-            if channels > 1 {
-                let w = 1 / Float(channels)
-                for f in 0..<frames { mono[f] *= w }
-            }
-            track.feed(mono, rate: rate)
+    /// The new microphone was heard: the one before it can go.
+    private func settle() {
+        lock.lock()
+        let heard = turn
+        lock.unlock()
+        guard let new = next, heard >= new.turn else { return }
+        next = nil
+        mic?.stop()
+        let before = device
+        (mic, device) = (new.mic, new.device)
+        if before != new.device {
+            emit(["event": "warning", "message": "microphone changed; recording from \(deviceName(new.device)) now"])
         }
-        engine.prepare()
-        try engine.start()
+    }
+
+    /// Every two seconds, and when another microphone becomes the default: the one in use went away or fell silent, or
+    /// the call took or left the headset's. What was missed meanwhile is filled with silence (Track).
+    func check() {
+        settle()
+        if let waiting = next {                         // (earbuds may take a few seconds to begin)
+            if Date().timeIntervalSince(waiting.since) < 8 { return }
+            next = nil
+            waiting.mic.stop()
+            refuse(waiting.device)
+            return
+        }
+        lock.lock()
+        let quiet = Date().timeIntervalSince(heardAt), gaveNothing = !heardAny
+        lock.unlock()
+        let alive = mic != nil && quiet < (gaveNothing ? 6 : 3) && device.map(deviceAlive) == true
+        if let device {
+            if alive, !gaveNothing { refused[device] = nil }
+            if !alive, gaveNothing { refuse(device) }           // it opened, and then nothing
+        }
+        guard let wanted = pick() else { return }
+        other = wanted == device ? 0 : other + 1
+        if alive && other < 2 { return }                // (two checks: a call that is only testing the microphone)
+        do {
+            try open(wanted)
+        } catch {
+            emit(["event": "warning", "message": "\(deviceName(wanted)) could not be opened: \(error)"])
+        }
     }
 
     func stop() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        next?.mic.stop()
+        next = nil
+        mic?.stop()
+        mic = nil
     }
 }
 

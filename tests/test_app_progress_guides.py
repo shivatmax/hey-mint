@@ -483,3 +483,38 @@ def test_check_soon_is_not_a_read_on_every_question(lin, monkeypatch):
     connector_guide.check_soon("lin")            # the next answer says "out of date" again (or data says it)
     _wait_quiet()
     assert after_one > before and len(reads) == after_one
+
+
+def test_a_long_jobs_card_in_the_notch_has_a_close_and_stays_closed_for_that_job(monkeypatch):
+    """Dec 2026: "transcribe this page" opened a progress card in the notch with no way to close it."""
+    import AppKit
+    notch = _notch()
+    from mint.ui import gfx
+    n = notch.Notch()
+    n.hud = types.SimpleNamespace(_activity={"kind": "video"})
+    n.mode, n._prog_since = "home", 0.0
+    monkeypatch.setattr(notch, "_live", [True])
+    shown, hidden = [], []
+
+    def show(kind, make, w=300.0, h=120.0):
+        view, ctl = make(w, h)
+        n._scene = (kind, view, ctl)
+        shown.append((kind, view, ctl))
+        return ctl
+    monkeypatch.setattr(n, "_show_scene", show)
+    monkeypatch.setattr(n, "_hide_scene", lambda kind=None, ctl=None: hidden.append(kind) or setattr(n, "_scene", None))
+    n.set_progress(0.2, "Transcribing")
+    assert len(shown) == 1
+    view = shown[0][1]
+    buttons = [v for v in view.subviews() if isinstance(v, gfx.CloseButton)]
+    assert len(buttons) == 1 and buttons[0].alphaValue() >= 0.8, "a × that can be seen"
+    frame = buttons[0].frame()
+    assert frame.origin.x + frame.size.width <= view.frame().size.width
+    buttons[0].performClick_(None)
+    assert hidden == ["progress"] and n._scene is None
+    n.set_progress(0.6, "Transcribing")
+    assert len(shown) == 1, "closed: the same job's bar doesn't come back"
+    n.set_progress(None)
+    n.set_progress(0.1, "Next job")
+    assert len(shown) == 2, "the next job shows its bar again"
+    assert AppKit is not None

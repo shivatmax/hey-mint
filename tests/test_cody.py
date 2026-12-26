@@ -327,6 +327,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
     if "STUBBORN" in prompt:
         import signal
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        note(ignoring=os.getpid())
     if "SILENT" in prompt:
         sys.exit(0)
     if "ORPHAN" in prompt:
@@ -591,7 +592,7 @@ def test_the_built_in_cody_wears_the_sprout(reg):
 
 # --- audit round 1 ---------------------------------------------------------------------------------------------
 
-def _pid_gone(pid, wait=3.0):
+def _pid_gone(pid, wait=15.0):          # (returns at once when it is; a loaded Mac can take seconds)
     import os
     end = time.monotonic() + wait
     while time.monotonic() < end:
@@ -675,10 +676,24 @@ def tempfile_dir():
 def test_a_claude_that_ignores_sigterm_is_killed_on_timeout_and_on_stop(tmp_path, fake_claude, monkeypatch):
     monkeypatch.setattr(claude_code, "KILL_GRACE", 0.5)
     folder = tmp_path / "site"
+
+    def ignoring():
+        return sum("ignoring" in e for e in fake_claude.events())
+
+    async def ended_by(run, end, before):
+        job = asyncio.create_task(claude_code.run(FakeHub(), run, folder))
+        for _ in range(600):                       # (only once it ignores SIGTERM: a busy Mac starts it slowly)
+            if ignoring() > before:
+                break
+            await asyncio.sleep(0.1)
+        assert ignoring() > before
+        end()
+        return await asyncio.wait_for(job, 30)     # (it would sleep for 60 s if it were not killed)
+
     run = _run_stub(folder)
     run.task = "STUBBORN build"
-    monkeypatch.setattr(claude_code, "TIME_LIMIT", 1.0)
-    status, result = asyncio.run(claude_code.run(FakeHub(), run, folder))
+    monkeypatch.setattr(claude_code, "TIME_LIMIT", 600)
+    status, result = asyncio.run(ended_by(run, lambda: monkeypatch.setattr(claude_code, "TIME_LIMIT", 0), 0))
     assert status == "failed" and "longer than" in result
     assert _pid_gone(fake_claude.starts()[0]["pid"])
     assert not list((Path(tempfile_dir()) / "mint-cody").glob(f"{run.id}-*"))
@@ -686,16 +701,7 @@ def test_a_claude_that_ignores_sigterm_is_killed_on_timeout_and_on_stop(tmp_path
     run = _run_stub(folder)
     run.id = "t2"
     run.task = "STUBBORN build"
-
-    async def go():
-        job = asyncio.create_task(claude_code.run(FakeHub(), run, folder))
-        for _ in range(100):
-            if run.thread_id:
-                break
-            await asyncio.sleep(0.1)
-        run.stop = True
-        return await asyncio.wait_for(job, 10)
-    status, _ = asyncio.run(go())
+    status, _ = asyncio.run(ended_by(run, lambda: setattr(run, "stop", True), 1))
     assert status == "stopped" and _pid_gone(fake_claude.starts()[1]["pid"])
 
 

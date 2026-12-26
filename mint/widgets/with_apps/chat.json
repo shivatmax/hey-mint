@@ -1,0 +1,29 @@
+{
+ "name": "Chat",
+ "about": "What is next, and your reminders.",
+ "order": 5,
+ "apps": [
+  "com.tinyspeck.slackmacgap",
+  "com.hnc.Discord",
+  "com.apple.MobileSMS",
+  "net.whatsapp.WhatsApp",
+  "ru.keepcoder.Telegram",
+  "org.telegram.desktop",
+  "org.whispersystems.signal-desktop",
+  "com.facebook.archon",
+  "com.apple.mail",
+  "com.microsoft.Outlook",
+  "com.readdle.SparkDesktop",
+  "com.superhuman.electron"
+ ],
+ "items": [
+  {
+   "w": "calendar",
+   "size": "2x1"
+  },
+  {
+   "w": "reminders",
+   "size": "2x1"
+  }
+ ]
+}

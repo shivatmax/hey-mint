@@ -36,7 +36,7 @@ log = logging.getLogger("mint.tools.setup_guide")
 TTL = 5.0                     # seconds a status is reused
 
 # Settings pages (settings_window.PAGES) by key, used when that module can't be read.
-PAGE_TITLES = {"general": "General", "voice": "Microphone & voice", "speaking": "Speaking",
+PAGE_TITLES = {"general": "General", "notch": "Customize notch", "voice": "Voice", "speaking": "Voice ▸ Speaking",
                "looks": "Appearance & Sound", "shortcuts": "Shortcuts", "accounts": "Accounts",
                "connectors": "Connectors", "models": "AI models & agents", "brain": "Skills & Memory", "storage": "Permissions & Privacy",
                "usage": "Usage", "help": "Updates & Help"}
@@ -175,8 +175,7 @@ def _email_control() -> dict:
 
 
 def _claude_code() -> dict:
-    from mint.tools import agent_hooks
-    from mint.tools import agent_watch
+    from mint.tools import agent_hooks, agent_watch
     if not agent_watch.installed().get("claude"):
         return _r(UNAVAILABLE, "Claude Code isn't installed on this Mac")
     if agent_hooks.installed():
@@ -185,18 +184,30 @@ def _claude_code() -> dict:
 
 
 def _voice() -> dict:
+    from mint.core import prefs
+    if not prefs.voice():
+        return _r(MISSING, "Voice is off", page="general", need="turn on Voice", step="Turn on Voice near the top of the page. Then "
+                  "train it under Voice, if you like.")
     from mint.voice import voicelock
     lock = voicelock.lock
     if getattr(lock, "stale", False):
         return _r(PARTIAL, "Needs training again (the voice model was upgraded)",
                   step="Under Your voice, click Retrain my voice and follow along - about two minutes.")
+    if lock.enrolled and lock.model_missing():
+        return _r(PARTIAL, "Trained; still downloading what it needs (about 28 MB)",
+                  step="Keep the Mac online for a minute: Mint fetches it by itself.")
     if lock.enrolled:
         return _r(READY, f"Trained {getattr(lock, 'enrolled_at', '') or ''}".strip())
     return _r(MISSING, "Not trained yet")
 
 
 def _dictation() -> dict:
-    from mint.core import permissions
+    from mint.core import parts, permissions
+    if not parts.on("speech"):
+        name = parts.NAMES["speech"]
+        if not parts.has("speech"):
+            return _r(MISSING, f"{name} isn't installed", page="speech", need=f"install {name}", step="Press Install on the page.")
+        return _r(MISSING, f"{name} is off", page="speech", need=f"turn on {name}", step="Switch it on at the top of the page.")
     missing = [k for k in ("input", "accessibility") if permissions.status(k, _asked) != "allowed"]
     if missing:
         names = " and ".join(permissions.title(k) for k in missing)
@@ -231,24 +242,24 @@ def _perm_feature(kind: str, title: str, names: tuple, enables: str, need: str) 
 FEATURES: list[Feature] = [
     Feature("gemini_key", "Gemini key", ("gemini", "gemini key", "gemini api key", "google ai key", "ai studio",
                                          "api key", "second gemini key"),
-            "models", "keys", "Under API keys, click Add key next to Gemini key (or Add or remove keys…) and "
+            "models", "keys", "Under API keys, click Add key next to Gemini key (or Add or remove keys) and "
                               "paste a free key from aistudio.google.com/apikey.",
             "{name}'s voice and thinking - nothing works without it.", "add a Gemini key",
             _env(*_gemini_envs())),
     Feature("typesafe_key", "TypeSafe key", ("typesafe", "type safe", "jev", "typesafe key", "typesafe api key"),
-            "models", "keys", "Under API keys, click Add or remove keys…, then Add key next to TypeSafe and "
+            "models", "keys", "Under API keys, click Add or remove keys, then Add key next to TypeSafe and "
                               "paste a key from console.typesafe.ai/keys.",
             "Surer clicking and typing in any app, and quicker skill picks (optional).", "add a TypeSafe key",
             _env("TYPESAFE_API_KEY")),
     Feature("openai_key", "OpenAI key", ("openai", "open ai", "openai key", "openai api key", "chatgpt key",
                                          "gpt key", "chat gpt key"),
-            "models", "model_keys", "Under API keys, click Add or remove keys…, then Add key next to OpenAI and "
+            "models", "model_keys", "Under API keys, click Add or remove keys, then Add key next to OpenAI and "
                                     "paste a key from platform.openai.com/api-keys.",
             "Your agents can think with OpenAI's models (optional).", "add an OpenAI key", _env("OPENAI_API_KEY")),
     Feature("model_keys", "Other AI model keys", ("anthropic", "anthropic key", "claude key", "claude api key",
                                                   "groq", "openrouter", "open router", "xai", "grok",
                                                   "model key", "model provider", "other models", "ai models"),
-            "models", "model_keys", "Under API keys, click Add or remove keys…, then Add key next to the one you "
+            "models", "model_keys", "Under API keys, click Add or remove keys, then Add key next to the one you "
                                     "want and paste its key.",
             "Your agents can think with Claude, Groq, OpenRouter or xAI models (optional).",
             "add a model provider's key", _other_keys),
@@ -383,7 +394,11 @@ def page_title(key: str) -> str:
     try:
         from mint.ui import settings as settings_window
         key = settings_window.page_for(key)
-        return dict((k, t) for k, t, _ in settings_window.PAGES).get(key) or PAGE_TITLES.get(key, key)
+        title = dict((k, t) for k, t, _ in settings_window.PAGES).get(key) or PAGE_TITLES.get(key, key)
+        home = settings_window.side_key(key)
+        if home != key and home in settings_window.TABS:          # one of two pages under one name
+            title = f"{PAGE_TITLES.get(home, home)} ▸ {title}"
+        return f"Mint apps ▸ {title}" if key in settings_window.MINT_APPS else title
     except Exception:
         return PAGE_TITLES.get(key, key)
 
@@ -516,8 +531,9 @@ def _tour_lines(statuses: dict) -> tuple[list[str], list[str]]:
 def show_card(statuses: dict | None = None) -> list[dict]:
     rows = groups(statuses)
     todo = sum(1 for r in rows if r["trailing"] != "Ready")
+    from mint.core import prefs
     from mint.tools import cards
-    cards.show(f"What {_name()} can do", subtitle=(f"{todo} need a quick setup - say “set up …”" if todo
+    cards.show(f"What {_name()} can do", subtitle=(f"{todo} need a quick setup - {prefs.ask_word()} “set up …”" if todo
                                                    else "Everything is set up"),
                items=rows, icon="sparkles", tint="mint", seconds=30.0)
     return rows
@@ -536,6 +552,10 @@ def setup_status(args: dict) -> str:
     args = args or {}
     words = str(args.get("feature") or "").strip()
     if words and words.lower() not in ("all", "everything"):
+        from mint.core import own_settings
+        mine = own_settings.named_in(words)
+        if mine is not None:
+            return own_settings.describe(mine) + " Answer in one short sentence."
         feature = resolve(words)
         if feature is None:
             return f"No setup called '{words}'. Known: " + ", ".join(f.title for f in FEATURES) + "."
@@ -546,6 +566,9 @@ def setup_status(args: dict) -> str:
                      "user wants to set it up now.)")
         return text + " Answer in one short sentence."
     statuses = {s["id"]: s for s in summary()}
+    from mint.core import prefs
+    if not prefs.voice():
+        statuses.pop("voice_training", None)           # switched off on purpose: only told when asked about
     if _flag(args.get("tour")):
         try:
             from mint.ui import onboarding
@@ -616,6 +639,36 @@ def _open(page: str, anchor: str) -> bool:
         return False
 
 
+_FILLER = {"the", "my", "open", "show", "me", "settings", "setting", "options", "preferences", "page", "please"}
+_MACS_OWN = {"mac", "macos", "os", "s", "system", "apple", "computer", "on", "in", "this"}     # "my Mac's system settings"
+
+
+def _app_page(words: str, reason: str) -> str:
+    """The page of a small app of Mint's when its settings are what is asked for ("the dictation settings", "Mint
+    Windows"), '' else ("set up dictation" is about its keys)."""
+    from mint.ui import settings as settings_window
+    said, me = _norm(words).split(), {"mint", _norm(_name())}
+    asked = me & set(said) or {"settings", "setting", "options", "preferences", "page"} & set(said + _norm(reason).split())
+    name = " ".join(w for w in said if w not in me | _FILLER)
+    if not me & set(said) and (name == "mac" or name == "recording" and "screen" in _norm(reason).split()):
+        return ""                                     # (macOS's own settings)
+    page = "mint_apps" if name == "apps" and me & set(said) else settings_window.ALIASES.get(name, name)
+    return page if asked and page in settings_window.MINT_APPS | {"mint_apps"} else ""
+
+
+def _notch_board(words: str) -> bool:
+    """Is it the window where the notch is arranged that is asked for: "customize my notch", "notch widgets"?"""
+    said = set(_norm(words).split())
+    return "notch" in said and bool(said & {"customize", "customise", "customization", "customisation", "widget", "widgets", "board",
+                                            "boards", "arrange", "studio", "playground", "layout", "bigger", "smaller", "size"})
+
+
+def _notch_page(words: str) -> bool:
+    """Only the notch, or its settings: "the notch settings", "notch parts" (not "Claude in the notch")."""
+    said = set(_norm(words).split())
+    return "notch" in said and said <= {"notch", "parts", "mint", "s", *_norm(_name()).split()} | _FILLER
+
+
 def open_setup(args: dict) -> str:
     args = args or {}
     words = str(args.get("feature") or "").strip()
@@ -625,6 +678,29 @@ def open_setup(args: dict) -> str:
     if not reason:
         return ("NOT OPENED: give `reason` - the user's own words asking to set this up or open its settings. "
                 "Never open Settings on your own.")
+    from mint.core import own_settings
+    mine = own_settings.named_in(words)
+    if mine is not None:
+        if not _open(mine.page, ""):
+            return f"NOT OPENED (Settings can't be opened from here). {own_settings.describe(mine)}"
+        return f"OPENED {own_settings.where(mine)}. {own_settings.describe(mine)} Say it in one short sentence."
+    if _notch_board(words):
+        return "OPENED Customize your notch. Say so in a few words." if _open("notch_board", "") else \
+            "NOT OPENED (it can't be opened from here). It is in Settings ▸ Customize notch."
+    page = "notch" if _notch_page(words) else _app_page(words, reason)
+    if page:
+        if not _open(page, ""):
+            return f"NOT OPENED (Settings can't be opened from here). It is in {_name()} Settings ▸ {page_title(page)}."
+        return f"OPENED {_name()} Settings ▸ {page_title(page)}. Say so in a few words."
+    about = [w for w in _norm(words).split() if w not in _FILLER]
+    # (only "settings", or Mint's: a word in another script is a word too, and _norm drops it)
+    if "settings" in _norm(words).split() and words.isascii() and \
+            set(about) <= {"mint", "s", "your", "all", "go", "to", "for", _norm(_name())}:
+        return f"OPENED {_name()} Settings. Say so in a few words." if _open("general", "") else \
+            "NOT OPENED (Settings can't be opened from here)."
+    if {"mac", "macos", "system"} & set(about) and set(about) <= _MACS_OWN:
+        return ("NOT OPENED: that is macOS's own System Settings, not yours: open it with the mac tool "
+                "(control=settings).")
     feature = resolve(words)
     if feature is None:
         return (f"NOT OPENED: no setup called '{words}'. Known: " + ", ".join(f.title for f in FEATURES)
@@ -654,7 +730,10 @@ HANDLERS = {"setup_status": setup_status, "open_setup": open_setup}
 PROMPT = """Your own setup: "what can you do?" -> setup_status card=true, then one or two short sentences. "Connect / set \
 up / how do I set up X" -> open_setup with reason=their words. NEVER open Settings on your own or to fix a \
 failure: say what's missing and offer; open only after their yes. An app's connector (Notion, Things) is the \
-connector tool; a shortcut that does something is make_shortcut."""
+connector tool; a shortcut that does something is make_shortcut. A question or change about one of YOUR settings \
+("is See my screen while I talk on?", "turn off Little sounds", Voice lock, Screen memory, Spoken replies) -> use_tool \
+set_preference(setting=that name, value=status/on/off), never macOS System Settings; a macOS setting (Wi-Fi, \
+display, Dock) is mac."""
 
 
 def declarations():
@@ -681,7 +760,8 @@ def declarations():
             name="open_setup",
             description=("Help the user set up or connect one of your features: Telegram, Gmail/Google account, "
                          "Google Meet, Claude Code, Apple Shortcuts, Email control, a Gemini / TypeSafe / OpenAI / "
-                         "other model key, voice training, or a macOS permission. ONLY when the user asks to set "
+                         "other model key, voice training, a macOS permission, or the window where they customize the "
+                         "notch (feature='customize notch'). ONLY when the user asks to set "
                          "up, connect, add or 'how do I' it, or to open its settings - never on your own. Already "
                          "set up: nothing opens, just tell them. Otherwise Settings opens at the right place and "
                          "you get the steps: say them in at most two short sentences."),

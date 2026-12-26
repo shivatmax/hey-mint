@@ -277,50 +277,6 @@
   const top = $('.top');
   addEventListener('scroll', () => top?.classList.toggle('scrolled', scrollY > 8), {passive: true});
 
-  // Things rise into view once.
-  const rio = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rio.unobserve(e.target); } }),
-    {rootMargin: '0px 0px -8% 0px'});
-  $$('.rise').forEach((el, i) => { el.style.transitionDelay = (i % 4) * 70 + 'ms'; rio.observe(el); });
-
-  // The landing player: each phrase is a tab that plays the clip of Mint doing it.
-  const player = $('[data-player]');
-  if (player) {
-    const tabs = $$('.phrases button', player), vids = $$('.screen video', player), tags = $$('.screen .tag', player);
-    let at = 0, auto = true, visible = true, raf;
-    const vid = name => vids.find(v => v.dataset.v === name);
-    function tick() {
-      const v = vid(tabs[at].dataset.v);
-      if (v && v.duration) tabs[at].style.setProperty('--p', (v.currentTime / v.duration).toFixed(4));
-      raf = requestAnimationFrame(tick);
-    }
-    function show(i, user) {
-      if (user) auto = false;
-      at = (i + tabs.length) % tabs.length;
-      const name = tabs[at].dataset.v;
-      tabs.forEach((t, k) => { t.classList.toggle('on', k === at); t.setAttribute('aria-selected', k === at); t.style.setProperty('--p', 0); });
-      tags.forEach(t => t.classList.toggle('on', t.dataset.for === name));
-      vids.forEach(v => { const on = v.dataset.v === name; v.classList.toggle('on', on); if (!on) v.pause(); });
-      const v = vid(name);
-      if (v && visible && !reduce) { if (v.currentTime) v.currentTime = 0; v.play().catch(() => {}); }
-      const row = tabs[at].closest('.phrases');                       // on phones the phrases scroll sideways
-      if (row && row.scrollWidth > row.clientWidth) row.scrollTo({left: tabs[at].parentElement.offsetLeft - row.offsetLeft, behavior: reduce ? 'auto' : 'smooth'});
-      if (user) say(`“${tabs[at].lastChild.textContent.trim()}”`, 'You', 2600);
-    }
-    vids.forEach(v => v.addEventListener('ended', () => { if (auto) show(at + 1); else { v.currentTime = 0; v.play().catch(() => {}); } }));
-    tabs.forEach((t, i) => t.addEventListener('click', () => show(i, true)));
-    new IntersectionObserver(es => es.forEach(e => {
-      visible = e.isIntersecting;
-      const v = vid(tabs[at].dataset.v);
-      if (!v || reduce) return;
-      visible ? v.play().catch(() => {}) : v.pause();
-    }), {threshold: .3}).observe(player);
-    const resume = () => { const v = vid(tabs[at].dataset.v); if (v && visible && !reduce && !document.hidden && v.paused) v.play().catch(() => {}); };
-    document.addEventListener('visibilitychange', resume);
-    vids.forEach(v => v.addEventListener('loadeddata', resume));
-    show(0);
-    if (!reduce) tick();
-  }
-
   // Docs: on a phone the page's section list starts folded.
   if (matchMedia('(max-width: 980px)').matches) $('.side .onpage')?.removeAttribute('open');
   // ...and the row of pages scrolls sideways to show this one.
@@ -338,29 +294,7 @@
   const vio = new IntersectionObserver(entries => {
     for (const e of entries) { const v = e.target; if (e.isIntersecting && !reduce) { v.preload = 'auto'; v.play().catch(() => {}); } else v.pause(); }
   }, {threshold: .25});
-  // The launch film: poster + play button; plays muted with native controls, back to the poster at the end.
-  const film = $('[data-film]');
-  if (film) {
-    const fv = $('video', film);
-    // Fallback: if this browser can't stream the file (Safari wants byte ranges), play it from YouTube instead.
-    const toYouTube = () => {
-      if ($('iframe', film)) return;
-      fv.pause(); fv.remove();
-      const f = document.createElement('iframe');
-      f.src = 'https://www.youtube-nocookie.com/embed/' + film.dataset.youtube + '?autoplay=1&mute=1&rel=0&playsinline=1';
-      f.title = 'Hey Mint, the launch film'; f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.allowFullscreen = true;
-      film.appendChild(f);
-    };
-    const go = () => {
-      film.classList.add('playing'); fv.controls = true; fv.muted = true;   // starts muted; the controls unmute it
-      fv.play().catch(e => { if (e.name === 'NotSupportedError') toYouTube(); });   // AbortError = tab hidden, not a failure
-      setTimeout(() => { if (fv.isConnected && document.visibilityState === 'visible' && (fv.error || fv.readyState < 3)) toYouTube(); }, 4000);
-    };
-    fv.addEventListener('error', () => { if (film.classList.contains('playing')) toYouTube(); });
-    $('.film-play', film).addEventListener('click', go);
-    fv.addEventListener('ended', () => { film.classList.remove('playing'); fv.controls = false; fv.load(); });
-  }
-  $$('video').filter(v => !v.closest('[data-player]') && !v.closest('[data-film]')).forEach(v => { v.muted = true; v.loop = true; v.playsInline = true; vio.observe(v); });
+  $$('video').forEach(v => { v.muted = true; v.loop = true; v.playsInline = true; vio.observe(v); });
 
   // Docs search: sections and every example.
   // The index covers every docs page: a hit on this page jumps to it, others open their page.

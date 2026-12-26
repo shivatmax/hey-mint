@@ -1,0 +1,55 @@
+{
+  "id": "peek",
+  "name": "Mint Peek",
+  "version": "1.0.1",
+  "api": 1,
+  "mint": "1.7.0",
+  "macos": "14.2",
+  "about": "See your windows from the Dock",
+  "text": "Rest the pointer on an app in the Dock and its windows appear as pictures: click one to go there, or close or minimise it. ⌥Tab goes through all windows, not just apps.",
+  "privacy": "The pictures are only in memory: nothing is saved, and nothing leaves your Mac.",
+  "credits": "The way it reads the Dock and takes window pictures comes from DockDoor by Ethan Bills (GPL-3.0).",
+  "words": "peek dock window windows preview previews switcher switch alt tab hover dockdoor",
+  "features": [
+    "Pictures of an app's windows when you rest on it in the Dock",
+    "⌥Tab: every window, with its picture. Type to find one",
+    "⌥`: only the windows of the app you are in",
+    "The windows of each app while you use ⌘Tab",
+    "Close or minimise a window from its picture"
+  ],
+  "kind": "windows",
+  "symbol": "rectangle.on.rectangle",
+  "tint": "#7A6CF0",
+  "author": "Hey Mint",
+  "needs": ["accessibility", "screen"],
+  "run": "MintPeek",
+  "commands": [
+    {"key": "switch", "title": "Show all windows"},
+    {"key": "switch_app", "title": "Show this app's windows"}
+  ],
+  "widget": [
+    {"command": "switch", "title": "All windows", "symbol": "rectangle.on.rectangle"},
+    {"command": "switch_app", "title": "This app", "symbol": "macwindow"},
+    {"switch": "dock", "title": "In the Dock", "symbol": "dock.rectangle"}
+  ],
+  "settings": [
+    {"title": "In the Dock", "note": "Click a picture to go to that window. The two small buttons close or minimise it.", "rows": [
+      {"key": "dock", "type": "switch", "title": "Windows over the Dock", "hint": "Rest the pointer on an app that is open.", "default": true},
+      {"key": "delay", "type": "choice", "title": "They appear", "default": "250",
+       "options": [["0", "At once"], ["250", "After a moment"], ["600", "After a longer moment"]]}
+    ]},
+    {"title": "Going through windows", "note": "Hold the first key and press the second again to go on; let go to open the window. Arrow keys work, and typing finds a window by its name.", "rows": [
+      {"key": "keys_all", "type": "shortcut", "title": "All windows", "command": "switch", "default": "option+tab"},
+      {"key": "keys_app", "type": "shortcut", "title": "Windows of this app", "command": "switch_app", "default": "option+grave"},
+      {"key": "release", "type": "choice", "title": "When you let go of the keys", "default": "open",
+       "options": [["open", "Open the window"], ["stay", "Stay until I pick one"]]},
+      {"key": "cmdtab", "type": "switch", "title": "Windows with ⌘Tab", "hint": "Under macOS's own row of apps: the windows of the one you are on.", "default": true}
+    ]},
+    {"title": "Which windows", "rows": [
+      {"key": "minimized", "type": "switch", "title": "Minimised windows", "default": true},
+      {"key": "spaces", "type": "switch", "title": "Windows on other desktops", "hint": "Full-screen windows too.", "default": true},
+      {"key": "size", "type": "choice", "title": "Picture size", "default": "medium",
+       "options": [["small", "Small"], ["medium", "Medium"], ["large", "Large"]]}
+    ]}
+  ]
+}

@@ -37,8 +37,20 @@ class AnthropicError(RuntimeError):
         self.kind = kind          # "key", "credit", "quota", "busy", "missing", "refusal", ""
 
 
-def _client():
+def _sdk():
+    """The `anthropic` library: an add-on in the app (mint/core/extras.py), there already in a developer setup."""
+    from mint.core import extras
+    try:
+        extras.ensure(extras.CLAUDE_SDK)
+    except (extras.Unavailable, OSError) as error:
+        extras.fetch_in_background(extras.CLAUDE_SDK)
+        raise AnthropicError(f"unreachable: {error}", "busy") from error     # "busy": the backup model takes over
     import anthropic
+    return anthropic
+
+
+def _client():
+    anthropic = _sdk()
 
     from mint.agents import catalog
     key, base = catalog.key("anthropic"), catalog.base_url("anthropic")
@@ -75,7 +87,9 @@ def _messages(model: str, messages: list[dict]) -> list[dict]:
 
     for m in messages:
         if m["role"] == "user":
-            add("user", [{"type": "text", "text": m.get("content") or "(empty)"}])
+            pictures = [{"type": "image", "source": {"type": "base64", "media_type": i["mime"], "data": i["data"]}}
+                        for i in m.get("images") or []]
+            add("user", pictures + [{"type": "text", "text": m.get("content") or "(empty)"}])
         elif m["role"] == "assistant":
             raw = m.get("_anthropic")
             if raw and m.get("_via") == f"anthropic/{model}":
@@ -95,8 +109,9 @@ def _messages(model: str, messages: list[dict]) -> list[dict]:
     return out
 
 
-def chat(model: str, system: str, messages: list[dict], tools: list[dict], effort: str | None = None) -> dict:
-    import anthropic
+def chat(model: str, system: str, messages: list[dict], tools: list[dict], effort: str | None = None,
+         timeout: float | None = None) -> dict:
+    anthropic = _sdk()
 
     body = {"model": model, "max_tokens": MAX_TOKENS, "system": system, "messages": _messages(model, messages)}
     if tools:
@@ -105,10 +120,11 @@ def chat(model: str, system: str, messages: list[dict], tools: list[dict], effor
     if effort in _EFFORT and _supports_effort(model):
         body["output_config"] = {"effort": _EFFORT[effort]}
     try:
+        client = _client().with_options(timeout=timeout) if timeout else _client()
         if model in _FALLBACK_MODELS and not catalog_base_is_custom():
-            response = _client().beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **body)
+            response = client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **body)
         else:
-            response = _client().messages.create(**body)
+            response = client.messages.create(**body)
     except anthropic.AuthenticationError as error:
         raise AnthropicError(f"Anthropic refused the API key ({error.message[:160]}).", "key") from error
     except anthropic.PermissionDeniedError as error:

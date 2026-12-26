@@ -65,17 +65,17 @@ def test_wedges_by_selection(tmp_path, names, want):
 
 def test_labels_for_the_two_merge_wedges_and_the_ask(tmp_path):
     pdfs = {w.key: w for w in file_ops.wheel_ops(_files(tmp_path, "a.pdf", "b.pdf"), {})}
-    assert pdfs["merge"].label == "Merge…" and pdfs["text"].full == "Copy all text"
+    assert pdfs["merge"].label == "Merge" and pdfs["text"].full == "Copy all text"
     images = {w.key: w for w in file_ops.wheel_ops(_files(tmp_path, "a.png", "b.png"), {})}
-    assert images["merge"].label == "Make one PDF…"
+    assert images["merge"].label == "Make one PDF"
     one = {w.key: w for w in file_ops.wheel_ops(_files(tmp_path, "c.png"), {})}
     assert one["compress:target"].ask and one["compress:target"].ask_key == "target"
-    assert one["compress:target"].label == "Under a size…"
+    assert one["compress:target"].label == "Under a size"
 
 
 def test_no_selection_offers_choose_files():
     items = file_ops.wheel_ops([], {})
-    assert [w.key for w in items] == ["choose"] and items[0].label == "Choose files…"
+    assert [w.key for w in items] == ["choose"] and items[0].label == "Choose files"
 
 
 def test_a_wedge_runs_an_action_the_panel_would_run(tmp_path):
@@ -419,7 +419,7 @@ def test_the_settings_page_builds_and_is_found_by_its_aliases(tmp_path):
     except ImportError:
         from mint import settings_window as sw
     assert sw.page_for("files") == "files" and sw.page_for("wheel") == "files" and sw.page_for("file actions") == "files"
-    assert ("files", "File actions", "doc.badge.gearshape") in sw.PAGES
+    assert ("files", "Mint Files", "doc.badge.gearshape") in sw.PAGES
     win = sw.SettingsWindow({"audio_status": lambda: "ok"})
     win.target = sw._SettingsTarget.alloc().initWithOwner_(win)
     column = sw._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 600, 10))
@@ -498,7 +498,7 @@ def test_a_blocked_selection_shows_the_notice_with_a_settings_button_in_the_card
     view, _h = panel.build_view()
     texts = " ".join(str(v.stringValue()) for v in _walk(view) if isinstance(v, AppKit.NSTextField))
     chips = [getattr(v, "title", "") for v in _walk(view)]
-    assert "Not on for these files" in texts and "Settings…" in chips
+    assert "Not on for these files" in texts and "Settings" in chips
     assert "Convert to".upper() not in texts.upper()                # none of the action groups
 
 
@@ -656,7 +656,7 @@ def test_kinds_on_never_raises_and_keeps_known_kinds():
 
 
 def test_a_press_on_a_chip_or_a_wedge_never_moves_the_window():
-    """User, 5 Dec: dragging "Under a size…" in the editor moved the whole window. Chips and the wheel keep the press;
+    """User, 5 Dec: dragging "Under a size" in the editor moved the whole window. Chips and the wheel keep the press;
     the editor, the card and the order sheet move only by their title bar."""
     import inspect
     try:

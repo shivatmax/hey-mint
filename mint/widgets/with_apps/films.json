@@ -1,0 +1,33 @@
+{
+ "name": "Films",
+ "about": "The notch stays plain. Point at it for the brightness and the sound.",
+ "order": 2,
+ "also": "film",
+ "quiet": true,
+ "apps": [
+  "com.apple.TV",
+  "org.videolan.vlc",
+  "com.colliderli.iina",
+  "com.firecore.infuse",
+  "com.apple.QuickTimePlayerX",
+  "tv.plex.desktop",
+  "com.plexapp.plex",
+  "com.stremio.stremio",
+  "com.amazon.aiv.AIVApp",
+  "io.mpv"
+ ],
+ "items": [
+  {
+   "w": "levels",
+   "size": "2x1"
+  },
+  {
+   "w": "clock",
+   "size": "1x1"
+  },
+  {
+   "w": "battery",
+   "size": "1x1"
+  }
+ ]
+}

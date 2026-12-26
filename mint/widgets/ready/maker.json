@@ -1,0 +1,28 @@
+{
+ "name": "Maker",
+ "about": "Your agents, how busy the Mac is, and what you copied.",
+ "cols": 5,
+ "rows": 2,
+ "items": [
+  {
+   "w": "agents",
+   "size": "2x2"
+  },
+  {
+   "w": "system",
+   "size": "2x1"
+  },
+  {
+   "w": "battery",
+   "size": "1x1"
+  },
+  {
+   "w": "clipboard",
+   "size": "2x1"
+  },
+  {
+   "w": "timer",
+   "size": "1x1"
+  }
+ ]
+}

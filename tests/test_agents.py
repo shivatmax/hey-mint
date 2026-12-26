@@ -5,6 +5,7 @@
 Stdlib only (no AppKit): fake session logs in a temporary folder, a temporary settings.json, and a real
 round trip through the hook script and Mint's socket on a temporary path.
 """
+import asyncio
 import json
 import os
 import subprocess
@@ -383,3 +384,58 @@ def test_telegram_reply_is_typed_into_the_session(monkeypatch):
     ro.agent_msgs[55] = "claude:r1"
     assert telegram_agents.on_reply(ro, {"reply_to_message": {"message_id": 55}}, "push", 3.0)
     assert typed == [("claude:r1", "push")] and "Read-only" in ro.sent[-1][0]
+
+
+def test_a_command_that_times_out_leaves_nothing_running(tmp_path):
+    from mint.agents import tools
+    with pytest.raises(subprocess.TimeoutExpired):
+        tools._shell("sleep 30 & echo $! > pid; wait", tmp_path, timeout=1)
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+def test_codex_that_ignores_stop_is_killed(tmp_path, monkeypatch):
+    """A stopped Codex that ignored SIGTERM left the job running for ever."""
+    from types import SimpleNamespace
+
+    from mint.agents import claude_code, codex, registry
+    exe = tmp_path / "codex"
+    exe.write_text("#!/bin/sh\ntrap '' TERM\nsleep 30\n")
+    exe.chmod(0o755)
+    folder = tmp_path / "work"
+    folder.mkdir()
+    private = tmp_path / "private"
+    private.mkdir()
+    monkeypatch.setattr(codex, "binary", lambda: str(exe))
+    monkeypatch.setattr(codex, "problem", lambda: "")
+    monkeypatch.setattr(codex, "private_dir", lambda _id: private)
+    monkeypatch.setattr(registry, "folder_problem", lambda _f: "")
+    monkeypatch.setattr(registry, "symlink_problem", lambda _f: "")
+    monkeypatch.setattr(claude_code, "KILL_GRACE", 0.5)
+    run = SimpleNamespace(id="r1", agent={"models": ["m"]}, task="t", context="", inbox=[], stop=False,
+                          thread_id=None, effort="low", files=[], model="")
+
+    async def go():
+        asyncio.get_running_loop().call_later(1.0, setattr, run, "stop", True)     # (once its trap is set)
+        return await asyncio.wait_for(codex.run(None, run, folder), 10)
+    status, _ = asyncio.run(go())
+    assert status == "stopped"
+
+
+def test_words_are_not_typed_into_a_shell_when_the_agent_has_quit(monkeypatch):
+    from types import SimpleNamespace
+
+    from mint.tools import agent_remote, agent_watch
+    s = SimpleNamespace(app="claude", app_name="Claude Code", project="site", where="cli", title="", cwd="/x",
+                        term={"tty": "/dev/ttys009", "term_program": "Apple_Terminal"})
+    monkeypatch.setattr(agent_watch, "get", lambda key: s)
+    typed, front = [], {"ps": "Ss   login\nS+   -zsh\n"}
+    monkeypatch.setattr(agent_remote, "_osascript", lambda script, timeout=8.0: typed.append(script) or (True, "ok"))
+    monkeypatch.setattr(agent_remote.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(stdout=front["ps"], returncode=0))
+    assert agent_remote.send("claude:1", "rm the old build").startswith("Not sent")
+    assert typed == []
+    front["ps"] = "Ss   login\nS    -zsh\nS+   claude\n"
+    assert agent_remote.send("claude:1", "push").startswith("Sent")
+    assert len(typed) == 1

@@ -22,7 +22,7 @@
 * Tiles: QuickLook thumbnails (only for tiles on screen, cached by path + mtime) or the app's icon, the
   name cut in the middle, kind · size · date. Click selects (⌘ toggles, ⇧ extends), double-click or
   Return opens (an app launches), Space previews, drag copies the file (or the selection) anywhere.
-  Right-click: Open, Open With ▸, Show in Finder, Quick Look, Copy, Copy Path, Add to Shelf, Share…,
+  Right-click: Open, Open With ▸, Show in Finder, Quick Look, Copy, Copy Path, Add to Shelf, Share,
   AirDrop. Nothing here deletes, moves or renames anything.
 * "Ask Mint" sends the typed words to Mint as a request (the same notification `mint --say` posts).
 * Keys in the field: ↓ or Tab goes into the results, Return opens the selection (or the first result),
@@ -65,9 +65,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import notch_shelf
 from mint.core import prefs
+from mint.ui import gfx, notch_shelf
 
 log = logging.getLogger("mint.ui.notch_search")
 
@@ -1958,7 +1957,7 @@ class SearchView:
         self._item(menu, "Copy Paths" if many else "Copy Path", "copypath", "link")
         self._item(menu, "Add to Shelf", "shelf", "tray.and.arrow.down")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
-        self._item(menu, "Share…", "share", "square.and.arrow.up")
+        self._item(menu, "Share", "share", "square.and.arrow.up")
         airdrop_item = self._item(menu, "AirDrop", "airdrop", "wifi", enabled=notch_shelf.can_airdrop(chosen))
         service = notch_shelf.airdrop_service()
         if service is not None and service.image() is not None:
@@ -2044,7 +2043,7 @@ class SearchView:
 _views: list = []
 _timer: list = []
 _pace = types.SimpleNamespace(timer=None)   # the ticker: 1 s while a view shows, IDLE_EVERY while none does
-IDLE_EVERY = 5.0
+IDLE_EVERY = 30.0                 # (gfx.STANDBY) - a kick brings it back to full pace when the notch opens
 
 
 def _tick() -> None:

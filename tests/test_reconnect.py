@@ -154,7 +154,7 @@ def _listener(monkeypatch, **kw):
     async def close_audio():
         m.closed_audio.append(True)
 
-    async def inject(text, asked=None):
+    async def inject(text, asked=None, older=False):
         m.sent.append(text)
     m._close_user_audio, m.inject_text = close_audio, inject
     return m
@@ -264,7 +264,7 @@ def test_slow_answers_bench_the_model_and_move_on(models):
             await asyncio.sleep(0)
     asyncio.run(run())
     assert len(moved) == 1 and "answers took" in moved[0][0] and moved[0][1] is False   # at a quiet moment
-    assert live_models.benched("models/a-live") > 4 * 60
+    assert live_models.benched("models/a-live") > 60
 
 
 def test_the_switch_waits_for_quiet_and_reconnects_fresh(models, monkeypatch):
@@ -322,7 +322,7 @@ def _stalling(models, **kw):
 
 
 def test_a_request_with_no_answer_moves_to_the_next_model_at_once(models, monkeypatch):
-    monkeypatch.setattr(session, "SLOW_STALL", 0.05)
+    monkeypatch.setattr(session, "STALL_AFTER", 0.05)
     m = _stalling(models)
 
     async def run():
@@ -337,7 +337,7 @@ def test_a_request_with_no_answer_moves_to_the_next_model_at_once(models, monkey
 
 
 def test_no_switch_when_it_answered_or_a_tool_runs(models, monkeypatch):
-    monkeypatch.setattr(session, "SLOW_STALL", 0.05)
+    monkeypatch.setattr(session, "STALL_AFTER", 0.05)
     for kw, asked_now in (({}, False), ({"_busy": True}, True)):
         m = _stalling(models, **kw)
 
@@ -353,7 +353,7 @@ def test_no_switch_when_it_answered_or_a_tool_runs(models, monkeypatch):
 
 
 def test_a_follow_up_is_not_resent_as_a_request(models, monkeypatch):
-    monkeypatch.setattr(session, "SLOW_STALL", 0.05)
+    monkeypatch.setattr(session, "STALL_AFTER", 0.05)
     m = _stalling(models, _after_wake=False)
 
     async def run():
@@ -369,24 +369,22 @@ def test_a_follow_up_is_not_resent_as_a_request(models, monkeypatch):
 
 def test_benching_grows_with_each_strike_and_is_forgiven(models):
     t, spans = 1_000_000.0, []
-    for _ in range(7):                                      # each strike soon after the last bench ends
+    for _ in range(6):                                      # each strike soon after the last bench ends
         span = live_models.strike("models/a-live", "stall", now=t)
         spans.append(span)
-        t += min(span, 3600) + 60                           # (within a day of the last strike)
-        if span >= 86400:
-            t = t - min(span, 3600) - 60 + 3600             # still inside the day: strikes keep counting
-    assert spans == [300, 1200, 3600, 5 * 3600, 86400, 7 * 86400, 7 * 86400]   # 5 min ... a week, then a week
+        t += span + 60                                      # (within a day of the last strike)
+    assert spans == [120, 600, 1800, 3600, 3600, 3600]      # 2 min ... an hour, then an hour
     live_models.reset_for_tests(live_models.STATE.with_name("fresh.json"))
     t = 2_000_000.0
-    assert live_models.strike("models/a-live", "x", now=t) == 300
-    assert live_models.strike("models/a-live", "x", now=t + 10) == 290          # the same trouble twice: one strike
-    assert live_models.strike("models/a-live", "x", now=t + 400) == 1200        # again soon after: longer
+    assert live_models.strike("models/a-live", "x", now=t) == 120
+    assert live_models.strike("models/a-live", "x", now=t + 10) == 110          # the same trouble twice: one strike
+    assert live_models.strike("models/a-live", "x", now=t + 400) == 600         # again soon after: longer
     later = t + 400 + live_models.FORGIVE_AFTER + 10
-    assert live_models.strike("models/a-live", "x", now=later) == 300           # a clean day: forgiven
+    assert live_models.strike("models/a-live", "x", now=later) == 120           # a clean day: forgiven
 
 
 def test_the_ladder():
-    assert live_models.BENCH == (300, 1200, 3600, 5 * 3600, 86400, 7 * 86400)
+    assert live_models.BENCH == (120, 600, 1800, 3600) and live_models.RETIRED == 7 * 86400
 
 
 def test_choose_the_best_ready_model_and_come_back(models):
@@ -406,7 +404,7 @@ def test_good_answers_forgive_a_strike(models):
     live_models.strike("models/a-live", "slow", now=now - 400)                  # bench over, 1 strike left
     for _ in range(live_models.GOOD_TO_FORGIVE):
         live_models.good("models/a-live")
-    assert live_models.strike("models/a-live", "slow", now=now) == 300           # first rung again
+    assert live_models.strike("models/a-live", "slow", now=now) == 120           # first rung again
 
 
 def test_the_state_survives_a_restart(models):
@@ -422,7 +420,7 @@ def test_near_the_token_limit_the_model_rests_without_a_strike(models):
     assert not live_models.tokens("models/a-live", 25_000, now=t + 10)
     assert live_models.tokens("models/a-live", 25_000, now=t + 20)              # 75K in a minute > 85% of 65K
     assert 0 < live_models.benched("models/a-live") <= 60
-    assert live_models.strike("models/a-live", "later", now=time.time() + 120) == 300   # no strike was counted
+    assert live_models.strike("models/a-live", "later", now=time.time() + 120) == 120   # no strike was counted
     assert not live_models.tokens("models/b-live", 25_000, now=t + 200)
 
 
@@ -579,3 +577,31 @@ def test_a_connection_that_keeps_dying_at_once_waits_longer_each_time(monkeypatc
     asyncio.run(run())
     assert waits[:6] == [2, 4, 8, 16, 32, 60] and waits[6] == 60
     assert waits[-1] == 2                                      # healthy again: back to a quick retry
+
+
+def test_a_network_blip_keeps_the_conversation(monkeypatch):
+    """Wi-Fi off for a few seconds (or just after sleep): the second failed try dropped the resumption handle, so
+    Mint forgot what was being talked about."""
+    m = _mint()
+    monkeypatch.setattr(m, "_count_down", lambda delay, why: asyncio.sleep(0), raising=False)
+
+    async def run():
+        for attempt in (1, 2, 3):
+            await m._backoff(OSError("[Errno 8] nodename nor servname provided, or not known"), attempt)
+    asyncio.run(run())
+    assert m._resume_handle == "handle-1"
+
+
+def test_words_given_during_the_wait_reconnect_at_once():
+    """The network is back but the caption still counts down 30-60 s: words held on the talk keys waited it out,
+    and after HELD_FOR were thrown away."""
+    for field, value in (("_held_clip", {"pcm": b"", "sends": 0}), ("_pending_text", ["open the notes"])):
+        m = _mint(_pending_text=[], _held_clip=None, ui=type("UI", (), {"action": lambda self, line: None})())
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.1, setattr, m, field, value)
+            began = loop.time()
+            await m._count_down(8.0, "No connection")
+            return loop.time() - began
+        assert asyncio.run(run()) < 3.0, field

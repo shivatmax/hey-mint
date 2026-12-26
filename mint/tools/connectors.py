@@ -341,20 +341,24 @@ def request_privacy(kind: str) -> str:
             return problem or f"{pane}: allowed."
         import objc
         done, result = threading.Event(), {"ok": False}
+
+        def answered(status) -> None:       # (a value returned here would raise on macOS's own thread)
+            result["ok"] = bool(status) if kind == "contacts" else int(status) in (3, 4)
+            done.set()
         if kind == "contacts":
             objc.registerMetaDataForSelector(b"CNContactStore", b"requestAccessForEntityType:completionHandler:", {
                 "arguments": {3: {"callable": {"retval": {"type": b"v"}, "arguments": {
                     0: {"type": b"^v"}, 1: {"type": b"Z"}, 2: {"type": b"@"}}}}}})
             store = _objc_class("Contacts", "CNContactStore").alloc().init()
             store.requestAccessForEntityType_completionHandler_(
-                0, lambda ok, error: (result.update(ok=bool(ok)), done.set()))
+                0, lambda ok, error: answered(ok))
         else:
             cls = _objc_class("Photos", "PHPhotoLibrary")
             objc.registerMetaDataForSelector(b"PHPhotoLibrary", b"requestAuthorizationForAccessLevel:handler:", {
                 "arguments": {3: {"callable": {"retval": {"type": b"v"}, "arguments": {
                     0: {"type": b"^v"}, 1: {"type": b"q"}}}}}})
             cls.requestAuthorizationForAccessLevel_handler_(
-                2, lambda status: (result.update(ok=int(status) in (3, 4)), done.set()))
+                2, lambda status: answered(status))
         done.wait(60)
         return f"{pane}: allowed." if result["ok"] else f"{pane}: not allowed (approve macOS's prompt and try again)."
     except Exception as error:
@@ -791,8 +795,8 @@ def _telegram_check(c: Connector, deep: bool) -> tuple[str, str]:
 def _shortcuts_check(c: Connector, deep: bool) -> tuple[str, str]:
     if c.app() is None:
         return "missing", "Not installed"
-    from mint.tools import shortcuts as apple_shortcuts
     from mint.tools import shortcut_library
+    from mint.tools import shortcuts as apple_shortcuts
     have = set(apple_shortcuts._cache["names"]) if not deep and apple_shortcuts._cache["at"] else \
         shortcut_library.installed(fresh=False)
     if not have and not deep:
@@ -807,8 +811,8 @@ def _shortcuts_check(c: Connector, deep: bool) -> tuple[str, str]:
 def _playground_check(c: Connector, deep: bool) -> tuple[str, str]:
     if c.app() is None:
         return "missing", "Not on this Mac"
-    from mint.tools import shortcuts as apple_shortcuts
     from mint.tools import shortcut_library
+    from mint.tools import shortcuts as apple_shortcuts
     have = set(apple_shortcuts._cache["names"]) if not deep and apple_shortcuts._cache["at"] else \
         shortcut_library.installed(fresh=False)
     draw = shortcut_library.registry()[0]["name"]

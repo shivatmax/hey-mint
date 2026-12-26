@@ -21,9 +21,9 @@ import logging
 import re
 import time
 
-from mint.tools import fastinput
 from mint.core import jev
 from mint.screen import ocr
+from mint.tools import fastinput
 
 log = logging.getLogger("mint.screen.pointer")
 
@@ -153,8 +153,8 @@ def _bring(app_name: str) -> str:
     """Bring the named app forward; '' if done, else why not."""
     import AppKit
 
-    from mint.tools import appfinder
     from mint.screen import axkit
+    from mint.tools import appfinder
     name, why = appfinder.resolve(app_name)
     if name is None:
         return f"FAILED: no app called '{app_name}' ({why}); nothing was marked."
@@ -184,7 +184,11 @@ def show(query: str, style: str = "box", note: str = "", scroll: bool = True, se
     window = ocr._front_window()
     where = f" in {window['app']}" if window and window.get("app") else ""
     moved, direction, reads, last_seen = 0, "down", 0, None
+    from mint.app import control
+    asked_at = control.generation()
     while reads < MAX_READS:
+        if control.generation() != asked_at:      # "stop": no more scrolling or looking
+            return f"STOPPED by the user while looking for '{query}'{where}. Nothing was marked."
         reads += 1
         try:
             lines, area = _read()

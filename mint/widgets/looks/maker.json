@@ -1,0 +1,20 @@
+{
+ "name": "Builder",
+ "about": "Your agents and the Mac’s load beside Mint, and the Maker board.",
+ "order": 4,
+ "side": "widgets",
+ "boards": [
+  "maker",
+  "everyday"
+ ],
+ "items": [
+  {
+   "w": "agents",
+   "size": "2x1"
+  },
+  {
+   "w": "system",
+   "size": "2x1"
+  }
+ ]
+}

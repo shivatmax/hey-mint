@@ -76,10 +76,18 @@
       "version": "0.9.3",
       "how": "5 long-lived mint.tools.agent_mcp children of Claude Code sessions, 0% CPU"
     },
+    "quick_commands_speech_helper_mb": {
+      "value": 191,
+      "loaded": 171,
+      "budget": null,
+      "version": "feat/next 6c44ee0 2026-12-22",
+      "how": "footprint of the local_speech worker in a scratch process (default parakeet model, 20 previews of 2 s of silence): 171 MB after load (0.42 s), 191 after previews (35-51 ms each), parent unchanged at 29 MB, ~0.2% CPU idle. New with quick_commands: loaded on every wake on Macs with >= 15 GiB and the model downloaded (off on 8 GB), given back 5 minutes after the last use, not when Mint goes to sleep"
+    },
     "app_bundle_mb": {
-      "value": 302,
-      "version": "0.9.3",
-      "how": "du -sh /Applications/Hey Mint.app (runtime 250, app code 44)"
+      "value": 188,
+      "budget": 200,
+      "version": "feat/next-slim 2026-12-22",
+      "how": "du -sk dist/Hey Mint.app from packaging/build_app.sh (ad hoc); was 310 before: voice lock model and anthropic are add-ons, symbols stripped, .pyc no longer shipped"
     },
     "runtime_support_dir_mb": {
       "value": 116,
@@ -100,8 +108,10 @@
       "how": "du of runtime site-packages"
     },
     "dmg_mb": {
-      "value": null,
-      "how": "UNKNOWN: no DMG on this Mac; read it from the release log or GitHub release"
+      "value": 55,
+      "budget": 62,
+      "version": "feat/next-slim 2026-12-22",
+      "how": "stat of the ULMO DMG, millions of bytes (1.4.0 release, UDZO: 114); packaging/build_app.sh stops above MAX_DMG_MB"
     },
     "user_data_dir_mb": {
       "value": 1700,
@@ -111,7 +121,7 @@
     "logs_mb": {
       "value": 4.6,
       "version": "0.9.3",
-      "how": "~/Library/Logs/Mint: mint.log 2.8 (rotates at 5 MB x2), tools.log 0.7 (halves at 4 MB), lite.log rotated"
+      "how": "~/Library/Logs/Mint: mint.log 2.8 (rotates at 5 MB x2), tools.log 0.7 (halves at 4 MB), lite.log rotated; 2026-12-07: tools.log now rotates into tools.log.1 at 4 MB (<= 8 MB), meeting-worker.log and chrome-bridge.log rotate at 2 MB"
     },
     "lite_import_total_ms": {
       "value": 380,
@@ -246,6 +256,91 @@
       "after": "1 per 200 s at most, only when the words are unchanged; immediately when they change",
       "version": "source 0.9.5 candidate (export perf9) 2026-12-06",
       "how": "lite_client.write_usage skips an unchanged line younger than USAGE_MAX_AGE/3"
+    },
+    "scratch_lite_feature_loop_footprint_mb": {
+      "value": 95,
+      "before_fix": 133,
+      "init": 53.2,
+      "floor_mb": 27.7,
+      "budget": "floor+15 after init (met); after one use of each feature: NOT met",
+      "version": "fix/robust-memory 2026-12-07",
+      "how": "scratch Lite (temp HOME, MINT_LITE_DIR, fake status bar, real run loop) on python 3.14 venv: 200 clipboard items (50 PNG), clipboard card x50, File Actions x50, dictation pill x50, then 2 s and trim(force). Before: 52 / 70 / 103 / 121 / 133 / 133. After: 53 / 68 / 101 / 106 / 100 / 100 (range 89-100 over 3 runs). The first card, panel and pill each keep ~45 MB of AppKit drawing caches in total that releasing the windows does not return."
+    },
+    "clipboard_picture_copy_leak_mb_per_copy": {
+      "value": 0,
+      "before_fix": 50,
+      "budget": 0.5,
+      "version": "fix/robust-memory 2026-12-07",
+      "how": "private NSPasteboard, 1600x1000 TIFF, 9 snapshots on a worker thread: 680 MB then growing (NSImage + TIFFRepresentation) vs flat at 308-311 MB (NSBitmapImageRep.imageRepWithData_ on the TIFF bytes). Test: test_copying_pictures_does_not_pile_up_memory"
+    },
+    "clipboard_watch_leak_kb_per_look": {
+      "value": 0.0,
+      "before_fix": 0.32,
+      "budget": 0.01,
+      "version": "fix/robust-memory 2026-12-07",
+      "how": "30,000 looks (changeCount, types) on a plain thread: +10.5 MB without an autorelease pool, +0.2 MB inside one"
+    },
+    "live_full_mint_notch_asleep_installed_1_0_1": {
+      "value": {
+        "cpu_pct": [
+          1.14,
+          1.44,
+          2.87
+        ],
+        "interrupt_wakeups_per_s": [
+          17.5,
+          17.9,
+          24.8
+        ],
+        "footprint_mb": 290
+      },
+      "budget": {
+        "cpu_pct": 0.1,
+        "wakeups_per_s": 1
+      },
+      "status": "FAIL (before perf/notch-standby)",
+      "version": "1.0.1 installed, 2026-12-08",
+      "how": "proc_pid_rusage delta over 30-60 s on the live `mint --hands-free` (notch mode, asleep, mic off, hidden, pointer away), 3 windows; in `sample` (20 s) the main thread spent 55 ms in timers and was parked the rest; the in-process profile (kill -USR2, 60 s) lists 5 tickers at 1 s, the presence poll at 2 s, the heartbeat at 5 s and 5 view timers at 5 s"
+    },
+    "scratch_notch_asleep_wakeups_per_s": {
+      "before": 3.3,
+      "after": 0.5,
+      "budget": 1,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "harness: real HUD + notch built off screen in a scratch process (HOME in /tmp, notch mode, asleep, mic pref off), 30 s window after the 10 s hover grace, proc_pid_rusage interrupt wakeups. Remaining: sharing keeper 0.2/s (5 s), agent watcher 0.25/s (4 s scan while a Claude Code process runs on this Mac), tickers 0.07/s. The session loops, presence poll and heartbeat of the real app are not in this harness"
+    },
+    "scratch_notch_asleep_cpu_pct": {
+      "before": 0.28,
+      "after": 0.12,
+      "budget": 0.1,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "same harness, proc_pid_rusage over 30 s (0.26-0.30 before; 0.10-0.15 after). Not yet under the 0.1 budget: the agent watcher's scan and the sharing keeper remain"
+    },
+    "scratch_notch_asleep_ticker_fires_per_s": {
+      "before": 3.0,
+      "after": 0.3,
+      "budget": 1,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "harness: tick: calls per second counted by wrapping each ticker class (notch, orb, island 1.0/s each before; sharing keeper 0.2/s + three tickers 0.02/s after)"
+    },
+    "full_mint_unload_default_minutes": {
+      "value": 0,
+      "before": 20,
+      "version": "source perf/notch-standby 2026-12-08",
+      "how": "prefs.DEFAULTS['unload_after_minutes']; saved values are reset once (migrated_unload_never). Costs the full Mint's memory all day: 290 MB footprint asleep on the live 1.0.1 process"
+    },
+    "scratch_lite_after_dictation_mb": {
+      "value": 37.5,
+      "before": 60,
+      "first_start_after_update": 40.2,
+      "budget": "floor(26.6)+15 = 41.6",
+      "version": "source perf/lite-memory 2026-12-24",
+      "how": "scratch Lite with the shipped Python 3.12 (temp HOME, fake status bar, transparent pop-ups), a dictation's sums and 16 pop-ups, then trim; 3 runs 37.5-37.6, empty bytecode cache 40.2. Before (1.7.0): 60-69 when it had compiled files itself, 50 with everything compiled. MallocSpaceEfficient -7.5 (first start -68), no numpy -5.5, no ctypes array classes -4. In the installed app with four added apps: 39 MB fresh, 45 from minute 9 on, 47 (peak 50) after an 18 s dictation, steady; 71 right before with 1.7.0. The step up is macOS's text, keyboard, font and icon parts, kept from the first open window with a text field on: a scratch Lite goes 32.6 -> 43.4 with the first opening of the clipboard window and stays there for the next three"
+    },
+    "full_mint_mic_on_wakeups": {
+      "value": null,
+      "how": "UNMEASURED on this branch (a scratch audio engine would take the live microphone): see full_mint_idle_wakeups_proposal - the 100 ms tap (10 callbacks/s) is most of the mic-on cost"
     }
-  }
+  },
+  "date_updated": "2026-12-07"
 }

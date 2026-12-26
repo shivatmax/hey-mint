@@ -11,8 +11,8 @@
     │ └───────────────────────────────────────┘            │
     │ CONVERT TO   [Word] [Markdown] [Text] [Images]       │
     │ MAKE SMALLER [Smaller] [Much smaller] [Under…]       │
-    │ PAGES        [Keep pages…] [Split] [Rotate]          │
-    │ SMART ✦      [Summarise] [Translate…] [Tables]       │
+    │ PAGES        [Keep pages] [Split] [Rotate]          │
+    │ SMART ✦      [Summarise] [Translate] [Tables]       │
     │ ┌────────────────────────────────────────────────┐   │
     │ │ ✓ Kept pages 1-3. Saved report (pages 1-3).pdf │   │
     │ │   (Open) (Show in Finder) (Use the result)     │   │
@@ -21,7 +21,7 @@
 
     panel.open(paths, text="")    main thread. No paths: an empty panel to drop files on (or Choose Files…).
 
-A button that needs a value (Keep pages…, Under a size…, Translate…) turns the box into that question; Return runs
+A button that needs a value (Keep pages, Under a size, Translate) turns the box into that question; Return runs
 it. Anything typed in the box goes through file_ops.plan (plain rules, then a small model). Jobs run in their own
 process (file_ops.run); closing the panel doesn't stop a job - a notification says when it is done. Esc closes (or
 leaves a question). Files can be dropped on the panel at any time. Opened by ⌃⌥⇧F, the wheel's centre ("All actions")
@@ -39,8 +39,7 @@ import objc
 from PyObjCTools import AppHelper
 
 from mint.tools import file_ops
-from mint.ui import file_style
-from mint.ui import look
+from mint.ui import file_style, look
 
 log = logging.getLogger("mint.ui.file_panel")
 
@@ -463,7 +462,7 @@ class Panel:
             y += self._text(view, "Drop files here - or select them in Finder and press "
                             f"{_shortcut_text()}, or right-click them ▸ Quick Actions ▸ Mint File Actions.",
                             PAD, y, inner, 12.5, color=AppKit.NSColor.secondaryLabelColor()) + 16
-            chip = self._chip(view, "Choose Files…", self._pick, "folder", "Files", height=32)
+            chip = self._chip(view, "Choose Files", self._pick, "folder", "Files", height=32)
             chip.setFrameOrigin_((PAD, y))
             view.addSubview_(chip)
             y += 32 + PAD + 4
@@ -473,12 +472,12 @@ class Panel:
         self._header(view, y, inner, dark)
         y += 62
 
-        if file_ops.wheel_blocked(self.paths):                      # Settings ▸ File actions ▸ Works on says no
+        if file_ops.wheel_blocked(self.paths):                      # Settings ▸ Mint apps ▸ Files ▸ Works on says no
             card = self._card(view, PAD, y, inner, 104, dark)
             self._text(card, "Not on for these files", 16, 70, inner - 32, 14, AppKit.NSFontWeightSemibold)
             self._text(card, "File actions are switched off for this kind of file in Settings.", 16, 48, inner - 32, 12,
                        color=AppKit.NSColor.secondaryLabelColor())
-            chip = self._chip(card, "Settings…", lambda: file_ops.open_settings("files"), "gearshape", "Files", height=28)
+            chip = self._chip(card, "Settings", lambda: file_ops.open_settings("files"), "gearshape", "Files", height=28)
             chip.setFrameOrigin_((16, 10))
             card.addSubview_(chip)
             return view, y + 104 + PAD
@@ -731,8 +730,7 @@ def _example(paths: list[Path]) -> str:
 
 def _shortcut_text() -> str:
     try:
-        from mint.core import hotkeys
-        from mint.core import prefs
+        from mint.core import hotkeys, prefs
         keys = prefs.get("shortcuts") or {}
         return hotkeys.display(keys.get("files_all") or keys.get("files") or "") or "the File Actions shortcut"
     except Exception:

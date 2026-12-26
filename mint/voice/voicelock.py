@@ -22,6 +22,11 @@ stream closes again mid-utterance.
 
 Memory: the model (28 MB) loads only when the lock is on and a voiceprint
 exists - about +90 MB resident in testing.
+
+The model is not in the app: it is fetched (mint/core/extras.py) for people who
+use it. While it is missing the lock fails closed - every score is 0, so live
+speech is refused, hold-to-talk still works - and it is fetched in the
+background.
 """
 
 from __future__ import annotations
@@ -31,16 +36,19 @@ import logging
 import os
 import threading
 import time
+import zipfile
+import zlib
+from contextlib import contextmanager
 
 import numpy as np
 
-from mint.core import config
+from mint.core import config, extras
 
 log = logging.getLogger("mint.voice.voicelock")
 
 RATE = 16000
 FEATURES = "knf-80-nyquist-v1"
-MODEL = config.PROJECT_ROOT / "models" / "campplus.onnx"
+MODEL = extras.VOICE_MODEL.path
 PROFILE = config.PROJECT_ROOT / "voiceprint.json"
 PROFILE_PLAIN = config.PROJECT_ROOT / "voiceprint-plain.json"
 
@@ -62,6 +70,52 @@ FLOOR = {0.5: 0.30, 0.8: 0.31, 1.2: 0.32, 1.6: 0.32, 2.4: 0.33}
 # voice a little differently - so while that is the case every threshold is this much lower (session sets it).
 PLAIN_MIC = -0.05
 capture_shift = 0.0
+
+
+class ModelMissing(RuntimeError):
+    """The speaker model isn't on this Mac (yet)."""
+
+
+def ensure_model(say=None) -> None:
+    """Fetch the speaker model if it isn't here. Waits for the download: for training and meeting work, never the
+    live microphone. Raises extras.Unavailable."""
+    if lock.model_missing():
+        extras.fetch(extras.VOICE_MODEL, say)
+
+
+# Learning a voice takes a minute. What was learned is written only while it is still wanted: a "Forget my voice" or a
+# newer training in between moves `_epoch` on, and the older work then writes nothing (saving, as_of).
+_saving = threading.RLock()
+_epoch = 0
+
+
+class Dropped(RuntimeError):
+    """What was being learned is no longer wanted: nothing of it is saved."""
+
+
+def as_of(epoch: int):
+    return lambda: epoch == _epoch
+
+
+@contextmanager
+def saving(wanted=None, newer: bool = False):
+    """Around writing voice data. Raises Dropped when `wanted()` says no; `newer`: older work still going is dropped."""
+    global _epoch
+    with _saving:
+        if wanted is not None and not wanted():
+            raise Dropped("no longer wanted")
+        if newer:
+            _epoch += 1
+        yield
+
+
+rebuilding = False         # the session is making the voiceprint anew from the saved recordings
+
+
+def waits_to_rebuild() -> bool:
+    """A voiceprint from an older version, with the recordings to make it anew: the lock is shut until that is done
+    (first the model is fetched, then it is about a minute's work), as it is for one that cannot be read."""
+    return lock.stale and RECORDINGS.exists() and (rebuilding or lock.model_missing())
 
 
 def strictness() -> float:
@@ -155,12 +209,15 @@ def save_recordings(sentences: list[np.ndarray], wakes: list[np.ndarray], path=N
 
 def load_recordings(path=None) -> tuple[list[np.ndarray], list[np.ndarray]] | None:
     try:
-        data = np.load(path or RECORDINGS)
-    except OSError:
+        with np.load(path or RECORDINGS) as data:
+            names = sorted(data.files, key=lambda k: int(k[1:]))
+            return ([data[k].astype(np.float32) for k in names if k[0] == "s"],
+                    [data[k].astype(np.float32) for k in names if k[0] == "w"])
+    except FileNotFoundError:
         return None
-    sentences = [data[k].astype(np.float32) for k in sorted(data.files, key=lambda k: int(k[1:])) if k[0] == "s"]
-    wakes = [data[k].astype(np.float32) for k in sorted(data.files, key=lambda k: int(k[1:])) if k[0] == "w"]
-    return sentences, wakes
+    except (OSError, ValueError, EOFError, zipfile.BadZipFile, zlib.error) as error:      # half written, or damaged
+        log.warning("the saved voice recordings can't be read: %s", error)
+        return None
 
 
 class VoiceLock:
@@ -196,13 +253,22 @@ class VoiceLock:
         if self is not lock and globals().get("lock") is not None:
             return lock._model()              # one speaker model for both voiceprints (+90 MB each otherwise)
         if self._session is None:
+            if not MODEL.is_file():
+                raise ModelMissing("the voice lock's model is not on this Mac yet")
             import onnxruntime as ort
             started = time.monotonic()
             options = ort.SessionOptions()
             options.intra_op_num_threads = 1
             options.inter_op_num_threads = 1
             options.enable_cpu_mem_arena = False      # a few MB less, no measurable cost
-            self._session = ort.InferenceSession(str(MODEL), options, providers=["CPUExecutionProvider"])
+            try:
+                self._session = ort.InferenceSession(str(MODEL), options, providers=["CPUExecutionProvider"])
+            except Exception:
+                if extras._sha256(MODEL) == extras.VOICE_MODEL.sha256:
+                    raise
+                log.error("the speaker model is damaged: fetching it again")
+                MODEL.unlink(missing_ok=True)
+                raise ModelMissing("the voice lock's model was damaged") from None
             log.info("speaker model loaded in %.2fs", time.monotonic() - started)
         return self._session
 
@@ -227,6 +293,20 @@ class VoiceLock:
         with self._lock:
             vector = self._model().run(None, {"x": feats[None]})[0][0]
         return vector / (np.linalg.norm(vector) or 1.0)
+
+    def model_missing(self) -> bool:
+        """No model loaded and none on disk: nothing can be verified."""
+        owner = globals().get("lock") or self
+        return self._session is None and owner._session is None and not MODEL.is_file()
+
+    def _score_or_refuse(self, score) -> float:
+        """`score()`, or 0 (not the user) while the model is missing, which is then fetched."""
+        try:
+            return score()
+        except ModelMissing as error:
+            log.debug("voice lock: %s", error)
+            extras.fetch_in_background(extras.VOICE_MODEL)
+            return 0.0
 
     # --- profile ----------------------------------------------------------------
 
@@ -301,8 +381,8 @@ class VoiceLock:
         Mint", while 22 other voices peaked at 0.45)."""
         if self.templates is None or samples.size < RATE * 0.25:
             return 0.0
-        scores = np.sort(self.templates @ self.embed(samples))
-        return float(np.mean(scores[-3:]))
+        return self._score_or_refuse(
+            lambda: float(np.mean(np.sort(self.templates @ self.embed(samples))[-3:])))
 
     def wake_verdict(self, samples: np.ndarray) -> tuple[str, float, float]:
         """"yes", "no" or "maybe" for a wake phrase, with (template, voiceprint) scores.
@@ -323,46 +403,54 @@ class VoiceLock:
             return "maybe", t, c
         return "no", t, c
 
-    def _calibrate_wake(self, centroid: np.ndarray, wake_clips: list[np.ndarray]) -> dict:
+    def _calibrate_wake(self, centroid: np.ndarray, wake_clips: list[np.ndarray]) -> tuple[dict, dict]:
         """Thresholds for the wake check, from the user's own "Hey Mint"s (left
         one out each) against "Hey Mint" said by the Mac's other voices. The
         first enrolment put this at 0.29 against the voiceprint alone, which
-        let other people's "Hey Mint" through."""
+        let other people's "Hey Mint" through. -> (attributes to set, report)."""
         clips = [voiced(c) for c in wake_clips if c.size > RATE * 0.3]
         impostors = [voiced(c) for c in impostor_wakes()]
         report: dict = {}
+        found: dict = {}
         if len(clips) >= 4:
             templates = np.vstack([self.embed(c) for c in clips])
             own = []
             for i in range(len(templates)):
                 others = np.delete(templates, i, axis=0)
                 own.append(float(np.mean(np.sort(others @ templates[i])[-3:])))
-            self.templates = templates
             fake = [float(np.mean(np.sort(templates @ self.embed(c))[-3:])) for c in impostors]
             low = sorted(own)[max(0, len(own) // 8 - 1)]
             # The 90th percentile, not the maximum: one synthetic voice that
             # happens to sound like the user should not lock the user out.
             top = float(np.percentile(fake, 90)) if fake else 0.45
-            self.template_threshold = round(min(max(top + 0.08, 0.5), 0.85), 3)
-            if self.template_threshold > low - 0.03:  # never above the user's own recordings
-                self.template_threshold = round(max(0.5, min(low - 0.03, (top + low) / 2)), 3)
-            report.update(template_threshold=self.template_threshold, your_template_scores=[round(x, 2) for x in own],
+            bar = round(min(max(top + 0.08, 0.5), 0.85), 3)
+            if bar > low - 0.03:  # never above the user's own recordings
+                bar = round(max(0.5, min(low - 0.03, (top + low) / 2)), 3)
+            found.update(templates=templates, template_threshold=bar)
+            report.update(template_threshold=bar, your_template_scores=[round(x, 2) for x in own],
                           impostor_template_p90=round(top, 2))
         fake_c = [float(self.embed(c) @ centroid) for c in impostors]
         top_c = float(np.percentile(fake_c, 90)) if fake_c else 0.30
-        self.wake_threshold = round(min(max(0.36, top_c + 0.08), 0.6), 3)
-        report.update(wake_threshold=self.wake_threshold,
+        found["wake_threshold"] = round(min(max(0.36, top_c + 0.08), 0.6), 3)
+        report.update(wake_threshold=found["wake_threshold"],
                       impostor_voiceprint_p90=round(top_c, 2) if fake_c else None)
-        return report
+        return found, report
 
     def score(self, samples: np.ndarray) -> float:
         if self.centroid is None or samples.size < RATE * 0.25:
             return 0.0
-        return float(self.embed(samples) @ self.centroid)
+        return self._score_or_refuse(lambda: float(self.embed(samples) @ self.centroid))
 
-    def enroll(self, sentences: list[np.ndarray], wake_clips: list[np.ndarray]) -> dict:
-        """Build the voiceprint from read sentences (and wake-word clips), and
-        calibrate thresholds on the user's own held-out speech."""
+    def enroll(self, sentences: list[np.ndarray], wake_clips: list[np.ndarray], wanted=None) -> dict:
+        """learn() and keep it. -> the report. Raises Dropped, with nothing changed, when `wanted()` says no by then."""
+        learned, report = self.learn(sentences, wake_clips)
+        with saving(wanted):
+            self.adopt(learned)
+        return report
+
+    def learn(self, sentences: list[np.ndarray], wake_clips: list[np.ndarray]) -> tuple[dict, dict]:
+        """Build the voiceprint from read sentences (and wake-word clips), and calibrate thresholds on the user's
+        own held-out speech. -> (what adopt() takes, report). Nothing is changed or written yet."""
         speech = np.concatenate(sentences) if sentences else np.zeros(0, np.float32)
         if speech.size < RATE * 12:
             raise ValueError("Not enough speech to enrol - about 20 seconds of reading is needed.")
@@ -412,28 +500,35 @@ class VoiceLock:
                 thresholds[seconds] = round(max(FLOOR[seconds], min(wanted, fifth - 0.02)), 3)
             else:
                 thresholds[seconds] = base
-        self.nearest_voice = {k: round(v, 2) for k, v in near.items()}
+        nearest = {k: round(v, 2) for k, v in near.items()}
         level = float(np.median([np.sqrt(np.mean(s ** 2)) for s in sentences]))
-        wake = self._calibrate_wake(centroid, wake_clips)
+        wake, wake_report = self._calibrate_wake(centroid, wake_clips)
+        spread = float(np.mean([v @ centroid for v in vectors]))
+        seconds = round(speech.size / RATE, 1)
+        return ({"centroid": centroid, "thresholds": thresholds, "level": level, "nearest_voice": nearest,
+                 "seconds": seconds, **wake},
+                {"seconds": seconds, "consistency": round(spread, 3), "thresholds": thresholds,
+                 "nearest_system_voice": nearest, **wake_report})
 
-        self.centroid, self.thresholds, self.level = centroid, thresholds, level
+    def adopt(self, learned: dict) -> None:
+        """Use what learn() found from now on, and save it (inside saving())."""
+        for name, value in learned.items():
+            if name != "seconds":
+                setattr(self, name, value)
         self.enrolled_at = time.strftime("%Y-%m-%d %H:%M")
         self.stale = False
         self.broken = ""
         self.path.write_text(json.dumps({
-            "centroid": [round(float(x), 6) for x in centroid],
-            "thresholds": {str(k): v for k, v in thresholds.items()},
+            "centroid": [round(float(x), 6) for x in self.centroid],
+            "thresholds": {str(k): v for k, v in self.thresholds.items()},
             "wake_threshold": round(self.wake_threshold, 3),
             "templates": [[round(float(x), 6) for x in t] for t in self.templates] if self.templates is not None else [],
             "template_threshold": round(self.template_threshold, 3),
-            "level": round(level, 5),
-            "enrolled_at": self.enrolled_at, "seconds": round(speech.size / RATE, 1),
+            "level": round(self.level, 5),
+            "enrolled_at": self.enrolled_at, "seconds": learned["seconds"],
             "features": FEATURES, "capture": self.capture,
         }))
         os.chmod(self.path, 0o600)
-        spread = float(np.mean([v @ centroid for v in vectors]))
-        return {"seconds": round(speech.size / RATE, 1), "consistency": round(spread, 3),
-                "thresholds": thresholds, "nearest_system_voice": self.nearest_voice, **wake}
 
 
 class Gate:
@@ -618,6 +713,10 @@ class Gate:
         """The user was just verified another way (the wake phrase): let the
         rest of this utterance stream at once, re-checking as usual."""
         self._reset()
+        missing = getattr(self.lock, "model_missing", None)
+        if missing is not None and missing():
+            extras.fetch_in_background(extras.VOICE_MODEL)
+            return                          # nothing can be checked: the next words are held, and refused
         self.state = "open"
         self._since_check = 0.0
 
@@ -644,9 +743,10 @@ def current() -> VoiceLock:
 
 def health() -> dict:
     """The voice lock's state for the app to show (Settings, the notch, the log):
-    {"state": "off" | "untrained" | "on" | "stale" | "broken", "blocking": bool, "message": str, "plain": state}.
+    {"state": "off" | "untrained" | "on" | "stale" | "broken" | "getting", "blocking": bool, "message": str, "plain": state}.
     "blocking": the lock is switched on but a voiceprint could not be read, so live speech (and "Hey Mint") is
-    refused - fail closed - until the user retrains or forgets their voice; hold-to-talk still reaches Mint."""
+    refused - fail closed - until the user retrains or forgets their voice; hold-to-talk still reaches Mint. The same
+    while the speaker model is being fetched, or the voiceprint made anew with it ("getting")."""
     from mint.core import prefs
 
     def state(v: VoiceLock) -> str:
@@ -664,7 +764,17 @@ def health() -> dict:
         overall = "off"
     else:
         overall = "broken" if broken else main
-    if blocking:
+    getting = wanted and not broken and (waits_to_rebuild() or lock.model_missing() and (
+        lock.centroid is not None or plain.centroid is not None))
+    if getting:
+        blocking, overall = True, "getting"
+        why = extras.errors.get(extras.VOICE_MODEL.name)
+        message = ("Mint is renewing your voiceprint from your saved recordings (about a minute). Until then it ignores "
+                   "live speech. Hold to talk still works.") if rebuilding else (
+                   "The voice lock needs a file Mint doesn't have yet (" +
+                   (why if why else "downloading it now, about 28 MB") +
+                   "). Until then Mint ignores live speech. Hold to talk still works.")
+    elif blocking:
         which = " and ".join("low-power voiceprint" if v is plain else "voiceprint" for v in broken)
         message = (f"Your {which} could not be read, so Mint ignores live speech until you retrain your voice "
                    "(Settings > Your voice) or forget it. Hold to talk still works.")
@@ -680,7 +790,12 @@ def health() -> dict:
 def forget_all() -> list[str]:
     """"Forget my voice": the voiceprints, the enrolment recordings they were made from and the personal
     "Hey Mint" models trained on them (enroll.train_personal_wake). -> the files deleted. Raises OSError (and
-    deletes nothing more) when a voiceprint can't be deleted."""
+    deletes nothing more) when a voiceprint can't be deleted. A voiceprint being learned meanwhile is not saved."""
+    with saving(newer=True):
+        return _forget_all()
+
+
+def _forget_all() -> list[str]:
     gone, failed = [], []
     for v in (lock, plain):
         existed = v.path.exists()

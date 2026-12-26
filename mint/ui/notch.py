@@ -39,9 +39,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import kinetics
-from mint.core import prefs
+from mint.core import parts, prefs
+from mint.ui import gfx, kinetics
 from mint.ui.notch_state import NotchState
 
 log = logging.getLogger("mint.ui.notch")
@@ -71,6 +70,7 @@ AGENT_H = 196                      # the Agents tab ("Claude mode"): a coding ag
 AGENT_MINI_H = 60                  # ... minimized: one line
 BIG_W, BIG_H = 760, 430            # the notch grown for search results ("show more", 3x3 / 3x2 / 3x1)
 SIDE_W = HOME_W - 32 - PLAYER_W - 12   # the right-hand pane: the week calendar or the battery
+ALONE_W = 468                          # Home with nothing beside Mint, or as wide as the header's tabs need
 WIN_W, WIN_H = 900, 860    # room for the notch to wrap cards (two side by side) or the chat under it
 # Over the menu bar, as notch apps do (main menu + 3).
 LEVEL = Quartz.CGWindowLevelForKey(Quartz.kCGMainMenuWindowLevelKey) + 3
@@ -86,6 +86,32 @@ def _seconds(key: str, default: float) -> float:
 
 def enabled() -> bool:
     return bool(prefs.get(PREF))
+
+
+def tab_step(count: int, room: float) -> float:
+    """From one header tab to the next: 36, closer together when `count` of them would run into the little Mint in the
+    wing (a tab is up to 32 wide and leaves 2 before the next)."""
+    return max(24.0, min(36.0, (room + 2) / max(1, count)))
+
+
+def tabs_that_fit(here: dict, tab: str, room: float) -> dict:
+    """The header's tabs when there is no room for all of them (a narrow board): the one that shows, Home and the boards
+    stay, then the others in this order. Every other tab has room for them all."""
+    most = max(1, int((room + 2) // 24))
+    order = [tab, "home", "board", "search", "compose", "shelf", "agents", "switches", "windows"]
+    keep = [name for name in dict.fromkeys(order) if here.get(name)][:most]
+    return {name: bool(ok) and name in keep for name, ok in here.items()}
+
+
+def beside(side: str) -> str:
+    """What really shows beside Mint on Home when the user chose this: the week needs macOS's permission, and until then it is
+    the battery, if this Mac has one."""
+    from mint.ui import notch_battery, notch_calendar
+    if side == "calendar" and notch_calendar.available():
+        return side
+    if side in ("calendar", "battery"):
+        return "battery" if prefs.get("notch_battery") is not False and notch_battery.available() else "none"
+    return side
 
 
 # --- where the notch is -------------------------------------------------------------------------
@@ -109,6 +135,12 @@ def geometry():
     visible = screen.visibleFrame()
     bar = top - (visible.origin.y + visible.size.height)
     return screen, frame.origin.x + frame.size.width / 2, top, 150.0, max(24.0, bar or 28.0), False
+
+
+def near_zone(mx, my, cx, top, nw, nh) -> bool:
+    """The pointer is over the notch or just beside it (the hover zone: half the notch plus one wing, the camera row
+    and 4 pt under it). Mint Ear's resting notch uses the same numbers (EarUI.hoverZone)."""
+    return abs(mx - cx) < nw / 2 + WING and my > top - nh - 4
 
 
 def island_path(W, H, w, h, ear=EAR, r=10.0):
@@ -228,7 +260,7 @@ class MintNotchView(AppKit.NSView):
 
     # Files dropped on the notch go on the shelf (notch_shelf).
     def draggingEntered_(self, sender):
-        ok = self.owner is not None and self.owner.dragged_in(sender.draggingPasteboard())
+        ok = self.owner is not None and self.owner.dragged_in(sender.draggingPasteboard(), sender.draggingLocation())
         return AppKit.NSDragOperationCopy if ok else AppKit.NSDragOperationNone
 
     def draggingUpdated_(self, sender):
@@ -242,7 +274,7 @@ class MintNotchView(AppKit.NSView):
         return True
 
     def performDragOperation_(self, sender):
-        return bool(self.owner is not None and self.owner.dropped(sender.draggingPasteboard()))
+        return bool(self.owner is not None and self.owner.dropped(sender.draggingPasteboard(), sender.draggingLocation()))
 
 
 class MintNotchLabel(AppKit.NSTextField):
@@ -309,6 +341,18 @@ def _white(alpha=1.0):
 
 
 
+VOICE_BUTTONS = ("mic.fill", "speaker.wave.2.fill", "moon.zzz.fill")       # the notch's buttons that are only for talking
+
+
+def rest_dot(mode: str, hidden: bool, mic_on: bool) -> str | None:
+    """The sign of life on a hidden notch: Mint hidden shows just the black notch, which looks exactly like a dead
+    notch (and unlike Mint Ear's resting notch, which has a dot). "on": a soft mint dot; "mic_off": a dim ring
+    (the microphone is off); None: nothing (the notch shows something else, or Mint is not hidden)."""
+    if not hidden or mode != "plain":
+        return None
+    return "on" if mic_on else "mic_off"
+
+
 def _holding(hud) -> bool:
     """The hold-to-talk keys are down (session.hold_to_talk: state "awake", note "hold")."""
     return getattr(hud, "_note", "") == "hold" and getattr(hud, "_state", "") == "awake"
@@ -339,8 +383,13 @@ class Notch:
         self.music_peek_until = 0.0          # the player shows in the notch until then (music just started)
         self.tab = "home"                    # the open notch's tab: home / shelf
         self.home = None                     # the open notch's pieces, built the first time it opens
+        self._tabs_shown = None              # how many tabs the header has when there is room (_home keeps the count)
+        self._side_was = None, 0.0, ""       # what is beside Mint on Home: (for which Home, looked at again when, what)
         self.battery_peek_until = 0.0        # plugged in / unplugged: the wings show it for a moment
         self.battery_event = ""
+        self._window_here = False            # a window is being dragged over the notch: it offers layouts (notch_drop)
+        self._window_drag = None
+        self._drop_of = (None, [])           # the drag the drop zone was made for: (its count, the files)
         self.drag_until = 0.0                # a file is being dragged near the notch: open on the shelf
         self._carrying = False               # the little Mint was pulled out and is still being carried
         self.inner_since = 0.0               # since when the pointer has rested on the small row's plain part
@@ -376,6 +425,7 @@ class Notch:
         self._setup_until = 0.0              # "Set up" over a song: the Mint pane shows instead of the player until
         self._mouse_through = None           # last setIgnoresMouseEvents_ value (set only when it changes)
         self._scene_since = 0.0
+        self._was_open = False               # was it open at the last look?
         self._scene_shown = False
         self._failed = None                  # (when, reason, the user's words): a failed step, for the error card
 
@@ -462,6 +512,14 @@ class Notch:
         # Mic off: a small crossed-out mic tucked against the little Mint's lower right (it flies with the face).
         self.mic_badge = self._build_mic_badge(host)
         self._crisp(host, 2.0 * PANE_FACE)      # grown into the pane it stays sharp
+        # Hidden: a tiny dot under the camera so the plain notch is visibly alive (the same as Mint Ear's resting dot).
+        dot = Quartz.CALayer.layer()
+        dot.setBounds_(Quartz.CGRectMake(0, 0, 6, 6))
+        dot.setCornerRadius_(3)
+        dot.setPosition_(Quartz.CGPointMake(WIN_W / 2, WIN_H - self.nh + 8))
+        dot.setOpacity_(0.0)
+        box.layer().addSublayer_(dot)
+        self.rest_dot_layer, self._rest_dot_kind = dot, None
         # The wing's ambient light: a soft state-coloured glow behind the face, bleeding into the black (clipped
         # to the island with everything in the box). Under the face, and it flies with it.
         glow = Quartz.CAGradientLayer.layer()
@@ -522,7 +580,8 @@ class Notch:
         self._build_rim(box.layer())
         self._resize(self.nw + 2 * WING, self.nh, animate=False)
         self.ticker = MintNotchTicker.alloc().initWithOwner_(self)
-        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.FAST, common=True)   # once a second when calm (tick)
+        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.FAST, common=True)   # at rest when calm (tick)
+        gfx.follow_changes()
         try:
             from mint.tools import music as _music
             _music.on_change(_music_kick)       # a song starting or changing shows at once (once: same function)
@@ -533,6 +592,7 @@ class Notch:
 
         def menu(delta):
             self._menus = max(0, self._menus + delta)
+            gfx.kick()
         self._menu_obs = [
             center.addObserverForName_object_queue_usingBlock_(AppKit.NSMenuDidBeginTrackingNotification, None, None,
                                                                lambda note: menu(1)),
@@ -701,10 +761,47 @@ class Notch:
 
     # --- geometry -----------------------------------------------------------------------------
 
+    def start_hovered(self, point=None) -> bool:
+        """Mint was started by hovering the Ear's resting notch: if the pointer is still on it, show the hover at once
+        (the Ear already waited out the dwell). True if it was on the notch."""
+        try:
+            where = point if point is not None else AppKit.NSEvent.mouseLocation()
+            if not near_zone(where.x, where.y, self.cx, self.top, self.nw, self.nh):
+                return False
+            now = time.monotonic()
+            self.st.pointer(True, now, (where.x, where.y))
+            return self.st.rest_already(now)
+        except Exception:
+            log.debug("start_hovered", exc_info=True)
+            return False
+
     def _moved(self) -> None:
         """Screens changed (a display plugged in, resolution): follow the notch."""
+        old = (self.nw, self.nh)
         self.screen, self.cx, self.top, self.nw, self.nh, self.real = geometry()
         self.panel.setFrame_display_(AppKit.NSMakeRect(self.cx - WIN_W / 2, self.top - WIN_H, WIN_W, WIN_H), True)
+        if (self.nw, self.nh) != old:
+            self._refit()
+
+    def _refit(self) -> None:
+        """The notch is another size now (the lid closed onto an external display, or opened again): move what was
+        placed beside it when the panel was built, and draw the shape again."""
+        ix, iy = self.ind_center
+        self.face_center = (WIN_W / 2 - self.nw / 2 - WING / 2 + 3, WIN_H - self.nh / 2)
+        self.ind_center = (WIN_W / 2 + self.nw / 2 + WING / 2 - 3, WIN_H - self.nh / 2)
+        x, y, scale = self._face_target(self._face_where or "wing")
+        self._face_spot = (x, y, scale)
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        self.face_host.setPosition_(Quartz.CGPointMake(x, y))
+        for layer in list(self.bars) + [self.ring, self.glyph]:
+            at = layer.position()
+            layer.setPosition_(Quartz.CGPointMake(at.x + self.ind_center[0] - ix, at.y + self.ind_center[1] - iy))
+        self.rest_dot_layer.setPosition_(Quartz.CGPointMake(WIN_W / 2, WIN_H - self.nh + 8))
+        Quartz.CATransaction.commit()
+        self.size, self._calm_sign = (0, 0), None
+        self._resize(self.nw + 2 * WING, self.nh, animate=False)
+        gfx.kick()
 
     def global_face(self):
         """The little Mint's centre in screen points (the HUD's orb_center while in notch mode)."""
@@ -788,12 +885,17 @@ class Notch:
         scene = self._scene_ctl("progress")
         if fraction is None:
             self._prog_since = 0.0
+            self._prog_hidden = False               # the job is over: the next one shows its bar again
             if scene is not None:
                 scene.finish(True)
                 AppHelper.callLater(1.2, lambda: self._hide_scene("progress", scene))
             return
         self._prog_since = getattr(self, "_prog_since", 0.0) or now
         self._prog_at = now
+        if getattr(self, "_prog_hidden", False):
+            return                                  # closed with its ×: the job goes on out of sight
+        if self._scene is not None and self._scene[0] in ("windows", "drop"):
+            return                                  # something is being dragged onto the notch: the bar comes after it
         if scene is None and _live[0] and (self.st.is_open or self.mode == "home" or now - self._prog_since > 3.0):
             symbol = "sparkles"
             try:
@@ -803,10 +905,28 @@ class Notch:
             except Exception:
                 pass
             from mint.ui import notch_fx
-            scene = self._show_scene("progress", lambda w, h: notch_fx.progress_bar(w, h, label or "Working on it",
-                                                                                      symbol))
+            scene = self._show_scene("progress", lambda w, h: self._closable(
+                notch_fx.progress_bar(w, h, label or "Working on it", symbol), self._close_progress))
         if scene is not None:
             scene.set(fraction, title=label or None)
+
+    def _close_progress(self) -> None:
+        """The progress card's ×: it goes (and the notch closes); the job goes on, and its bar doesn't come back."""
+        self._prog_hidden = True
+        self._hide_scene("progress")
+
+    def _closable(self, made, on_close):
+        """A scene (view, controller) with a × in its top corner - a long job's card must never be stuck on screen
+        (Dec 2026: "transcribe this page" opened a card there was no way to close)."""
+        view, ctl = made
+        act = MintNotchAct.alloc().initWithFn_(on_close)
+        button = gfx.close_button(act, "fire:", "Hide (it keeps going)", rest=0.85)
+        frame = view.frame()
+        button.setFrameOrigin_(AppKit.NSMakePoint(frame.size.width - gfx.CLOSE - 8, frame.size.height - gfx.CLOSE - 8))
+        button.setAutoresizingMask_(AppKit.NSViewMinXMargin | AppKit.NSViewMinYMargin)
+        view.addSubview_(button)
+        ctl._mint_close = (button, act)             # (the action object lives as long as the scene)
+        return view, ctl
 
     # --- scenes in the open notch's body (notch_fx, notch_composer) -------------------------------
 
@@ -868,9 +988,10 @@ class Notch:
             self._hide_scene("greeting")             # (in case its on_done never came)
         # The error card: a failed step, once the turn has settled (nothing running any more).
         failed = getattr(self, "_failed", None)
-        if failed and state not in ("thinking", "working") and getattr(self.hud, "_activity", None) is None:
+        if failed and state not in ("thinking", "working") and getattr(self.hud, "_activity", None) is None \
+                and kind not in ("windows", "drop"):    # (while something is dragged onto the notch it waits)
             self._failed = None
-            if now - failed[0] < 8.0 and kind not in ("composer", "drop"):
+            if now - failed[0] < 8.0 and kind != "composer":
                 self.show_error("Mint couldn't finish that", failed[1], failed[2])
                 kind = "error"
         if kind == "error":
@@ -882,6 +1003,9 @@ class Notch:
             pressed = bool(AppKit.NSEvent.pressedMouseButtons() & 1)
             if (pressed and not inside) or not self.st.is_open:
                 self._hide_scene("composer")
+        # The layouts go with the window that is dragged.
+        if kind == "windows" and not self._window_here:
+            self._hide_scene("windows")
         # The drop zone goes with the drag.
         if kind == "drop" and now > self.drag_until and not getattr(self, "_drop_done", False):
             self._hide_scene("drop")
@@ -891,7 +1015,7 @@ class Notch:
             self._hide_scene("progress")
         if self._scene is None:
             return False
-        return alert is None or self._scene[0] in ("composer", "drop", "error")
+        return alert is None or self._scene[0] in ("composer", "drop", "windows", "error")
 
     def step_ended(self, ok: bool, text: str) -> None:
         """A step of Mint's turn ended (hud.activity_end). A failure is remembered with the user's words; the tick
@@ -936,6 +1060,8 @@ class Notch:
 
         def mic():
             prefs.toggle("mic")
+        if not prefs.voice():
+            mic = None                        # (no button for it)
         ctl = self._show_scene("composer", lambda w, h: notch_composer.composer(w, h, send, cancel, on_mic=mic))
         holder["ctl"] = ctl
         if ctl is None:
@@ -987,17 +1113,22 @@ class Notch:
         # itself slows (a timer firing to do nothing still wakes the Mac). Anything happening (the pointer coming
         # close, Mint waking, words, a song) is back at 30.
         stirring = self._stirring(hud, mouse, now)
-        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM if self._calm and not stirring else gfx.FAST,
+        # Calm, nothing near and nobody there: the ticker rests (gfx.STANDBY) - the pointer arriving on the hover zone,
+        # words, a state, a setting, an agent, a song, a battery event or a drag towards the top all kick it at once.
+        gfx.pace(self, "_timer", self.ticker, "tick:",
+                 gfx.rest_pace(getattr(self, "_hot", None)) if self._calm and not stirring else gfx.FAST,
                  common=True)
         self._place_hot_zone()
         if self._calm and not stirring and self._unchanged(hud, mouse, now):
             return                              # calm and nothing it shows changed: no full look (~5 ms)
         island = self._island()
         inside = self._inside(mouse)
-        near_notch = (abs(mouse.x - self.cx) < self.nw / 2 + WING and mouse.y > self.top - self.nh - 4)
+        near_notch = near_zone(mouse.x, mouse.y, self.cx, self.top, self.nw, self.nh)
         st = self.st
         if not self._agents_hooked:
             self._hook_agents()                 # coding agents: the wing, and their alerts (notch_state)
+        quiet = self._quiet()                   # a film is on: the closed notch is plain, and alerts wait
+        st.hush(quiet, now)
         if now - self._idle_at > 1.0:
             self._idle_at = now
             st.idle(_idle_seconds())            # away (3 min without input): news waits
@@ -1033,6 +1164,9 @@ class Notch:
         # a short rest shows the few controls that matter; staying on it (or a click) opens the full notch.
         peeking = st.peeking(now)
         hovering = st.is_open
+        if hovering != self._was_open:
+            self._was_open = hovering
+            self._look_in_front(hovering)       # (has a call begun in the app in front?)
         chat_open = getattr(getattr(hud, "chat", None), "is_open", False)
         state = getattr(hud, "_state", "")
         activity = getattr(hud, "_activity", None)
@@ -1069,6 +1203,9 @@ class Notch:
         # talking: the notch grows into it for a few seconds, then folds back (hover brings it all back).
         pushed = (now < self.search_until and self.tab == "search" or agent_push and self.tab == "agents") \
             and not chat_open
+        if alert is not None or scene or pushed or caption or self.progress:
+            from mint.app import star
+            star.step_aside()                   # (any island card covers these: the ask for a star must not)
         if shown_island or guests:
             mode = "wrap"
             width, height = self._wrap(island.rect if shown_island else None, guests, compact_w)
@@ -1080,8 +1217,8 @@ class Notch:
             width, height = BIG_W, self.nh + 8 + BIG_H + 10
         elif pushed:
             mode = "home"
-            width, height = HOME_W, self.nh + 8 + self._body_h() + 10
-        elif music and now < self.music_peek_until and not hovering and not chat_open:
+            width, height = self._home_w(), self.nh + 8 + self._body_h() + 10
+        elif music and now < self.music_peek_until and not hovering and not chat_open and not quiet:
             mode = "music"
             width = max(compact_w, PLAYER_W + 20)
             height = self.nh + 4 + PLAYER_H + 10
@@ -1090,7 +1227,7 @@ class Notch:
             text_w, text_h = self._text_size(caption)
             if hovering and controls:
                 mode = "home"                   # staying opens it all, Mint's words in its pane
-                width, height = HOME_W, self.nh + 8 + self._body_h() + 10
+                width, height = self._home_w(), self.nh + 8 + self._body_h() + 10
             elif peeking and controls:
                 mode = "hover"                  # a short rest: the words and the few controls
                 width = max(compact_w, len(self._row()) * STEP + 20, text_w + 2 * PAD_X)
@@ -1108,22 +1245,22 @@ class Notch:
         elif (hovering or now < self.drag_until or now < self.search_until or self._typing()) and controls \
                 and not chat_open:
             mode = "home"                       # boring.notch's open notch: tabs, player or Mint, calendar, shelf
-            width, height = HOME_W, self.nh + 8 + self._body_h() + 10
-        elif peeking and controls and not chat_open and now >= self.battery_peek_until:
+            width, height = self._home_w(), self.nh + 8 + self._body_h() + 10
+        elif peeking and controls and self._row() and not chat_open and now >= self.battery_peek_until:
             mode = "hover"                      # a short rest on the notch: just the few controls
             width = max(compact_w, len(self._row()) * STEP + 20)
             height = self.nh + 4 + BTN + 14
-        elif now < self.battery_peek_until and not chat_open:
+        elif now < self.battery_peek_until and not chat_open and not quiet:
             mode = "battery"                    # plugged in / unplugged: said in the wings for a moment
             width, height = self.nw + 2 * 92, self.nh
-        elif self._emoting(now):
+        elif self._emoting(now) and not quiet:
             mode = "emote"                      # an expression: room under the little Mint for its extras
             width, height = compact_w + 48, self.nh + 46
-        elif bar_info is not None and not getattr(hud, "hidden", False) and state in ("sleeping", "awake", "paused") \
+        elif bar_info is not None and not quiet and not getattr(hud, "hidden", False) and state in ("sleeping", "awake", "paused") \
                 and not activity and not chat_open:
             mode = "bar"                        # Mint idle, agents at work: their lead's step under the camera
             width, height = max(compact_w, self._bar_width(bar_info) + 16), self.nh + 30
-        elif (prefs.get("notch_idle_face") is False or getattr(hud, "hidden", False)) \
+        elif (quiet and not (state == "awake" and prefs.hears()) or prefs.get("notch_idle_face") is False or getattr(hud, "hidden", False)) \
                 and state in ("sleeping", "awake", "paused") and not activity and not _holding(hud):
             mode = "plain"                      # just the notch until something happens
             width, height = self.nw + 8, self.nh    # a hair wider, so the black covers the hardware edge
@@ -1157,7 +1294,7 @@ class Notch:
             self._paused_since = 0.0
         stale = bool(self._paused_since) and now - self._paused_since > PAUSED_WINGS
         wings = bool(music) and mode in ("compact", "plain", "music") and (mode == "music" or not (busy or stale)) \
-            and not (getattr(hud, "hidden", False) and mode == "plain")
+            and not quiet and not (getattr(hud, "hidden", False) and mode == "plain")
         agent_wing = wings and mode != "music" and self._agent_wing()
         self._music_wings(music if wings else None, right=not agent_wing)
         self._home(mode, music)
@@ -1178,7 +1315,8 @@ class Notch:
         showing_face = mode != "plain" and not wings and not (scene and self._scene[0] != "composer")
         # The little Mint, a shared element: grown into the Mint pane while it shows, back in the wing otherwise.
         self._place_face("pane" if mode == "home" and getattr(self, "_mint_pane_on", False) else "wing")
-        self._mic_badge(showing_face and self._face_where == "wing" and not prefs.get("mic") and activity is None
+        self._rest_dot(rest_dot(mode, bool(getattr(hud, "hidden", False)), not prefs.muted()))
+        self._mic_badge(showing_face and self._face_where == "wing" and prefs.muted() and activity is None
                         and state not in ("speaking", "thinking", "working") and not _holding(hud))
         self._show_status(state, activity, alert, mode)
         self._countdown(now, mode)
@@ -1187,7 +1325,7 @@ class Notch:
         # ("bar" too: the agents' bar under the camera updates itself and Core Animation moves its shimmer and the
         # sweep - looking 30 times a second for a paused Mint with an agent at work was ~5% of a core all day, 4 Dec.
         # Their changes are in _unchanged's signs, so a calm look still follows them within a second.)
-        self._calm = (mode in ("compact", "plain", "bar") and not self._hold_until and not music and not activity and not caption and not guests
+        self._calm = (mode in ("compact", "plain", "bar") and not self._hold_until and (not music or quiet) and not activity and not caption and not guests
                       and not shown_island and not agent_push and not pushed and not self.progress
                       and not st.is_open and not st.hover and state in ("sleeping", "paused", "offline"))
         if getattr(self.orb, "_parked", False) == showing_face:
@@ -1218,10 +1356,10 @@ class Notch:
         an agent's news)."""
         island = self._island()
         sign = (getattr(hud, "_state", ""), _holding(hud), getattr(hud, "_activity", None) is not None,
-                getattr(hud, "hidden", False),
+                getattr(hud, "hidden", False), prefs.muted(), prefs.voice(),
                 bool(getattr(getattr(hud, "chat", None), "is_open", False)), self._inside(mouse), self.progress,
                 self.battery_peek_until, self.search_until, self.drag_until, self.music_peek_until,
-                bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"), self._agents_sign())
+                bool(getattr(island, "shown", False)), prefs.get("notch_idle_face"), self._quiet(), self._agents_sign())
         if gfx.lively() or sign != getattr(self, "_calm_sign", None) or now - getattr(self, "_full_at", 0.0) > \
                 self.FULL_EVERY:
             self._calm_sign, self._full_at = sign, now
@@ -1294,6 +1432,8 @@ class Notch:
         for module, attr in (("mint.ui.clipboard_window", "window"), ("mint.ui.image_card", "card"), ("mint.core.guard", "card")):
             owner = getattr(sys.modules.get(module), attr, None)
             panel = getattr(owner, "panel", None)
+            if module.endswith("clipboard_window") and prefs.get("clipboard_place") != "mint":
+                continue                         # (it was chosen to open somewhere else)
             if panel is not None and panel.isVisible() and panel.alphaValue() > 0.3:
                 found.append((module, panel))
         for key, window in found:
@@ -1445,14 +1585,19 @@ class Notch:
             self.box.addSubview_(b)
             return b
         h["tabs"] = {"home": button("house.fill", "Home", lambda: self._set_tab("home"), left, top_y),
+                     "board": button("square.grid.2x2.fill", "Your boards", lambda: self._set_tab("board"), left, top_y),
                      "search": button("magnifyingglass", "Search files and apps", lambda: self._set_tab("search"),
                                       left + 36, top_y),
                      "shelf": button("tray.full.fill", "Shelf: files to AirDrop or share", lambda: self._set_tab("shelf"),
                                      left + 72, top_y)}
+        h["tabs"]["switches"] = button("switch.2", "Switches: dark mode, keep awake, hidden files…",
+                                       lambda: self._set_tab("switches"), left + 108, top_y)
+        h["tabs"]["windows"] = button("rectangle.split.2x1.fill", "Windows: halves, corners, all windows of an app…",
+                                      lambda: self._set_tab("windows"), left + 144, top_y)
         h["tabs"]["agents"] = button("sparkles", "Coding agents: Claude Code and Codex", lambda: self._set_tab("agents"),
-                                     left + 108, top_y)
+                                     left + 180, top_y)
         h["tabs"]["compose"] = button("plus", "Type to Mint here (Enter sends, Esc cancels)", self.compose,
-                                      left + 144, top_y)
+                                      left + 216, top_y)
         h["gear"] = button("gearshape.fill", "Settings", self._settings_from_button, right - 32, top_y)
         h["chat"] = button("bubble.left.and.bubble.right.fill", "Open the chat", self._chat, right - 64, top_y)
         battery = self._mod("notch_battery") if prefs.get("notch_battery") is not False else None
@@ -1469,22 +1614,11 @@ class Notch:
         # The Mint pane (no music): what Mint is doing and how to reach it; the controls go under it.
         h["title"] = self._label(15, _white(0.95), AppKit.NSFontWeightSemibold)
         h["hint"] = self._label(11.5, _white(0.55), AppKit.NSFontWeightMedium, lines=2)
-        # The right pane: the week calendar if Mint may read calendars, else the battery.
-        h["side"] = h["side_kind"] = None
+        h["pencil"] = button("pencil", "Customize Home", lambda: self.customize("", (self._home_as() or {}).get("id", "home")), 0, top_y)
+        h["pencil"].setContentTintColor_(_white(0.5))
+        # The right pane: what the user chose (_side), each built the first time it shows.
+        h["side"], h["sides"] = None, {}
         h["tips"] = None                    # "Set up" chips under the hint, built when there is one (notch_tips)
-        calendar = self._mod("notch_calendar") if prefs.get("notch_calendar") is not False else None
-        try:
-            if calendar is not None and calendar.available():
-                h["side"], h["side_update"] = calendar.view(SIDE_W, BODY_H - 16)
-                h["side_kind"] = "calendar"
-            elif battery is not None and battery.available():
-                h["side"], h["side_update"] = battery.view(SIDE_W, BODY_H - 16)
-                h["side_kind"] = "battery"
-        except Exception:
-            log.debug("side pane failed", exc_info=True)
-        if h["side"] is not None:
-            h["side"].setHidden_(True)
-            self.box.addSubview_(h["side"])
         # The shelf.
         h["shelf"] = None
         shelf = self._mod("notch_shelf") if prefs.get("notch_shelf") is not False else None
@@ -1570,6 +1704,8 @@ class Notch:
                     self.orb.hop()
         try:
             mod.on_event(event)
+            from mint.tools import agent_watch
+            agent_watch.watcher.on_change(gfx.kick_soon)    # the wing and the bar follow the agents' news at once
         except Exception:
             log.debug("agents hook failed", exc_info=True)
 
@@ -1667,7 +1803,94 @@ class Notch:
         rather than by a click."""
         return bool(prefs.get("agent_compact")) or (getattr(self, "_agent_push", False) and not self.pinned)
 
+    # --- the Mac's quick switches (notch_switches) and the window layouts (notch_windows) -------------
+
+    def _switches_mod(self):
+        return self._mod("notch_switches") if parts.has("switches") and prefs.get("notch_switches") is not False else None
+
+    def _windows_mod(self):
+        return self._mod("notch_windows") if parts.has("windows") and prefs.get("notch_windows") is not False else None
+
+    def _board_mod(self):
+        """The user's boards (notch_board): widgets they arranged, on a notch as wide and tall as they made it."""
+        mod = self._mod("notch_board")
+        return mod if mod is not None and mod.available() else None
+
+    def _own_mod(self, name: str):
+        return {"switches": self._switches_mod, "windows": self._windows_mod, "board": self._board_mod}[name]()
+
+    def _home_w(self) -> float:
+        """The open notch's width for the tab that shows."""
+        if self._scene_shown or self.tab not in ("board", "home"):
+            return HOME_W
+        if self.tab == "home":
+            kind = self._side_kind()
+            return self._mod("notch_board").home_width() + 32 if kind == "widgets" else self.alone_w() if kind == "none" else HOME_W
+        try:
+            mod = self._board_mod()
+            return mod.width() if mod is not None else HOME_W
+        except Exception:
+            return HOME_W
+
+    def customize(self, item: str = "", board: str = "") -> None:
+        """A pencil in the notch: "Customize your notch", on this widget of this board (or of Home)."""
+        self._put_away_scene()
+        self.st.close(time.monotonic())
+        studio = self._mod("notch_studio")
+        if studio is not None:
+            AppHelper.callLater(0.05, lambda: studio.open_studio(item, board))
+
+    def _go(self, where: str) -> None:
+        """A widget's button that leads somewhere: "tab:agents", "settings:clipboard"."""
+        kind, _, name = where.partition(":")
+        if kind == "tab" and name in ((self.home or {}).get("tabs") or {}):
+            self._set_tab(name)
+        elif kind == "settings":
+            self._settings_from_button(name or None)
+
+    def _ask_from_board(self, words: str) -> None:
+        self.hud._fire("submit", words)
+        self.tab = "home"                       # (the working card, as after typing in the notch)
+
+    def _own_pane(self, name: str, on: bool, body_top: float) -> None:
+        """The body of the "switches", "windows" or "board" tab: a view of its own size, built the first time it shows."""
+        h = self.home
+        view = h.get(name)
+        if on and view is None:
+            mod = self._own_mod(name)
+            if mod is None:
+                return
+            try:
+                mod.on_settings = lambda: self._settings_from_button(name)
+                mod.on_fold = lambda: self.st.close(time.monotonic())
+                mod.on_customize, mod.on_go, mod.on_ask = self.customize, self._go, self._ask_from_board
+                view, update = mod.view(HOME_W - 24)
+                view.setHidden_(True)
+                self.box.addSubview_(view)
+                h[name], h[name + "_update"] = view, update
+            except Exception:
+                log.debug("%s view failed", name, exc_info=True)
+                return
+        if view is None:
+            return
+        if on:
+            if view.isHidden():
+                self._repaint_soon(h.get(name + "_update"))
+            size = view.frame().size
+            self._reveal(view, AppKit.NSMakeRect(WIN_W / 2 - size.width / 2, body_top - size.height, size.width, size.height),
+                         delay=0.06)
+        elif not view.isHidden():
+            self._conceal(view)
+
     def _body_h(self) -> float:
+        if self.tab in ("switches", "windows", "board"):
+            mod = self._own_mod(self.tab)
+            try:
+                return mod.height() if mod is not None else BODY_H
+            except Exception:
+                return BODY_H
+        if self.tab == "home" and self._side_kind() == "widgets":
+            return max(BODY_H, self._mod("notch_board").home_height() + 6)
         if self.tab != "agents":
             return BODY_H
         return AGENT_MINI_H if self._agents_mini() else AGENT_H
@@ -1828,8 +2051,12 @@ class Notch:
             return
         shelf_ok = self._shelf_ok()
         agents_ok = self._agents_ok()
+        switches_ok = self._switches_mod() is not None
+        windows_ok = self._windows_mod() is not None
+        board_ok = self._board_mod() is not None
         if (self.tab == "shelf" and not shelf_ok) or (self.tab == "search" and not self._search_ok()) or \
-                (self.tab == "agents" and not agents_ok):
+                (self.tab == "agents" and not agents_ok) or (self.tab == "switches" and not switches_ok) or \
+                (self.tab == "windows" and not windows_ok) or (self.tab == "board" and not board_ok):
             self.tab = "home"
         now = time.monotonic()
         if on and not self.mode == "home" and now >= self.drag_until and now >= self.search_until \
@@ -1840,26 +2067,39 @@ class Notch:
             mod = self._agents_mod() if agents_ok else None
             claude = mod is not None and (mod.mode() == "on" or mod.live() and mod.busy())
             self.tab = "agents" if claude else "home"
-            first = prefs.get("notch_open_to")          # Settings ▸ Appearance & Sound: the tab it opens to
-            if first in ("home", "search", "shelf", "agents") and {
-                    "home": True, "search": self._search_ok(), "shelf": shelf_ok, "agents": agents_ok}[first]:
+            first = prefs.get("notch_open_to")          # Settings ▸ Customize notch: the tab it opens to
+            if {"home": True, "search": self._search_ok(), "shelf": shelf_ok, "agents": agents_ok,
+                    "switches": switches_ok, "windows": windows_ok, "board": board_ok}.get(first):
                 self.tab = first
         self._agents_asked = False
         body_top = WIN_H - self.nh - 8
         body_bottom = body_top - BODY_H
-        left = WIN_W / 2 - HOME_W / 2 + 16
-        right = WIN_W / 2 + HOME_W / 2 - 16
+        wide = min(HOME_W, self._home_w())          # (a narrow board brings the header in; a wide one leaves it where it was)
+        left = WIN_W / 2 - wide / 2 + 16
+        right = WIN_W / 2 + wide / 2 - 16
         top_y = WIN_H - self.nh / 2
         # header (it arrives last as the notch opens)
         search_ok = self._search_ok()
         composer = prefs.get("notch_composer") is not False
         slot = 0
+        here = {"shelf": shelf_ok, "search": search_ok, "agents": agents_ok, "compose": composer, "switches": switches_ok,
+                "windows": windows_ok, "board": board_ok}
+        here["home"] = any(here.values())
+        face_left = self.face_center[0] - FACE / 2
+        self._tabs_shown = sum(map(bool, here.values()))
+        here = tabs_that_fit(here, self.tab, face_left - 4 - left)
+        step = tab_step(sum(map(bool, here.values())), face_left - 4 - left)
+        if on:
+            for button, x in ((h["gear"], right - 32), (h["chat"], right - 64)):
+                at = button.frame()
+                if abs(at.origin.x - x) > 0.5:
+                    button.setFrameOrigin_(AppKit.NSMakePoint(x, at.origin.y))
         for name, b in h["tabs"].items():
-            show = on and {"home": shelf_ok or search_ok or agents_ok or composer, "shelf": shelf_ok,
-                           "search": search_ok, "agents": agents_ok, "compose": composer}[name]
+            show = on and here[name]
             if show:                                # side by side, no gaps for the tabs that don't apply
-                if abs(b.frame().origin.x - (left + 36 * slot)) > 0.5:
-                    b.setFrameOrigin_(AppKit.NSMakePoint(left + 36 * slot, b.frame().origin.y))
+                frame, w = b.frame(), min(32.0, step - 2)
+                if abs(frame.origin.x - (left + step * slot)) > 0.5 or abs(frame.size.width - w) > 0.5:
+                    b.setFrame_(AppKit.NSMakeRect(left + step * slot, frame.origin.y, w, frame.size.height))
                 slot += 1
             self._top(b, show)
             if show:
@@ -1880,8 +2120,12 @@ class Notch:
         if h.get("queued") is not None:
             if waiting:
                 after = max([AppKit.NSMaxX(b.frame()) for b in h["tabs"].values() if not b.isHidden()] or [left])
-                h["queued"].setStringValue_(f"+{waiting} waiting")
-                self._reveal(h["queued"], AppKit.NSMakeRect(after + 8, top_y - 8, 110, 16), delay=0.2, style="fade")
+                # Beside the tabs while it fits before the little Mint, else (shorter) on the other side of the
+                # camera, past the agent's little face in that wing.
+                fits = after + 8 + 68 <= face_left
+                h["queued"].setStringValue_(f"+{waiting} waiting" if fits else f"+{waiting} more")
+                x = after + 8 if fits else WIN_W / 2 + self.nw / 2 + WING
+                self._reveal(h["queued"], AppKit.NSMakeRect(x, top_y - 8, 72 if fits else 52, 16), delay=0.2, style="fade")
             else:
                 self._fade(h["queued"], False)
         # body: a scene takes it whole (the other panes step aside), else the tab
@@ -1897,6 +2141,7 @@ class Notch:
                 self._conceal(view)                 # (kept: an alert or the chat has the notch for now)
         # body: home tab
         home = body and self.tab == "home"
+        pane = self._home_left()
         words = getattr(self, "_mint_words", "")
         now_t = time.monotonic()
         busy = getattr(self.hud, "_activity", None) is not None or \
@@ -1909,18 +2154,19 @@ class Notch:
         self._mint_pane_on = mint_pane
         chips = mint_pane and not busy and bool(tip_keys)       # (the hint keeps to two lines above them)
         self._setup_pill(on and home and music and not mint_pane and bool(tip_keys) and not waiting, tip_keys,
-                         left, top_y)
+                         pane, top_y)
         if mint_pane:
-            from mint.ui.hud import TITLES
+            from mint.ui.hud import title as state_title
             state = getattr(self.hud, "_state", "")
-            title = "Mic off" if not prefs.get("mic") else (TITLES.get(state, "") or "Listening")
+            title = "Mic off" if prefs.muted() else (state_title(state) or "Listening")
             # The "Set up" chips talk here: what a chip is for (pointer on it), what to do in macOS's box, "connected".
             note = None if words else self._tip_words(time.monotonic())
             if note is not None and note[0]:
                 title = note[0]
             from mint.voice.wake import display_phrase
             hint = words or (note[1] if note is not None else None) or (
-                f"Say “{display_phrase()}”, or press the chat button." if prefs.get("mic")
+                f"Say “{display_phrase()}”, or press the chat button." if prefs.hears()
+                else "Press the chat button and type what you need." if not prefs.voice()
                 else "Press the chat button, or turn the mic on below.")
             said = getattr(self, "_pane_said", None)
             if not words and said and (title, hint) != said and not h["hint"].isHidden() \
@@ -1935,25 +2181,24 @@ class Notch:
             h["hint"].setTextColor_(_white(0.85 if words or note is not None else 0.55))
             h["hint"].setStringValue_(hint)
             # The little Mint flies in on the left (_place_face); the words sit beside it and wipe in.
-            tx = left + FACE * PANE_FACE + 14
-            self._reveal(h["title"], AppKit.NSMakeRect(tx, body_top - 34, left + PLAYER_W - tx, 22),
+            tx = pane + FACE * PANE_FACE + 14
+            self._reveal(h["title"], AppKit.NSMakeRect(tx, body_top - 34, pane + PLAYER_W - tx, 22),
                          delay=0.16, style="wipe")
-            self._reveal(h["hint"], AppKit.NSMakeRect(tx, body_top - 84, left + PLAYER_W - tx, 46) if words and not chips
-                         else AppKit.NSMakeRect(tx, body_top - 70, left + PLAYER_W - tx, 32), delay=0.2, style="wipe")
+            self._reveal(h["hint"], AppKit.NSMakeRect(tx, body_top - 84, pane + PLAYER_W - tx, 46) if words and not chips
+                         else AppKit.NSMakeRect(tx, body_top - 70, pane + PLAYER_W - tx, 32), delay=0.2, style="wipe")
         else:
             for key in ("title", "hint"):
                 self._fade(h[key], False)
-        self._tips(mint_pane and not busy, left, body_top, tip_keys)
-        side = h["side"]
-        if side is not None:
-            if home:
-                if side.isHidden():
-                    self._repaint_soon(h.get("side_update"))
-                self._reveal(side, AppKit.NSMakeRect(right - SIDE_W, body_bottom + 8, SIDE_W, BODY_H - 16), delay=0.08)
-            elif not side.isHidden():
-                self._conceal(side)
+        self._tips(mint_pane and not busy, pane, body_top, tip_keys)
+        self._side(home, body_top)
+        if mint_pane:
+            h["pencil"].setFrame_(AppKit.NSMakeRect(pane + PLAYER_W - 32, body_bottom + 23, 32, 24))
+        self._top(h["pencil"], mint_pane)
         self._search_pane(body and self.tab == "search", body_top)
         self._agents_pane(body and self.tab == "agents", body_top)
+        self._own_pane("switches", body and self.tab == "switches", body_top)
+        self._own_pane("windows", body and self.tab == "windows", body_top)
+        self._own_pane("board", body and self.tab == "board", body_top)
         # body: shelf tab
         shelf = h["shelf"]
         if shelf is not None:
@@ -2283,24 +2528,94 @@ class Notch:
         if self._tip_hover == key:
             self._tip_hover = None
 
-    def _side_to_calendar(self) -> None:
-        """Calendars were just allowed: the right-hand pane becomes the week calendar (it was the battery)."""
-        h = self.home
-        if h is None or h.get("side_kind") == "calendar" or prefs.get("notch_calendar") is False:
-            return
-        calendar = self._mod("notch_calendar")
+    # --- Home as the user made it (mint/widgets/home.py) -------------------------------------------
+
+    def _home_as(self) -> dict | None:
+        mod = self._mod("notch_board")
         try:
-            if calendar is None or not calendar.available():
-                return
-            view, update = calendar.view(SIDE_W, BODY_H - 16)
+            return mod.home_now() if mod is not None else None
         except Exception:
-            log.debug("calendar pane failed", exc_info=True)
+            log.debug("home", exc_info=True)
+            return None
+
+    def _quiet(self) -> bool:
+        """The user watches a film (or another app they want the plain notch with): notch_follow."""
+        from mint.ui.notch_follow import follow
+        try:
+            follow.start()
+            return follow.quiet()
+        except Exception:
+            log.debug("the app in front", exc_info=True)
+            return False
+
+    def _look_in_front(self, opened: bool) -> None:
+        from mint.ui.notch_follow import follow
+        follow.open = opened
+        try:
+            if opened:
+                follow.look()
+        except Exception:
+            log.debug("the app in front", exc_info=True)
+
+    def _side_kind(self) -> str:
+        """What is beside Mint on Home: calendar, battery, widgets or none. The week needs macOS's permission; until then it
+        is the battery."""
+        home, now = self._home_as(), time.monotonic()
+        of, until, kind = self._side_was
+        if of is home and now < until:              # (asked for several times a tick, and macOS is asked about calendars)
+            return kind
+        kind = beside(home["side"] if home is not None else "calendar")
+        self._side_was = home, now + 2.0, kind
+        return kind
+
+    def _side_to_calendar(self) -> None:
+        """Calendars were just allowed: the week shows at once."""
+        self._side_was = None, 0.0, ""
+
+    def _side(self, on: bool, body_top: float) -> None:
+        """The pane beside Mint."""
+        h = self.home
+        kind = self._side_kind() if on else ""
+        if kind not in ("", "none") and kind not in h["sides"]:
+            try:
+                if kind == "widgets":
+                    board = self._mod("notch_board")
+                    board.on_customize, board.on_go, board.on_ask = self.customize, self._go, self._ask_from_board
+                    view, update = board.home_view()
+                else:
+                    view, update = self._mod("notch_" + kind).view(SIDE_W, BODY_H - 16)
+                view.setHidden_(True)
+                self.box.addSubview_(view)
+                h["sides"][kind] = view, update
+            except Exception:
+                log.debug("side pane failed", exc_info=True)
+                h["sides"][kind] = None, None
+        h["side"], update = h["sides"].get(kind) or (None, None)
+        for other, _ in h["sides"].values():
+            if other is not None and other is not h["side"] and not other.isHidden():
+                self._conceal(other)
+        side = h["side"]
+        if side is None:
             return
-        if h["side"] is not None:
-            h["side"].removeFromSuperview()
-        view.setHidden_(True)
-        self.box.addSubview_(view)
-        h["side"], h["side_update"], h["side_kind"] = view, update, "calendar"
+        if side.isHidden():
+            self._repaint_soon(update)
+        size, right = side.frame().size, WIN_W / 2 + self._home_w() / 2 - 16
+        top = body_top - (4 if kind == "widgets" else 8)
+        self._reveal(side, AppKit.NSMakeRect(right - size.width, top - size.height, size.width, size.height), delay=0.08)
+
+    def _home_left(self) -> float:
+        """Where Mint's pane begins on Home."""
+        return WIN_W / 2 - (PLAYER_W if self._side_kind() == "none" and not self._scene_shown else self._home_w() - 32) / 2
+
+    def alone_w(self) -> float:
+        """How wide Home is with nothing beside Mint: no tab of the header is lost for it."""
+        shown = self._tabs_shown
+        if shown is None:                           # (before the first opening: counted, not kept, as tabs may still be switched on)
+            others = [self._shelf_ok(), self._search_ok(), self._agents_ok(), prefs.get("notch_composer") is not False,
+                      self._switches_mod() is not None, self._windows_mod() is not None, self._board_mod() is not None]
+            shown = sum(map(bool, others)) + any(others)
+        half = getattr(self, "nw", 185.0) / 2 + WING / 2 - 3 + FACE / 2         # from the middle to the little Mint's far side
+        return min(HOME_W, max(ALONE_W, math.ceil(2 * (half + 4 + 24 * shown + 16))))
 
     # --- files dragged to the notch go on the shelf ---------------------------------------------
 
@@ -2333,21 +2648,28 @@ class Notch:
             self.tab = "shelf"
             self.panel.setIgnoresMouseEvents_(False)
             self._mouse_through = False
-            self._drop_zone()
+            self._drop_zone(board)
 
-    def _drop_zone(self):
-        """A file coming: the body becomes the drop zone (notch_fx: a dashed marching border, Mint as a folder)."""
+    def _drop_zone(self, pasteboard):
+        """A file coming: the body becomes the drop zone (a dashed marching border, Mint as a folder) with what can be done with
+        this file next to it (notch_drop)."""
         if self._composing():
             return None
-        ctl = self._scene_ctl("drop")
+        from mint.ui import notch_drop, notch_shelf
+        ctl, count = self._scene_ctl("drop"), pasteboard.changeCount()
+        if ctl is None or count != self._drop_of[0]:
+            paths = notch_shelf.paths_from(pasteboard)
+            if ctl is not None and paths != self._drop_of[1]:
+                self._hide_scene("drop")             # (the last drag's tiles, still there for a moment)
+                ctl = None
+            self._drop_of = (count, paths)
         if ctl is None:
-            from mint.ui import notch_fx
             self._drop_done = False
-            ctl = self._show_scene("drop", notch_fx.drop_zone)
+            ctl = self._show_scene("drop", lambda w, h: notch_drop.file_drop(w, h, self._drop_of[1]))
         return ctl
 
-    def dragged_in(self, pasteboard) -> bool:
-        if self._search_dragging():
+    def dragged_in(self, pasteboard, point=None) -> bool:
+        if self._search_dragging() or prefs.get("notch_shelf") is False:
             return False
         shelf = self._mod("notch_shelf")
         if shelf is None or not shelf.accepts_drag(pasteboard):
@@ -2355,9 +2677,12 @@ class Notch:
         shelf.set_drag_over(True)
         self.tab = "shelf"
         self.drag_until = time.monotonic() + 0.6
-        ctl = self._drop_zone()
+        ctl = self._drop_zone(pasteboard)
         if ctl is not None:
-            ctl.hover(True)
+            if point is not None and hasattr(ctl, "over"):
+                ctl.over(point)
+            else:
+                ctl.hover(True)
         return True
 
     def dragged_out(self) -> None:
@@ -2368,10 +2693,26 @@ class Notch:
         if ctl is not None:
             ctl.hover(False)                    # (it goes with the drag: the tick, once it's no longer near)
 
-    def dropped(self, pasteboard) -> bool:
+    def dropped(self, pasteboard, point=None) -> bool:
         shelf = self._mod("notch_shelf")
         if shelf is None:
             return False
+        ctl = self._scene_ctl("drop")
+        key = ctl.under(point) if point is not None and hasattr(ctl, "under") else ""
+        if key:
+            drop, choice = ctl.offers[key]
+            paths, where = shelf.paths_from(pasteboard), AppKit.NSEvent.mouseLocation()
+            shelf.set_drag_over(False)
+            self._done_dragging("drop")
+
+            def do():
+                try:
+                    drop.do(choice.key, paths, where)
+                except Exception:
+                    log.exception("drop %s", drop.id)
+                    self.show_error("That didn't work", f"{choice.label}: something went wrong.")
+            AppHelper.callLater(0.15, do)               # (after the drag is over: a sheet can't open in the middle of one)
+            return True
         added = shelf.add_paths(shelf.paths_from(pasteboard))
         shelf.set_drag_over(False)
         self.tab, self.drag_until = "shelf", time.monotonic() + 3.7       # stay open to show it landed
@@ -2383,11 +2724,59 @@ class Notch:
         print(f"  [notch shelf: {added} file(s) added]", flush=True)
         return added > 0
 
+    def _done_dragging(self, scene: str) -> None:
+        """Something was let go on a tile: the notch folds, and doesn't open again under the pointer that is still there."""
+        self.drag_until, self._window_here = 0.0, False
+        self._hide_scene(scene)
+        self.st.close(time.monotonic())
+        self.st.armed = False
+        gfx.kick_soon()
+
+    # --- a window dragged to the notch: its layouts -----------------------------------------------
+
+    def watch_windows(self) -> None:
+        """Main thread: follow windows that are dragged, or stop, as the settings are now."""
+        want = _live[0] and prefs.get("notch_drag_windows") is not False and parts.has("windows")
+        if want and self._window_drag is None:
+            from mint.ui import notch_drop
+            self._window_drag = notch_drop.WindowDrag(self)
+            self._window_drag.listen()
+        elif not want and self._window_drag is not None:
+            drag, self._window_drag = self._window_drag, None
+            drag.stop()
+
+    def window_near(self, x: float, y: float) -> str:
+        """A window is being dragged with the pointer here (Cocoa's screen points): the layout under it ('' = none). It opens at the
+        notch itself, so moving windows about under the menu bar doesn't, and stays while the pointer is on it."""
+        ctl = self._scene_ctl("windows")
+        side, down = abs(x - self.cx), self.top - y
+        here = side <= HOME_W / 2 + 24 and down <= self.nh + BODY_H + 40 if ctl is not None else \
+            side <= self.nw / 2 + 60 and down <= self.nh + 14
+        here = here and down >= -1              # (a display above this one)
+        if here and ctl is None:
+            if self.phase != "on" or self._composing() or self._scene_ctl("drop") is not None:
+                return ""
+            from mint.ui import notch_drop
+            ctl = self._show_scene("windows", notch_drop.window_tiles)
+        self._window_here = here and ctl is not None
+        if not self._window_here:
+            if ctl is not None:
+                gfx.kick_soon()
+            return ""
+        gfx.kick_soon()
+        return ctl.under(self.panel.convertPointFromScreen_(AppKit.NSMakePoint(x, y)))
+
+    def window_gone(self) -> None:
+        """The window was let go, or the drag was something else."""
+        if self._window_here or self._scene_ctl("windows") is not None:
+            self._done_dragging("windows")
+
     # --- plugged in / unplugged ----------------------------------------------------------------
 
     def peek_battery(self, info) -> None:
         self.battery_event = str((info or {}).get("event") or "")
         self.battery_peek_until = time.monotonic() + 3.0
+        gfx.kick_soon()                         # shown now, not at the next look
 
     def _battery_wings(self, on: bool) -> None:
         """For a moment: what happened on the left ("Plugged In"), the badge on the right."""
@@ -2441,7 +2830,7 @@ class Notch:
             return False
         mod = self._agents_mod()
         try:
-            return bool(mod is not None and mod.wing())
+            return bool(mod is not None and mod.wing() and not self.st.silent)
         except Exception:
             return False
 
@@ -2496,7 +2885,7 @@ class Notch:
                 except Exception:
                     pass
             if home:                            # the home tab: on the left, beside the calendar
-                x = WIN_W / 2 - HOME_W / 2 + 16
+                x = self._home_left()
                 y = WIN_H - self.nh - 8 - BODY_H + (BODY_H - PLAYER_H) / 2
             else:
                 x, y = WIN_W / 2 - PLAYER_W / 2, WIN_H - self.nh - 4 - PLAYER_H
@@ -2578,7 +2967,7 @@ class Notch:
         start = WIN_W / 2 - (len(row) - 1) * STEP / 2
         row_y = WIN_H - height + 9
         if mode == "home":                      # in the Mint pane, under its status
-            start = WIN_W / 2 - HOME_W / 2 + 16 + BTN / 2
+            start = self._home_left() + BTN / 2
             row_y = WIN_H - self.nh - 8 - BODY_H + 20
         for (symbol, button) in self.buttons:
             if (symbol, button) not in row and not button.isHidden():
@@ -2598,10 +2987,20 @@ class Notch:
 
     def _row(self) -> list:
         """The small row's buttons that apply now (Stop only while something is going on). Claude mode isn't
-        here: it's a tab of the full notch, and "Claude mode" by voice."""
+        here: it's a tab of the full notch, and "Claude mode" by voice. With voice off its own three are gone."""
         busy = getattr(self.hud, "_state", "") in ("thinking", "working", "speaking") or \
             getattr(self.hud, "_activity", None) is not None
-        return [(sym, b) for sym, b in self.buttons if sym != "stop.fill" or busy]
+        voice = prefs.voice()
+        row = [(sym, b) for sym, b in self.buttons
+               if (sym != "stop.fill" or busy) and (voice or sym not in VOICE_BUTTONS)]
+        if prefs.get("notch_home_buttons") is None:
+            return row
+        home = self._home_as()                  # which of them, and their order: Customize your notch ▸ Home
+        if home is None:
+            return row
+        from mint.widgets.home import BUTTONS
+        places = {symbol: home["buttons"].index(key) if key in home["buttons"] else None for key, symbol, _ in BUTTONS}
+        return sorted([one for one in row if places.get(one[0], -1) is not None], key=lambda one: places.get(one[0], -1))
 
     def _fresh(self) -> bool:
         """The shape just started to open: content arrives staggered behind it (else at once, e.g. a tab change)."""
@@ -2722,7 +3121,7 @@ class Notch:
         AppKit.NSAnimationContext.endGrouping()
 
     def _paint_buttons(self) -> None:
-        mic, voice = bool(prefs.get("mic")), bool(prefs.get("voice"))
+        mic, voice = prefs.hears(), prefs.speaks()
         try:
             from mint.ui import sharing
             shown = sharing.visible()
@@ -2761,15 +3160,15 @@ class Notch:
             kind = "spin"
         elif _holding(self.hud):
             kind = "bars"                       # the hold-to-talk keys are down: listening, the mic setting aside
-        elif not prefs.get("mic") and state in ("paused", "sleeping", "awake"):
+        elif prefs.muted() and state in ("paused", "sleeping", "awake"):
             kind = "mic-off"
-        elif state in ("sleeping", "paused", "offline"):
+        elif state in ("sleeping", "paused", "offline") or (state == "awake" and not prefs.voice()):
             kind = "sleep"
         else:
             kind = "bars"
         agent = None
         if kind in ("bars", "sleep", "mic-off") and state != "speaking" and self._agents_hooked \
-                and not _holding(self.hud):
+                and not _holding(self.hud) and not self.st.silent:
             mod = self._agents_mod()
             try:
                 agent = mod.wing() if mod is not None else None
@@ -2924,6 +3323,8 @@ class Notch:
         if not kind.startswith("agent:"):
             return
         a_state = kind.split(":")[1]
+        if a_state in ("working", "thinking", "waiting", "asking") and kinetics.reduce_motion():
+            return                                  # no spinning or bouncing: the mark itself says it
         if a_state in ("working", "thinking"):
             # (numbers only: a keyframe list of raw CATransform3D structs aborts Core Animation's commit)
             turn = Quartz.CABasicAnimation.animationWithKeyPath_("transform.rotation.z")
@@ -2965,7 +3366,7 @@ class Notch:
     def _face_target(self, where: str):
         """(x, y, scale) of the little Mint: in the wing, or grown at the left of the home tab's Mint pane."""
         if where == "pane":
-            left = WIN_W / 2 - HOME_W / 2 + 16
+            left = self._home_left()
             return left + FACE * PANE_FACE / 2 + 2, WIN_H - self.nh - 8 - 42, PANE_FACE
         return self.face_center[0], self.face_center[1], 1.0
 
@@ -2997,6 +3398,30 @@ class Notch:
         self._mic_on_face = False
         return badge
 
+    def _rest_dot(self, kind: str | None) -> None:
+        """Paint the hidden notch's sign of life (see rest_dot); only when it changes."""
+        layer = getattr(self, "rest_dot_layer", None)
+        if layer is None or kind == self._rest_dot_kind:
+            return
+        self._rest_dot_kind = kind
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        if kind == "on":
+            mint = AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.24, 0.86, 0.62, 1.0).CGColor()
+            layer.setBackgroundColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(0.24, 0.86, 0.62, 0.85).CGColor())
+            layer.setBorderWidth_(0)
+            layer.setShadowColor_(mint)
+            layer.setShadowOpacity_(0.9)
+            layer.setShadowRadius_(4)
+            layer.setShadowOffset_(Quartz.CGSizeMake(0, 0))
+        elif kind == "mic_off":
+            layer.setBackgroundColor_(AppKit.NSColor.clearColor().CGColor())
+            layer.setBorderWidth_(1.2)
+            layer.setBorderColor_(AppKit.NSColor.colorWithWhite_alpha_(0.6, 0.75).CGColor())
+            layer.setShadowOpacity_(0.0)
+        layer.setOpacity_(0.0 if kind is None else 1.0)
+        Quartz.CATransaction.commit()
+
     def _mic_badge(self, on: bool) -> None:
         badge = getattr(self, "mic_badge", None)
         if badge is None or on == self._mic_on_face:
@@ -3012,10 +3437,10 @@ class Notch:
     def _place_face(self, where: str) -> None:
         """The face travels between its wing spot and the Mint pane on one spring (kinetics.fly), from wherever
         it is now - it never jumps or fades. Under Reduce motion it fades across instead."""
-        if where == self._face_where:
-            return
-        self._face_where = where
         x, y, scale = self._face_target(where)
+        if where == self._face_where and (where == "wing" or (x, y, scale) == self._face_spot):
+            return                              # (in the pane: Home may have been made wider under it)
+        self._face_where = where
         self._face_spot = (x, y, scale)
         host = self.face_host
         shown = host.presentationLayer() or host
@@ -3045,7 +3470,7 @@ class Notch:
         """State said by the shape itself, redundantly with the face: needs you = an amber ring pulsing every
         1.4 s; busy = a light sweeping along the bottom edge in Mint's (or the agent's) colour; and a soft glow
         of the same colour behind the little Mint, breathing while busy. Done/error flash once (_follow_alert)."""
-        agent = getattr(self, "_wing", None) if self._agents_hooked else None
+        agent = getattr(self, "_wing", None) if self._agents_hooked and not self.st.silent else None
         a_state = agent.get("state") if agent else ""
         kind, rgb = None, None
         if getattr(self.hud, "hidden", False) and mode == "plain":
@@ -3207,7 +3632,7 @@ class Notch:
         from mint.ui import sharing
         sharing.set_visible(not sharing.visible())
 
-    def _settings_from_button(self) -> None:
+    def _settings_from_button(self, page: str | None = None) -> None:
         """The gear (open notch) or the small row's settings button: Settings opens at once, and the notch folds (it
         was only opened to get there). Mic, voice, sleep and the rest have their own buttons right beside it."""
         try:
@@ -3219,7 +3644,7 @@ class Notch:
         self._put_away_scene()
         self.st.close(time.monotonic())
         _sfx("close")
-        self.hud._fire("open_settings")
+        self.hud._fire("open_settings", *([page] if page else []))
 
     def on_face(self, point) -> bool:
         x, y, scale = self._face_spot
@@ -3557,7 +3982,7 @@ def enter(animated: bool = True) -> None:
     flight = [Leg(hold(start), 0.32, gaze=target, stretch=False, land=0.32),        # look up, crouch
               Leg(cubic(start, up, near, target), seconds, ease=in_quad, spin=1.5,  # launch, faster and faster
                   scale=(1.0, 0.42), free=True, gaze=target)]
-    hud.orb.apply_state("awake", bool(prefs.get("voice")))
+    hud.orb.apply_state("awake", prefs.speaks())
     AppHelper.callLater(0.32 + seconds * 0.55, lambda: notch._resize(notch.nw + 2 * WING + 22, notch.nh + 16))
     print("  [display: the orb flies into the notch]", flush=True)
     motion._fly(flight, then=_arrive)
@@ -3571,7 +3996,7 @@ def _arrive() -> None:
     window.setAlphaValue_(0.0)
     notch.old_orb = hud.orb if hud.orb is not notch.orb else getattr(notch, "old_orb", hud.orb)
     hud.orb = notch.orb
-    hud.orb.apply_state(getattr(hud, "_state", "awake"), bool(prefs.get("voice")))
+    hud.orb.apply_state(getattr(hud, "_state", "awake"), prefs.speaks())
     try:
         from mint.ui.emotes import emotes
         if emotes.orb is not None:                   # at start-up they attach to hud.orb themselves, later
@@ -3583,6 +4008,7 @@ def _arrive() -> None:
     except Exception:
         pass
     _live[0] = True
+    notch.watch_windows()
     face = notch.global_face()                       # the hidden floating window parks on the little Mint,
     size = window.frame().size                       # so the chat, sparks and cards find the notch
     window.setFrameOrigin_(AppKit.NSMakePoint(face[0] - size.width / 2, face[1] - size.height / 2))
@@ -3650,6 +4076,7 @@ def _depart() -> None:
     """The swap back: the floating orb is Mint again; the notch lets go of everything."""
     hud = notch.hud
     _live[0] = False
+    notch.watch_windows()
     notch.face_host.setOpacity_(0.0)
     notch.show_words(None, None)
     notch.words.setAlphaValue_(0.0)
@@ -3665,7 +4092,7 @@ def _depart() -> None:
     old = getattr(notch, "old_orb", None)
     if old is not None:
         hud.orb = old
-        hud.orb.apply_state(getattr(hud, "_state", "awake"), bool(prefs.get("voice")))
+        hud.orb.apply_state(getattr(hud, "_state", "awake"), prefs.speaks())
         try:
             from mint.ui.emotes import emotes
             emotes.rebind(old)
@@ -3788,6 +4215,8 @@ def _watch_setting() -> None:
     def changed(key, value):
         if key == PREF:
             AppHelper.callAfter(_switch, bool(value))
+        elif key in ("notch_drag_windows", parts.PREF):
+            AppHelper.callAfter(notch.watch_windows)
     prefs.on_change(changed)
 
 

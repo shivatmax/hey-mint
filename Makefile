@@ -5,7 +5,7 @@ WORKERS ?= $(shell cores=$$(sysctl -n hw.ncpu 2>/dev/null || nproc); \
   gb=$$(( $$(sysctl -n hw.memsize 2>/dev/null || echo 17179869184) / 1073741824 )); \
   w=$$(( gb / 2 )); [ $$w -gt $$cores ] && w=$$cores; [ $$w -lt 2 ] && w=2; echo $$w)
 
-.PHONY: help setup engine app install dev-install run demo test test-serial test-all ci lint guide clean
+.PHONY: help setup engine app install dev-install try-app run demo test test-serial test-all ci lint guide clean
 
 help:            ## Show the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -27,6 +27,9 @@ install:         ## Build and install ~/Applications/Mint.app
 dev-install:     ## Copy this checkout into the installed Hey Mint.app and restart it (--undo: scripts/dev_install.sh --undo)
 	scripts/dev_install.sh
 
+try-app:         ## Build one of mint-apps/ and switch it on in the installed Hey Mint: make try-app APP=peek
+	$(PY) scripts/mint_apps.py try $(APP)
+
 run:             ## Run from the checkout in the terminal (hands-free)
 	$(PY) -m mint --hands-free
 
@@ -43,11 +46,11 @@ test-serial:     ## Offline checks one at a time (slower; for debugging a parall
 test-all:        ## Also the checks that use the network, AppleScript and ~/Documents/Mint
 	MINT_INTEGRATION=1 $(PY) -m pytest
 
-ci:              ## Everything GitHub's CI checks, here, before you push (PYTHONS=3.13 for one version)
-	PYTHONS="$(or $(PYTHONS),3.11 3.12 3.13)" scripts/ci_local.sh
+ci:              ## Everything GitHub's CI checks, here, before you push (PYTHONS="3.11 3.12 3.13" for every Python)
+	PYTHONS="$(or $(PYTHONS),3.12)" scripts/ci_local.sh
 
 lint:            ## Syntax errors, undefined names and licence headers
-	$(PY) -m ruff check mint tests scripts
+	$(PY) -m ruff check mint tests scripts guide
 	python3 scripts/spdx_headers.py --check
 
 guide:           ## Rebuild the guide site from guide/src

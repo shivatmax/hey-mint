@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qsl
 
 import AppKit
 import ApplicationServices as AX
@@ -110,12 +110,16 @@ def describe() -> str:
     front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     lines = [f"In front: {front.localizedName() if front else 'nothing'}"]
     windows = chrome_windows(bring_forward=False)   # looking must not switch Spaces
+    tabbed = []                                     # tab titles are the sites' words: framed below
     if not windows and _chrome() is not None:
         lines.append("Chrome is running, but its windows are on another Space (not visible from here).")
     for i, w in enumerate(windows, 1):
         tabs = "; ".join(("*" if t["selected"] else "") + t["title"][:50] for t in w["tabs"]) or "(no tabs read)"
         state = " (minimized)" if w["minimized"] else ""
-        lines.append(f"Chrome window {i} [{w['profile'] or 'profile unknown'}]{state}: {tabs}")
+        tabbed.append(f"Chrome window {i} [{w['profile'] or 'profile unknown'}]{state}: {tabs}")
+    if tabbed:
+        from mint.core import untrusted
+        lines.append(untrusted.wrap("tabs", "\n".join(tabbed)))
     return "\n".join(lines)
 
 
@@ -124,9 +128,20 @@ def _site(url: str) -> str:
     return (urlparse(url).hostname or "").lower()
 
 
+def _front_door(url: str) -> bool:
+    """Is `url` just the site itself (its root, its home, the Gmail inbox) - not one page of it?"""
+    parts = urlparse(url if "://" in url else "https://" + url)
+    path, fragment = parts.path.rstrip("/"), parts.fragment
+    if (parts.hostname or "").lower() == "mail.google.com" and re.fullmatch(r"(/mail(/u/\d+)?)?", path):
+        path, fragment = "", "" if fragment == "inbox" else fragment
+    return path in ("", "/home") and not fragment and all(k.startswith(("utm_", "authuser")) for k, _ in
+                                                          parse_qsl(parts.query, keep_blank_values=True))
+
+
 def find_tab(url: str, profile: str = "") -> tuple[dict, dict] | None:
-    """An open tab showing `url`'s site, preferring the given profile."""
-    if any(marker in url for marker in CREATE_URLS):
+    """An open tab showing `url`'s site, preferring the given profile. Only for the site itself: tab titles can't
+    tell one video, search or document from another, so a particular page is opened instead."""
+    if not _front_door(url) or any(marker in url for marker in CREATE_URLS):
         return None
     words = SITE_TITLES.get(_site(url)) or SITE_TITLES.get(_site(url).removeprefix("www."))
     if not words:
@@ -183,7 +198,9 @@ def switch_to(what: str) -> str:
         return (f"FAILED: '{what}' matches {len(top)} open tabs equally ({names}). "
                 "Ask the user which one, or use a more specific name.")
     focus(top[0][1], top[0][2])
-    return f"Switched to the open tab '{top[0][2]['title']}' ({top[0][1]['profile']})."
+    from mint.core import untrusted
+    return (f"Switched to the open tab ({top[0][1]['profile']}). Its title:\n"
+            + untrusted.wrap("tab_title", top[0][2]["title"]))
 
 
 def new_tab_here(url: str) -> str:
@@ -195,8 +212,8 @@ def new_tab_here(url: str) -> str:
     export exported the wrong document. ⌘T in the working window keeps
     everything together.
     """
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
 
     chrome = _chrome()
     if chrome is None:

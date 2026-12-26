@@ -66,7 +66,7 @@ def brand(kind: str):
         return BRANDS[kind]
     if kind.startswith("perm:"):
         from mint.core import permissions
-        for k, symbol, color, *_ in permissions.ALL:
+        for k, symbol, color, *_ in permissions.ALL + permissions.OF_APPS:
             if k == kind[5:]:
                 return color, ("symbol", symbol)
     return (0.55, 0.58, 0.65), ("symbol", "app.fill")
@@ -262,7 +262,7 @@ APPS = {"openai": ("com.openai.chat", "com.openai.codex"), "anthropic": ("com.an
         "gemini": ("com.google.GeminiMacOS",), "telegram": ("ru.keepcoder.Telegram", "org.telegram.desktop"),
         "ollama": ("com.electron.ollama",), "shortcuts": ("com.apple.shortcuts",),
         "calendar_app": ("com.apple.iCal",), "mail": ("com.apple.mail",),
-        # call apps (Settings ▸ Meetings): their own icon when installed, else the symbol tile
+        # call apps (Settings ▸ Mint apps ▸ Meetings): their own icon when installed, else the symbol tile
         "slack": ("com.tinyspeck.slackmacgap",), "teams": ("com.microsoft.teams2", "com.microsoft.teams"),
         "zoom": ("us.zoom.xos",), "whatsapp": ("net.whatsapp.WhatsApp", "desktop.WhatsApp"),
         "facetime": ("com.apple.FaceTime",), "discord": ("com.hnc.Discord",)}

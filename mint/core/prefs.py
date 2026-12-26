@@ -16,14 +16,17 @@ changes apply at once, shortcuts included.
       "cursor_effects": true,       sparks, ripples and highlights on screen
       "word_animation": true,       captions appear word by word
       "voice": true,                false = silent: replies are shown, not spoken
+      "voice_loudness": 1.0,        how loud Mint speaks: 0 to 1.5
       "mic": true,                  false = microphone off; type instead
       "shortcuts": {"toggle": "cmd+j", "close": ""},
       "listen_while_working": true, still hears you mid-task
       "follow_up_seconds": 6,       after a reply, listen this long for a follow-up; then the wake word again
       "timeline": false,            the activity timeline (timeline.py): app, window title, page address
+      "screen_memory": false,       screen memory (screen_memory.py): the front window's text when it changes, 14 days
       "storage_folder": "",         where Mint saves what it makes; "" = ~/Documents/Mint (config.storage)
       "meeting_offer": true,        when a call starts, offer to take notes (meetings.py)
       "meeting_keep_audio": true,   keep meeting recordings (compressed) next to their notes
+      "copilot": false,             Mint Copilot on calls: text cards with suggested answers (copilot.py)
       "stop_words": ["stop", "cancel", ...]   said alone, these stop everything
       "voice_lock": true,           only your voice reaches Gemini (after Train my voice)
       "addressee_check": true,      ignore follow-ups said to someone else
@@ -34,8 +37,9 @@ changes apply at once, shortcuts included.
       "voice_name": "",             one of the 30 Gemini live voices; "" = Zephyr
       "speaking_style": "",         e.g. "warm and calm, a little faster"
       "hearing_fixes": [],          words Mint misheard: [{"heard": "amen", "meant": "Aman"}]
-      "unload_after_minutes": 20,   >0: asleep this long, unload; Mint Ear listens (and Mint Lite keeps dictation,
-                                    the clipboard, meetings and file actions). 0 = never. Default 20 since 0.9.1
+      "unload_after_minutes": 0,    >0: asleep this long, unload; Mint Ear listens (and Mint Lite keeps dictation,
+                                    the clipboard, meetings and file actions). 0 = never (the default since 1.0.2:
+                                    the notch must answer a hover at once; costs ~250-330 MB while loaded)
       "input_device": "",           CoreAudio UIDs; "" follows the system default
       "output_device": "",
       "echo_cancellation": "auto",  auto (off with headphones) | on | off
@@ -47,10 +51,14 @@ changes apply at once, shortcuts included.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import logging
 import os
+import shutil
 import threading
+import time
 
 from mint.core import config
 
@@ -68,6 +76,7 @@ DEFAULTS: dict = {
     "cute_agents": True,        # sub-agents as critters from a toy box (critters.py)
     "cute_effects": True,       # a small flourish per action, paw prints on clicks (cute_fx.py)
     "auto_emotions": True,      # the orb shows feelings on its own in conversation (moods.py)
+    "agents_use_mint": False,   # other AI apps (Claude Code, Codex, Cursor...) may hand Mint screen jobs (use_server.py)
     "notch_mode": False,        # Mint lives in the camera notch like a Dynamic Island (notch.py)
     "notch_words": True,        # notch mode: the words show in the notch as they are spoken
     "notch_controls": True,     # notch mode: controls when the pointer rests on the notch
@@ -76,9 +85,12 @@ DEFAULTS: dict = {
     "notch_playful": True,      # notch mode: bouncy springs, hops, breathing with the voice
     "notch_music": True,        # notch mode: what's playing in the notch (artwork, bars, the player on hover)
     "notch_shelf": True,        # notch mode: a file shelf (drag files to the notch; AirDrop, share)
-    "notch_calendar": True,     # notch mode: the week and today's events in the open notch
+    "notch_home_side": "calendar",  # notch mode: beside Mint on Home - calendar (the battery until it may read them) / battery / widgets / none
     "notch_battery": True,      # notch mode: battery badge, and a peek when plugged in or unplugged
     "notch_search": True,       # notch mode: Spotlight in the notch - files and apps, grids, drag out
+    "notch_switches": True,     # notch mode: the Switches tab - dark mode, keep awake, hidden files, the Dock (switches.py)
+    "switches": {},             # which switches that tab shows: {key: bool}, only what the user changed (Settings ▸ Mint apps ▸ Switches)
+    "star_ask": {},             # the one ask for a GitHub star (app/star.py): {"done", "since", "asked"}
     "home_tips_dismissed": [],  # notch mode: "Set up" chips (notch_tips) the user closed with their ×
     # The character system (plans/grokbot-notch-overhaul.md)
     "status_badge": True,       # a little badge on Mint's face: dots while working, red on error, green when done
@@ -97,7 +109,7 @@ DEFAULTS: dict = {
     "motion": "full",           # animation: full (bouncy, playful) / calm (gentle, fewer extras) / minimal (fades only)
     "notch_open_after": 0.5,    # notch mode: resting on the small row this long (s) opens the full notch
     "notch_close_after": 1.0,   # notch mode: an opened notch folds this long (s) after the pointer leaves it
-    "notch_open_to": "auto",    # notch mode: the tab the open notch shows first - auto / home / search / shelf / agents
+    "notch_open_to": "auto",    # notch mode: the tab the open notch shows first - auto / home / switches / windows / search / shelf / agents
     "menubar_icon": True,       # Mint's icon in the menu bar at all (Mint Lite shows it, loaded or not); off: none anywhere
     "menubar_face": True,       # the menu bar icon is Mint's face and shows its state
     # Claude mode (notch_agents): Claude Code and Codex in the notch. quiet = only a pop-up when one asks you something
@@ -120,7 +132,31 @@ DEFAULTS: dict = {
     # Who is let into Mint's call without asking: everyone (whoever has the link) / first / ask (Telegram).
     "meet_admit": "everyone",
     "word_animation": True,
+    # "Voice" (Settings ▸ General). Off: no wake word, no microphone, no spoken replies and no talk keys, and none of their models
+    # are loaded; the notch, the chat and the jobs stay. "mic" and "voice" below are the quick buttons of a voice that is on.
+    "voice_on": True,
+    # "Notch and chat" (Settings ▸ General). Off: the full Mint - voice, chat, notch, jobs - never loads (launcher/ear), and
+    # everything that is Mint Lite's goes on: dictation, clipboard, meetings, files, windows, the Mint apps.
+    "assistant_on": True,
+    # The small apps that come with Mint, each on its own page of Settings ▸ Mint apps and in General (core/parts.on). Off, nothing
+    # of it runs: no shortcut, no menu row, nothing noted down. (File Actions' switch is "file_actions_on".)
+    "dictation_on": True,
+    "clipboard_on": True,
+    "meetings_on": True,
+    # Mint Clipboard (core/clip_rules.py has the choices): days a copy is kept (0 = until it is deleted), how many, MB of pictures.
+    "clipboard_days": 7,
+    "clipboard_most": 500,
+    "clipboard_space": 500,
+    "clipboard_text": True, "clipboard_pictures": True, "clipboard_files": True,      # what is kept
+    "clipboard_skip_apps": [],          # bundle identifiers: what is copied in these isn't
+    "clipboard_secret_minutes": 15,     # a copied key or token shows in the list this long (memory only); 0 = never
+    "clipboard_formatting": False,      # bold, links and tables are kept and pasted too
+    "clipboard_click": "pick",          # a click on a clip: pick / paste / copy
+    "clipboard_place": "mint",          # where its window opens: mint / pointer / center
+    "clipboard_size": "normal",         # normal / tall
+    "clipboard_paused_until": 0,        # (time.time())
     "voice": True,
+    "voice_loudness": 1.0,              # how loud Mint speaks, 0..1.5 (voice/loudness.py; Mint Sound's row for Mint sets it too)
     "mic": True,
     # ⌘J opens the console and closes it again; Esc closes it too. "close" is
     # empty by default: ⌘H is macOS's Hide in every app, and a global hotkey
@@ -133,6 +169,35 @@ DEFAULTS: dict = {
                   "dictate_toggle": "", "clipboard": "ctrl+option+v",
                   "hide": "ctrl+option+h", "files": "ctrl+option+f",
                   "files_all": "ctrl+option+shift+f"},
+    # Window layouts (tools/windows.py; Mint Lite holds the keys and watches the drags). Off until switched on in Settings ▸
+    # Windows, except for someone who has Rectangle: its shortcuts and choices are taken over once (window_rectangle_seen).
+    "window_keys_on": False,        # ⌃⌥← and the others
+    "window_drag": False,           # let go of a window at a screen edge: a half, a corner, the whole screen
+    "window_keys": {},              # {layout: shortcut}, only what the user changed ("" = none)
+    "window_repeat": "size",        # the same shortcut again: size (half, two thirds, third) | display (the next one) | none
+    "window_gap": 0,                # points between windows
+    "window_rectangle_seen": False,
+    "window_mac_tiling": [],        # the parts of macOS's own dragging to an edge that were on before window_drag took its place
+    "notch_windows": True,          # notch mode: the Windows tab
+    "notch_boards_on": True,        # notch mode: the Board tab - widgets the user arranges (notch_board, mint/widgets)
+    "notch_boards": [],             # the user's boards (mint/widgets/boards.py); []: the first ready one
+    "notch_board": "",              # the id of the board that shows
+    "notch_home": {},               # Home's own widgets (mint/widgets/home.py): {"cols", "items"}; {}: the usual ones
+    "notch_home_buttons": None,     # Home's round buttons, in order; None: all
+    "notch_follow": False,          # Home shows what fits the app in front (mint/widgets/moments.py)
+    "notch_moments": [],            # what shows with which apps; []: as it came
+    "notch_version": "",           # the one that is in use: Save in the window puts the changes there
+    "notch_versions": [],           # how the notch was arranged, saved under names (mint/widgets/versions.py)
+    "notch_drag_windows": True,     # notch mode: a window dragged to the notch is offered layouts (needs Mint Windows)
+    "notch_drag_layouts": [],       # which ones, in order (tools/windows.py keys); []: notch_drop.USUAL
+    "notch_drag_files": True,       # notch mode: a file dragged to the notch is offered actions next to the shelf (mint/drops)
+    "notch_drops_off": [],          # the drops (mint/drops) that were switched off
+    "notch_counts": {},             # what the counter widgets counted today
+    # The Mint apps that were added (tools/mint_apps.py): {id: {"on", "version", "auto", "set": {option: value}}}.
+    "mint_apps_pinned": [],             # page keys ("speech", "app:peek"): rows of their own in the Settings sidebar
+    "mint_apps_auto_update": True,      # new versions of them go in by themselves ("auto": False = not this one)
+    "mint_parts": {},           # Mint's own apps: added ones True ({"windows": True}), removed ones False ({"files": False}) (core/parts.py)
+    "mint_apps": {},
     # File Actions (file_ops.py): "Mint File Actions" in Finder's right-click ▸ Quick Actions menu.
     "file_actions_finder": True,
     # File Actions is its own feature (it runs in Mint Lite): on/off, which kinds of file it acts on, the wheel's
@@ -147,6 +212,7 @@ DEFAULTS: dict = {
     "file_actions_ai": True,
     # Words dictation should spell exactly (names, jargon), comma-separated.
     "dictation_words": "",
+    "fn_offer": {},             # the one-click fn / globe key offer: {"answer": "declined" or "done", "at": time} (fn_key.py)
     # Speech to text on this Mac (local_speech.py, Handy's engine). dictation_engine: "auto" (a downloaded model,
     # else Gemini), "local" or "gemini". speech_model: a local_speech.CATALOG id. speech_language: "auto" or a code.
     "dictation_engine": "auto",
@@ -163,10 +229,22 @@ DEFAULTS: dict = {
     "listen_while_working": True,
     # The activity timeline (timeline.py) - off until the user turns it on.
     "timeline": False,
+    # Screen memory (screen_memory.py) - off until the user turns it on. skip: app names / bundle ids it never keeps
+    # (comma-separated); paused_until: 0 = not paused, -1 = until resumed, else a time; days: how long text is kept.
+    "screen_memory": False,
+    # screen requests done once are kept and replayed without a model (mint/screen/repeat.py)
+    "operator_repeat": False,
+    # the screen operator runs a reply's steps one by one while the model is still writing it
+    "operator_stream": True,
+    "screen_memory_skip": "",
+    "screen_memory_paused_until": 0,
+    "screen_memory_days": 14,
+    "screen_memory_ocr": False,     # also read text from pictures (Apple Vision; keeps ~25-30 MB more in memory)
     # Where Mint saves what it makes ("" = ~/Documents/Mint), and meeting notes.
     "storage_folder": "",
     "meeting_offer": True,
     "dictation_live_text": True,   # dictation: the words show live under the notch while you talk (local model only)
+    "meeting_needs_told": [],       # where "meetings need a key / the voice model" was said already (meeting_needs.py)
     "meeting_auto_record": False,   # a detected meeting starts recording by itself (the small recorder shows it)
     "meeting_end_grace": 45,        # seconds after the call app lets go of the mic and the sound before recording stops
     "meeting_keep_audio": True,
@@ -175,10 +253,28 @@ DEFAULTS: dict = {
     "meeting_window_days": 30,       # 15 or 30: meetings listed and their audio kept this long (notes stay)
     "meeting_review_panel": True,    # after a call: the action-items review panel
     "meeting_live": True,            # during a call: "create a ticket?" suggestions ("OK, do it")
+    # Mint Copilot (copilot.py): on a call it listens (text only, never speaks into the call) and shows a card with a
+    # suggested answer when someone asks you a question. Default off.
+    "copilot": False,
+    "copilot_names": [],             # nicknames besides the first name in Settings > You ("Alex", "Lex")
+    "copilot_profile": {},           # who you are on calls, from the first-time setup: name, nicknames, role, company, work, help, done
+    "copilot_setup_asked": False,    # the setup window was opened once (a user who closed it is not asked at every start)
+    "copilot_tips": True,            # a short, dismissible "what to expect" card when a Copilot call starts
+    "copilot_lookups": True,         # may check connected apps (Linear, Slack...) and the web for facts
+    "meeting_ask_embeddings": True,  # "ask my meetings": also search by meaning (an embedding per piece of transcript, made after a meeting and when you ask)
     "meeting_brief": False,          # a brief one minute before calendar meetings (off until turned on)
     "meeting_voice_profiles": False, # remember attendees' voices (on this Mac) to name speakers - opt-in
+    "meeting_room_voices": False,   # preview: tell the people of an in-person meeting apart on the microphone ("Person (1)")
+    "meeting_speaker_timeline": True,  # Google Meet in Chrome: note who the call shows speaking, to name voices
+    "meeting_speaker_timeline_apps": False,  # PREVIEW: the same for the Zoom, Teams and Webex apps (needs Accessibility)
     # Simple commands ("volume 30", "next song") run the moment you stop talking (instant.py).
     "instant_commands": True,
+    # ... read on this Mac by the speech model used for dictation, sooner than Gemini's transcript has them. None =
+    # when that model is downloaded and the Mac has 16 GB of memory or more; True = with less too; False = never.
+    "quick_commands": None,
+    # A picture of the window in front goes to Gemini as you begin to speak, so questions about the screen are answered
+    # sooner (seeing.py). Off until switched on.
+    "see_while_talking": False,
     # Voice lock: only the enrolled voice reaches Gemini (needs "Train my voice").
     "voice_lock": True,
     # Follow-ups are checked by Jev: said to Mint, or to someone else?
@@ -204,6 +300,9 @@ DEFAULTS: dict = {
     "vocabulary": [],
     # The welcome window (onboarding.py) has been seen, finished or skipped.
     "onboarded": False,
+    # Where it is: the page last shown ("" = none), and whether its window was still open when Mint quit.
+    "onboarding_step": "",
+    "onboarding_open": False,
     # Who's who.
     "assistant_name": "Mint",
     "user_name": "",
@@ -232,9 +331,10 @@ DEFAULTS: dict = {
     # server drop its oldest turns (compaction.py).
     "auto_compact": True,
     # Minutes asleep and idle before Mint unloads and Mint Ear listens instead
-    # (mint/app/ear.py). 0 = stay loaded - the default: in the user's first hour with
-    # it (27 Sep) the Ear missed wakes and the hand-over was not reliable enough.
-    "unload_after_minutes": 20,
+    # (mint/app/ear.py). 0 = stay loaded - the default (again, Dec 2026): the notch answers a hover at once and an
+    # asleep, loaded Mint costs almost nothing (notch.py: no ticker runs while asleep). Was 20 for 0.9.1-1.0.1;
+    # saved values were reset to 0 once (UNLOAD_NEVER_KEY), after which a chosen value stays.
+    "unload_after_minutes": 0,
     # Audio. Devices are CoreAudio UIDs; "" follows the system default.
     "input_device": "",
     "output_device": "",
@@ -251,6 +351,9 @@ DEFAULTS: dict = {
     # ChatGPT: whichever is chosen falls back to Gemini when it can't answer. Not stored until chosen: it is derived
     # from the old claude_brain switch (see get()), so people who had Think with Claude on stay on Claude.
     "brain": "gemini",
+    # Who looks at the screen (screen_model.py): "" = the same as thinking, else "provider/model".
+    "screen_model": "",
+    "screen_model_fallback": "",    # the screen model the user let the usual ones take over from ("" = none)
     "chatgpt_model": "gpt-6-luna",             # gpt-6-luna | gpt-6.1-sol | gpt-6-astra (agents/codex_plan.py MODELS)
     # brain "google" = the user's Google AI Pro plan through the Antigravity CLI (agents/agy_plan.py); not the Gemini key.
     "google_model": "gemini-4-hydrogen-low",   # gemini-4-hydrogen-low | -medium | -high (agents/agy_plan.py MODELS)
@@ -287,7 +390,9 @@ DEFAULTS: dict = {
     "email_backend": "auto",           # "auto" (app password saved: IMAP, else Mail) | "imap" | "mail"
     "email_mail_account": "",          # the Mail account watched; "" = every inbox
     "stop_words": ["stop", "stop it", "stop everything", "cancel", "cancel that", "abort",
-                   "enough", "hold on", "never mind", "nevermind", "shut up"],
+                   "enough", "hold on", "never mind", "nevermind", "shut up",
+                   # Hindi, only as the whole utterance (control._ALONE).
+                   "ruko", "ruk jao", "bas karo", "rehne do", "रुको", "रुक जाओ", "बस करो", "रहने दो"],
     # The voice session declares only the everyday tools; the rest are found with find_tools and run with
     # use_tool (tool_diet.py). False = declare every tool, as before (takes effect at Mint's next start).
     "tool_diet": True,
@@ -303,6 +408,8 @@ _lock = threading.RLock()
 _values: dict = {}
 _mtime = None
 _listeners: list = []
+_damaged = False               # the file on disk can't be read: copied aside before it is written over
+_lost = False                  # ... and nothing was known from before either (it was so when Mint started)
 
 
 def _mtime_now():
@@ -313,12 +420,18 @@ def _mtime_now():
 
 
 def _load() -> dict:
+    global _damaged, _lost
     try:
-        stored = json.loads(PATH.read_text())
-        return stored if isinstance(stored, dict) else {}
+        stored = json.loads(PATH.read_text(encoding="utf-8-sig"))         # (some editors put a mark in front)
+        _damaged = not isinstance(stored, dict)
+        _lost = _damaged and (_lost or not _values)
+        return stored if isinstance(stored, dict) else dict(_values)
     except FileNotFoundError:
+        _damaged = _lost = False
         return {}
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:            # not JSON, or not even text
+        _damaged = True
+        _lost = _lost or not _values
         log.warning("settings.json unreadable, keeping current settings: %s", error)
         print(f"  [settings.json is not valid JSON, ignoring the edit: {error}]", flush=True)
         return dict(_values)
@@ -330,19 +443,49 @@ def _ensure_loaded() -> None:
         _values.update(_load())
         _mtime = _mtime_now()
         if _migrate(_values):
-            _save()
+            # Mint Lite and the full Mint can both be the first to load: look at the file again right before
+            # writing, so one does not write over what the other just saved (or migrated).
+            now = _load()
+            _values.clear()
+            _values.update(now)
+            _mtime = _mtime_now()
+            if _migrate(_values):
+                _save()
 
 
 DISPLAY_VERSION = 2
+
+
+UNLOAD_NEVER_KEY = "migrated_unload_never"
 
 
 def _migrate(values: dict) -> bool:
     """Once per settings file. 8 Oct (display 2): coding agents pop up only when they ask or finish - an "auto"
     saved before that (the old default, written by turning Claude mode back on) becomes "quiet", and a finished
     agent's pop-up, which is half of that, comes back on."""
+    fresh = not values
+    changed = False
+    if not values.get(UNLOAD_NEVER_KEY):
+        # Dec 2026: "Free memory when asleep" is Never by default (the notch answers a hover at once). Everybody's
+        # saved value (20 was the old default, and what the popup recommended) goes back to the default ONCE; a
+        # value chosen afterwards stays. A new user has nothing to reset: the marker is saved with their first setting.
+        values[UNLOAD_NEVER_KEY] = True
+        if "unload_after_minutes" in values:
+            values["unload_after_minutes"] = 0
+        changed = not fresh
+    if "mint_parts" not in values:
+        # Dec 2026: Mint Windows and Mint Switches are installed by who wants them (core/parts.py). Who uses one keeps it.
+        notch = values.get("notch_mode", DEFAULTS["notch_mode"]) and values.get("notch_switches") is not False
+        windows = any(values.get(key) for key in ("window_keys_on", "window_drag", "window_keys", "window_gap", "window_repeat"))
+        used = {"windows": windows, "switches": bool(notch)}
+        values["mint_parts"] = {} if fresh else {key: True for key, on in used.items() if on}
+        changed = not fresh
+    if values.get("notch_calendar") is False and "notch_home_side" not in values:
+        values["notch_home_side"] = "none" if values.get("notch_battery") is False else "battery"       # Dec 2026: "Calendar" was a switch; now it is what shows beside Mint on Home
+        changed = True
     if int(values.get("display_version") or 0) >= DISPLAY_VERSION:
-        return False
-    if not values:                    # a new user: already on today's defaults (saved with the first setting)
+        return changed
+    if fresh:                         # a new user: already on today's defaults (saved with the first setting)
         values["display_version"] = DISPLAY_VERSION
         return False
     if values.get("agent_mode") == "auto":
@@ -351,6 +494,58 @@ def _migrate(values: dict) -> bool:
         del values["agent_open_on_done"]
     values["display_version"] = DISPLAY_VERSION
     return True
+
+
+def assistant() -> bool:
+    """Is "Notch and chat" on, the full Mint?"""
+    return is_on("assistant_on")             # (launcher/ear reads it the same way)
+
+
+def voice() -> bool:
+    """Is "Voice" on: talking to Mint, and Mint talking?"""
+    return is_on("voice_on")                 # (launcher/ear reads it the same way)
+
+
+def ask_word() -> str:
+    """How the user asks Mint for something, for the sentences on the screen: "say", or "type" with voice off."""
+    return "say" if voice() else "type"
+
+
+def hears() -> bool:
+    """May Mint listen: voice is on, and its microphone button too."""
+    return voice() and bool(get("mic"))
+
+
+def speaks() -> bool:
+    """Are replies said out loud?"""
+    return voice() and bool(get("voice"))
+
+
+def muted() -> bool:
+    """The microphone button is off, which is worth showing. (With voice off there is no microphone to be off.)"""
+    return voice() and not get("mic")
+
+
+def hear_again() -> None:
+    """Somebody asks to be heard: the voice and its microphone, whichever was off."""
+    set("mic", True)                         # (first: with voice on again it is heard at once)
+    set("voice_on", True)
+
+
+def is_on(key: str) -> bool:
+    """A switch that is on unless somebody switched it off (a 0 typed by hand too)."""
+    value = get(key)
+    return not (isinstance(value, (bool, int, float)) and value == 0)
+
+
+KEEP_ALL = {"clipboard_days": 0, "clipboard_most": 3000, "clipboard_space": 10000}       # (the most that core/clip_rules.py offers)
+
+
+def lost() -> bool:
+    """settings.json can't be read and what was chosen isn't known: nothing is deleted because of a default then."""
+    with _lock:
+        _ensure_loaded()
+        return _lost
 
 
 def is_set(key: str) -> bool:
@@ -382,13 +577,59 @@ def get(key: str):
 
 
 def _save() -> None:
-    global _mtime
+    global _mtime, _damaged, _lost
+    if _lost:                     # nobody chose the defaults that count from now on: they delete none of the kept copies
+        for key, all_of_it in KEEP_ALL.items():
+            _values.setdefault(key, all_of_it)
+        _lost = False
+    if _damaged:
+        try:                      # the user's choices are still in there: keep them, don't write over the only copy
+            shutil.copy2(PATH, PATH.with_name(PATH.name + ".damaged"))
+            log.warning("settings.json couldn't be read; kept a copy as %s.damaged", PATH.name)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning("could not keep a copy of the damaged settings: %s", error)
+            return
+        _damaged = False
     try:
-        PATH.write_text(json.dumps(_values, indent=2, ensure_ascii=False) + "\n")
-        os.chmod(PATH, 0o600)
+        # Written beside it and renamed over it: a reader (Mint Lite, the Ear's file watcher) never sees half a file.
+        temp = PATH.with_name(f"{PATH.name}.{os.getpid()}.tmp")
+        temp.write_text(json.dumps(_values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.chmod(temp, 0o600)
+        os.replace(temp, PATH)
         _mtime = _mtime_now()
     except OSError as error:
         log.warning("could not save settings: %s", error)
+
+
+LOCK_WAIT = 0.25               # s: the longest a save waits for another process's (set() may be on the main thread)
+
+
+@contextlib.contextmanager
+def _file_lock():
+    """Read-change-write as one step across processes. Never a reason not to save: a lock that can't be made, or one
+    held longer than LOCK_WAIT, is gone without."""
+    handle = None
+    try:
+        handle = os.open(PATH.with_name(PATH.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        until = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    log.info("settings.json is held by another process: saving anyway")
+                    break
+                time.sleep(0.005)
+    except OSError as error:
+        log.debug("no lock for settings.json: %s", error)
+    try:
+        yield
+    finally:
+        if handle is not None:
+            os.close(handle)          # closing lets go of the lock
 
 
 _queue = None                  # the worker that tells listeners about main-thread changes (_notify)
@@ -428,13 +669,30 @@ def _notify(changes: list) -> None:
 
 
 def set(key: str, value) -> None:   # noqa: A001 - mirrors get()
-    with _lock:
+    with _lock, _file_lock():
         _ensure_loaded()
-        if key in _values and _values[key] == value:
-            return
-        _values[key] = value
-        _save()
-    _notify([(key, value)])
+        # Another process (Mint Lite, a setup window, a hand edit) may have written since the last look: take that
+        # in first, or this save puts the old values back over it.
+        changes = _reload()
+        if not (key in _values and _values[key] == value):
+            _values[key] = value
+            _save()
+            changes = [c for c in changes if c[0] != key] + [(key, value)]
+    _notify(changes)
+
+
+def update(key: str, change) -> None:
+    """Change part of a setting that holds many things: `change(value on disk now)` -> the new value, as one step with
+    respect to every other process (set() with a value put together before would undo what another one just saved)."""
+    with _lock, _file_lock():
+        _ensure_loaded()
+        changes = _reload()
+        value = change(get_raw(key))
+        if not (key in _values and _values[key] == value):
+            _values[key] = value
+            _save()
+            changes = [c for c in changes if c[0] != key] + [(key, value)]
+    _notify(changes)
 
 
 def name() -> str:
@@ -460,18 +718,23 @@ def write_full() -> None:
 
 def check_file() -> None:
     """Pick up hand edits. Cheap: one stat unless the file changed."""
+    with _lock:
+        changes = _reload()
+    _notify(changes)
+
+
+def _reload() -> list:
+    """Under _lock: read the file again if it changed on disk; [(key, value)] of what is different now."""
     global _mtime
     mtime = _mtime_now()
-    with _lock:
-        if mtime is None or mtime == _mtime:
-            return
-        old = {k: get_raw(k) for k in set_of_keys()}
-        fresh = _load()
-        _values.clear()
-        _values.update(fresh)
-        _mtime = mtime
-        changes = [(k, get_raw(k)) for k in set_of_keys() if get_raw(k) != old.get(k)]
-    _notify(changes)
+    if mtime is None or mtime == _mtime:
+        return []
+    old = {k: get_raw(k) for k in set_of_keys()}
+    fresh = _load()
+    _values.clear()
+    _values.update(fresh)
+    _mtime = mtime
+    return [(k, get_raw(k)) for k in set_of_keys() if get_raw(k) != old.get(k)]
 
 
 def get_raw(key: str):

@@ -358,8 +358,7 @@ def symlink_problem(folder) -> str:
 def default_engine() -> str:
     """Claude Code when it is installed and signed in (in Mint's own config folder), else Codex when it is here,
     else Claude Code (the row then says what to set up)."""
-    from mint.agents import claude_code
-    from mint.agents import codex
+    from mint.agents import claude_code, codex
     for engine, module in (("claude", claude_code), ("codex", codex)):
         try:
             if not module.problem():
@@ -486,8 +485,10 @@ def _write(agents: list[dict], removed: list[str] | None = None) -> None:
     data = {"agents": agents}
     if removed:
         data["removed"] = sorted(set(removed))
-    PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    os.chmod(PATH, 0o600)
+    tmp = PATH.with_suffix(".tmp")           # a quit in the middle of a write loses no agent
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(PATH)
 
 
 def _alias(name: str) -> str:

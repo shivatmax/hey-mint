@@ -29,6 +29,23 @@ in one sentence instead of guessing.
 Question: {question}"""
 
 
+def country() -> str:
+    """The country set in the Mac's region settings ("India"), or "". Nothing finer than that is sent."""
+    try:
+        from Foundation import NSLocale
+        code = NSLocale.currentLocale().countryCode()
+        return str(NSLocale.localeWithLocaleIdentifier_("en_US").localizedStringForCountryCode_(code) or "") \
+            if code else ""
+    except Exception:
+        return ""
+
+
+def _today() -> str:
+    """Today's date for a lookup, and the user's country when the Mac says (prices, hours, "today's match")."""
+    where = country()
+    return dt.date.today().strftime("%A %-d %B %Y") + (f". The user is in {where}" if where else "")
+
+
 def _clean(text: str) -> str:
     text = re.sub(r"[*_`#>]+", "", str(text or ""))
     return " ".join(text.split())
@@ -55,7 +72,9 @@ def _generate(deadline: float, **request):
     """generate_content bounded by OUR deadline: the request itself gets a deadline Gemini accepts, and we stop
     waiting at ours (the late reply is dropped on a daemon thread)."""
     import threading
+
     from google.genai import types
+
     from mint.core import llm
     left = deadline - time.monotonic()
     if left <= 0.5:
@@ -81,6 +100,7 @@ def _generate(deadline: float, **request):
 
 def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
     from google.genai import types
+
     from mint.core import llm
     last: Exception | None = None
     for model in llm.LITE[:MODELS]:
@@ -90,7 +110,7 @@ def _ask(question: str, deadline: float) -> tuple[str, list[str]]:
         try:
             reply = _generate(
                 deadline, model=model,
-                contents=ASK.format(today=dt.date.today().strftime("%A %-d %B %Y"), question=question),
+                contents=ASK.format(today=_today(), question=question),
                 config=types.GenerateContentConfig(
                     temperature=0, tools=[types.Tool(google_search=types.GoogleSearch())]))
             text = _clean(reply.text)
@@ -131,7 +151,7 @@ def _summarise(question: str, material: str, deadline: float) -> str:
     from google.genai import types
     reply = _generate(
         deadline, model=llm.LITE[0],
-        contents=SUMMARISE.format(today=dt.date.today().strftime("%A %-d %B %Y"), question=question,
+        contents=SUMMARISE.format(today=_today(), question=question,
                                   material=material[:9000]),
         config=types.GenerateContentConfig(temperature=0))
     return _clean(reply.text)
@@ -163,6 +183,7 @@ def _search_and_read(question: str, budget: float = FALLBACK_BUDGET) -> str:
     FALLBACK_BUDGET s the best partial answer comes back (the snippets) - never an empty FAILED for a question the
     web could answer."""
     from concurrent.futures import ThreadPoolExecutor, wait
+
     from mint.agents import tools as agent_tools
     deadline = time.monotonic() + budget
     pool = ThreadPoolExecutor(PAGES + 1)
@@ -189,7 +210,10 @@ def _search_and_read(question: str, budget: float = FALLBACK_BUDGET) -> str:
             log.info("web_answer summary: %s", str(error)[:120])
             text = ""
         if not text:
-            text = _clean(re.sub(r"https?://\S+", "", results))[:400]            # the best partial answer
+            # Raw snippets are not an answer: say so, so they are never read out as one.
+            text = ("UNVERIFIED: the search results could not be summarised. Say you couldn't confirm an answer and "
+                    "name the sources. Snippets, not an answer: "
+                    + _clean(re.sub(r"https?://\S+", "", results))[:400])
         return text + (f" (Sources: {', '.join(dict.fromkeys(sites))}.)" if sites else "")
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

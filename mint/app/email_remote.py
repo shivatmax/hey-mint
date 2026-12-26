@@ -1358,17 +1358,8 @@ class EmailRequest(telegram.Request):
             self.started = self.last_event = now
         self.replies: list[str] = []
         self.silent = False             # ended by /stop: that email's answer says so
-        self.running = 0                # tools started and not yet ended
         self.last_kind = ""             # the last thing that happened: "reply", "tool_end", ...
         self.busy_at = 0.0              # when the session was last seen busy (a turn open, speaking, a tool)
-
-    def start_tool(self, name: str, args: dict) -> None:
-        self.running += 1
-        super().start_tool(name, args)
-
-    def end_tool(self, name: str, args: dict, result: str) -> None:
-        self.running = max(0, self.running - 1)     # a refused tool ends without having started
-        super().end_tool(name, args, result)
 
     def open_steps(self) -> int:
         return sum(1 for _, mark in self.plan if mark == "·")
@@ -1878,7 +1869,7 @@ class Channel:
         mid = self._question_of(msg)
         ident, request = self.questions.get(mid, ("", None))
         first = (verdict.text.strip().splitlines() or [""])[0]
-        yes = None if not first else False if guard.NO.search(first) else True if guard.YES.search(first) else None
+        yes = guard.verdict(first)
         if yes is None:
             self.reply(msg, verdict.author, "Reply YES to allow it or NO to stop it.")
             return
@@ -1981,7 +1972,7 @@ class Channel:
         if not facts.get("running"):
             lines = ["Mint isn't running."]
         else:
-            mood = ("paused (microphone off)" if facts.get("paused") else "asleep" if facts.get("asleep")
+            mood = ("ready (voice is off)" if facts.get("voice_off") else "paused (microphone off)" if facts.get("paused") else "asleep" if facts.get("asleep")
                     else "awake")
             lines = [f"Mint is {mood}" + ("" if facts.get("connected") else ", reconnecting") + "."]
             request = self.request

@@ -1,0 +1,24 @@
+{
+ "name": "Calls",
+ "about": "While you are in a call: the sound, and what is next.",
+ "order": 1,
+ "also": "call",
+ "apps": [
+  "us.zoom.xos",
+  "com.apple.FaceTime",
+  "com.cisco.webexmeetingsapp",
+  "Cisco-Systems.Spark",
+  "com.microsoft.teams2",
+  "com.microsoft.teams"
+ ],
+ "items": [
+  {
+   "w": "levels",
+   "size": "2x1"
+  },
+  {
+   "w": "calendar",
+   "size": "2x1"
+  }
+ ]
+}

@@ -49,10 +49,13 @@ import itertools
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from mint.core import logs
 
 log = logging.getLogger("mint.core.guard")
 
@@ -62,9 +65,22 @@ WAIT_PHONE = 300.0         # ... when asked on Telegram
 BREAKER = 3                # this many "no"s / no answers in a row for one request: stop asking about it
 BREAKER_WINDOW = 600.0     # ... counted within this many seconds
 YES = re.compile(r"^\W*(yes|yeah|yep|yup|sure|ok(ay)?|go ahead|do it|allow( it)?|confirm(ed)?|haan|ha+n?|"
-                 r"theek hai|kar do)\b", re.I)
-NO = re.compile(r"^\W*(no|nope|nah|don'?t|do not|cancel|stop|never ?mind|wait|mat( karo)?|nahi+n?)\b", re.I)
+                 r"theek hai|kar do)\b|^\W*(हाँ|हां|जी हाँ|जी हां|जी|ठीक है|कर दो|करो)(?=$|[\s,.!?।])", re.I)
+NO = re.compile(r"^\W*(no|nope|nah|don'?t|do not|cancel|stop|never ?mind|wait|mat( karo)?|nahi+n?)\b|"
+                r"^\W*(जी )?(नहीं|नही|ना|मत|मत करो|रुको|रुकिए|छोड़ो)(?=$|[\s,.!?।])", re.I)
 ALL = re.compile(r"\b(all|everything|both|each of them|every one|sab)\b", re.I)   # "yes to all", "no, none of them"
+# After a "yes", any of these and it isn't one: "sure, but not that one", "ok what's the weather".
+_UNSURE = re.compile(r"\b(don'?t|not|no|nope|never|wait|but|hold on|actually|instead|except|cancel|stop|mat|nahi+n?|"
+                     r"what|why|how|who|where|which|when|later|afterwards|tomorrow|leave|keep|remind|baad|kya|kaisa|kaise|kab|"
+                     r"lekin)\b|\?|नहीं|नही|मत|रुको|लेकिन|क्या|बाद|कल|कैस|कब|कौन|कहाँ|कहां", re.I)
+# "ok" and "sure" also begin a new request ("ok, remind me to buy milk"): with them, only these may follow.
+_WEAK = re.compile(r"^\W*(ok(ay)?|sure|theek hai|जी|ठीक है)(?![\w\u0900-\u0963])", re.I)
+_WORDS = re.compile(r"[\w\u0900-\u0963\u0966-\u097f]+")     # (\w alone breaks a Hindi word at its vowel signs)
+_PLAIN = set("ok okay sure yes yeah yep please thanks thank you mint then now that this it its is s thats the them these "
+             "those all everything both of go ahead do allow confirm fine good great right works for me with by to "
+             "delete remove move trash replace overwrite run send file files folder folders haan theek hai kar do ji "
+             "जी हाँ हां ठीक है कर करो दो दीजिए कीजिए हटा हटाओ डिलीट इसे इन्हें सब को यह ये वो प्लीज़ प्लीज".split())
+SETTLE = 1.0                       # s a spoken "yes" waits: speech comes in pieces, "ok" may go on "... no, wait"
 
 
 @dataclass
@@ -139,10 +155,23 @@ def _expand(path) -> Path:
     return Path(os.path.expanduser(str(path or ""))).resolve() if path else Path("")
 
 
+def _target(path) -> Path:
+    """The file a tool would act on for this name: "plan.md" or "desktop/a.txt" is not under the current folder."""
+    try:
+        from mint.tools import harness
+        found = harness._resolve(str(path or ""), must_exist=False)[0] if path else None
+    except Exception:
+        log.debug("resolving a path failed", exc_info=True)
+        found = None
+    return found.resolve() if found is not None else _expand(path)
+
+
 def _about(path) -> str:
     """'~/x.pdf (2.3 MB)' / '~/build (a folder, 132 items)'."""
-    p = _expand(path)
+    p = _target(path)
     try:
+        if not p.exists():
+            return _short(path)
         if p.is_dir():
             count = sum(1 for _ in itertools.islice(p.rglob("*"), 5001))
             return f"{_short(p)} (a folder, {count if count <= 5000 else 'over 5000'} items)"
@@ -281,7 +310,7 @@ def _own_danger(name: str, a: dict, action: str) -> Danger | None:
     else:
         return None
     for path in paths:
-        what = protected(path)
+        what = protected(path) or (path and protected(_target(path)))
         if what:
             return Danger("protect", verb.format(what), [_about(path)])
     return None
@@ -302,7 +331,7 @@ def assess(name: str, args: dict) -> Danger | None:
         return Danger("change", "rename this" if action == "rename" else "move this",
                       [_about(a.get("path")), "→ " + _short(os.path.expanduser(str(a.get("to") or "")))])
     if name == "write_file" and str(a.get("mode") or "").lower() in ("overwrite", "replace"):
-        p = _expand(a.get("path"))
+        p = _target(a.get("path"))
         if p.exists():
             what = "replace part of" if str(a.get("mode")).lower() == "replace" else "overwrite"
             return Danger("change", f"{what} a file that already exists", [_about(p)])
@@ -364,6 +393,9 @@ def assess(name: str, args: dict) -> Danger | None:
         if name == "menu" and action not in ("click", ""):
             return None
         label = str(a.get("target") or a.get("text") or a.get("path") or "")
+        numbers = sys.modules.get("mint.screen.numbers")
+        if name == "ui_act" and numbers is not None:          # "number 2": judge the control it stands for
+            label = str(numbers.named(a).get("target") or "")
         m = _LABEL.search(label)
         if m:
             where = f" in {a.get('app')}" if a.get("app") else ""
@@ -404,6 +436,7 @@ class Pending:
     how: str = ""
     started: float = field(default_factory=time.monotonic)
     timeout: float = WAIT_MAC
+    said: object = None            # the user's last words about it
 
 
 _pending: dict = {}
@@ -426,23 +459,50 @@ def answer(ident: str, yes: bool, how: str = "button") -> bool:
     return True
 
 
-def heard(text: str) -> bool:
-    """The user's words while a question is open: "yes" / "no" answer it; with several open, "yes to all" /
-    "no to all" answers every one."""
-    p = current()
-    if p is None or not text:
+def verdict(text: str) -> bool | None:
+    """True for a plain yes, False for a no ("okay, don't" too), None when it is neither."""
+    rest = re.sub(r"\bno (problem|worries)\b", "", str(text or "").replace("\u2019", "'"), flags=re.I)
+    if NO.search(rest):
         return False
-    if ALL.search(text) and (NO.search(text) or YES.search(text)):
+    said_yes = False
+    while m := YES.search(rest):
+        rest, said_yes = rest[m.end():], True
+    if not said_yes:
+        return None
+    if NO.search(rest):
+        return False
+    if _UNSURE.search(rest) or (_WEAK.search(text) and not set(_WORDS.findall(rest.lower())) <= _PLAIN):
+        return None
+    return True
+
+
+def heard(text: str, spoken: bool = False) -> bool:
+    """The user's words while a question is open: "yes" / "no" answer it; with several open, "yes to all" /
+    "no to all" answers every one. `spoken`: `text` may grow; a yes counts when it has stood for SETTLE seconds."""
+    p = current()
+    yes = verdict(text) if p is not None and text else None
+    if p is not None and text:
+        p.said = said = object()                # (what was said before it no longer counts)
+    if yes is None:
+        return False
+    if yes and spoken:
+        def settled() -> None:
+            if p.said is said:
+                _answer_words(p, True, text)
+        timer = threading.Timer(SETTLE, settled)
+        timer.daemon = True
+        timer.start()
+        return True
+    return _answer_words(p, yes, text)
+
+
+def _answer_words(p: Pending, yes: bool, text: str) -> bool:
+    if ALL.search(text):
         with _lock:
             open_now = [q for q in _pending.values() if not q.event.is_set()]
         if len(open_now) > 1:
-            yes = not NO.search(text)
             return any([answer(q.ident, yes, "voice") for q in open_now])
-    if NO.search(text):
-        return answer(p.ident, False, "voice")
-    if YES.search(text):
-        return answer(p.ident, True, "voice")
-    return False
+    return answer(p.ident, yes, "voice")
 
 
 def _from_phone() -> bool:
@@ -525,9 +585,14 @@ def ask(danger: Danger, who: str = "Mint", timeout: float | None = None) -> bool
             threading.Thread(target=_telegram_ask, args=(p,), daemon=True).start()
         if mail:
             threading.Thread(target=_email_ask, args=(p,), daemon=True).start()
-        deadline = time.monotonic() + p.timeout
+        from mint.core import powerstate
+        left, last = p.timeout, time.monotonic()
         while not p.event.wait(0.25):
-            if time.monotonic() > deadline:
+            now = time.monotonic()
+            if p.phone or not powerstate.away():       # asked here: a locked or sleeping Mac doesn't use it up
+                left -= now - last
+            last = now
+            if left <= 0:
                 p.how = "no answer"
                 break
             try:
@@ -550,9 +615,41 @@ def ask(danger: Danger, who: str = "Mint", timeout: float | None = None) -> bool
         if mail:
             _email_done(p)
     print(f"  [guard: {'yes' if ok else 'no'} ({p.how or 'answered'})]", flush=True)
+    if p.how == "no answer":                          # it counted as No: say so, or it just fades away
+        from mint.app import outcomes
+        outcomes.add("guard", "unanswered", f"{p.who}: {danger.title}",
+                     f"I didn't {danger.title}: nobody answered in time. Ask again if you want it.")
     _audit("answer", f"{'yes' if ok else 'no'} via {p.how or '?'}: {danger.title}")
     _tally(key, ok)
     return ok
+
+
+def _ask_showing(name: str, args: dict, danger: Danger, who: str) -> bool:
+    """ask(), with the control a click is about outlined on screen while the question is open."""
+    open_ = [True]
+    if name in ("ui_act", "click_text"):
+        from mint.screen import ask_picture
+        ask_picture.outline_call(name, args, lambda: open_[0])
+    try:
+        return ask(danger, who)
+    finally:
+        open_[0] = False
+
+
+def _nothing_there(name: str, args: dict) -> str:
+    """What to tell the model when the note it wants to delete or change isn't there: no question then. (22 Dec 2026:
+    two of three questions were about notes that didn't exist.)"""
+    a = args or {}
+    if name != "notes" or str(a.get("action") or "").lower() not in ("delete", "replace", "move"):
+        return ""
+    try:
+        from mint.tools import apple_apps
+        row, problem = apple_apps._find_note(str(a.get("note") or ""), str(a.get("folder") or "")
+                                             if str(a.get("action")).lower() != "move" else "")
+    except Exception:
+        log.debug("looking for the note failed", exc_info=True)
+        return ""
+    return "" if row is not None else problem
 
 
 async def check(name: str, args: dict, who: str = "Mint") -> str:
@@ -561,7 +658,10 @@ async def check(name: str, args: dict, who: str = "Mint") -> str:
     if not wanted(danger):
         return ""
     import asyncio
-    ok = await asyncio.to_thread(ask, danger, who)
+    missing = await asyncio.to_thread(_nothing_there, name, args)
+    if missing:
+        return missing
+    ok = await asyncio.to_thread(_ask_showing, name, args, danger, who)
     if ok:
         return ""
     if tripped(_request_key(who)):
@@ -574,7 +674,10 @@ def check_sync(name: str, args: dict, who: str) -> str:
     danger = assess(name, args)
     if not wanted(danger):
         return ""
-    if ask(danger, who):
+    missing = _nothing_there(name, args)
+    if missing:
+        return missing
+    if _ask_showing(name, args, danger, who):
         return ""
     if tripped(_request_key(who)):
         return STOP_TASK.format(n=BREAKER)
@@ -583,9 +686,8 @@ def check_sync(name: str, args: dict, who: str) -> str:
 
 def _audit(kind: str, text: str) -> None:
     try:
-        path = Path.home() / "Library" / "Application Support" / "Mint" / "guard.log"
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {kind}: {text[:400]}\n")
+        with logs.open_capped(Path.home() / "Library" / "Application Support" / "Mint" / "guard.log") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {kind}: {text[:400]}\n".encode("utf-8", "replace"))
     except OSError:
         pass
 
@@ -713,6 +815,7 @@ def telegram_plan(arg: str):
 # --- the card at the Mac --------------------------------------------------------------------------------
 
 card = None            # (notch.py dresses `card.panel` as part of the notch while it shows)
+SETTLE = 0.4           # s a Yes ignores clicks after its question shows: one aimed at something else
 
 
 class _GuardCard:
@@ -778,14 +881,37 @@ class _GuardCard:
                      MintAgentAct.alloc().initWithFn_(lambda: self._press(True))]
         self.no = _button_like(root, "Don't", self.acts[0], primary=False)
         self.yes = _button_like(root, "Yes, do it", self.acts[1], primary=True)
+        self.type_act = MintAgentAct.alloc().initWithFn_(self._type)
+        self.typed = _button_like(root, "Type", self.type_act, primary=False)
+        self.typed.setAccessibilityLabel_("Type yes or no")
+        self.hint.setFrame_(self._hint_line())
         self.pending = None
+        self.ready_at = 0.0
+
+    def _hint_line(self):
+        return self.AppKit.NSMakeRect(18 + 46, 18 + 26 + 8, self.W - 2 * 18 - 46, 15)      # above the buttons
+
+    def _type(self) -> None:
+        from mint.ui import answer_window, island
+        if not island._mints_own_click() and self.pending is not None:
+            from mint.app import questions
+            answer_window.show(questions._guard(self.pending))
 
     def _press(self, yes: bool) -> None:
+        from mint.ui import island
+        if island._mints_own_click():               # a screen run's pointer landing on the card is nobody's answer
+            return
+        if yes and time.monotonic() < self.ready_at:
+            return
         if self.pending is not None:
             answer(self.pending.ident, yes, "click")
 
     def show(self, p: Pending) -> None:
         AppKit, Quartz, gfx = self.AppKit, self.Quartz, self.gfx
+        if p is not self.pending:
+            self.ready_at = time.monotonic() + SETTLE
+            from mint.ui import island
+            island._announce(f"Needs you. {p.who} wants to {p.danger.title}")
         self.pending = p
         d = p.danger
         rgb = {"delete": (1.0, 0.36, 0.36), "change": (1.0, 0.72, 0.26)}.get(d.kind, (1.0, 0.55, 0.3))
@@ -798,15 +924,17 @@ class _GuardCard:
         self.body.setStringValue_("\n".join(str(x) for x in d.lines[:8]))
         with _lock:
             waiting = sum(1 for q in _pending.values() if not q.event.is_set())
-        self.hint.setStringValue_("Say “yes” or “no”" + (f" · “yes to all” for all {waiting}" if waiting > 1 else "")
-                                  + (" · also asked on Telegram" if p.phone else ""))
+        from mint.core import prefs
+        self.hint.setStringValue_(("Say “yes” or “no”" + (f" · “yes to all” for all {waiting}" if waiting > 1 else "")
+                                   if prefs.voice() else "Your click decides" + (f" · {waiting} waiting" if waiting > 1 else ""))
+                                  + (" · also on Telegram" if p.phone else ""))
         text_w = W - 2 * pad - 46
         self.title.setFrameSize_(AppKit.NSMakeSize(text_w, 40))
         title_h = min(40, self.title.cell().cellSizeForBounds_(AppKit.NSMakeRect(0, 0, text_w, 400)).height)
         body_h = 0.0
         if d.lines:
             body_h = min(130, self.body.cell().cellSizeForBounds_(AppKit.NSMakeRect(0, 0, text_w, 400)).height + 2)
-        H = max(110, 18 + title_h + 6 + body_h + 14 + 26 + 18)
+        H = max(128, 18 + title_h + 6 + body_h + 12 + 15 + 8 + 26 + 18)     # (the hint has a line of its own)
         self.panel.setContentSize_(AppKit.NSMakeSize(W, H))
         self.root.setFrame_(AppKit.NSMakeRect(0, 0, W, H))
         top = H - 18
@@ -829,14 +957,14 @@ class _GuardCard:
         self.body.setFrame_(AppKit.NSMakeRect(x, top - title_h - 6 - body_h, text_w, body_h))
         self.body.setHidden_(not d.lines)
         bx = W - pad
-        for b in (self.yes, self.no):
+        for b in (self.yes, self.no, self.typed):
             bx -= b.frame().size.width
             b.setFrameOrigin_(AppKit.NSMakePoint(bx, 18))
             bx -= 8
         self.yes.layer().setBackgroundColor_(gfx.cg(rgb if d.kind == "delete" else (0.96, 0.96, 0.97)))
         self.yes.setAttributedTitle_(self._attr([("Yes, do it", AppKit.NSFont.systemFontOfSize_weight_(
             12, AppKit.NSFontWeightSemibold), AppKit.NSColor.colorWithWhite_alpha_(0.06, 1), None)]))
-        self.hint.setFrame_(AppKit.NSMakeRect(pad, 22, bx - pad - 4, 15))
+        self.hint.setFrame_(self._hint_line())
         # the countdown: the bar shrinks to nothing as the time to answer runs out
         shrink = Quartz.CABasicAnimation.animationWithKeyPath_("bounds.size.width")
         shrink.setFromValue_(W - 2 * pad)
@@ -847,6 +975,8 @@ class _GuardCard:
         self.bar.addAnimation_forKey_(shrink, "countdown")
         self._place()
         panel = self.panel
+        from mint.ui import kinetics
+        still = kinetics.reduce_motion()            # it fades in; nothing springs or wiggles
         if not panel.isVisible():
             panel.setAlphaValue_(0.0)
             panel.orderFrontRegardless()
@@ -854,17 +984,19 @@ class _GuardCard:
             AppKit.NSAnimationContext.currentContext().setDuration_(0.22)
             panel.animator().setAlphaValue_(1.0)
             AppKit.NSAnimationContext.endGrouping()
-            pop = Quartz.CASpringAnimation.animationWithKeyPath_("transform.scale")
-            pop.setFromValue_(0.9)
-            pop.setToValue_(1.0)
-            pop.setDamping_(12)
-            pop.setStiffness_(260)
-            pop.setDuration_(pop.settlingDuration())
-            self.root.layer().addAnimation_forKey_(pop, "pop")
-        attention = Quartz.CAKeyframeAnimation.animationWithKeyPath_("transform.rotation.z")
-        attention.setValues_([0, 0.18, -0.16, 0.1, -0.06, 0])
-        attention.setDuration_(0.6)
-        self.glyph.addAnimation_forKey_(attention, "wiggle")
+            if not still:
+                pop = Quartz.CASpringAnimation.animationWithKeyPath_("transform.scale")
+                pop.setFromValue_(0.9)
+                pop.setToValue_(1.0)
+                pop.setDamping_(12)
+                pop.setStiffness_(260)
+                pop.setDuration_(pop.settlingDuration())
+                self.root.layer().addAnimation_forKey_(pop, "pop")
+        if not still:
+            attention = Quartz.CAKeyframeAnimation.animationWithKeyPath_("transform.rotation.z")
+            attention.setValues_([0, 0.18, -0.16, 0.1, -0.06, 0])
+            attention.setDuration_(0.6)
+            self.glyph.addAnimation_forKey_(attention, "wiggle")
         try:
             AppKit.NSSound.soundNamed_("Funk").play()
         except Exception:
@@ -874,8 +1006,8 @@ class _GuardCard:
         AppKit = self.AppKit
         frame = self.panel.frame()
         try:
-            from mint.ui import notch
             from mint.core import prefs
+            from mint.ui import notch
             if prefs.get("notch_mode") and getattr(notch.notch, "panel", None) is not None:
                 n = notch.notch
                 self.panel.setFrameOrigin_(AppKit.NSMakePoint(n.cx - frame.size.width / 2,

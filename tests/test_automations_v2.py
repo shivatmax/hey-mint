@@ -385,3 +385,29 @@ def test_no_habit_when_times_differ_or_an_automation_does_it(auto):
                               ).startswith("Saved")
     steady = [_said(d, "09:00", "brief me on the news") for d in (3, 4, 5)]
     assert automations.habit_note(now, steady) == ""
+
+
+def test_a_meeting_added_later_is_not_missed(auto, monkeypatch):
+    now = time.time()
+    events = [(now + 26 * 3600, "far", "Tomorrow")]
+    monkeypatch.setattr(automations, "_next_event", lambda t, at: min(events) if events else None)
+    monkeypatch.setattr(automations, "_calendar_problem", lambda: "")
+    monkeypatch.setattr(automations, "_looked", {}, raising=False)
+    row = {"id": "e1", "name": "notes", "trigger": {"type": "before_event", "minutes": 10},
+           "action": {"how": "notify", "text": "open the notes"}, "enabled": True, "runs": []}
+    row["next_run"] = automations.next_run(row)
+    assert row["next_run"] - now <= 2 * 3600 + 5       # (Mint Ear starts Mint by then)
+    automations.save([row])
+    events.append((now + 3600, "soon", "Added just now"))
+    automations._tick()
+    assert abs(automations.load()[0]["next_run"] - (now + 3600 - 600)) < 2
+
+
+def test_run_now_does_not_claim_to_start_what_is_already_running(auto):
+    automations.save([{"id": "r1", "name": "brief", "trigger": {"type": "daily", "time": "09:00"},
+                       "action": {"how": "mint", "text": "brief me"}, "enabled": True, "runs": []}])
+    automations._running.add("r1")
+    try:
+        assert "already running" in automations.change("run_now", "brief")
+    finally:
+        automations._running.clear()

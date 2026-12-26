@@ -84,6 +84,8 @@ WATCHERS = {"folder", "app_opens"}
 HOW = ("mint", "agent", "notify")
 NOTES_MAX = 1500           # an automation's notepad
 INACTIVITY = 600.0         # a run with no progress this long is stopped
+EVENT_AGAIN = 2 * 3600     # before_event: the calendar is read again at least this often
+EVENT_LOOK = 60.0          # ... and, while Mint runs, at most this often on a pass of the loop
 POLL = 5.0                 # how often a running job is looked at
 FAIL_LIMIT = 3             # failures in a row before the user is asked whether to pause it
 WATCH_MAX = 20000          # characters of a watched source kept for the diff
@@ -94,6 +96,7 @@ _thread: threading.Thread | None = None
 _seen_files: dict[str, set[str]] = {}
 _seen_apps: set[str] | None = None
 _fired_events: dict[str, float] = {}
+_looked: dict[str, float] = {}       # before_event: when its calendar was last read on a pass
 _running: set[str] = set()
 _wake = threading.Event()            # set when the automations or the pause flag change, and when someone is back
 _halted: bool | None = None          # pause everything (None: not read from disk yet)
@@ -248,8 +251,9 @@ def next_run(auto: dict, after: float | None = None) -> float | None:
     if kind == "before_event":
         event = _next_event(trigger, dt.datetime.fromtimestamp(after))
         if event is None:
-            return after + 2 * 3600      # look at the calendar again later
-        return max(after + 1, event[0] - 60 * int(trigger.get("minutes") or 10))
+            return after + EVENT_AGAIN
+        # Never further off: a meeting added meanwhile may start sooner than the one seen now.
+        return min(after + EVENT_AGAIN, max(after + 1, event[0] - 60 * int(trigger.get("minutes") or 10)))
     return None
 
 
@@ -258,6 +262,7 @@ def _next_event(trigger: dict, now: dt.datetime) -> tuple[float, str, str] | Non
     try:
         import EventKit
         from Foundation import NSDate
+
         from mint.tools import everyday as skills
         store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
         if problem:
@@ -276,7 +281,7 @@ def _next_event(trigger: dict, now: dt.datetime) -> tuple[float, str, str] | Non
                 continue
             begins = float(event.startDate().timeIntervalSince1970())
             key = f"{event.eventIdentifier()}@{begins:.0f}"
-            if key in _fired_events:
+            if key in _fired_events or begins <= now.timestamp():       # (the query also gives what is under way)
                 continue
             return begins, key, title
     except Exception as error:
@@ -287,6 +292,7 @@ def _next_event(trigger: dict, now: dt.datetime) -> tuple[float, str, str] | Non
 def _calendar_problem() -> str:
     try:
         import EventKit
+
         from mint.tools import everyday as skills
         _store, problem = skills._event_store(EventKit.EKEntityTypeEvent)
         return problem or ""
@@ -641,6 +647,8 @@ def change(action: str, what: str) -> str:
         if action == "run_now":
             if halted():
                 return "NOT RUN: everything is paused. The user can say 'resume everything' first."
+            if auto["id"] in _running:
+                return f"'{auto['name']}' is already running, so it was not started again."
             threading.Thread(target=_run, args=(dict(auto), "the user asked to run it now"), daemon=True).start()
             return f"Running '{auto['name']}' now."
     return f"FAILED: unknown action {action}."
@@ -1005,9 +1013,11 @@ def _failure_notice(auto_id: str, name: str, streak: int, reason: str) -> None:
     reason = " ".join(reason.split())[:140]
     _alert("Mint", f"‘{name}’ failed {streak} times in a row ({reason}). Pause it?")
     try:
-        _tell(f"(Automation notice - not from the user.) The automation '{name}' has failed {streak} times in a row: "
-              f"{reason}. Tell the user in one short sentence and ask whether to pause it. If they say yes ('pause "
-              f"it', 'pause that automation'), call automation action=pause name='{name}'.", wake=False)
+        from mint.app.pending_work import report
+        _tell(report(f"(Automation notice - not from the user.) The automation '{name}' has failed {streak} times in "
+                     f"a row: {reason}. Tell the user in one short sentence and ask whether to pause it. If they say "
+                     f"yes ('pause it', 'pause that automation'), call automation action=pause name='{name}'.", False),
+              wake=False)
     except Exception as error:
         log.info("could not tell Mint about failing automation %s: %s", name, error)
 
@@ -1052,8 +1062,9 @@ def _attempt(auto: dict, detail: str) -> tuple[bool | None, str]:
     if action["how"] == "notify":
         _alert("Mint", action["text"])
         if _awake():
-            _tell(f"(Automation '{auto['name']}', set up by the user earlier - not something they just said.) "
-                  f"Tell the user in one short sentence: {action['text']}", wake=False)
+            from mint.app.pending_work import report
+            _tell(report(f"(Automation '{auto['name']}', set up by the user earlier - not something they just said.) "
+                         f"Tell the user in one short sentence: {action['text']}", False), wake=False)
         return True, "notified"
     if action["how"] == "agent":
         from mint.agents.runtime import hub
@@ -1140,9 +1151,10 @@ def _pass_on(auto: dict, reply: str, wake: bool) -> str:
     if not (wake or _awake()):
         return said                      # a notice while Mint sleeps: the notification is enough
     try:
-        _tell(f"(Automation '{auto['name']}' ran by itself - the user did not just say this.) What it found, to tell "
-              f"the user now in your own voice (keep it short unless it is a briefing meant to be read in full):\n"
-              + said[:3000], wake=wake)
+        from mint.app.pending_work import report
+        _tell(report(f"(Automation '{auto['name']}' ran by itself - the user did not just say this.) What it found, "
+                     "to tell the user now in your own voice (keep it short unless it is a briefing meant to be read "
+                     f"in full):\n" + said[:3000], True), wake=wake)
     except Exception as error:
         log.info("automation %s: told by notification only (%s)", auto["name"], error)
     return said
@@ -1151,8 +1163,8 @@ def _pass_on(auto: dict, reply: str, wake: bool) -> str:
 def _job(auto: dict, task: str, context: str) -> tuple[str, str]:
     """Run the automation as one of Mint's background jobs and wait for it (this thread).
     -> (status, reply). A job that makes no progress for INACTIVITY seconds is stopped."""
-    from mint.app import background
     from mint.agents.runtime import hub
+    from mint.app import background
     done = threading.Event()
     box: dict = {}
 
@@ -1195,6 +1207,7 @@ def _alert(title: str, text: str) -> None:
 
 def _tell(text: str, wake: bool) -> None:
     import asyncio
+
     from mint.agents.runtime import hub
     if hub.loop is None:
         raise RuntimeError("Mint's session is not running")
@@ -1252,6 +1265,15 @@ def _tick() -> None:
             kind = t["type"]
             if kind in ("at", "daily", "every", "before_event"):
                 when = auto.get("next_run")
+                for key in auto.get("fired", ()):            # from before a restart: not a second time
+                    _fired_events.setdefault(key, now)
+                if kind == "before_event" and when and now < when and now - _looked.get(auto["id"], 0) >= EVENT_LOOK:
+                    _looked[auto["id"]] = now            # a meeting added since: it may be due sooner
+                    event = _next_event(t, dt.datetime.fromtimestamp(now))
+                    sooner = max(now, event[0] - 60 * int(t.get("minutes") or 10)) if event else when
+                    if sooner < when - 1:
+                        auto["next_run"] = when = sooner
+                        changed = True
                 if when is None or now < when:
                     continue
                 changed = True
@@ -1268,6 +1290,7 @@ def _tick() -> None:
                         auto["next_run"] = next_run(auto)       # the calendar changed: look again
                         continue
                     _fired_events[event[1]] = now
+                    auto["fired"] = [*auto.get("fired", ()), event[1]][-10:]
                     detail = (f"the event is {json.dumps(event[2])} at "
                               f"{dt.datetime.fromtimestamp(event[0]).strftime('%-I:%M %p')}")
                 late = now - when

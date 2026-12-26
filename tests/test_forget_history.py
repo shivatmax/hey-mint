@@ -167,3 +167,8 @@ def test_vectors_embedded_while_forgetting_are_not_written_back(monkeypatch, tmp
     monkeypatch.setattr(membank, "_embed", embed_while_forgetting)
     membank.refresh_vectors()
     assert not (tmp_path / "vectors.json").exists()
+
+
+def test_forgetting_covers_the_requests_kept_as_screen_hints():
+    """operator-what-worked.json holds what was asked for, word for word."""
+    assert "operator-what-worked.json" in [p.name for p in memory_module.forgotten_files()]

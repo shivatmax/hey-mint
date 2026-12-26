@@ -24,3 +24,13 @@ def test_after_a_test_the_bridge_still_saves_outside_the_real_folder(monkeypatch
     monkeypatch.undo()                                          # ...undone, as after the test
     assert telegram.bridge.state_path == conftest.SESSION_TELEGRAM["state_path"] != telegram.STATE
     assert telegram.bridge.audit_path == conftest.SESSION_TELEGRAM["audit_path"] != telegram.AUDIT
+
+
+def test_a_connector_guide_is_never_made_in_the_background_by_a_test():
+    """make ci (11 Dec): a connect flow in tests/test_connector_audit_fixes.py started connector_guide.ensure_later's
+    background thread ("guide-tasky"); it outlived the test and called Gemini inside a later test (the network guard
+    caught it). Tests never start that thread; a test of ensure_later itself patches it in explicitly."""
+    import threading
+    from mint.tools import connector_guide
+    connector_guide.ensure_later("tasky-test")
+    assert not any(t.name == "guide-tasky-test" for t in threading.enumerate())

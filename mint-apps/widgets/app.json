@@ -1,0 +1,51 @@
+{
+  "id": "widgets",
+  "name": "Mint Widgets",
+  "version": "1.0.2",
+  "api": 1,
+  "mint": "1.8.0",
+  "macos": "14.2",
+  "about": "Soft, colourful widgets on your desktop",
+  "text": "22 widgets that lie on your wallpaper: clocks, calendar, weather, to do, notes, focus timer, battery, internet use and more. Their colours come from your wallpaper. Drag them where you like.",
+  "privacy": "What you write stays on your Mac. The weather asks Open-Meteo for the city you chose, and On this day asks Wikipedia; nothing else goes out, and only while such a widget is on your desktop.",
+  "credits": "Weather by Open-Meteo.com (CC BY 4.0). On this day by Wikipedia (CC BY-SA 4.0).",
+  "words": "widget widgets desktop clock calendar weather note notes sticky todo to-do timer pomodoro countdown birthday battery storage photo moon habit calculator lockera material theme",
+  "features": [
+    "22 widgets, most of them in two or three sizes",
+    "Eight themes, or your own mix; or colours from your wallpaper",
+    "Each widget has settings of its own",
+    "Notes, lists and habits, written right on the desktop",
+    "Your next events and birthdays, if you allow the calendar"
+  ],
+  "kind": "windows",
+  "symbol": "square.grid.2x2.fill",
+  "tint": "#2FA37C",
+  "author": "Hey Mint",
+  "needs": ["calendar"],
+  "run": "MintWidgets",
+  "commands": [
+    {"key": "gallery", "title": "Add widgets"},
+    {"key": "theme", "title": "Change the theme of the widgets"},
+    {"key": "front", "title": "Bring the widgets to the front"},
+    {"key": "toggle", "title": "Hide or show the widgets"},
+    {"key": "hide", "title": "Hide the widgets"},
+    {"key": "show", "title": "Show the widgets"}
+  ],
+  "widget": [
+    {"command": "gallery", "title": "Add", "symbol": "plus"},
+    {"command": "theme", "title": "Theme", "symbol": "paintpalette.fill"},
+    {"command": "front", "title": "To front", "symbol": "square.3.layers.3d.top.filled"},
+    {"command": "toggle", "title": "Hide, show", "symbol": "eye.fill"}
+  ],
+  "settings": [
+    {"title": "Your widgets", "note": "Drag a widget to move it. Rest the pointer on it and click the three dots for its settings.", "rows": [
+      {"key": "add", "type": "button", "title": "Add widgets", "label": "Choose", "command": "gallery"},
+      {"key": "theme", "type": "button", "title": "Theme", "label": "Change", "command": "theme", "hint": "Colours, light or dark, corners and letters of all your widgets."},
+      {"key": "locked", "type": "switch", "title": "Keep them in place", "hint": "They can't be moved by accident.", "default": false}
+    ]},
+    {"title": "Shortcuts", "note": "To the front: the widgets come over your windows until you click somewhere else.", "rows": [
+      {"key": "keys_front", "type": "shortcut", "title": "Bring them to the front", "command": "front", "default": "control+option+w"},
+      {"key": "keys_toggle", "type": "shortcut", "title": "Hide or show them", "command": "toggle", "default": ""}
+    ]}
+  ]
+}

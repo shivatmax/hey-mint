@@ -16,8 +16,7 @@ from __future__ import annotations
 
 import re
 
-from mint.core import custom
-from mint.core import prefs
+from mint.core import custom, prefs
 
 LIMIT = 100          # the transcription API does best with up to ~100 terms
 _common: set[str] | None = None
@@ -108,9 +107,23 @@ def corrections() -> list[tuple[str, str]]:
     return pairs
 
 
+def _own_names() -> set[str]:
+    """The assistant's name and wake phrases: cut from the audio, so not words to listen for in a request."""
+    out = set()
+    try:
+        from mint.core import prefs
+        from mint.voice import wake
+        name = prefs.name()
+        out = {name.lower(), f"hey {name}".lower(), *(p.lower() for p in wake.active_phrases())}
+    except Exception:
+        pass
+    return out
+
+
 def prompt_text() -> str:
     from mint.voice import hearing
-    words = terms()
+    own = _own_names()
+    words = [w for w in terms() if w.lower() not in own]
     fixes = corrections()
     parts = [hearing.prompt_text()]
     from mint.tools.diet import clip

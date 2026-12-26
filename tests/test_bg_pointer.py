@@ -73,7 +73,7 @@ def world(monkeypatch):
         shade = 200 if (w.changes and w.posted) else 10
         return Image.new("L", (40, 30), shade)
     monkeypatch.setattr(bg_pointer, "look", look)
-    monkeypatch.setattr(ground, "_post", lambda kind, point, *a: w.real.append((kind, round(point.x), round(point.y))))
+    monkeypatch.setattr(ground, "_post", lambda kind, point, *a, **k: w.real.append((kind, round(point.x), round(point.y))))
     monkeypatch.setattr(ground, "owner_at", lambda x, y: TG)
     monkeypatch.setattr(effect, "give_pointer_back", lambda was, clicked: False)
     return w
@@ -208,7 +208,7 @@ def test_a_wheel_turn_that_moves_nothing_in_a_known_app_keeps_the_real_pointer_s
     monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
     monkeypatch.setattr(fastinput, "_front_window_point", lambda: Quartz.CGPointMake(300, 200))
     hid = []
-    monkeypatch.setattr(fastinput, "_post", lambda event, pid=None: hid.append(event))
+    monkeypatch.setattr(fastinput, "_post", lambda event, pid=None, **k: hid.append(event))
     world.changes = False
     assert "at its end" not in fastinput.scroll("down", 2) and hid          # not known yet: the real wheel is tried
     hid.clear()

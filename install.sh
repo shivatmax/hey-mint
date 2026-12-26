@@ -192,7 +192,7 @@ else
 fi
 # Meeting notes: records the call's audio (a Core Audio tap) and the mic as two tracks (launcher/recorder).
 echo "Building the meeting recorder…"
-if ! recorder_log=$(xcrun swiftc -O launcher/recorder/*.swift -o "$BUILD/Contents/MacOS/MintRecorder" \
+if ! recorder_log=$(xcrun swiftc -O launcher/recorder/*.swift launcher/ear/PlainMic.swift -o "$BUILD/Contents/MacOS/MintRecorder" \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/recorder/Info.plist 2>&1); then
   printf '%s\n' "$recorder_log" | tail -15 >&2
   echo "Warning: the meeting recorder did not build; Mint works without meeting notes." >&2
@@ -231,7 +231,7 @@ cat > "$BUILD/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key>
   <string>Mint listens for its wake word on this Mac, and streams your voice to Gemini only after you say it.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Mint records a call's audio only when you click Record meeting, to write its transcript and notes.</string>
+  <string>Mint records a call's audio only when you click Record meeting. With Mint Sound it changes the volume of the apps you choose; that is not recorded.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Mint controls apps such as Notes, Mail and System Events when you ask it to.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>

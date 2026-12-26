@@ -33,6 +33,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -42,7 +43,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
+from mint.app.pending_work import Report, report
+from mint.ui import gfx, kinetics
 
 log = logging.getLogger("mint.ui.island")
 
@@ -97,6 +99,43 @@ def _notify_mint(text: str) -> None:
         tell(text)
     except Exception as error:
         log.info("notify: %s", error)
+
+
+STILL_AFTER, STILL_PACE = 3.0, 0.1     # a waiting card: its pace after a moment (Island.pace)
+
+
+def _hearing() -> str:
+    """Can the user answer by saying it: "yes", "asleep" (the wake phrase first), "off" (no microphone) or "no" (voice is off)."""
+    from mint.core import prefs
+    if not prefs.voice():
+        return "no"
+    if not prefs.get("mic"):
+        return "off"
+    state = str(getattr(island.hud, "_state", "") or "")
+    return "off" if state == "paused" else "asleep" if state == "sleeping" else "yes"
+
+
+def _recording() -> str:
+    """What is being recorded right now, for a card that covers its view ("" when nothing is)."""
+    said = []
+    for module, on, words in (("mint.tools.meetings", lambda m: m.phase() in ("recording", "starting"), "the meeting"),
+                              ("mint.tools.screenrec", lambda m: m.is_recording(), "the screen"),
+                              ("mint.knowledge.teach", lambda m: m.recording(), "your steps"),
+                              ("mint.voice.dictation", lambda m: m.snapshot().get("mode") == "recording",
+                               "your dictation")):
+        loaded = sys.modules.get(module)                  # (never loaded: nothing of it is recording)
+        try:
+            if loaded is not None and on(loaded):
+                said.append(words)
+        except Exception:
+            log.debug("recording? %s", module, exc_info=True)
+    return "Still recording " + " and ".join(said[:2]) if said else ""
+
+
+def say(text: str) -> None:
+    """A line the notch has no place for: a macOS notification."""
+    from mint.tools import everyday
+    everyday.notify("Mint Meetings", text)
 
 
 def _later(fn) -> None:
@@ -179,6 +218,7 @@ class Scene:
     key = "scene"
     priority = 0
     card = False                 # a card: rounded rectangle, the face in its top corner
+    still = False                # a card that only waits: redrawn slowly once it has been up a moment
 
     def __init__(self) -> None:
         self._acts: list = []
@@ -252,7 +292,7 @@ class Scene:
         layer.setCornerRadius_(d / 2)
         layer.setBackgroundColor_(_cg(rgb))
         view.layer().addSublayer_(layer)
-        if blink:
+        if blink and not kinetics.reduce_motion():
             anim = Quartz.CABasicAnimation.animationWithKeyPath_("opacity")
             anim.setFromValue_(1.0)
             anim.setToValue_(0.2)
@@ -275,6 +315,8 @@ class Scene:
         arc.setLineCap_(Quartz.kCALineCapRound)
         arc.setStrokeEnd_(0.7)
         view.layer().addSublayer_(arc)
+        if kinetics.reduce_motion():
+            return arc
         turn = Quartz.CABasicAnimation.animationWithKeyPath_("transform.rotation.z")
         turn.setFromValue_(0.0)
         turn.setToValue_(-2 * math.pi)
@@ -287,6 +329,8 @@ class Scene:
     def breathe(button, rgb) -> None:
         """A soft glow pulsing round a button: "press me"."""
         layer = button.layer()
+        if kinetics.reduce_motion():
+            return
         layer.setShadowColor_(_cg(rgb))
         layer.setShadowRadius_(7)
         layer.setShadowOffset_(Quartz.CGSizeMake(0, 0))
@@ -361,8 +405,8 @@ class MeetingScene(Scene):
         return cached[1]
 
     def current(self, now: float) -> str:
-        from mint.tools import meetings
         from mint.core import prefs
+        from mint.tools import meetings
         phase = meetings.phase()
         if phase:
             return phase
@@ -378,7 +422,8 @@ class MeetingScene(Scene):
             return "done"
         call = meetings.on_call()
         if call and call.get("since") != self.dismissed_call and self._offer_mode(meetings, call) == "ask":
-            return "offer"
+            from mint.tools import meeting_needs
+            return "" if meeting_needs.missing() else "offer"        # (nothing to write the call down with: not offered)
         return ""
 
     def provide(self, now: float):
@@ -452,6 +497,7 @@ class MeetingScene(Scene):
             self.bars = None
             view.setToolTip_("Recording - click to open the recorder")
         elif self.mode == "recording":
+            from mint.core import prefs
             self.dot(view, 8, mid - 4, 8, RED, blink=True)
             self.clock = self.label(view, _stamp(meetings.elapsed()), 22, mid - 9, 52, size=14, mono=True)
             self.bars = _Bars(view, 76, mid, RED)
@@ -466,7 +512,7 @@ class MeetingScene(Scene):
             self.button(view, "minus", self.minimise, 154, mid - 12, DIM, size=24, symbol_size=10,
                         tip="Make it a tiny pill (still recording)")
             self.button(view, "xmark", self.hide_recorder, 180, mid - 12, DIM, size=24, symbol_size=9,
-                        tip="Hide the recorder (still recording - say 'show the recorder')")
+                        tip=f"Hide the recorder (still recording - {prefs.ask_word()} 'show the recorder')")
         elif self.mode in ("starting", "stopping"):
             self.spinner(view, 8, mid - 8)
             self.label(view, "Starting…" if self.mode == "starting" else "Saving…", 30, mid - 9, 90, size=13)
@@ -531,6 +577,9 @@ class MeetingScene(Scene):
             result = meetings.start(video=video, mic=mic)
             print(f"  [meeting start] {result}", flush=True)
             self.starting_until = 0.0
+            from mint.tools import meeting_needs
+            if meeting_needs.missing():
+                say(result)                      # (only starting asks the user's plan: it may be signed out)
         _later(run)
 
     def stop(self) -> None:
@@ -558,8 +607,7 @@ class ScreenScene(Scene):
     key = "screen"
 
     def provide(self, now):
-        from mint.tools import meetings
-        from mint.tools import screenrec
+        from mint.tools import meetings, screenrec
         snap = screenrec.snapshot()
         if not snap or (snap.get("file") and meetings.has_video()):
             return None                                   # the meeting's own video: the meeting scene shows it
@@ -601,15 +649,22 @@ class ScreenScene(Scene):
 
     def stop(self):
         from mint.tools import screenrec
-        _later(lambda: _notify_mint("(The user clicked stop on the screen recording.) " + screenrec.stop()))
+        def work():
+            said = screenrec.stop()
+            _notify_mint(Report("(The user clicked stop on the screen recording.) " + said,
+                                said.startswith("Saved the screen recording")))
+        _later(work)
 
     def confirm(self):
         from mint.tools import screenrec
-        _later(lambda: _notify_mint("(The user clicked yes on the area shown.) " + screenrec.confirm()))
+        def work():
+            said = screenrec.confirm()
+            _notify_mint(Report("(The user clicked yes on the area shown.) " + said, said.startswith("Recording ")))
+        _later(work)
 
     def cancel(self):
         from mint.tools import screenrec
-        _later(lambda: _notify_mint("(The user clicked no on the area shown.) " + screenrec.cancel()))
+        _later(lambda: _notify_mint(Report("(The user clicked no on the area shown.) " + screenrec.cancel(), False)))
 
 
 class TeachScene(Scene):
@@ -703,11 +758,16 @@ class TeachScene(Scene):
 
     def done(self):
         from mint.knowledge import teach
-        _later(lambda: _notify_mint("(The user pressed done on the island - save what was shown.) " + teach.stop()))
+        def work():
+            said = teach.stop()
+            _notify_mint(Report("(The user pressed done on the island - save what was shown.) " + said,
+                                "recorded actions)" in said or "recorded actions." in said))
+        _later(work)
 
     def cancel(self):
         from mint.knowledge import teach
-        _later(lambda: _notify_mint("(The user cancelled the demonstration on the island.) " + teach.cancel()))
+        _later(lambda: _notify_mint(Report("(The user cancelled the demonstration on the island.) " + teach.cancel(),
+                                           False)))
 
 
 class VideoScene(Scene):
@@ -805,7 +865,10 @@ class VideoScene(Scene):
         sweep.setRepeatCount_(1e9)
         sweep.setTimingFunction_(Quartz.CAMediaTimingFunction.functionWithName_(
             Quartz.kCAMediaTimingFunctionEaseInEaseOut))
-        scan.addAnimation_forKey_(sweep, "sweep")
+        if kinetics.reduce_motion():
+            scan.setHidden_(True)
+        else:
+            scan.addAnimation_forKey_(sweep, "sweep")
         self.tick(time.time())
 
     def tick(self, now):
@@ -894,7 +957,7 @@ class TutorScene(Scene):
 
     def stop(self):
         from mint.ui import tutor
-        _later(lambda: _notify_mint("(The user ended the lesson on the island.) " + tutor.stop()))
+        _later(lambda: _notify_mint(Report("(The user ended the lesson on the island.) " + tutor.stop(), False)))
 
 
 class DictationScene(Scene):
@@ -1052,7 +1115,7 @@ class DropScene(Scene):
             self.mode, self.priority = "target", 97
             return self
         if self.mode == "actions" and now - self.dropped_at < 30:
-            self.priority = 94
+            self.priority = 96.7         # they just dropped it: over a question that waits (96.5)
             return self
         self.mode = ""
         return None
@@ -1095,7 +1158,8 @@ class DropScene(Scene):
             march.setToValue_(-18)
             march.setDuration_(0.8)
             march.setRepeatCount_(1e9)
-            ring.addAnimation_forKey_(march, "march")
+            if not kinetics.reduce_motion():
+                ring.addAnimation_forKey_(march, "march")
             icon = AppKit.NSImageView.imageViewWithImage_(gfx.symbol("tray.and.arrow.down.fill", 14))
             icon.setContentTintColor_(_ns(mint))
             icon.setFrame_(AppKit.NSMakeRect(18, mid - 9, 22, 18))
@@ -1274,6 +1338,525 @@ class ConvertScene(VideoEditScene):
         Quartz.CATransaction.setAnimationDuration_(0.3)
         self.fill.setFrame_(Quartz.CGRectMake(34, ROW / 2 - 9, max(2.0, 190 * percent / 100), 4))
         Quartz.CATransaction.commit()
+
+
+APPROVE_SETTLE = 0.4        # s a Yes ignores clicks after its question shows: one aimed at something else
+
+
+def _mints_own_click() -> bool:
+    """Is the click being handled one Mint posted itself (a screen run's real pointer landing on a card)? That is
+    nobody's answer. A person's click has no posting process."""
+    try:
+        event = AppKit.NSApp.currentEvent().CGEvent()
+        return Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUnixProcessID) == os.getpid()
+    except Exception:
+        return False
+
+
+def _announce(words: str) -> None:
+    """Say it to VoiceOver (nothing happens without it)."""
+    try:
+        AppKit.NSAccessibilityPostNotificationWithUserInfo(
+            AppKit.NSApp.mainWindow() or AppKit.NSApp, AppKit.NSAccessibilityAnnouncementRequestedNotification,
+            {AppKit.NSAccessibilityAnnouncementKey: words,
+             AppKit.NSAccessibilityPriorityKey: AppKit.NSAccessibilityPriorityHigh})
+    except Exception:
+        log.debug("announce", exc_info=True)
+
+
+def _by_click(fn):
+    def press() -> None:
+        if not _mints_own_click():
+            fn()
+    return press
+
+
+class OperatorScene(VideoEditScene):
+    """Mint using an app by itself (screen/operator.py): which app, the plan step it is on, how far, how many
+    requests wait behind it, and Stop."""
+
+    key = "operator"
+    priority = 58
+    CHIP = 62                # room for "2 waiting"
+
+    def provide(self, now):
+        from mint.screen import operator
+        self.snap = operator.snapshot()
+        return self if self.snap else None
+
+    def signature(self):
+        return "operator:waiting" if self.snap.get("waiting") else "operator"
+
+    def size(self):
+        return (40 + 272 + (self.CHIP if self.snap.get("waiting") else 0), ROW)
+
+    def build(self, view, width, height):
+        self.chip = self.halt = None
+        super().build(view, width, height)
+        icon = next(v for v in view.subviews() if isinstance(v, AppKit.NSImageView))
+        icon.setImage_(gfx.symbol("cursorarrow.motionlines", 12, "bold"))
+        x = 236
+        if self.snap.get("waiting"):
+            self.chip = self.label(view, "", x, height / 2 - 8, self.CHIP - 4, size=11, weight="medium", rgb=DIM)
+            x += self.CHIP
+        self.halt = self.button(view, "stop.fill", _by_click(self.stop), x, height / 2 - 14, RED, filled=True,
+                                size=28, symbol_size=11, tip="Stop (also drops anything waiting)")
+        self.halt.setAccessibilityLabel_("Stop the screen work")
+        self.tick(time.time())
+
+    def tick(self, now):
+        from mint.screen import operator
+        snap = operator.snapshot() or self.snap
+        if not hasattr(self, "fill"):
+            return
+        plan, at = list(snap.get("plan") or []), int(snap.get("plan_at") or 0)
+        app = str(snap.get("app") or "")
+        step = str(snap.get("step") or "Working")
+        if snap.get("stopping"):
+            app, step = "", "Stopping…"
+        line = f"{app}: {step}" if app and len(app) + len(step) < 34 else step
+        if snap.get("source"):                       # another AI app's job: always say whose
+            line = f"{snap['source']}: {step}"
+        self.step.setStringValue_(line)
+        self.percent.setStringValue_(f"{at}/{len(plan)}" if plan and at else "")
+        if getattr(self, "chip", None) is not None:
+            waiting = int(snap.get("waiting") or 0)
+            self.chip.setStringValue_(f"{waiting} waiting" if waiting else "")
+        part = (max(0, at - 1) + 0.5) / len(plan) if plan and at else 0.0
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setAnimationDuration_(0.3)
+        self.fill.setFrame_(Quartz.CGRectMake(34, ROW / 2 - 9, max(2.0, 190 * part), 4))
+        Quartz.CATransaction.commit()
+
+    def stop(self) -> None:
+        def work():
+            from mint.screen import operator
+            _notify_mint(Report("(The user pressed Stop on the screen work.) " + operator.stop(), False))
+        _later(work)
+
+
+class _StuckCard(Scene):
+    """A card about screen work that can't go on by itself: a title, the request, what it says, buttons."""
+
+    card = True
+    WIDTH = 340
+    MOST = 300               # the tallest the words may grow
+    ICON, TINT, TITLE = "questionmark", ORANGE, "Needs you"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.said: set = set()            # questions / failures already spoken to VoiceOver
+
+    def _words(self) -> tuple[str, str, str]:
+        """(the request, what it says, the hint under it)."""
+        return "", "", ""
+
+    def _buttons(self) -> list:
+        """[(title, fn, primary, side, VoiceOver label)], right side listed from the right edge."""
+        return []
+
+    @staticmethod
+    def _wrapped(text: str, width: float):
+        field = AppKit.NSTextField.wrappingLabelWithString_(text)
+        field.setFont_(_font(12.5, "medium"))
+        field.setTextColor_(_ns(INK, 0.92))
+        field.setSelectable_(False)
+        field.cell().setTruncatesLastVisibleLine_(True)
+        need = math.ceil(field.cell().cellSizeForBounds_(AppKit.NSMakeRect(0, 0, width, 4000)).height)
+        return field, need
+
+    def _picture(self):
+        """A screen.ask_picture.Picture to show under the words, or None."""
+        return None
+
+    def _text_height(self) -> float:
+        return min(self.MOST, self._wrapped(self._words()[1], self.WIDTH - 32)[1])
+
+    def _picture_height(self) -> float:
+        from mint.screen import ask_picture
+        return ask_picture.HEIGHT + 8 if self._picture() is not None else 0
+
+    def size(self):
+        hint = 23 if self._words()[2] else 0
+        return (self.WIDTH, 14 + 32 + 10 + self._text_height() + self._picture_height() + hint + 12 + 26 + 14)
+
+    def build(self, view, width, height):
+        from mint.ui.notch_agents import MintAgentAct, _button_like
+        goal, text, hint = self._words()
+        top = height - 14
+        # (the little Mint sits in a top corner of a card: keep the header clear of it on either side)
+        left = 48 if self._face_shown_left() else 16
+        badge = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(left, top - 32, 32, 32))
+        badge.setWantsLayer_(True)
+        badge.layer().setCornerRadius_(16)
+        badge.layer().setBackgroundColor_(_cg(self.TINT, 0.2))
+        view.addSubview_(badge)
+        icon = AppKit.NSImageView.imageViewWithImage_(gfx.symbol(self.ICON, 14, "bold"))
+        icon.setContentTintColor_(_ns(self.TINT))
+        icon.setFrame_(AppKit.NSMakeRect(6, 6, 20, 20))
+        badge.addSubview_(icon)
+        right, x = island.right_edge(width), left + 42
+        self.label(view, self.TITLE, x, top - 14, right - x, size=15, weight="bold", rgb=self.TINT, rounded=True,
+                   h=19)
+        self.label(view, goal, x, top - 31, right - x, size=11, weight="medium", rgb=DIM)
+        body, need = self._wrapped(text, width - 32)
+        shown = min(self.MOST, need)
+        body.setFrame_(AppKit.NSMakeRect(16, top - 42 - shown, width - 32, shown))
+        body.setToolTip_(text)
+        view.addSubview_(body)
+        self._show_picture(view, width, top - 42 - shown - 8)
+        self.hint = None
+        if hint:
+            self.hint = self.label(view, hint, 16, 14 + 26 + 10, width - 32, size=11, weight="medium", rgb=DIM)
+        edge = {"left": 16.0, "right": width - 14.0}
+        for title, fn, primary, side, spoken in self._buttons():
+            act = MintAgentAct.alloc().initWithFn_(_by_click(fn))
+            self._acts.append(act)
+            button = _button_like(view, title, act, primary=primary)
+            button.setAccessibilityLabel_(spoken)
+            w = button.frame().size.width
+            at = edge[side] if side == "left" else edge[side] - w
+            button.setFrameOrigin_(AppKit.NSMakePoint(at, 14))
+            edge[side] += (w + 8) if side == "left" else -(w + 8)
+
+    def _show_picture(self, view, width: float, top: float) -> None:
+        picture = self._picture()
+        if picture is None:
+            return
+        from mint.screen import ask_picture
+        data = AppKit.NSData.dataWithBytes_length_(picture.png, len(picture.png))
+        image = AppKit.NSImage.alloc().initWithData_(data)
+        image.setSize_(AppKit.NSMakeSize(ask_picture.WIDTH, ask_picture.HEIGHT))
+        shown = AppKit.NSImageView.imageViewWithImage_(image)
+        shown.setFrame_(AppKit.NSMakeRect((width - ask_picture.WIDTH) / 2, top - ask_picture.HEIGHT,
+                                          ask_picture.WIDTH, ask_picture.HEIGHT))
+        shown.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
+        shown.setWantsLayer_(True)
+        shown.layer().setCornerRadius_(8)
+        shown.layer().setMasksToBounds_(True)
+        shown.layer().setBorderWidth_(1)
+        shown.layer().setBorderColor_(_cg(INK, 0.18))
+        shown.setAccessibilityElement_(True)
+        shown.setAccessibilityLabel_("Picture of the screen, outlined: " + (picture.name or "the spot to click"))
+        view.addSubview_(shown)
+
+    def _face_shown_left(self) -> bool:
+        return island._face_shown() and island.face_top and not island.face_right
+
+    def closable(self) -> bool:
+        return False             # it has its own Close
+
+
+TOO_LONG = "Too long to show in full, so it can't be approved."
+
+
+class AskScene(_StuckCard):
+    """"Needs you": a screen run or a background job waiting for the user's answer (app/questions.py). It stays until
+    answered, closed or the wait runs out, above recording, lesson and dictation views (and says a recording goes on).
+    Closing only hides it: the question can still be answered."""
+
+    key = "needs_you"
+    priority = 96.5              # over dictation (96) and a meeting (90); under a file being dragged onto Mint (97)
+    still = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ask: dict = {}
+        self.others = 0
+        self.closed: set = set()
+        self.ready_at = 0.0
+        self.recording = ""
+        self.hearing = "yes"
+
+    def provide(self, now):
+        from mint.app import questions
+        asks = questions.waiting()
+        self.closed &= {a["id"] for a in asks}
+        asks = [a for a in asks if a["id"] not in self.closed]
+        if not asks:
+            if self.ask.get("picture") is not None:          # the question closed: its picture goes
+                self.ask = {**self.ask, "picture": None}
+            return None
+        self.ask, self.others = asks[0], len(asks) - 1
+        self.recording, self.hearing = _recording(), _hearing()
+        return self
+
+    def signature(self):
+        first, at = self.ask["id"]
+        return f"needs_you:{first}:{at}:{self.recording}:{self.hearing}"
+
+    def _picture(self):
+        return self.ask.get("picture")
+
+    def _cut(self) -> bool:
+        question = self.ask["question"]                # (measured once: tick() asks again and again)
+        if getattr(self, "_measured", ("",))[0] != question:
+            self._measured = (question, self._wrapped(question, self.WIDTH - 32)[1] > self.MOST)
+        return self._measured[1]
+
+    def _words(self):
+        from mint.core import prefs
+        if self.ask["source"]:                      # another AI app's job: only what is done here answers it
+            hint = (TOO_LONG if self.ask["approval"] and self._cut() else
+                    "Only your click here answers. Saying it won't." if self.ask["approval"] else
+                    "Only you can answer, here.")
+            if self.others and hint != TOO_LONG:
+                hint = f"{self.others} more waiting · Answer here."
+            return self.ask["title"], self.ask["question"], hint
+        wake = f"Say “Hey {prefs.name()}”"
+        if self._cut():
+            hint = "Too long to show here. Type an answer to read it all."
+        elif self.hearing == "off":
+            hint = "Your microphone is off: click or type."
+        elif self.hearing == "no":
+            hint = "Click, or type your answer."
+        elif self.ask["approval"]:
+            hint = f"{wake} first, then “yes” or “no”." if self.hearing == "asleep" else "Or say “yes” or “no”."
+        else:
+            hint = f"{wake} first, then answer." if self.hearing == "asleep" else "Answer by voice, or type it."
+        if self.others:                             # (one line: the hint gives way)
+            hint = f"{self.others} more waiting · {hint}" if len(hint) < 34 else f"{self.others} more waiting."
+        return self.ask["title"], self.ask["question"], hint
+
+    def _buttons(self):
+        ask = self.ask                              # the question on this card, not whatever is current at the click
+        type_it = ("Type an answer", lambda: self.type(ask), not ask["approval"], "right", "Type an answer")
+        if ask["source"]:                           # no Close: nothing but this card can answer it
+            if not ask["approval"]:
+                return [type_it, ("Stop it", lambda: self.answer(ask, "No, stop here and end the job.", "Stop"), False,
+                                  "left", "Stop this job")]
+            out = [] if self._cut() else [("Yes", lambda: self.yes(ask), True, "right", "Yes, go ahead")]
+            return out + [("No", lambda: self.answer(ask, "No, don't do that.", "No"), False, "right",
+                           "No, don't do it")]
+        out = [("Close", lambda: self.close(ask), False, "left", "Close this card; the question stays open")]
+        if not ask["approval"]:
+            return out + [type_it]
+        if not self._cut():                         # never a Yes to words that aren't all shown
+            out.append(("Yes", lambda: self.yes(ask), True, "right", "Yes, go ahead"))
+        out.append(("No", lambda: self.answer(ask, "No, don't do that.", "No"), False, "right", "No, don't do it"))
+        return out + [type_it[:3] + ("left",) + type_it[4:]]
+
+    def size(self):
+        width, height = super().size()
+        return width, height + (18 if self.recording else 0)
+
+    def build(self, view, width, height):
+        self.ready_at = time.monotonic() + APPROVE_SETTLE + 0.25     # (0.25: it fades in)
+        super().build(view, width, height - (18 if self.recording else 0))
+        if self.recording:                          # this card covers the recorder: it says the recording goes on
+            left = 48 if self._face_shown_left() else 16        # (clear of the little Mint in that corner)
+            self.dot(view, left, height - 14, 7, RED, blink=True)
+            self.label(view, self.recording, left + 13, height - 19, width - 110, size=11, weight="semibold", rgb=RED)
+        if self.ask["id"] not in self.said:
+            self.said.add(self.ask["id"])
+            _announce(f"Needs you. {self.ask['question']}")
+
+    def tick(self, now):
+        # How many wait behind it changes while it shows: in place (drawn anew, Yes would wait again).
+        hint = self._words()[2]
+        if getattr(self, "hint", None) is not None and str(self.hint.stringValue()) != hint:
+            self.hint.setStringValue_(hint)
+
+    def close(self, ask: dict) -> None:
+        self.closed.add(ask["id"])
+        from mint.screen import operator
+        operator.card_closed(ask["id"])
+
+    def type(self, ask: dict) -> None:
+        from mint.ui import answer_window
+        answer_window.show(ask)
+
+    def yes(self, ask: dict) -> None:
+        if time.monotonic() >= self.ready_at:
+            self.answer(ask, "yes", "Yes")
+
+    def answer(self, ask: dict, words: str, pressed: str) -> None:
+        self.close(ask)                             # gone at once; a second click has nothing to press
+
+        def work():
+            said = ask["send"](words, pressed)
+            if said:
+                _notify_mint(Report(said, getattr(said, "ok", False)))      # (a no is no work)
+        _later(work)
+
+
+class ResultScene(_StuckCard):
+    """How a screen run or a job ended when the user wasn't looking, and a question that was never answered
+    (app/outcomes.py). Quiet: no sound, under every card that wants something, gone by itself a while after it was
+    seen."""
+
+    key = "result"
+    priority = 22                # under everything that is going on or asks something
+    still = True
+    MOST = 160
+    LOOKS = {"done": ("checkmark", GREEN, "Done"), "stopped": ("stop.fill", ORANGE, "Stopped"),
+             "failed": ("exclamationmark.triangle.fill", ORANGE, "Couldn't finish"),
+             "expired": ("clock", ORANGE, "I stopped waiting"), "unanswered": ("clock", ORANGE, "Not done")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.item: dict = {}
+
+    def provide(self, now):
+        operator = sys.modules.get("mint.screen.operator")
+        if operator is not None:
+            operator.expire()
+        from mint.app import outcomes
+        self.item = outcomes.card() or {}
+        return self if self.item else None
+
+    def signature(self):
+        return f"result:{id(self.item)}"
+
+    def _words(self):
+        self.ICON, self.TINT, self.TITLE = self.LOOKS.get(self.item["state"], self.LOOKS["done"])
+        answer = self.item["answer"]
+        return self.item["title"], answer.removeprefix(f"{self.TITLE}.").strip() or answer, ""      # (said above it)
+
+    def size(self):
+        self._words()
+        return super().size()
+
+    def _buttons(self):
+        item = self.item
+        out = [("Close", lambda: self.close(item), False, "right", "Close this card")]
+        if item["state"] == "expired" and item["goal"]:
+            out.insert(0, ("Ask again", lambda: self.again(item), True, "right", "Ask again"))
+        return out
+
+    def build(self, view, width, height):
+        super().build(view, width, height)
+        from mint.app import outcomes
+        if not self.item["seen"]:
+            outcomes.seen(self.item)
+        if id(self.item) not in self.said:
+            self.said.add(id(self.item))
+            _announce(f"{self.TITLE}. {self.item['answer']}")
+
+    def tick(self, now):
+        from mint.app import outcomes
+        if not self.item.get("seen") or (              # drawn on a locked screen, or being read
+                island.rect is not None and island._inside(AppKit.NSEvent.mouseLocation())):
+            outcomes.seen(self.item)
+
+    def close(self, item) -> None:
+        from mint.app import outcomes
+        outcomes.close(item)
+
+    def again(self, item) -> None:
+        self.close(item)
+
+        def work():
+            from mint.app import control
+            from mint.screen import operator
+            control.resume()                     # a click is a new request: an earlier "stop" doesn't count
+            said = operator.start(item["goal"])
+            _notify_mint(report(f"(The user clicked Ask again for the screen request \"{item['goal'][:120]}\".) "
+                                f"{said}", said))                                       # started, or not
+        _later(work)
+
+
+class StarScene(_StuckCard):
+    """"Like Mint?": one ask for a star on GitHub, shown once ever (app/star.py). Under everything, notices too."""
+
+    key = "star"
+    priority = 19
+    still = True
+    ICON, TINT, TITLE = "star.fill", (1.0, 0.82, 0.4), "Like Mint?"
+
+    def provide(self, now):
+        from mint.app import star
+        return self if star.showable() else None
+
+    def signature(self):
+        return "star"
+
+    def _words(self):
+        return ("I'll only ask this once.",
+                "Mint is free and open source. A star on GitHub helps other people find it.", "")
+
+    def _buttons(self):
+        from mint.app import star
+        return [("Star on GitHub", lambda: _later(star.open_page), True, "right", "Star Hey Mint on GitHub"),
+                ("No thanks", star.close, False, "right", "No thanks, close this card")]
+
+    def build(self, view, width, height):
+        from mint.app import star
+        super().build(view, width, height)
+        star.seen()
+        if not self.said:
+            self.said.add("star")
+            _announce(f"{self.TITLE} {self._words()[1]}")
+
+    def tick(self, now):
+        from mint.app import star
+        reading = island.rect is not None and island._inside(AppKit.NSEvent.mouseLocation())
+        star.seen(keep=4.0 if reading else 0.0)  # (also when it was drawn on a locked screen)
+
+
+class FailedScene(_StuckCard):
+    """"Couldn't finish": the user's own screen run failed (operator.failed_card()). Try again, or Close; it leaves
+    by itself a while after it has been seen."""
+
+    key = "couldnt"
+    priority = 48                # under a run at work (its Stop stays in reach): it shows after
+    still = True
+    ICON, TINT, TITLE = "exclamationmark.triangle.fill", ORANGE, "Couldn't finish"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed: dict = {}
+
+    def provide(self, now):
+        from mint.screen import operator
+        self.failed = operator.failed_card()
+        return self if self.failed else None
+
+    def signature(self):
+        return f"couldnt:{id(self.failed['run'])}:{self.failed['at']}"
+
+    def _words(self):
+        run = self.failed["run"]
+        return run.goal, run.answer, ""
+
+    def _buttons(self):
+        run = self.failed["run"]
+        return [("Try again", lambda: self.again(run), True, "right", "Try again"),
+                ("Close", lambda: self.close(run), False, "right", "Close this card")]
+
+    def build(self, view, width, height):
+        from mint.screen import operator
+        super().build(view, width, height)
+        operator.failed_seen(self.failed["run"])
+        key = (id(self.failed["run"]), self.failed["at"])
+        if key not in self.said:
+            self.said.add(key)
+            _announce(f"Couldn't finish. {self.failed['run'].answer}")
+
+    def tick(self, now):
+        from mint.screen import operator
+        if island.rect is not None and island._inside(AppKit.NSEvent.mouseLocation()):
+            operator.failed_seen(self.failed["run"], keep=10.0)      # being read
+        elif not self.failed.get("seen"):                            # it was drawn on a locked screen
+            operator.failed_seen(self.failed["run"])
+
+    def covered(self) -> None:
+        from mint.screen import operator
+        if self.failed.get("seen"):
+            operator.failed_seen(self.failed["run"], keep=operator.FAILED_SHOWS / 2)
+
+    def close(self, run) -> None:
+        from mint.screen import operator
+        operator.close_failed(run)
+
+    def again(self, run) -> None:
+        def work():
+            from mint.screen import operator
+            said = operator.retry(run)
+            if said:
+                _notify_mint(report(f"(The user clicked Try again for the screen request \"{run.goal[:120]}\".) "
+                                    f"{said}", said))                                   # started, or not
+        _later(work)
 
 
 class TrackerScene(Scene):
@@ -1503,7 +2086,7 @@ class NoticeCard(InfoCard):
     is reading (InfoCard's), and below it - it shows once that card is gone, while its own time lasts."""
 
     key = "notice"
-    priority = 20                 # under every other card and scene (the lowest, a tracker that just started, is 25)
+    priority = 20                 # under every other card and scene but StarScene (the next, a tracker that just started, is 25)
     WAIT = 600.0                  # s it may wait behind other cards before it is dropped unseen
     shown_for = 12.0              # s on screen once it is first shown
 
@@ -1652,6 +2235,7 @@ class Island:
         self.hidden: set[str] = set()     # signatures closed with the × (the work behind them goes on)
         self.close_button = None
         self._close_room = False          # while a scene builds: leave room for the ×
+        self.opened = 0.0                 # when the scene now showing came up
 
     # --- building --------------------------------------------------------------------------------
 
@@ -1703,7 +2287,8 @@ class Island:
 
         self.drop = DropScene()
         scenes = (MeetingScene(), ScreenScene(), TeachScene(), TutorScene(), VideoScene(), TrackerScene(),
-                  DictationScene(), VideoEditScene(), DownloadScene(), ConvertScene(), self.drop)
+                  DictationScene(), VideoEditScene(), DownloadScene(), ConvertScene(), OperatorScene(), AskScene(),
+                  FailedScene(), ResultScene(), StarScene(), self.drop)
         self.providers = [scene.provide for scene in scenes]
         self._hide_bubble_while_shown()
 
@@ -1834,6 +2419,11 @@ class Island:
         signatures = {s.signature() for s in found}
         self.hidden &= signatures                      # changed or over: the next one shows again
         found = [s for s in found if s.signature() not in self.hidden]
+        failed = next((s for s in found if isinstance(s, FailedScene)), None)
+        if failed is not None and any(isinstance(s, (InfoCard, ScheduleCard)) and not isinstance(s, NoticeCard)
+                                      for s, _ in self.pushed):
+            found.remove(failed)                       # what they just asked for first; the failure keeps its time
+            failed.covered()
         picked = max(found, key=lambda s: s.priority) if found else None
         self._hold_notices(picked, wall)
         return picked
@@ -1870,8 +2460,10 @@ class Island:
         # Nothing showing and no drag: the ticker looks once a second (gfx.CALM); a pushed card, a click or the pointer
         # on Mint wakes it at once (gfx.kick). Showing: 30 a second, looking every 3rd tick.
         idle = not self.shown and not self.dragging and not self.closing
-        gfx.pace(self, "_timer", self.ticker, "tick:", gfx.CALM if idle else gfx.FAST)
-        look = idle or self.frame % 3 == 0
+        mouse = None if idle else AppKit.NSEvent.mouseLocation()
+        pace = gfx.rest_pace() if idle else self.pace(now, self._inside(mouse))
+        gfx.pace(self, "_timer", self.ticker, "tick:", pace)
+        look = idle or pace > gfx.FAST or self.frame % 3 == 0
         if look:
             self._watch_drag()
         if look and not self.closing:
@@ -1880,6 +2472,7 @@ class Island:
             if sig != self.sig:
                 previous = self.sig
                 self.sig = sig
+                self.opened = now
                 print(f"  {time.strftime('%H:%M:%S')} [island: {sig or 'orb'}]", flush=True)
                 if scene is None:
                     self._close()
@@ -1913,6 +2506,13 @@ class Island:
         if inside and not pressed and getattr(self, "_was_pressed", False):
             self._maybe_clicked(mouse)
         self._was_pressed = pressed
+
+    def pace(self, now: float, inside: bool) -> float:
+        """A waiting card doesn't need 30 frames a second: 10 after a few seconds, unless the pointer is on it."""
+        scene = self.scene
+        if scene is None or not scene.still or inside or self.closing or now - self.opened < STILL_AFTER:
+            return gfx.FAST
+        return STILL_PACE
 
     def _maybe_clicked(self, mouse) -> None:
         """A click on the capsule that no button took (cards: dismiss; "Notes ready": open)."""
@@ -1980,6 +2580,8 @@ class Island:
 
     @staticmethod
     def _spring(layer, key, old, new, damping=20.0, stiffness=190.0) -> None:
+        if kinetics.reduce_motion():
+            return                                  # the layer is there already: no travel, no bounce
         anim = Quartz.CASpringAnimation.animationWithKeyPath_(key)
         anim.setFromValue_(old)
         anim.setToValue_(new)

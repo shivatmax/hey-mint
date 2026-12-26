@@ -37,6 +37,8 @@ MODULES = {
     "cryptography": ["cryptography.fernet"],
     "transcribe-cpp": ["transcribe_cpp"],
 }
+# add-ons (mint/core/extras.py): in requirements.txt for a developer setup, never in the app
+ON_DEMAND = {"anthropic"}
 # installed with --no-deps (its dependencies are training code): it can't be imported, only found
 FIND_ONLY = {"openwakeword": "openwakeword"}
 
@@ -54,7 +56,10 @@ def check(text: str, importer=importlib.import_module, finder=importlib.util.fin
     """-> (what failed to import, requirement names that have no entry here)."""
     failed, unmapped = [], []
     for name in names(text):
-        if name in FIND_ONLY:
+        if name in ON_DEMAND:
+            if finder(MODULES[name][0]) is not None:
+                failed.append(f"{name}: in the app again (it is an add-on)")
+        elif name in FIND_ONLY:
             if finder(FIND_ONLY[name]) is None:
                 failed.append(f"{name}: not installed")
         elif name in MODULES:

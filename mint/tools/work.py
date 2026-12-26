@@ -227,7 +227,9 @@ def wait_until_done(args: dict) -> str:
         finally:
             _watching -= 1
         if how != "stopped":
-            _notify_mint(f"(A message from Mint's own screen watcher, not from the user.) {watch.report(how)}")
+            from mint.app.pending_work import report
+            _notify_mint(report(f"(A message from Mint's own screen watcher, not from the user.) {watch.report(how)}",
+                                how == "done"))
     threading.Thread(target=later, daemon=True, name="wait-until-done").start()
     return (f"{watch.name} is still working after {int(SYNC_WAIT)}s. You will get a message the moment it is "
             "done - do NOT read or act on its result before that. Tell the user in a few words that you are "

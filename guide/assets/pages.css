@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md. */
+/* The pages people reach from a search (guide/src/pages). They use landing.css and add only what it lacks. */
+.pg{--gap:clamp(80px,9vw,140px)}
+.pg-hero{padding:var(--bar) 0 calc(var(--orb) * .5 + 48px);--orb:clamp(120px,17vh,168px)}
+.f-mint{background:var(--field-mint)}.f-pale{background:var(--field-pale)}.f-rose{background:var(--field-rose)}.f-sun{background:var(--field-sun)}.f-deep{background:var(--field-deep)}
+.pg .hero-notch{--orb:inherit;padding-top:clamp(56px,9vh,104px);padding-bottom:calc(var(--orb) * .5 + 32px)}
+.pg .orb{display:block;box-shadow:none;cursor:default}
+.pg h1{font-size:clamp(2.25rem,6.2vw,5.5rem)}
+.pg-hero .lead{max-width:30em;margin:26px auto 0;color:var(--on-black)}
+.pg-line{margin-top:32px;font-weight:600}.pg-hero .cmd{margin:12px auto 0;max-width:660px;text-align:left}
+.pg-get{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:16px}
+.pg .btn.dark{background:var(--panel);color:var(--on-black)}
+.pg-need{margin-top:16px;font-size:var(--step-small);color:var(--on-black-2)}
+.pg-row{padding-top:var(--gap)}
+.pg-two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:36px clamp(28px,5vw,80px);align-items:center}
+.pg-two h2+.body{margin-top:24px}.pg-two .body+.body{margin-top:14px}
+.pg-say{margin-top:24px;display:grid;gap:8px}
+.pg-say li{background:var(--tile);border-radius:0 0 20px 20px;padding:14px 20px 18px;font-weight:600;max-width:34em}
+.clip .frame{width:min(100%,var(--w));margin:0 auto;border-radius:0 0 var(--r) var(--r);overflow:hidden;background:var(--black)}
+.clip img{width:100%;height:auto}
+.clip video{width:100%;height:auto;aspect-ratio:var(--ar);cursor:pointer}
+.clip figcaption{margin-top:14px;text-align:center;font-size:var(--step-small);color:var(--muted)}
+.pg-three ul,.pg-steps ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:44px}
+.pg-three li,.pg-steps li{background:var(--tile);border-radius:0 0 var(--r) var(--r);padding:28px 28px 36px}
+.pg-three b,.pg-steps b{display:block;font-size:var(--step-lead);letter-spacing:-.03em;line-height:1.15;margin-bottom:10px}
+.pg-three li a{white-space:nowrap}
+.pg-pick{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.pg-pick>div{border-radius:0 0 var(--r) var(--r);padding:44px 40px 52px}
+.pg-a{background:var(--black);color:var(--on-black)}.pg-b{background:var(--tile)}
+.pg-pick h2{font-size:clamp(1.875rem,3.4vw,3rem)}
+.pg-pick p,.pg-pick ul{margin-top:22px;max-width:34em}
+.pg-pick ul{list-style:disc;padding-left:1.1em;display:grid;gap:8px}
+.pg-end{display:grid;gap:10px;justify-items:start}
+.pg .cmp-head h2,.pg .faq h2{overflow-wrap:break-word}
+.pg .ad-grid{margin-top:0}
+/* as on the landing page, but without "Make your own" at the end: no row has a hole */
+@media (min-width:861px){
+  .pg .ad-grid.ad-grid.ad-grid .ad{grid-column:span 2}      /* thrice: must outrank the landing page's own rule for the last row */
+  .pg .ad-grid :is(.ad:nth-child(3n+1):nth-last-child(2),.ad:nth-child(3n+1):nth-last-child(2)~.ad,.ad:nth-child(3n+1):nth-last-child(4),.ad:nth-child(3n+1):nth-last-child(4)~.ad){grid-column:span 3}
+}
+@media (max-width:860px){
+  .pg-two,.pg-pick,.pg-three ul,.pg-steps ol{grid-template-columns:minmax(0,1fr)}
+  /* the comparison: one block per row, each answer under its name */
+  .pg .cmp thead{position:absolute;width:2px;height:2px;overflow:hidden;clip-path:inset(50%)}
+  .pg .cmp :is(table,tbody,tr){display:block}
+  .pg .cmp tbody tr{display:grid;grid-template-columns:repeat(var(--n,2),minmax(0,1fr));margin-top:28px}
+  .pg .cmp-3 tbody tr{--n:3}
+  .pg .cmp tbody tr>*{padding:12px 14px 16px;width:auto;border-radius:0 0 18px 18px;background:none}
+  .pg .cmp tbody th{grid-column:1/-1;padding:0 0 10px;font-size:var(--step-lead);letter-spacing:-.03em;line-height:1.2}
+  .pg .cmp tbody tr td:nth-child(n+3){display:block}
+  .pg .cmp tbody tr td{background:var(--tile);margin-left:6px}.pg .cmp tbody tr td.c1{background:var(--black);margin-left:0;padding-bottom:16px}
+  .pg .cmp td::before{content:attr(data-of);display:block;font-size:var(--step-small);font-weight:600;color:var(--muted)}
+  .pg .cmp .c1::before{color:var(--on-black-2)}
+  .pg .cmp tbody tr:first-child .c1::before{content:attr(data-of);position:static;width:auto;height:auto;background:none;clip-path:none}
+  .pg .cmp tbody tr:first-child .c1::after{content:none}
+}
+@media (max-width:620px){
+  .pg-get .btn{width:100%}.pg-pick>div{padding:32px 24px 38px}
+  .pg-end,.pg-end .btn{width:100%}
+  .pg .cmp-3 tbody tr{--n:1;gap:6px}.pg .cmp-3 tbody tr td{margin-left:0}
+}

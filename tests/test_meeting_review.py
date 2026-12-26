@@ -321,6 +321,7 @@ def world(folder, monkeypatch):
             return 'Linear · list_teams:\n[{"id": "team-1", "name": "Platform"}]'
         return c.hub_reply
 
+    monkeypatch.setattr(review, "_today", lambda: dt.date(2026, 12, 7))      # the meeting's Monday: not the real date
     monkeypatch.setattr(skills, "create_reminder", reminder)
     monkeypatch.setattr(skills, "create_event", event)
     monkeypatch.setattr(skills, "compose_email", lambda to="", subject="", body="", app=None:
@@ -643,6 +644,14 @@ def test_no_results_no_section(folder):
 
 
 # --- edits and skips --------------------------------------------------------------------------------------------------
+
+def test_a_spoken_weekday_is_counted_from_the_later_of_the_meeting_and_today(folder, world, monkeypatch):
+    """Reviewing days after the meeting, "Friday" means the next Friday from today; said on a Friday, a week on."""
+    seed(folder, due=None, owner=None)
+    monkeypatch.setattr(review, "_today", lambda: dt.date(2026, 12, 11))       # a Friday
+    assert review.edit(folder, 1, due="Friday").startswith("DONE") and status(folder, "i1")["due"] == "2026-12-18"
+    assert review.edit(folder, 1, due="Wednesday").startswith("DONE") and status(folder, "i1")["due"] == "2026-12-16"
+
 
 def test_edit_fields(folder, world):
     item = seed(folder, due=None, owner=None)
@@ -1355,11 +1364,11 @@ def test_panel_list_scrolls_and_holds_every_row(folder, world):
     win.build()
     scroll = [v for v in _walk(win.panel.contentView()) if isinstance(v, ak.NSScrollView)]
     assert len(scroll) == 1 and win.scroll is scroll[0]
-    assert win.doc.frame().size.height == 12 * window.ROW_H            # all 12 rows are in the list...
-    assert scroll[0].frame().size.height == window.MAX_ROWS * window.ROW_H   # ...of which 8 are in view at once
+    assert win.doc.frame().size.height >= 12 * window.ROW_H            # all 12 rows are in the list...
+    assert scroll[0].frame().size.height == window.MAX_LIST_H          # ...of which a screenful is in view at once
     assert len(win.views) == 12 and len([v for v in _walk(win.doc) if isinstance(v, ak.NSTextField)
                                          and v.isEditable()]) == 36
-    assert "12 action items" in str(win.subtitle.stringValue()) and "scroll" in str(win.subtitle.stringValue())
+    assert "12 action items" in str(win.subtitle.stringValue())
     assert len(win.model.selected_ids()) == 12                         # what "Do selected" covers = what is in the list
 
 
@@ -1650,3 +1659,296 @@ def test_retry_chain_is_single_and_never_rebuilds_under_a_field_being_edited(fol
     monkeypatch.setattr(win, "_editing_field", lambda: None)
     win.render()
     assert win.panel.contentView() is not content and list(win.views) == ["i1", "i3"]
+
+
+def test_panel_has_a_close_button_that_closes_it(folder, world):
+    """8 Dec: the panel takes no focus, so Esc went to the app in front and the panel could not be closed at all."""
+    ak = _appkit()
+    seed(folder, text="Send deck", due=None)
+    win = window.ReviewWindow(folder)
+    with window._open_lock:
+        window._open[str(folder)] = win
+    win.show()
+    buttons = {str(b.title()): b for b in _walk(win.panel.contentView()) if isinstance(b, ak.NSButton)}
+    assert "Close" in buttons and win.close_button is buttons["Close"]
+    buttons["Close"].performClick_(None)
+    assert not win.panel.isVisible() and str(folder) not in window._open     # the review process then ends
+
+
+def test_panel_closes_itself_once_every_item_is_skipped_or_done(folder, world, monkeypatch):
+    """8 Dec: the one item was skipped and the empty panel stayed on screen until the 3-hour cap."""
+    _appkit()
+    _many(folder, 2)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append((delay, fn)))
+    review.skip(folder, [1])
+    win.model.refresh()
+    win.render()
+    assert later == []                                                 # one item still open: stays
+    items_store.update(folder, "i2", status="done")
+    win.model.refresh()
+    win.render()
+    win.render()
+    assert len(later) == 1 and later[0][0] == window.CLOSE_AFTER and later[0][1] == win._auto_close
+    assert "closing" in str(win.notice_label.stringValue())
+
+
+def test_a_failed_item_keeps_the_panel_open(folder, world, monkeypatch):
+    _appkit()
+    seed(folder, text="Send deck", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append(fn))
+    items_store.update(folder, "i1", status="failed", error="Slack is not connected")
+    win.model.refresh()
+    win.render()
+    assert later == [] and not win.model.nothing_left()
+
+
+def test_a_stale_auto_close_spares_a_reopened_panel_and_an_item_that_came_back(folder, world, monkeypatch):
+    """Audit: the 3-second timer closed whatever was registered for the meeting, and closed even after an item
+    had come back."""
+    _appkit()
+    seed(folder, text="Send deck", due=None)
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append(fn))
+    old = window.ReviewWindow(folder)
+    old.build()
+    items_store.update(folder, "i1", status="done")
+    old.model.refresh()
+    old.render()
+    old.close()                                                        # the user pressed Close...
+    new = window.ReviewWindow(folder)                                  # ...and it opened again
+    with window._open_lock:
+        window._open[str(folder)] = new
+    new.build()
+    later[0]()                                                         # the old timer fires
+    assert window._open.get(str(folder)) is new
+    old.close()
+    assert window._open.get(str(folder)) is new                        # an old panel never unregisters a new one
+    later.clear()
+    new.show()
+    new.render()                                                       # all done: a close is scheduled
+    items_store.update(folder, "i1", status="suggested")              # the item comes back
+    new.model.refresh()
+    new.render()
+    later[-1]()
+    assert new.panel.isVisible()
+    with window._open_lock:
+        window._open.pop(str(folder), None)
+
+
+def test_closing_mid_action_keeps_the_process_until_the_item_is_recorded(folder, world, monkeypatch):
+    """Audit: Close while "Do selected" runs ended the review process and cut the send off mid-way."""
+    from mint.tools import meeting_hooks
+    seed(folder, text="Send deck", due=None)
+    assert meeting_hooks._v2_running(folder) is False
+    items_store.update(folder, "i1", status="running")
+    assert meeting_hooks._v2_running(folder) is True
+    real_age = review._age
+    monkeypatch.setattr(review, "_age", lambda item: review.RUNNING_STALE + 1)   # left by a process that died
+    assert meeting_hooks._v2_running(folder) is False
+    monkeypatch.setattr(review, "_age", real_age)
+    items_store.update(folder, "i1", status="done")
+    assert meeting_hooks._v2_running(folder) is False
+
+
+def test_a_cancelled_auto_close_takes_its_notice_back_but_keeps_an_error(folder, world, monkeypatch):
+    _appkit()
+    seed(folder, text="Send deck", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append(fn))
+    items_store.update(folder, "i1", status="done")
+    win.model.refresh()
+    win.render()
+    assert str(win.notice_label.stringValue()) == window.CLOSING_NOTICE
+    items_store.update(folder, "i1", status="suggested")
+    win.model.refresh()
+    win.render()
+    assert str(win.notice_label.stringValue()) == "" and not win._closing
+    win.model.notice = "Slack is not connected"
+    win._stand_down()
+    assert win.model.notice == "Slack is not connected"
+
+
+def test_the_review_process_waits_for_receipts_still_waiting_on_the_notes(folder, world, monkeypatch):
+    """Audit: the panel closed itself while the receipts waited for the notes worker; the process quit and the
+    "Done after the meeting" section was never written."""
+    from contextlib import contextmanager
+
+    from mint.tools import meeting_hooks, meetings
+    seed(folder, text="Send deck", due=None)
+    items_store.update(folder, "i1", status="done", receipt="Sent")
+    timers = []
+    monkeypatch.setattr(review.threading, "Timer", lambda t, fn: type("T", (), {
+        "daemon": True, "start": lambda self: timers.append(fn)})())
+    real_lock = meetings.notes_lock
+
+    @contextmanager
+    def busy(folder):
+        yield False
+    monkeypatch.setattr(meetings, "notes_lock", busy)
+    review.write_receipts(folder)
+    assert meeting_hooks._v2_receipts_pending(folder) is True and timers
+    monkeypatch.setattr(meetings, "notes_lock", real_lock)            # the notes are free again: the retry writes
+    timers[0]()
+    assert meeting_hooks._v2_receipts_pending(folder) is False
+
+
+# --- the redesigned panel: people, sections, per-row Done / Skip, keys ------------------------------------------------------------------
+
+def test_rows_are_grouped_by_person_you_first_someone_last(folder, world):
+    seed(folder, text="a", owner="Sam Rivera")
+    seed(folder, text="b", owner=None)
+    seed(folder, text="c", owner="You")
+    seed(folder, text="d", owner="Sam Rivera")
+    seed(folder, text="e", owner="Alex Chen")
+    model = window.ReviewModel(folder)
+    groups = model.grouped()
+    assert [g["name"] for g in groups] == ["You", "Sam Rivera", "Alex Chen", "Someone"]
+    assert [r["text"] for r in groups[1]["rows"]] == ["a", "d"]
+    assert model.rows()[1]["owner_label"] == "Someone" and model.rows()[1]["owner"] == ""   # the item stays unowned
+
+
+def test_header_knows_when_how_long_and_who(folder, world, monkeypatch):
+    meta = json.loads((folder / "meta.json").read_text())
+    meta.update(seconds=2310, event={"attendees": [{"name": "Jordan Lee", "self": True}, {"name": "Sam Rivera"}]})
+    (folder / "meta.json").write_text(json.dumps(meta))
+    monkeypatch.setattr(items_store, "user_name", lambda: "")
+    model = window.ReviewModel(folder)
+    assert model.when_text == "Mon 7 Dec · 10:00 · 38 min"
+    assert model.me_name == "Jordan Lee" and model.people_chips() == [("Jordan Lee", True), ("Sam Rivera", False)]
+
+
+def test_initials_colours_and_due_captions():
+    ak = _appkit()
+    assert window.initials("Sam Rivera") == "SR" and window.initials("Alex") == "A" and window.initials("") == "?"
+    assert window.person_color("Sam Rivera").isEqual_(window.person_color("Sam Rivera"))
+    assert window.person_color("You").isEqual_(ak.NSColor.systemBlueColor())
+    today = dt.date(2026, 12, 7)
+    assert window.due_style("2026-12-06", today) == ("Overdue", "red")
+    assert window.due_style("2026-12-07", today) == ("Today", "orange")
+    assert window.due_style("2026-12-08", today) == ("Tomorrow", "orange")
+    assert window.due_style("2026-12-11", today) == ("in 4 days", "secondary")
+    assert window.due_style("", today)[0] == ""
+
+
+def test_panel_has_a_section_per_person_and_colored_avatars(folder, world):
+    ak = _appkit()
+    seed(folder, text="mine", owner="You")
+    seed(folder, text="theirs", owner="Sam Rivera")
+    seed(folder, text="nobody's", owner=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    names = {str(v.stringValue()) for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and not v.isEditable()}
+    assert {"You", "Sam Rivera", "Someone"} <= names
+    avatars = [v for v in _walk(win.doc) if type(v).__name__ == "_AvatarView"]
+    assert len(avatars) == 3 and {str(a.text) for a in avatars} == {"Y", "SR", "?"}
+    assert str(win.progress_label.stringValue()) == "3 to do"
+
+
+def test_row_done_and_skip_buttons_act_on_that_row_only(folder, world):
+    _appkit()
+    seed(folder, text="one", due=None)
+    seed(folder, text="two", due=None)
+    seed(folder, text="three", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    win.views["i1"]["done"].performClick_(None)
+    win._last_thread.join(5)
+    win.views["i2"]["skip"].performClick_(None)
+    win._last_thread.join(5)
+    assert status(folder, 1)["status"] == "done" and status(folder, 1)["receipt"] == "Marked done by you"
+    assert status(folder, 2)["status"] == "skipped" and status(folder, 3)["status"] == "suggested"
+    assert review.mark_done(folder, [1]).startswith("NOT DONE")            # already done: left as it is
+    assert review.mark_done(folder, ["i9"]).startswith("NOT DONE")
+
+
+def test_panel_follows_the_system_look_and_closes_with_cmd_w_and_esc(folder, world):
+    ak = _appkit()
+    seed(folder, text="one", due=None)
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert win.panel.appearance() is None                                  # light or dark like the Mac, not forced
+    for how in ("esc", "cmd-w"):
+        with window._open_lock:
+            window._open[str(folder)] = win
+        win.panel.orderFrontRegardless()
+        if how == "esc":
+            win.panel.cancelOperation_(None)
+        else:
+            event = ak.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                ak.NSEventTypeKeyDown, (0, 0), ak.NSEventModifierFlagCommand, 0, win.panel.windowNumber(), None, "w", "w", False, 13)
+            assert win.panel.performKeyEquivalent_(event)
+        assert not win.panel.isVisible() and str(folder) not in window._open
+
+
+# --- audit round: scroll, long names, blanks, no unfinished hint, empty meeting -------------------------------------
+
+def test_rebuild_keeps_the_scroll_position(folder, world):
+    _appkit()
+    _many(folder, 30)
+    win = window.ReviewWindow(folder)
+    win.build()
+    clip = win.scroll.contentView()
+    clip.scrollToPoint_((0, 600))
+    win.scroll.reflectScrolledClipView_(clip)
+    review.skip(folder, [2])
+    win.model.refresh()
+    win.render()                                                          # the set of rows changed: a rebuild
+    assert abs(win.scroll.contentView().bounds().origin.y - 600) < 1
+    review.skip(folder, list(range(3, 31)))                               # nearly everything gone: clamped
+    win.model.refresh()
+    win.render()
+    top = win.scroll.contentView().bounds().origin.y
+    assert 0 <= top <= max(0, win.doc.frame().size.height - win.scroll.frame().size.height) + 1
+
+
+def test_a_long_owner_name_keeps_the_count_inside_the_panel(folder, world):
+    ak = _appkit()
+    seed(folder, text="one", owner="Bartholomew Maximilian Fitzgerald-Wolfeschlegelstein")
+    win = window.ReviewWindow(folder)
+    win.build()
+    counts = [v for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and str(v.stringValue()).endswith("to do")]
+    assert counts and all(v.frame().origin.x + 60 <= window.W for v in counts)
+    names = [v for v in _walk(win.doc) if isinstance(v, ak.NSTextField) and str(v.stringValue()).startswith("Bartho")]
+    assert names[0].frame().size.width <= 221
+
+
+def test_blank_attendee_names_do_not_break_the_header(folder, world):
+    _appkit()
+    meta = json.loads((folder / "meta.json").read_text())
+    meta["event"] = {"attendees": [{"name": "  "}, {"name": ""}, {"name": "Sam Rivera"}]}
+    (folder / "meta.json").write_text(json.dumps(meta))
+    seed(folder, text="one")
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert win.panel is not None
+
+
+def test_no_unfinished_scroll_hint(folder, world):
+    _appkit()
+    _many(folder, 12)
+    win = window.ReviewWindow(folder)
+    win.build()
+    assert "scroll" not in str(win.subtitle.stringValue())
+
+
+def test_no_items_stays_open_a_while_and_says_so(folder, world, monkeypatch):
+    ak = _appkit()
+    (folder / "items.json").unlink(missing_ok=True)
+    win = window.ReviewWindow(folder)
+    win.build()
+    later = []
+    monkeypatch.setattr(window.AppHelper, "callLater", lambda delay, fn, *a: later.append((delay, fn)))
+    win.render()
+    texts = [str(v.stringValue()) for v in _walk(win.doc) if isinstance(v, ak.NSTextField)]
+    assert any("No action items" in t for t in texts)
+    assert win.close_button is not None
+    assert not later or later[0][0] >= 8                                  # not closed after 3 s
+    assert win.model.notice != window.CLOSING_NOTICE

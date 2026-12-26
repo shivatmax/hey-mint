@@ -8,6 +8,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import IOKit
 
 let systemObject = AudioObjectID(kAudioObjectSystemObject)
 
@@ -45,6 +46,15 @@ func readObjectList(_ object: AudioObjectID, _ selector: AudioObjectPropertySele
     return list
 }
 
+/// What a Mint app's bundle identifier begins with (mint/tools/mint_apps.py SIGNED_AS).
+let mintApps = "io.github.shivatmax.heymint.app."
+
+/// Mint Sound plays an app whose volume was changed once more, at its new volume. Whoever records everything would hear that app twice.
+func soundObjects() -> [AudioObjectID] {
+    readObjectList(systemObject, kAudioHardwarePropertyProcessObjectList)
+        .filter { readString($0, kAudioProcessPropertyBundleID) == mintApps + "sound" }.sorted()
+}
+
 func defaultDevice(input: Bool) -> AudioDeviceID? {
     let selector = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultSystemOutputDevice
     guard let id: AudioDeviceID = readScalar(systemObject, selector, AudioDeviceID(kAudioObjectUnknown)),
@@ -58,6 +68,56 @@ func deviceName(_ id: AudioDeviceID) -> String {
 
 func deviceRunningSomewhere(_ id: AudioDeviceID) -> Bool {
     (readScalar(id, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) ?? 0) != 0
+}
+
+func deviceAlive(_ id: AudioDeviceID) -> Bool {
+    (readScalar(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) ?? 0) != 0
+}
+
+func isBluetooth(_ id: AudioDeviceID) -> Bool {
+    let kind = readScalar(id, kAudioDevicePropertyTransportType, UInt32(0))
+    return kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE
+}
+
+func hasInput(_ id: AudioDeviceID) -> Bool {
+    var addr = address(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput)
+    var size: UInt32 = 0
+    return AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr && size > 0
+}
+
+func builtInMic() -> AudioDeviceID? {
+    readObjectList(systemObject, kAudioHardwarePropertyDevices).first {
+        readScalar($0, kAudioDevicePropertyTransportType, UInt32(0)) == kAudioDeviceTransportTypeBuiltIn && hasInput($0)
+    }
+}
+
+/// The connected microphone with this id, if any.
+func inputDevice(uid: String) -> AudioDeviceID? {
+    readObjectList(systemObject, kAudioHardwarePropertyDevices).first {
+        readString($0, kAudioDevicePropertyDeviceUID) == uid && hasInput($0)
+    }
+}
+
+/// A MacBook's lid is shut: its own microphone hears nothing then. False on a Mac without a lid.
+func lidClosed() -> Bool {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard root != 0 else { return false }
+    defer { IOObjectRelease(root) }
+    return IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue() as? Bool ?? false
+}
+
+/// One of Mint's own processes (it may listen for its name all day): never "somebody else".
+func isMint(_ client: AudioClient) -> Bool {
+    if client.pid == getpid() || client.pid == getppid() || client.bundleID.lowercased().contains("heymint") { return true }
+    var path = [CChar](repeating: 0, count: 4096)
+    guard proc_pidpath(client.pid, &path, UInt32(path.count)) > 0 else { return false }
+    return String(cString: path).contains("/Hey Mint")
+}
+
+/// Somebody else than Mint records from a microphone. Unknown before macOS 14.2: yes.
+func othersOnMicrophone() -> Bool {
+    !tapsSupported || audioClients().contains { $0.input && !isMint($0) }
 }
 
 /// Core Audio's object for a process id (exists once the process has talked to coreaudiod).

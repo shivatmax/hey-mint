@@ -25,8 +25,7 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import kinetics
+from mint.ui import gfx, kinetics
 from mint.ui.notch_fx import CARD, HAIRLINE, RADIUS, MintFxAct, MintFxButton, Scene, _cgw, _sfx, _white, label
 
 log = logging.getLogger("mint.ui.notch_composer")
@@ -138,6 +137,7 @@ class Composer(Scene):
                                        "Send (Return)", 1.0, ink=AppKit.NSColor.blackColor())
         self.mic = self._round(AppKit.NSMakeRect(w - 10 - SEND_W - 8 - BTN, y, BTN, BTN), "mic.fill", self.mic_clicked,
                                "Talk instead", 0.12)
+        self.mic.setHidden_(self.on_mic is None)
         self._changed()
 
     def _round(self, frame, symbol, fn, tip, fill, ink=None):

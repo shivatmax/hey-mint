@@ -51,13 +51,15 @@ def scratch(monkeypatch, tmp_path):
     monkeypatch.setattr(clip_tools, "_hist_stamp", [None])
     monkeypatch.setattr(lite_client, "_in_lite", [False])
     monkeypatch.setattr(clip_tools, "HISTORY", [])
+    for owner, name in ((dictation, "NO_SDK"), (dictation, "PILL_ALWAYS"), (dictation, "LEVEL_HOOK"), (dictation._rec, "on_change")):
+        monkeypatch.setattr(owner, name, getattr(owner, name))       # (Lite.load sets these for good)
     monkeypatch.setattr(dictation, "PILL_ALWAYS", False)
     yield folder
     clip_tools.stop_watching()
     shutil.rmtree(folder, ignore_errors=True)
 
 
-OWNS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar")
+OWNS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar", "windows")
 
 
 def write_owner(folder, pid=None, age=0.0, owns=OWNS):
@@ -108,6 +110,14 @@ try:
 except ImportError:
     from mint import file_panel          # (the panel: loaded on its first ⌃⌥F, here to be counted)
 after_init = sorted(sys.modules)
+# The meeting detector runs for real below, in a process without the tests' system guard: it must not read this Mac
+# (who holds the mic) nor, in a call, ask the user's browser for its tabs or start the installed recorder.
+from mint.tools import meetings
+from mint.voice import devices
+devices.mic_users = lambda exclude_pids=None: []
+devices.output_bundles = lambda: set()
+meetings._read_tabs = lambda name: []
+meetings._recorder_json = lambda *args, timeout=5: {}
 helper.start_background()                       # the watcher, the meeting detector, the heartbeat, the settings watch
 time.sleep(2.5)
 rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576
@@ -118,10 +128,12 @@ print(json.dumps({"heavy": lite.heavy_loaded(), "genai": "google.genai" in sys.m
 helper.cleanup()
 """
 
+LITE_ADDS_MB = 20          # what Lite may add to a bare `import AppKit, Quartz` (see the comment in the test)
 DENY = ("numpy", "PIL", "httpx", "google", "requests", "pydantic", "websockets", "pyaudio")
 # The network stack (urllib.request pulls http.client, email and ssl: ~2 MB of the ~13 MB Lite adds) and difflib (meetings'
 # echo filter) are loaded by the one call that needs them, not at start-up.
-DENY_MODULES = ("urllib.request", "http.client", "ssl", "difflib")
+DENY_MODULES = ("urllib.request", "http.client", "ssl", "difflib",
+                "mint.tools.mint_apps", "zipfile")           # (only with an app that was added)
 
 
 BASELINE = """
@@ -158,10 +170,14 @@ def test_lite_imports_only_what_dictation_and_the_clipboard_need(scratch):
         assert not set(report[stage]) & set(DENY_MODULES), (stage, sorted(set(report[stage]) & set(DENY_MODULES)))
     # Memory as Activity Monitor counts it (phys_footprint), against a bare `import AppKit, Quartz` in the same Python: the
     # PyObjC bridge alone is ~90 MB on macOS 27 (it was ~40 MB earlier - the OS decides), so the budget is what LITE ADDS
-    # on top of it: ~10 MB measured (menu bar icon included), 15 allowed, 120 in all. Peak resident also counts the shared frameworks: capped loosely.
+    # on top of it: ~10 MB measured on the 99 MB floor (menu bar icon included), 120 in all. On macOS 27.2, where the bare import
+    # reads ~27 MB, the same Lite reads 13.7-15.4 MB above it (v0.9.9 40.7 MB, v1.0.0+ 42.1-42.4 MB; the same 284 modules, so
+    # nothing new is imported: allocator/OS drift), so 15 failed on a clean main. The precise guard against a heavier Lite is the
+    # module deny-lists above; this number only catches a big leak or an import that slipped past them, so it is floor + 20.
+    # Peak resident also counts the shared frameworks: capped loosely.
     base = subprocess.run([sys.executable, "-c", BASELINE], capture_output=True, text=True, timeout=60)
     floor = float(base.stdout.strip().splitlines()[-1])
-    assert report["footprint"] is not None and report["footprint"] - floor < 15 and report["footprint"] < 120, (report["footprint"], floor)   # (with the menu bar icon: ~10)
+    assert report["footprint"] is not None and report["footprint"] - floor < LITE_ADDS_MB and report["footprint"] < 120, (report["footprint"], floor)   # (with the menu bar icon: ~10)
     assert report["rss"] < 125 + max(0.0, floor - 50), report["rss"]      # (the icon's drawing frameworks: ~5 MB shared)
     assert json.loads(report["owner"])["owns"] == list(OWNS)
     assert not (scratch / "lite.pid").exists(), "cleanup removes the ownership file"
@@ -915,7 +931,7 @@ def test_every_ear_start_restart_and_stop_of_lite_is_in_the_swift_ear():
     assert "let lite = LiteSupervisor()" in main
     launch = main.split("func applicationDidFinishLaunching")[1].split("func applicationShouldHandleReopen")[0]
     assert "lite.start()" in launch and launch.index("lite.start()") < launch.index('launch(reason: "launch")')
-    assert "lite.stop()" in main.split("func quitAll()")[1].split("func askRestart")[0]
+    assert "lite.stop()" in main.split("func quitAll(")[1].split("func askRestart")[0]
     assert "lite.stop()" in main.split("func applicationWillTerminate")[1].split("// --- Mint Ear")[0]
     assert "static let backoff: [Double] = [1, 5, 10, 10]" in sup
     assert 'Bundled.root + "/.venv/bin/python"' in sup and "mint.app.lite" in sup
@@ -926,12 +942,12 @@ def test_every_ear_start_restart_and_stop_of_lite_is_in_the_swift_ear():
     assert "healthy" in sup, "a Lite that ran a while starts the backoff over"
     assert "Log.write(" in sup
     # Mint's own launch and unload flow is as before
-    assert 'process.arguments = ["-m", "mint"]' in main and "unloadedCode" in main
+    assert ': ["-m", "mint"] + Bundled.arguments' in main and "unloadedCode" in main
 
 
 def test_lite_exits_with_a_code_the_ear_understands():
     assert lite.EXIT_ALREADY_RUNNING == 78
-    assert lite.JOBS == ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar")
+    assert lite.JOBS == ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar", "windows")
 
 
 # --- audit round 2 -----------------------------------------------------------------------------------------------------
@@ -1195,7 +1211,7 @@ def test_turning_file_actions_back_on_re_arms_the_keys_in_lite_and_mint(monkeypa
         from mint.app import main as main_module
     except ImportError:
         from mint import main as main_module
-    assert 'key in ("shortcuts", "file_actions_on")' in Path(main_module.__file__).read_text(), \
+    assert 'key == "shortcuts" or key in parts.SWITCHED.values()' in Path(main_module.__file__).read_text(), \
         "Mint's fallback registers again on the same change"
 
 
@@ -1241,7 +1257,201 @@ def test_gemini_rest_raises_typed_errors(monkeypatch):
     assert caught.value.kind == "network"
 
 
-def test_the_full_mint_unloads_when_idle_by_default_now_that_lite_keeps_the_daily_features():
-    """0.9.1: the ~250 MB assistant frees itself after 20 idle minutes unless the user chose Never; dictation, the
-    clipboard, meetings and file actions keep working in Lite meanwhile."""
-    assert prefs.DEFAULTS["unload_after_minutes"] == 20
+def test_the_full_mint_stays_loaded_by_default_so_the_notch_answers_a_hover_at_once():
+    """Dec 2026: Never is the default (an asleep, loaded Mint costs almost nothing); 5-60 minutes stay choices."""
+    assert prefs.DEFAULTS["unload_after_minutes"] == 0
+
+
+# --- memory that Lite must give back (7 Dec 2026: 167 MB after an hour, 108 fresh) -----------------------------------------
+
+PICTURES = """
+import os, sys, threading
+os.environ["HOME"] = sys.argv[1]
+from pathlib import Path
+import AppKit
+from mint.tools import clipboard as clip
+from mint.core import pools
+import ctypes
+buf = (ctypes.c_uint64 * 40)()
+def footprint():
+    ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(os.getpid(), 2, buf)
+    return buf[9] / 1048576
+clip.STORE = Path(sys.argv[1]) / "clip"
+board = AppKit.NSPasteboard.pasteboardWithUniqueName()          # (a private board: the user's clipboard is never touched)
+image = AppKit.NSImage.alloc().initWithSize_((1200, 800))
+image.lockFocus(); AppKit.NSColor.redColor().set(); AppKit.NSRectFill(((0, 0), (600, 400))); image.unlockFocus()
+tiff = image.TIFFRepresentation()
+sizes = []
+def run():
+    for i in range(10):
+        board.clearContents(); board.setData_forType_(tiff, "public.tiff")
+        with pools.pool():                                 # (what the watcher does on every look)
+            entry = clip._snapshot(board)
+        assert entry["kind"] == "image" and entry["label"].startswith("image "), entry
+        sizes.append(footprint())
+t = threading.Thread(target=run); t.start(); t.join()
+print(max(sizes[5:]) - max(sizes[:5]))                       # peaks: one reading in five or so dips by 44 MB
+"""
+
+
+def test_copying_pictures_does_not_pile_up_memory(scratch):
+    """A picture copied to the clipboard was read through an NSImage + TIFFRepresentation: ~50 MB of decoded pixels stayed
+    behind per retina picture, pool or none (a scratch process grew 450 MB over 9 copies). Read straight from the TIFF it
+    levels off after the first copies."""
+    done = subprocess.run([sys.executable, "-c", PICTURES, str(scratch)], cwd=ROOT, capture_output=True, text=True, timeout=90,
+                          env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT)] + sys.path)})
+    assert done.returncode == 0, done.stderr[-800:]
+    assert float(done.stdout.strip().splitlines()[-1]) < 40, done.stdout
+
+
+def test_the_clipboard_watcher_looks_inside_an_autorelease_pool(watcher, monkeypatch, scratch):
+    """Every look is made on a thread of its own, which has no pool: what AppKit autoreleased (30,000 looks = 11 MB, far more
+    with a picture) was never freed. Each look runs inside `pools.pool()`."""
+    entered = []
+
+    class Counting:
+        def __enter__(self):
+            entered.append(1)
+
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(clip_tools.pools, "pool", lambda: Counting())
+    monkeypatch.setattr(clip_tools, "LITE", True)
+    monkeypatch.setattr(lite_client, "_in_lite", [True])
+    clip_tools.start_watching()
+    assert wait_for(lambda: len(entered) >= 3)
+    watcher.put("one more")
+    assert wait_for(lambda: [h["text"] for h in clip_tools.HISTORY][:1] == ["one more"])
+
+
+def test_every_new_thread_runs_in_a_pool_once_lite_has_started(monkeypatch):
+    from mint.core import pools
+    entered = []
+
+    class Counting:
+        def __enter__(self):
+            entered.append(1)
+
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(pools, "pool", lambda: Counting())
+    pools.install_thread_pools()
+    pools.install_thread_pools()                           # (twice, or after another test's Lite: still one wrapper)
+    ran = []
+    t = threading.Thread(target=lambda: ran.append(1))
+    t.start()
+    t.join()
+    assert ran == [1] and entered == [1]
+
+
+def test_png_size_comes_from_the_header():
+    assert clip_tools._png_size(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (640).to_bytes(4, "big") + (480).to_bytes(4, "big")) == "640x480"
+    assert clip_tools._png_size(b"not a png") == "?"
+
+
+def test_the_pill_and_the_clipboard_card_are_given_back_when_hidden(monkeypatch):
+    """Both windows were built once and kept for ever (~10 MB and ~30 MB of Lite's footprint): hidden for a while, they go."""
+    class Win:
+        def __init__(self, visible=False):
+            self.visible, self.closed = visible, 0
+
+        def isVisible(self):
+            return self.visible
+
+        def orderOut_(self, _):
+            self.visible = False
+
+        def close(self):
+            self.closed += 1
+    card = clipboard_window.ClipboardWindow()
+    card.panel, card.preview = Win(), Win()
+    panel = card.panel
+    card._hidden_gen = 4
+    assert card.release(3) is False and card.panel is panel, "a show() since: the old timer does nothing"
+    card.panel.visible = True
+    assert card.release(4) is False, "on screen: kept"
+    card.panel.visible = False
+    assert card.release(4) is True and card.panel is None and card.preview is None and panel.closed == 1
+    assert card.release(4) is False, "already released"
+
+    from mint.voice import dictation_live
+    view = dictation_live._View()
+    view.panel, view.xpanel, view.generation = Win(), Win(), 7
+    view.rows, view.bars = [1], [2]
+    view.visible = True
+    view._release(7)
+    assert view.panel is not None, "visible: kept"
+    view.visible = False
+    view._release(6)
+    assert view.panel is not None, "a newer dictation: kept"
+    view._release(7)
+    assert view.panel is None and view.xpanel is None and view.rows == [] and view.bars == []
+
+
+def test_importing_copilot_pulls_no_models_or_speech_engine():
+    """Mint Lite (and the worker, before a question is heard) must not load the model stack just by importing Copilot."""
+    code = ("import sys\nimport mint.tools.copilot, mint.tools.copilot_scratch\n"
+            "try:\n    import mint.ui.copilot_card\nexcept ImportError:\n    pass\n"
+            "bad = [m for m in ('google.genai', 'mint.voice.local_speech', 'mint.core.llm', 'urllib.request', 'ssl') "
+            "if m in sys.modules]\nprint(','.join(bad))")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + sys.path))
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60, env=env)
+    assert done.returncode == 0, done.stderr[-600:]
+    assert done.stdout.strip() == "", done.stdout
+
+
+def test_lite_starts_over_once_in_the_memory_saving_mode(monkeypatch):
+    from mint.app import lite
+    seen = []
+    monkeypatch.setattr(lite.os, "execve", lambda *a: seen.append(a))
+    monkeypatch.setattr(lite.sys, "orig_argv", ["/x/python3", "-m", "mint.app.lite", "--flag"])
+    monkeypatch.delenv(lite.SPARE, raising=False)
+    monkeypatch.delenv(lite.AGAIN, raising=False)
+    monkeypatch.setenv("MINT_LITE", "1")
+    lite.spare_memory()
+    [(program, argv, env)] = seen
+    assert program == sys.executable and argv == ["/x/python3", "-m", "mint.app.lite", "--flag"]
+    assert env[lite.SPARE] == "1" and env["MINT_LITE"] == "1"
+    for lost in ((), (lite.SPARE,)):                      # even if macOS took its own variable away: never twice
+        for name in (lite.SPARE, lite.AGAIN):
+            if name not in lost:
+                monkeypatch.setenv(name, env[name])
+        lite.spare_memory()
+        assert len(seen) == 1
+        assert lite.SPARE not in os.environ and lite.AGAIN not in os.environ      # its helpers start as ever
+
+
+def test_lite_goes_on_when_it_cannot_start_over(monkeypatch):
+    from mint.app import lite
+    monkeypatch.delenv(lite.SPARE, raising=False)
+    monkeypatch.delenv(lite.AGAIN, raising=False)
+    monkeypatch.setattr(lite.os, "execve", lambda *a: (_ for _ in ()).throw(OSError("no")))
+    lite.spare_memory()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
+def test_lite_really_starts_over_with_the_same_pid_and_command():
+    code = ("import os, sys\nfrom mint.app import lite\n"
+            "print(os.getpid(), sys.argv[1:], 'AGAIN' if os.environ.get(lite.AGAIN) else 'first', flush=True)\n"
+            "lite.spare_memory()\nprint('goes on', lite.SPARE in os.environ, flush=True)")
+    env = {k: v for k, v in os.environ.items() if k not in ("MallocSpaceEfficient", "MINT_LITE_AGAIN")}
+    run = subprocess.Popen([sys.executable, "-c", code, "a b"], stdout=subprocess.PIPE, text=True, cwd=ROOT, env=env)
+    out = run.communicate(timeout=60)[0].splitlines()
+    assert out == [f"{run.pid} ['a b'] first", f"{run.pid} ['a b'] AGAIN", "goes on False"]
+
+
+def test_running_lite_starts_over_before_anything_else(monkeypatch):
+    import runpy
+
+    def again(*a):
+        raise SystemExit("starts over")
+    monkeypatch.setattr(os, "execve", again)
+    monkeypatch.delenv(lite.SPARE, raising=False)
+    monkeypatch.delenv(lite.AGAIN, raising=False)
+    monkeypatch.setattr(sys, "argv", ["lite"])
+
+    def too_late(*a, **k):                                             # main()'s first step: a real Lite never starts here
+        raise AssertionError("main() came first")
+    monkeypatch.setattr(lite_client, "read_owner", too_late)
+    with pytest.raises(SystemExit, match="starts over"):
+        runpy.run_path(lite.__file__, run_name="__main__")

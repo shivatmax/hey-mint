@@ -1,0 +1,34 @@
+{
+ "name": "Writing",
+ "about": "For writing, tables and design: a focus timer, and what you copied.",
+ "order": 7,
+ "apps": [
+  "com.apple.iWork.Pages",
+  "com.apple.iWork.Numbers",
+  "com.apple.iWork.Keynote",
+  "com.microsoft.Word",
+  "com.microsoft.Excel",
+  "com.microsoft.Powerpoint",
+  "com.apple.Notes",
+  "com.apple.TextEdit",
+  "com.apple.Preview",
+  "notion.id",
+  "md.obsidian",
+  "com.linear",
+  "com.figma.Desktop",
+  "com.bohemiancoding.sketch3",
+  "com.adobe.Photoshop",
+  "com.adobe.illustrator",
+  "com.canva.CanvaDesktop"
+ ],
+ "items": [
+  {
+   "w": "timer",
+   "size": "2x1"
+  },
+  {
+   "w": "clipboard",
+   "size": "2x1"
+  }
+ ]
+}

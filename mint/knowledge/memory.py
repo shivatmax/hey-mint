@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -37,8 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-from mint.core import config
-from mint.core import untrusted
+from mint.core import config, untrusted
 from mint.knowledge.skills import has_secret
 
 log = logging.getLogger("mint.knowledge.memory")
@@ -261,19 +261,56 @@ def _section_for(group: str, text: str) -> tuple[str, str | None]:
 def _load() -> list[dict]:
     try:
         bank = json.loads(BANK.read_text())
-        bank = bank if isinstance(bank, list) else []
+        if not isinstance(bank, list):
+            raise ValueError("not a list of notes")
     except FileNotFoundError:
         return _migrate_legacy()
-    except (OSError, json.JSONDecodeError) as error:
+    except OSError as error:
         log.warning("memory bank unreadable: %s", error)
         return []
+    except ValueError as error:                  # damaged (JSON or its letters)
+        return _set_aside(error)
     if any("kind" not in b for b in bank):
         bank = _upgrade_file(bank)
     return bank
 
 
+def _set_aside(error) -> list[dict]:
+    """A damaged bank.json is kept beside itself (the next save would write over it) and the newest backup that
+    reads takes its place."""
+    with _lock:
+        try:
+            bank = json.loads(BANK.read_text())
+            if isinstance(bank, list):           # another reader saw the same damage and has put it right
+                return bank
+        except (OSError, ValueError):
+            pass
+        stamp = f"bank.json.broken-{time.strftime('%Y%m%d-%H%M%S')}"
+        kept = next(p for n in itertools.count() if not (p := BANK.with_name(stamp + (f"-{n}" if n else ""))).exists())
+        log.warning("memory bank damaged (%s); kept as %s", error, kept.name)
+        try:
+            os.replace(BANK, kept)
+        except OSError:
+            return []
+        for backup in sorted(_p("backups").glob("bank-*.json"), reverse=True):
+            try:
+                bank = json.loads(backup.read_text())
+                if not isinstance(bank, list):
+                    continue
+                BANK.write_text(backup.read_text())
+                os.chmod(BANK, 0o600)
+            except (OSError, ValueError):
+                continue
+            log.warning("memory bank restored from %s", backup.name)
+            return bank
+        return []
+
+
 def _save(bank: list[dict]) -> None:
     BANK.parent.mkdir(parents=True, exist_ok=True)
+    if BANK.exists():
+        with BANK.open("rb"):        # what can't be read was not loaded: raise instead of writing over it
+            pass
     tmp = BANK.with_suffix(".tmp")
     tmp.write_text(json.dumps(bank, indent=1, ensure_ascii=False))
     os.chmod(tmp, 0o600)
@@ -1314,6 +1351,8 @@ def clear() -> None:
             except OSError:
                 pass
         shutil.rmtree(_p("backups"), ignore_errors=True)
+        for copy in BANK.parent.glob("bank.json.*"):          # kept from before an upgrade, or damaged
+            copy.unlink(missing_ok=True)
         try:
             LEGACY.unlink()
         except OSError:

@@ -83,6 +83,7 @@ STALE = 600                 # a message older than this (the Mac was asleep) is 
 QUIET_END = 90              # after Mint's reply, this long with nothing more ends the request
 SILENT_END = 240            # no event at all for this long: give up mirroring
 LONGEST = 30 * 60           # a request mirrored for this long is closed
+WORK_CAP = 5 * 60           # a tool with no end after this long is not waited for
 MAX_FILE = 20 * 1024 * 1024    # the most a bot may download (getFile)
 MAX_UPLOAD = 50 * 1024 * 1024  # the most a bot may send (sendDocument)
 MAX_FILES = 5
@@ -171,7 +172,7 @@ LOCKED_NOTE = ("🔒 The Mac's screen is locked: clicking, typing and apps on sc
 
 # Tools that are bookkeeping, not steps the user would recognise.
 _QUIET = {"plan_task", "step_done", "task", "express", "move_orb", "show_chat", "memory_used", "skill_result",
-          "find_skill", "show_card", "clear_marks"}
+          "find_skill", "show_card", "draw_card", "clear_marks"}
 
 # Read-only from Telegram: the words that mean a send, a delete or a purchase.
 _RO_WORDS = re.compile(
@@ -314,9 +315,11 @@ class SessionHost:
         mint = self.mint
         if mint is None:
             return {"running": False}
+        from mint.core import prefs
         facts = {"running": getattr(mint, "loop", None) is not None,
                  "connected": getattr(mint, "session", None) is not None,
                  "asleep": bool(getattr(mint, "asleep", False)), "paused": bool(getattr(mint, "paused", False)),
+                 "voice_off": not prefs.voice(),
                  "busy": bool(getattr(mint, "_busy", False))}
         task = getattr(mint, "task", None)
         if task:
@@ -360,8 +363,10 @@ class Request:
         self.frame = 0                      # the spinner turns one frame per edit
         self.last_edit = 0.0
         self.finished = ""
+        self.running = 0                    # tools started and not yet ended
 
     def start_tool(self, name: str, args: dict) -> None:
+        self.running += 1
         if name == "plan_task":
             self.plan_goal = str(args.get("goal", ""))[:80]
             self.plan = [[str(s)[:80], "·"] for s in (args.get("steps") or []) if str(s).strip()][:12]
@@ -376,6 +381,7 @@ class Request:
         self.dirty = True
 
     def end_tool(self, name: str, args: dict, result: str) -> None:
+        self.running = max(0, self.running - 1)     # a refused tool ends without having started
         self.results.append(result)
         if name == "step_done":
             number = str(args.get("step", "")).strip().rstrip(".")
@@ -1167,7 +1173,7 @@ class Bridge:
         if not facts.get("running"):
             lines = ["🧠 <b>Mint isn't running.</b>"]
         else:
-            mood = ("paused (microphone off)" if facts.get("paused") else "asleep" if facts.get("asleep")
+            mood = ("ready (voice is off)" if facts.get("voice_off") else "paused (microphone off)" if facts.get("paused") else "asleep" if facts.get("asleep")
                     else "awake")
             lines = [f"🧠 <b>Mint is {mood}</b>" + ("" if facts.get("connected") else ", reconnecting to Gemini") + "."]
             state, note = self.state_now
@@ -1213,7 +1219,10 @@ class Bridge:
         self.html(text, markup=markup)
 
     def _clipboard_card(self):
+        from mint.core import parts
         from mint.tools import clipboard as clip_tools
+        if not parts.on("clipboard"):
+            return f"📋 <b>Clipboard</b>\n{parts.off_words('clipboard')}", None
         clip_tools._load()
         rows = list(clip_tools.HISTORY[:8])
         if not rows:
@@ -1623,9 +1632,10 @@ class Bridge:
         count = max(1, min(int(arg), 5)) if str(arg).strip().isdigit() else 1
         found: list[tuple[Path, str, float]] = []
         try:
+            from mint.core import parts
             from mint.tools import clipboard as clip_tools
             clip_tools._load()
-            for h in clip_tools.HISTORY:
+            for h in clip_tools.HISTORY if parts.on("clipboard") else ():      # (off: it doesn't know the newest)
                 if h.get("source") != "screenshot" or h.get("kind") != "image":
                     continue
                 file = Path(str(h["file"])) if h.get("file") else None
@@ -1960,9 +1970,11 @@ class Bridge:
         now = time.monotonic()
         if request.scan_until > now:
             self._scan_cards(request)
-        if request.last_reply and now - max(request.last_reply, request.last_event) > QUIET_END:
+        # A running tool is not the end of the request (and its read-only rule still holds).
+        working = request.running and now - request.last_event <= WORK_CAP
+        if not working and request.last_reply and now - max(request.last_reply, request.last_event) > QUIET_END:
             self.finish(request, "quiet")
-        elif now - request.last_event > SILENT_END or now - request.started > LONGEST:
+        elif (not working and now - request.last_event > SILENT_END) or now - request.started > LONGEST:
             self.finish(request, "quiet")
         else:
             if now - self.typing_at >= TYPING_EVERY:
@@ -2488,6 +2500,7 @@ def _draw_card(kind: str, data: dict) -> bytes | None:
     first (backgrounds, stripes, chips), then the views (text, symbols) on top, at 2x."""
     import AppKit
     import Quartz
+
     from mint.ui import island as isl
     AppKit.NSApplication.sharedApplication()     # already there in Mint; a script needs it for windows
     scene = isl.ScheduleCard(data) if kind == "schedule" else isl.InfoCard(data)
@@ -2566,7 +2579,7 @@ def _secret(text: str) -> bool:
 
 
 def _looks_failed(result: str) -> bool:
-    from mint.app.session import own_result               # not the how-to notes Mint appended (they say "failed")
+    from mint.app.session import own_result  # not the how-to notes Mint appended (they say "failed")
     lowered = own_result(result).lower()
     return lowered.startswith(("not done", "not run", "failed")) or any(
         mark in lowered[:200] for mark in ("could not", "cannot", "failed", "not allowed", "timed out",
@@ -2814,7 +2827,7 @@ def send_guard(name: str, args: dict, request: str) -> str:
         target = str(args.get("target") or args.get("name") or args.get("text") or "").strip().lower()
         if not target or _SENDISH.search(target):
             why = f"a blind click in {front} could press Send"
-    elif name in ("click_text", "ui_act") and _messaging(front):
+    elif name in ("click_text", "ui_act") and action != "show" and _messaging(front):
         target = str(args.get("text") or args.get("target") or args.get("name") or "").strip().lower()
         if target in ("send", "send message", "reply", "post"):
             why = f"clicking {target} in {front} sends a message"
@@ -2863,9 +2876,9 @@ def to_pcm(audio: bytes, suffix: str = ".oga") -> bytes:
 def transcribe(audio: bytes, suffix: str = ".oga") -> str:
     """Word for word, through the same fast Gemini models dictation hears with. '' when nothing was said."""
     from google.genai import types
+
+    from mint.core import llm, prefs
     from mint.voice import dictation
-    from mint.core import llm
-    from mint.core import prefs
     pcm = to_pcm(audio, suffix)
     if not dictation._spoken(pcm):
         return ""

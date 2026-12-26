@@ -65,6 +65,38 @@ def test_duplicate_ids_ignored_and_unknown_kind_is_need():
     assert next(a for a in st.alerts if a.id == "b").kind == "need"
 
 
+def test_every_alert_waits_during_a_film():
+    st = NotchState()
+    st.hush(True, 0.0)
+    st.alert("n", "need", 1.0, session="s")
+    st.alert("d", "done", 2.0)
+    st.pointer(False, 3.0, (10, 10))
+    st.pointer(False, 4.0, (90, 90))                    # the mouse moves: it is still the film
+    assert st.shown() is None and st.queued() == 0 and not st.derive(4.0)["open"]
+    st.click(5.0)
+    assert st.shown().id == "n" and st.queued() == 1    # opened: there they are
+    st.click(6.0)
+    assert st.shown() is None
+    st.hush(False, 7.0)
+    assert st.shown().id == "n"                         # the film is over
+    st.resolve(8.0, id="n")
+    assert st.shown().id == "d" and st.shown().shown_at == 8.0
+
+
+def test_a_long_film_makes_nothing_too_old():
+    st = NotchState()
+    st.alert("old", "done", 0.0)
+    st.idle(500)
+    st.hush(True, 600.0)
+    st.alert("d", "done", 700.0)
+    st.tick(8000.0)
+    assert len(st.alerts) == 2 and st.next_wake(8000.0) == math.inf
+    st.hush(False, 8000.0)
+    st.idle(0)
+    st.tick(8000.0)
+    assert [a.at for a in st.alerts] == [7400.0, 8000.0] and st.shown().id == "old"
+
+
 def test_news_waits_while_away_and_goes_stale():
     st = NotchState()
     st.idle(200)

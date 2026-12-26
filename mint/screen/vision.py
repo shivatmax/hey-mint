@@ -10,10 +10,11 @@ tree, which is cheaper and more precise for acting on controls.
 from __future__ import annotations
 
 import base64
+import io
 import logging
 import os
-import io
 import re
+from pathlib import Path
 
 # mss and PIL load on the first look at the screen (~11 MB, not needed until then), not at start-up.
 
@@ -140,14 +141,9 @@ def grab_screen(display: int = 0) -> dict[str, str]:
     _check_not_blank(image)
     buffer = io.BytesIO()
     image.save(buffer, format="jpeg", quality=80)
-    # Keep the last one for diagnosis ("what did Mint actually see?"). Without
-    # Screen Recording permission macOS returns only the wallpaper, which this
-    # makes obvious at a glance.
+    # No picture of the screen stays on disk; an earlier version kept the last one here.
     try:
-        from pathlib import Path
-        folder = Path.home() / "Library" / "Logs" / "Mint"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "last_look.jpg").write_bytes(buffer.getvalue())
+        (Path.home() / "Library" / "Logs" / "Mint" / "last_look.jpg").unlink(missing_ok=True)
     except OSError:
         pass
     return {
@@ -247,8 +243,8 @@ def drag(from_target: str = "", to_target: str = "", from_x=None, from_y=None, t
     import time
 
     from mint.app import control
-    from mint.tools import fastinput
     from mint.screen import ground
+    from mint.tools import fastinput
     from mint.ui.effects import fx
 
     if not fastinput.has_accessibility():
@@ -277,6 +273,8 @@ def drag(from_target: str = "", to_target: str = "", from_x=None, from_y=None, t
     if control.stopped():
         return "STOPPED by the user before dragging; nothing was moved."
     route = ground.mouse_drag(start[0], start[1], end[0], end[1], seconds)
+    if route == "cancelled":
+        return f"STOPPED by the user on the way: '{a}' was let go where it was, nothing was dropped on '{b}'."
     how = ("with Mint's own pointer (the user's cursor did not move; the window changed)" if route ==
            "background_pointer" else "with the real pointer (foreground), and put the pointer back")
     return (f"Dragged '{a}' to '{b}' {how}. Not verified: look or read_window to check it landed where it "
@@ -288,8 +286,7 @@ def _box_in_front_window(target: str):
     window alone (ground.box_by_vision), snapped to the words read inside it. -> a screen point or None."""
     import AppKit
 
-    from mint.screen import ground
-    from mint.screen import ocr
+    from mint.screen import ground, ocr
     try:
         front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         window = ocr._front_window()
@@ -338,8 +335,7 @@ def find_target(target: str, pointed: tuple | None = None):
     screenshot and window, so the same description clicks the same place. -> choose.Located or None."""
     import AppKit
 
-    from mint.screen import choose
-    from mint.screen import ground
+    from mint.screen import choose, ground
     pid = None
     try:
         pid = ground.owner_at(*pointed) if pointed else None
@@ -457,9 +453,7 @@ def click_at(x: float | None = None, y: float | None = None, button: str = "left
 
     # An accessibility press on the control at the point first: no cursor, and the app may stay in
     # the background. The real pointer for everything else (canvases, Chromium, double clicks).
-    from mint.screen import axkit
-    from mint.screen import effect
-    from mint.screen import ground
+    from mint.screen import axkit, effect, ground
     windows_before = effect.window_snapshot()
     owner = ground.owner_at(px, py)
     pressed, evidence = None, []

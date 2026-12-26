@@ -1,0 +1,54 @@
+{
+  "id": "compress",
+  "name": "Mint Compress",
+  "version": "1.0.2",
+  "api": 1,
+  "mint": "1.7.0",
+  "macos": "14.2",
+  "about": "Make files small, open any zip",
+  "text": "Pick files in Finder and press the shortcut: they become one small zip or 7z. Pick a zip, 7z or rar and it opens. Photos and videos hardly shrink in an archive, so it can also pack lighter copies of them.",
+  "privacy": "The shortcut asks Finder which files you picked, so macOS asks you once if Mint may. Everything happens on your Mac: nothing is sent anywhere, and passwords are never saved.",
+  "words": "compress zip unzip 7z rar archive extract unpack smaller shrink pack password split parts keka tar gz",
+  "features": [
+    "Zip that opens everywhere, 7z for the smallest file",
+    "A password on a zip (AES-256)",
+    "Lighter copies of photos and videos",
+    "In parts of 10 MB or more, when one file is too big",
+    "Opens zip, 7z, rar, tar, gz, bz2, xz, cab and lha",
+    "Leaves out what only a Mac needs, like .DS_Store"
+  ],
+  "kind": "files",
+  "symbol": "doc.zipper",
+  "tint": "#2FA9C9",
+  "author": "Hey Mint",
+  "needs": [],
+  "run": "MintCompress",
+  "commands": [
+    {"key": "go", "title": "Compress or open what is picked in Finder"},
+    {"key": "now", "title": "Compress it at once, without asking"},
+    {"key": "window", "title": "Show the window to drop files on"}
+  ],
+  "widget": [
+    {"command": "go", "title": "Compress", "symbol": "doc.zipper"},
+    {"command": "now", "title": "At once", "symbol": "bolt.fill"},
+    {"command": "window", "title": "Drop files", "symbol": "tray.and.arrow.down.fill"}
+  ],
+  "settings": [
+    {"title": "Shortcuts", "note": "They work on the files that are picked in Finder. The first time, macOS asks if Mint may look at Finder.", "rows": [
+      {"key": "keys_go", "type": "shortcut", "title": "Compress, or open", "command": "go", "default": "ctrl+option+z"},
+      {"key": "keys_now", "type": "shortcut", "title": "Compress without asking", "command": "now", "default": ""},
+      {"key": "keys_window", "type": "shortcut", "title": "The window to drop files on", "command": "window", "default": ""}
+    ]},
+    {"title": "Compress", "rows": [
+      {"key": "kind", "type": "choice", "title": "Start with", "default": "zip", "options": [["zip", "Zip, opens everywhere"], ["7z", "7z, smallest"]]},
+      {"key": "clean", "type": "switch", "title": "Leave out what only a Mac needs", "hint": "Hidden files such as .DS_Store, which confuse people on Windows.", "default": true},
+      {"key": "more", "type": "switch", "title": "Also offer tar.gz and tar.xz", "default": false}
+    ]},
+    {"title": "Afterwards", "rows": [
+      {"key": "save", "type": "choice", "title": "Save it", "default": "beside", "options": [["beside", "Beside the files"], ["downloads", "In Downloads"]]},
+      {"key": "show", "type": "switch", "title": "Show it in Finder", "default": false},
+      {"key": "trash_files", "type": "switch", "title": "Put compressed files in the Trash", "hint": "Only after the archive was read back and is whole. Never when lighter copies were packed.", "default": false},
+      {"key": "trash_archives", "type": "switch", "title": "Put opened archives in the Trash", "default": false}
+    ]}
+  ]
+}

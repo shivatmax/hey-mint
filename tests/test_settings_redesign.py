@@ -257,9 +257,9 @@ def test_every_page_builds_in_light_and_dark(fresh_prefs, monkeypatch, agy, them
     assert not broken
 
 
-def test_page_order_puts_ai_second_and_meetings_has_its_own_page():
+def test_page_order_puts_the_notch_and_ai_first_and_meetings_has_its_own_page():
     keys = [k for k, _, _ in settings_window.PAGES]
-    assert keys[:2] == ["general", "models"]
+    assert keys[:3] == ["general", "notch", "models"]
     assert dict((k, t) for k, t, _ in settings_window.PAGES)["models"] == "AI models & agents"
     assert "meetings" in keys and keys.index("meetings") > keys.index("connectors")
     assert len(keys) == len(set(keys))
@@ -570,6 +570,11 @@ def test_search_finds_the_page(query, page):
     assert found and found[0][0] == page, found[:3]
 
 
+@pytest.mark.parametrize("query", ["microphone sensitivity", "mic wake word", "microphone phrase", "mic lock", "listening"])
+def test_the_voice_page_is_still_found_by_its_old_name(query):
+    assert settings_window.search(query)[0][0] == "voice"
+
+
 def test_search_with_nothing_typed_finds_nothing():
     assert settings_window.search("") == [] and settings_window.search("   ") == []
 
@@ -582,7 +587,7 @@ def test_sidebar_search_lists_results_and_opens_one(fresh_prefs, monkeypatch, ag
     win.show("general")
     try:
         groups = [v for v in win._sidebar_items.subviews() if isinstance(v, settings_window._SettingsSideItem)]
-        assert len(groups) == len(settings_window.PAGES)
+        assert len(groups) == 1 + len(settings_window.SIDE_ROWS)
         win._search_field.setStringValue_("wake")
         win._searched(win._search_field)
         found = [v for v in win._sidebar_items.subviews() if isinstance(v, settings_window._SettingsSideItem)]
@@ -591,7 +596,7 @@ def test_sidebar_search_lists_results_and_opens_one(fresh_prefs, monkeypatch, ag
         found[0].mouseDown_(None)
         assert win.page_key == "voice" and str(win._search_field.stringValue()) == ""
         assert len([v for v in win._sidebar_items.subviews()
-                    if isinstance(v, settings_window._SettingsSideItem)]) == len(settings_window.PAGES)
+                    if isinstance(v, settings_window._SettingsSideItem)]) == 1 + len(settings_window.SIDE_ROWS)
     finally:
         win.window.close()
 
@@ -627,9 +632,9 @@ def test_a_stalled_screen_probe_never_holds_general_or_permissions(fresh_prefs, 
             started = time.monotonic()
             doc = win._build_page(_column(), 520).doc
             assert time.monotonic() - started < 1.0, key
-            if key == "storage":                       # a skeleton, or the rows already (the read is quick now)
+            if key == "storage":                       # a skeleton, or rows that say Checking…, or all of them already (the read is quick now)
                 assert any(isinstance(v, settings_window._SettingsSkeleton) for v in _views(doc)) or \
-                    "Screen Recording ✓" in _texts(doc)
+                    {"Screen Recording ✓", "Checking…"} & set(_texts(doc))
             for job in list(win._jobs.values()):
                 assert job["done"].wait(4.0), f"{key}: a permissions read waited on the screen probe"
             words = _texts(win._build_page(_column(), 520).doc)
@@ -657,7 +662,7 @@ def test_one_slow_permission_kind_does_not_hold_the_others(monkeypatch):
     snap = permissions.snapshot()
     release.set()
     assert time.monotonic() - started < 1.0
-    assert snap["microphone"] == "allowed" and snap["automation"] in ("ask", "allowed", "denied")
+    assert snap["microphone"] == "allowed" and snap["automation"] in ("ask", "allowed", "denied", "checking")
 
 
 def test_raw_files_live_in_the_advanced_sheet_only(fresh_prefs, monkeypatch):
@@ -710,6 +715,7 @@ def test_a_failed_read_in_a_sheet_says_so_and_does_not_poll(fresh_prefs, monkeyp
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_plans", broken)
     monkeypatch.setattr(settings_window.AppHelper, "callLater", lambda *a: later.append(a))
     monkeypatch.setattr(settings_window.AppHelper, "callAfter", lambda fn, *a: None)
+    monkeypatch.setattr(settings_window, "LOAD_WAIT", 30)     # the read is in before the sheet draws, on a busy Mac too
     win = _window()
     sheet = settings_models.open_plan_sheet(win, "claude", present=False)
     for job in win._jobs.values():
@@ -993,23 +999,41 @@ def test_slow_parts_of_one_page_share_one_wait_not_one_each(fresh_prefs, monkeyp
     for key in ("plans", "coding"):
         monkeypatch.setattr(settings_window.SettingsWindow, f"_facts_{key}", slow)
     monkeypatch.setattr(settings_window, "LOAD_WAIT", 0.2)
+    # Time moves only when the main thread waits, so how long this Mac takes to draw the page does not count.
+    now, waited = [1000.0], []
+
+    class Clock:
+        def monotonic(self):
+            return now[0]
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+    monkeypatch.setattr(settings_window, "time", Clock())
+    start_read = settings_window.SettingsWindow._start_read
+
+    def timed_read(self, key, reader):
+        job = start_read(self, key, reader)
+        if key in ("plans", "coding"):
+            def wait(timeout=None):
+                waited.append(timeout)
+                now[0] += timeout
+                return False
+        else:
+            real = job["done"].wait
+
+            def wait(timeout=None):
+                return real(30)                      # the quick part: there, however busy this Mac is
+        job["done"].wait = wait
+        return job
+    monkeypatch.setattr(settings_window.SettingsWindow, "_start_read", timed_read)
     win = _window()
     win.page_key = "models"
-    started = time.monotonic()
     try:
         win._build_page(_column(), 520)
-        took = time.monotonic() - started
         # outside a build (a sheet opening) a read gets its own full wait again
         assert win._wait_left() == 0.2
     finally:
         release.set()
-    # The page's own drawing time on this machine (a CI runner is several times slower than a Mac): the same
-    # build once the slow parts answer at once.
-    base = _window()
-    base.page_key = "models"
-    started = time.monotonic()
-    base._build_page(_column(), 520)
-    waited = took - (time.monotonic() - started)
-    # one shared wait is 0.2 s, one wait each would be 0.4 s: the line between, with room for a slow runner
-    assert waited < 0.33, f"two slow parts blocked the main thread for {waited:.2f} s (one wait is 0.2 s)"
-    assert took >= 0.15, "the first slow part is still given its wait"
+    assert len(waited) >= 2, "both slow parts were read by this build"
+    # one shared wait is 0.2 s, one wait each would be 0.4 s
+    assert abs(sum(waited) - 0.2) < 1e-6, f"the slow parts blocked the main thread for {waited} s (0.2 s in all)"

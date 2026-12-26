@@ -46,7 +46,7 @@ USAGE = {"rows": [{"model": "gemini-test", "requests": 3, "input": 120, "output"
 # --- every page reads its facts off the main thread -------------------------------------------------
 
 def test_every_page_reads_off_the_main_thread():
-    pure = {"shortcuts", "looks", "meetings"}   # prefs and key names only
+    pure = {"shortcuts", "looks", "notch", "meetings", "mint_apps"}   # prefs and key names only
     for key, _, _ in settings_window.PAGES:
         builder = getattr(settings_window.SettingsWindow, f"_page_{key}")
         assert list(inspect.signature(builder).parameters)[1:] == ["page", "facts"], key
@@ -56,7 +56,8 @@ def test_every_page_reads_off_the_main_thread():
 BLOCKING = ("subprocess.", "shortcut_library.installed(", "user_shortcuts(", "connectors.snapshot(",
             "usage.totals(", "usage.daily(", "updater.info(", "updater.install(", "telegram.status(",
             "telegram.unpair(", "audio_devices.", "skillbook.all_skills(", "membank.blocks(", "registry.load(",
-            "catalog.settings(", "gemini_keys.status(", "active_phrases(", "voices.catalog(", "starts_at_login(")
+            "catalog.settings(", "gemini_keys.status(", "active_phrases(", "voices.catalog(", "starts_at_login(",
+            "switches.available(")
 
 
 @pytest.mark.parametrize("source", [
@@ -174,7 +175,7 @@ def test_merged_pages_keep_their_old_keys():
     (settings_page="apple_shortcuts") still land there."""
     keys = [key for key, _, _ in settings_window.PAGES]
     assert not {"audio", "apple_shortcuts"} & set(keys)
-    assert dict((k, t) for k, t, _ in settings_window.PAGES)["voice"] == "Microphone & voice"
+    assert dict((k, t) for k, t, _ in settings_window.PAGES)["voice"] == "Voice"
     assert dict((k, t) for k, t, _ in settings_window.PAGES)["accounts"] == "Accounts"
     assert dict((k, t) for k, t, _ in settings_window.PAGES)["connectors"] == "Connectors"
     assert dict((k, t) for k, t, _ in settings_window.PAGES)["storage"] == "Permissions & Privacy"
@@ -214,7 +215,7 @@ def test_advanced_rows_show_only_when_asked(fresh_prefs, monkeypatch):
     win = _window()
     for key, technical in (("general", "Ask before deleting or changing"), ("voice", "Echo cancellation")):
         win.page_key = key
-        words = _texts(win._build_page(_column(), 480).doc)
+        words = _texts(_built(win).doc)
         assert technical not in words, key
         assert "Show advanced settings" not in words          # since 6 Dec: the switch at the top only
         assert any(w.startswith("More ") for w in words), key  # the rare rows sit behind a More… row

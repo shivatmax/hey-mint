@@ -27,7 +27,9 @@ the voice path. Without SQLite FTS5, journal.py falls back to reading the files.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import functools
 import json
 import logging
 import math
@@ -156,6 +158,29 @@ def match_query(words: list[str], any_word: bool = False, prefix: bool = True) -
 
 # --- the index ---------------------------------------------------------------------------------------
 
+def damaged(error: Exception) -> bool:
+    """The file itself is broken (never "locked" or "disk full")."""
+    code = getattr(error, "sqlite_errorcode", None) or 0
+    return code & 0xff in (11, 26) or any(words in str(error) for words in ("not a database", "malformed"))
+
+
+def _rebuilding(read):
+    """Damage may show only in the middle of a query: build the index again (it only copies the history
+    files) and read once more."""
+    @functools.wraps(read)
+    def run(self, *args, **kwargs):
+        try:
+            return read(self, *args, **kwargs)
+        except sqlite3.DatabaseError as error:
+            if not damaged(error):
+                raise
+            log.warning("history index damaged (%s); building it again", str(error)[:120])
+            self.drop()
+            self._ingest()
+            return read(self, *args, **kwargs)
+    return run
+
+
 class HistoryIndex:
     def __init__(self, db: Path, history: Path, archive: Path, io_lock=None) -> None:
         self.db = Path(db)
@@ -175,6 +200,11 @@ class HistoryIndex:
         conn = sqlite3.connect(self.db, timeout=10, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         if not self.ready:
+            try:
+                conn.execute("PRAGMA schema_version")          # a damaged file says so here
+            except sqlite3.DatabaseError:
+                conn.close()
+                raise
             try:
                 os.chmod(self.db, 0o600)
                 conn.execute("PRAGMA journal_mode=WAL")
@@ -250,8 +280,28 @@ class HistoryIndex:
         tail = self._read(files, max(0, done - TAIL), done)
         return tail.hex() == state.get("tail", "")
 
+    def drop(self) -> None:
+        """Delete the index file: it is built again from the history."""
+        with self._lock:
+            for path in self.db.parent.glob(self.db.name + "*"):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            self.ready = False
+
     def ingest(self) -> int:
         """Index what was added since the last time. Returns the number of new rows."""
+        try:
+            return self._ingest()
+        except sqlite3.DatabaseError as error:
+            if not damaged(error):
+                raise
+            log.warning("history index damaged (%s); building it again", str(error)[:120])
+            self.drop()
+            return self._ingest()
+
+    def _ingest(self) -> int:
         with self._lock:
             conn = self._connect()
             try:
@@ -287,7 +337,8 @@ class HistoryIndex:
                 conn.commit()
                 return added
             except Exception:
-                conn.rollback()
+                with contextlib.suppress(sqlite3.Error):
+                    conn.rollback()
                 raise
             finally:
                 conn.close()
@@ -345,6 +396,7 @@ class HistoryIndex:
     def _bounds(start: dt.datetime | None, end: dt.datetime | None) -> tuple[int, int]:
         return (int(start.timestamp()) if start else 0, int(end.timestamp()) if end else 2 ** 40)
 
+    @_rebuilding
     def between(self, start: dt.datetime | None = None, end: dt.datetime | None = None) -> list[Row]:
         """Every row in the time range, oldest first."""
         a, b = self._bounds(start, end)
@@ -355,6 +407,7 @@ class HistoryIndex:
         finally:
             conn.close()
 
+    @_rebuilding
     def size(self, start: dt.datetime | None = None, end: dt.datetime | None = None) -> tuple[int, int]:
         """(rows, characters) in the time range."""
         a, b = self._bounds(start, end)
@@ -366,6 +419,7 @@ class HistoryIndex:
         finally:
             conn.close()
 
+    @_rebuilding
     def around(self, row_id: int, before: int = 10, after: int = 10, same_conversation: bool = True) -> list[Row]:
         """The lines around one row (the scroll), oldest first."""
         conn = self._connect()
@@ -393,6 +447,7 @@ class HistoryIndex:
             return []
         return [Row(r["id"], r["ts"], r["role"], r["text"], r["conv"], -float(r["rank"])) for r in rows]
 
+    @_rebuilding
     def search(self, question: str, start: dt.datetime | None = None, end: dt.datetime | None = None,
                limit: int = 60, now: float | None = None) -> tuple[list[Row], str, list[str]]:
         """Ranked hits (best first, the same text only once), how they were found, the terms."""
@@ -456,6 +511,7 @@ class HistoryIndex:
                 break
         return found
 
+    @_rebuilding
     def stats(self) -> dict:
         conn = self._connect()
         try:
@@ -503,7 +559,13 @@ def get(history: Path | None = None) -> HistoryIndex | None:
                 return None
             except (sqlite3.Error, OSError) as error:
                 log.warning("history index unavailable: %s", str(error)[:160])
-                return None
+                if not damaged(error):
+                    return None
+                try:                                   # it only copies history.jsonl: build it again
+                    index.drop()
+                    index._connect().close()
+                except (Unavailable, sqlite3.Error, OSError):
+                    return None
             _indexes[history] = index
         return index
 
@@ -511,15 +573,8 @@ def get(history: Path | None = None) -> HistoryIndex | None:
 def reset(history: Path | None = None) -> None:
     """Forget a broken index file: it is built again from the history on next use."""
     index = get(history)
-    if index is None:
-        return
-    with index._lock:
-        for path in index.db.parent.glob(index.db.name + "*"):
-            try:
-                path.unlink()
-            except OSError:
-                pass
-        index.ready = False
+    if index is not None:
+        index.drop()
 
 
 def ingest_later(delay: float = 0.0) -> None:
@@ -536,12 +591,7 @@ def ingest_later(delay: float = 0.0) -> None:
             if index is None:
                 return
             started = time.monotonic()
-            try:
-                added = index.ingest()
-            except sqlite3.DatabaseError as error:
-                log.warning("history index broken (%s); building it again", str(error)[:120])
-                reset()
-                added = index.ingest()
+            added = index.ingest()
             if added:
                 log.info("history index: %d new lines in %.0f ms", added, (time.monotonic() - started) * 1000)
         except Exception as error:

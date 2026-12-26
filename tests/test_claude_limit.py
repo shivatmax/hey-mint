@@ -266,15 +266,25 @@ def test_a_whole_1_0_utilization_is_a_full_window_not_one_percent(signed_in):
     assert "100%" in claude_plan.limited(background=True)
 
 
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _day_after_tomorrow() -> int:
+    """A weekday 2 days ahead: "resets <day> 9am" is then always more than an hour away (a fixed "Mon 9am" was 54
+    minutes away on a Monday at 08:06 and the test failed by the clock, not by the code)."""
+    return (time.localtime().tm_wday + 2) % 7
+
+
 def test_a_limit_text_that_names_a_day_backs_off_an_hour_at_least():
-    claude_plan._classify("You've hit your weekly limit · resets Mon 9am", bench=True)
+    claude_plan._classify(f"You've hit your weekly limit · resets {_DAYS[_day_after_tomorrow()]} 9am", bench=True)
     assert claude_plan.limit_state()["until"] - time.time() >= 3600 - 2
 
 
 def test_a_limit_text_with_a_weekday_and_time_benches_until_that_day():
-    claude_plan._classify("You've hit your weekly limit · resets Mon 9am", bench=True)
+    day = _day_after_tomorrow()
+    claude_plan._classify(f"You've hit your weekly limit · resets {_DAYS[day]} 9am", bench=True)
     until = time.localtime(claude_plan.limit_state()["until"])
-    assert (until.tm_wday, until.tm_hour) == (0, 9)
+    assert (until.tm_wday, until.tm_hour) == (day, 9)
     assert 0 < claude_plan.limit_state()["until"] - time.time() <= 7 * 86400 + 3600
 
 
@@ -518,8 +528,9 @@ def test_a_notice_waits_behind_every_other_card():
     except ImportError:
         from mint import island as isl
     others = [c.priority for c in vars(isl).values() if isinstance(c, type) and issubclass(c, isl.Scene)
-              and c is not isl.NoticeCard and isinstance(getattr(c, "priority", 0), int) and c.priority > 0]
+              and c not in (isl.NoticeCard, isl.StarScene) and isinstance(getattr(c, "priority", 0), int) and c.priority > 0]
     assert isl.NoticeCard.priority < min(others + [25])         # 25: a tracker that just started (set per frame)
+    assert isl.StarScene.priority < isl.NoticeCard.priority     # (the ask for a star never covers a notice)
 
 
 def test_a_notice_waits_unseen_behind_a_recording_and_then_shows_its_time(monkeypatch):

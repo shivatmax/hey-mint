@@ -60,6 +60,16 @@ def _show(value) -> str:
     return text
 
 
+def _ungroup(text: str) -> str:
+    """Take out thousands commas ("1,200", "1,20,000"). In a function call a comma may part two numbers instead:
+    "min(5,100)" is two, "sum(1,200, 500)" (which puts a space after the real ones) is 1200 and 500."""
+    if not re.search(r"\b(round|abs|min|max|sum)\s*\(", text):
+        return re.sub(r"(?<=\d),(?=\d)", "", text)
+    if ", " not in text:
+        return text
+    return re.sub(r"(?<=\d),(?=\d{3}\b|\d\d,)", "", text)
+
+
 def calculate(args: dict) -> str:
     numbers = args.get("numbers")
     expression = str(args.get("expression") or "").strip()
@@ -73,7 +83,7 @@ def calculate(args: dict) -> str:
                     f"min {_show(min(values))}, max {_show(max(values))}.")
         if not expression:
             return "FAILED: give `expression` or `numbers`."
-        text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", expression).replace("$", "").replace("€", "").replace("£", "")
+        text = _ungroup(expression).replace("$", "").replace("€", "").replace("£", "")
         text = text.replace("×", "*").replace("÷", "/").replace("^", "**")
         return f"{expression} = {_show(_eval(ast.parse(text, mode='eval')))}"
     except (ValueError, SyntaxError, ZeroDivisionError, InvalidOperation, TypeError) as error:

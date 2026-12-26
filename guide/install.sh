@@ -52,12 +52,23 @@ if (( major < 14 || (major == 14 && ${minor:-0} < 2) )); then die "it needs macO
 
 say "Installing $NAME"
 WORK="$(mktemp -d)"
-MOUNT=""
+MOUNT="" STAGE="" OLD="" DEST=""
+there() { [[ -e "$1" || -L "$1" ]]; }        # also a link whose app is gone (an unplugged drive)
 cleanup() {
+  trap '' INT TERM HUP QUIT                    # closing the window now must not leave half of it behind
+  # Stopped between the two moves below: the old app goes back.
+  if [[ -n "$OLD" ]] && there "$OLD" && ! there "$DEST" && ! mv "$OLD" "$DEST"; then
+    note "Your old copy is safe in $OLD: move it back to $DEST."
+    STAGE=""
+  fi
   [[ -n "$MOUNT" ]] && hdiutil detach "$MOUNT" -quiet -force >/dev/null 2>&1 || true
+  if [[ -n "$STAGE" ]] && ! rm -rf "$STAGE" 2>/dev/null; then
+    note "A leftover copy couldn't be removed. You can delete this folder: $STAGE"
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+trap 'exit 131' QUIT
 
 # --- where the app comes from -------------------------------------------------------------------------
 # Always the newest release. Run from a downloaded DMG ("Install Hey Mint.command"), the app beside the script is
@@ -132,6 +143,19 @@ fi
 mkdir -p "$DEST_DIR"
 DEST="$DEST_DIR/$NAME.app"
 
+# The new app is copied next to the old one and checked there. The old one is touched only once the new one is good:
+# a full disk or a damaged copy leaves the Mac with the Hey Mint it had.
+note "Copying to ${DEST_DIR}…"
+STAGE="$(mktemp -d "$DEST_DIR/.hey-mint-install.XXXXXX")" || die "could not write to $DEST_DIR."
+NEW="$STAGE/$NAME.app"
+ditto "$SRC" "$NEW" || die "could not copy the app to $DEST_DIR (is the disk full?)."
+
+# --- approving it ---------------------------------------------------------------------------------------
+note "Approving it with macOS (it is not notarized: Apple charges developers for that)…"
+xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
+xattr -dr com.apple.provenance "$NEW" 2>/dev/null || true
+codesign --verify --deep --strict "$NEW" >/dev/null 2>&1 || die "the app's signature didn't check out, so it was not installed."
+
 # A running copy is asked to quit first (its settings, voice and memory live in ~/Library and stay).
 running() { ps -axo comm= | grep -Fx "$DEST/Contents/MacOS/Mint" >/dev/null; }
 if running; then
@@ -141,15 +165,12 @@ if running; then
   running && die "$NAME is still running. Quit it (menu bar icon ▸ Quit) and run this again."
 fi
 
-note "Copying to ${DEST_DIR}…"
-rm -rf "$DEST"
-ditto "$SRC" "$DEST" || die "could not copy the app to $DEST_DIR."
-
-# --- approving it ---------------------------------------------------------------------------------------
-note "Approving it with macOS (it is not notarized: Apple charges developers for that)…"
-xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
-xattr -dr com.apple.provenance "$DEST" 2>/dev/null || true
-codesign --verify --deep --strict "$DEST" >/dev/null 2>&1 || die "the app's signature didn't check out, so it was not approved."
+if there "$DEST"; then
+  OLD="$STAGE/old.app"
+  mv "$DEST" "$OLD" || die "could not replace the $NAME in $DEST_DIR."
+fi
+mv "$NEW" "$DEST" || die "could not put the app in $DEST_DIR."
+OLD=""
 
 say "Installed: $DEST ($NAME $(version_of "$DEST"))"
 

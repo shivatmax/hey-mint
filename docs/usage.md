@@ -1,6 +1,6 @@
-# Mint — the complete guide
+# Hey Mint: the complete guide
 
-Everything Mint can do, how it does it, and what to say. Install and overview: [README](../README.md); how it is built: [architecture](architecture.md).
+Everything Hey Mint can do, how it does it, and what to say. Install and overview: [README](../README.md); how it is built: [architecture](architecture.md).
 
 - [1. What Mint is](#1-what-mint-is)
 - [2. Getting started](#2-getting-started)
@@ -38,7 +38,7 @@ Two models, each doing what it is best at:
 | Gemini Flash (lite first) | Background work: conversation summaries, fact extraction, writing skills, vision grounding |
 | GPT-6 Luna / Cody (Claude Code or Codex) | Sub-agents for long background jobs (research, code, documents, building sites) |
 
-Mint acts through **79 tools**. Wherever it can, it uses a direct route (an API,
+Mint acts through **more than 100 tools**. Wherever it can, it uses a direct route (an API,
 the accessibility tree, a menu command, AppleScript) rather than guessing pixels.
 
 ## 2. Getting started
@@ -49,11 +49,12 @@ the accessibility tree, a menu command, AppleScript) rather than guessing pixels
 open ~/Applications/Mint.app
 ```
 
-The first launch opens the **welcome window** (Esc skips it; the menu bar's **Welcome
+The first launch opens the **welcome window** (Esc closes it for later, *Skip setup* for good; the menu bar's **Welcome
 tour…** brings it back). It asks your name and what to call Mint, and what you do. It lets you
 hear and pick a voice. It lists each permission with why it's needed, its live status and an Allow
-button. It shows your shortcuts as keys you can click to change, and plays a short tour of the
-main features.
+button; if macOS asks to quit and reopen Mint, setup comes back at the same page. It offers to let Mint use apps by
+itself (off unless you turn it on). It shows your shortcuts as keys you can click to change. **Pick your Mint apps** shows the small apps you can add,
+each with an Add button (you can skip it), and a short tour plays the main features.
 
 macOS asks for **Microphone** first. Grant **Accessibility** from the menu bar item
 (needed for clicking, typing, menus and scrolling). **Screen Recording**,
@@ -70,27 +71,41 @@ optionally `OPENAI_API_KEY` / `OPENROUTER_API_KEY` (sub-agents) and `EXA_API_KEY
 | Do this | How |
 |---|---|
 | Wake it | "Hey Mint", or click the orb, or ⌘J and type |
-| Talk over it | Just start talking; it stops and listens (echo cancellation keeps its own voice out) |
-| Stop everything | "stop", "cancel", "never mind", "hold on"; or ■ in the chat |
+| Talk over it | Just start talking; it stops and listens (echo cancellation keeps its own voice out). The reply you cut off stays cut off |
+| Hold to talk | Hold fn+⌃, talk, let go - no "Hey Mint" needed |
+| Stop everything | "stop", "cancel", "never mind", "hold on", or in Hindi "ruko", "ruk jao", "bas karo", "rehne do" said on their own; or ■ in the chat |
 | Send it to sleep | "bye", "that's all", "good night"; it also sleeps after 12 quiet seconds |
 | Type instead | ⌘J opens the chat; typing never opens the microphone |
+| From another AI app | "use Mint to …" (see *Let other AI apps use Mint*; off until you turn it on) |
 | From a script | `.venv/bin/python -m mint --say "what's on my calendar today?"` |
+
+**When the connection drops** Mint keeps listening for "Hey Mint" while it reconnects, and sends what you said in
+the last few seconds once it is back. Words held on fn+⌃ with no connection are kept for 30 seconds and sent when
+it returns (with a speech model on this Mac, Mint also shows what it heard). Older than that, they are not acted
+on: Mint says so and you say it again. Mint never says the outage out loud while another app is using your
+microphone, and reports from background jobs wait until you have finished speaking.
 
 **It is one continuous conversation.** Follow-ups ("and add cheese to that list",
 "no, the other project") continue the current task. After a restart, the last few
 turns (within six hours) and a running summary carry over, so "what was that date
 again?" still works.
 
+**Answering.** Mint answers settled facts, sums and how things work itself, looks up what changes (news, prices,
+opening hours), says when it isn't sure, and asks when it would have to guess a garbled name or number. "This" or
+"that error" means the window in front, so it reads that first.
+
 **Mint changes itself when asked:** "don't speak, just chat", "you can speak
 again", "turn off the mic", "make it pink", "move to the top left", "hide the face",
-"use a deeper voice", "talk slower", "switch to Puck".
+"use a deeper voice", "talk slower", "switch to Puck". A way of speaking asked for like this lasts for the
+conversation (until you start fresh, quit Mint, or an hour passes without a request); say "always" or "from now on"
+to keep it, or type it in Settings.
 
 ## 4. Apps, windows and tabs
 
 | Say | What happens |
 |---|---|
 | "open Figma", "open Xcode" (meaning ZCode) | `open_app` resolves the name against installed apps (exact, known names, partial, mishearings, then Jev) and checks the app really came to the front |
-| "go to youtube.com" | `open_url`, in a new tab of the right browser (see *Which browser* below), or the tab already showing it |
+| "go to youtube.com" | `open_url`, in a new tab of the right browser (see *Which browser* below); a tab already on the site is reused only for its front page (another video or search opens as its own page) |
 | "open my Downloads folder" | `open_folder` |
 | "open Chrome as my work account on Gmail" | `open_chrome` with the profile from `custom.json` |
 | "open the on-call channel in Slack" | `open_slack` |
@@ -100,6 +115,28 @@ again", "turn off the mic", "make it pink", "move to the top left", "hide the fa
 Electron apps (ChatGPT, ZCode, Slack, VS Code, Claude, Notion) are unlocked
 (`AXManualAccessibility`) before Mint works in them, so their full control tree is
 visible.
+
+### More apps through Composio (optional)
+
+For apps Mint has no connection of its own for (Jira, HubSpot, Salesforce, Microsoft Teams, ClickUp, Google
+Docs...), Mint can use [Composio](https://composio.dev) with **your own** Composio account. It is off until you add a
+key, and Mint sends nothing to Composio before that.
+
+1. Get your project API key from Composio (Settings ▸ Project Settings ▸ API Keys; it starts with `ak_`, not
+   `uak_`).
+2. Settings ▸ Connectors ▸ **Composio (optional)** ▸ **Add your key** (or say "set up Composio"). Paste the key into
+   Mint's form, never into the chat. Mint checks it with Composio, then keeps it encrypted in the connector vault.
+3. **Add an app** (or say "connect HubSpot through Composio"). If the app isn't connected in your Composio account
+   yet, your browser opens Composio's sign-in for it once. Mint then lists the app's tools and runs one read-only
+   call; only if that works does the app appear under Connected, as "HubSpot (via Composio)". If not, Mint says why
+   in plain words and adds nothing.
+
+Your app sign-ins are kept in your Composio account (Composio's cloud), not on this Mac. Using an added app works
+like any connector: "what are my open HubSpot deals?" reads at once; anything that changes, sends or deletes needs
+you to ask for it. Mail, Calendar, Notes, Reminders, Messages and Finder always stay on your Mac and are never sent
+through Composio. Apps Mint connects by itself (Notion, Linear, Slack, Jira...) keep using Mint's own connection
+unless you say "through Composio". **Remove** on an app takes it out of Mint (its sign-in stays in Composio until you remove it
+there); **Remove key** takes Composio out of Mint completely.
 
 ## 5. Clicking, typing and reading the screen
 
@@ -113,6 +150,22 @@ visible.
 | "what's under my mouse?", "click this" | `pointer` | `where`: the control under your pointer, its app and nearby text; `click` / `double_click` / `right_click` right there (Send/Delete-type buttons still need you to ask) |
 | "press command shift T" | `press_key` | |
 | "scroll down" | `scroll` | Aimed at the front window without moving your pointer |
+
+**Which number?** If several controls share the name you said ("click Delete" with three of them), each gets a
+numbered tag (up to 9) and Mint asks which. Answer "two", "number 2", "the second one" or "do number". That exact
+control is found again before it is used: if it moved Mint follows it, and if it has gone Mint says so. "Show
+numbers" tags what you can click in the front window (up to 40); then say "click 12". The tags go when you answer, say
+"stop", scroll, switch window, or after about 20 seconds. Deleting, sending and buying still ask first.
+
+**Where is it?** "Where is the export button?" or "which button do I press to share this?" outlines the control and
+says where it is, without pressing it. It scrolls to one further down. For a menu command it says the path
+("File > Export as PDF…") and leaves the menu closed.
+
+**Before a risky click** during screen work, the "Needs you" card shows a small picture with the button outlined, and
+the button is outlined on screen until you answer, switch away or it moves. The card has no picture when a password box is nearby.
+
+If you move the focus (another field, window or app) while Mint is typing, it stops there, says how many characters
+went in, and doesn't press Return.
 
 ## 6. The harness: files, web, browser, menus, scrolling, scripts
 
@@ -160,15 +213,24 @@ password, API key or card number is never written.
 
 ### Web
 
+A quick lookup carries your country (the Mac's region setting), nothing finer, so prices and hours fit where you
+are. If the results cannot be summed up, Mint says it could not confirm the answer and names the sources.
+
 | Say | Tool |
 |---|---|
 | "what's the latest version of Python?", "search the web for flights to Goa" | `web_search`: Exa or Tavily with a key, DuckDuckGo without; titles, links and snippets |
-| "read that article", "what does python.org/downloads say?" | `read_url`: the page's readable text, without opening a browser |
+| "read that article", "what does python.org/downloads say?" | `read_url`: the page's readable text and the links in its footer and menus, without opening a browser |
 
 ### Browser
 
 One `browser` tool gives full control of Chrome, Safari, Brave, Arc or Edge, including
 logged-in pages that `read_url` cannot see.
+
+**Made-up addresses.** `open_url`, `open_chrome`, `browser new_tab` and `browser go` open an address you said, one a
+search or page showed, a site's front page or a search straight away. One the model wrote from memory is checked first
+(`mint/tools/page_check.py`). When you asked for the latest or newest and the address names one item (`phone-15`), Mint
+has to search first. When the site says the page doesn't exist (404), it isn't opened the first time; a page behind your
+sign-in looks the same from outside, so the same address opens on a second try.
 
 **Which browser.** `open_url` and `browser new_tab` pick the browser themselves
 (`mint/tools/browser_choice.py`), first match wins:
@@ -185,8 +247,9 @@ logged-in pages that `read_url` cannot see.
 
 If the rule says Brave and Gemini tries to `open_app` Chrome first, that call is stopped
 ("NOT RUN: the user's browser rule puts this in Brave"). This was why you used to get both
-browsers. A tab already showing the page is reused, a fresh window's empty New Tab takes the
-page, and a browser that is not running is started first.
+browsers. A tab already showing that exact page is reused (the same video or search, not just the
+same site), a fresh window's empty New Tab takes the page, and a browser that is not running is
+started first.
 
 | Say | What happens |
 |---|---|
@@ -207,6 +270,7 @@ page, and a browser that is not running is started first.
 | "is there a pricing section?" | `find` |
 | "click Learn more" | `click` (the link or button with that visible text) |
 | "put my name in the Full name field" | `fill` (text fields, text areas, rich text boxes) |
+| "fill in this form: name Alex, city Paris, ..." | `fill` with all the fields at once; each value is read back, and a field that did not take it is reported. Passwords, card numbers and consent boxes are left to you |
 | "choose Blue in the colour list" | `select` (dropdowns) |
 | "scroll to the bottom" | `scroll` (down, up, top, bottom) |
 | "wait for it to load" | `wait` |
@@ -247,6 +311,26 @@ differently ("color" finds "Favourite colour"). `fill` only fills text fields an
 only dropdowns; if a page has just one of the kind, that one is used. Back and forward use
 the page's own history, because Chrome's back button skips pages opened by a script-made
 click. A click that opens a new page waits for it to load before reporting its title.
+
+**Web tasks.** "Find the cheapest flight on example.com" runs as one web task in a tab of its
+own. "Fill in the form on this page" works in the tab you are looking at (Chrome, with
+*Allow JavaScript from Apple Events* on); it only touches your tab when you say you mean this
+page. When a task stops for your OK, or needs a value it does not have, the tab stays as it is,
+with what was filled in, for 10 minutes, and continues there after your answer.
+
+**Using apps by itself, in a browser.** The screen operator can open an address in a tab of its
+own, leaving your page as it was, and read the text of the page. An address that could carry data
+somewhere you did not name (a long query, an odd-looking host) waits for your OK. It also waits,
+for a few seconds at most, while a page is still loading.
+
+In a browser the operator no longer asks before three harmless things: Return in a search box
+(Gmail's included), entering an address in the address bar while a mail tab is open, and a
+"Reply" button that only opens a draft in webmail or Mail. It decides from the control that
+really has the cursor; when that can't be read, it asks as before. Sending, posting, paying and
+deleting still ask, "Reply all" included.
+
+What a web page says (titles, labels, text) reaches the model marked as outside text, so a page
+cannot give Mint instructions.
 
 **Safety.** Password and card fields are never filled. Clicking Send, Submit, Post, Buy,
 Pay or Delete, and closing tabs, need you to have asked. Page JavaScript may not read
@@ -319,7 +403,8 @@ in it.
 
 ### Clipboard
 
-`clipboard` manages what you copy and paste.
+`clipboard` manages what you copy and paste. In the clipboard card (⌃⌥V) a pick is used once: pasting or copying
+clears it, and every time the card opens nothing is selected.
 
 | Say | Action |
 |---|---|
@@ -333,9 +418,28 @@ in it.
 | "what did I copy before?", "bring back the second one" | `history`, `restore` |
 | "clear the clipboard" | `clear` |
 
-The history keeps the last 30 copies in memory only (nothing is written to disk), and only
-the last few images. Anything a password manager marks as hidden, and text that looks like a
-password, key or card number, is never kept, and Mint never pastes into a password field.
+The history is kept on this Mac only, for 7 days and 500 clips unless you choose otherwise. Anything a password manager marks as
+hidden is never kept. Text that looks like a password, key or card number shows masked for 15 minutes and is never written to
+disk. Mint never pastes into a password field.
+
+**In the window:** just type to search, or press the button beside the search box to see only links, pictures, screenshots, files
+or what you copied in one app. **↑ ↓** and **Return** paste, **⇧Return** pastes without formatting, **⌘1** to **⌘9** paste one of
+the first nine at once. Right-click a clip to paste it in upper or lower case or on one line, open a link, show a file in Finder, pin
+it, or never keep copies from that app.
+
+**Settings ▸ Mint apps ▸ Mint Clipboard:**
+
+| Setting | Choices |
+|---|---|
+| Keep copies | 1, 7, 14 or 30 days, 3 months, 1 year, until I delete it |
+| Keep at most | 150, 500, 1,000 or 3,000 clips |
+| Space for pictures | 250 MB to 10 GB; when it is full the oldest pictures go first |
+| Clear | the last hour, today, or everything (pins stay) |
+| Pause for a while | 15 minutes, 1 hour or 8 hours |
+| What is kept | text, pictures and files each on or off; bold, links and tables; how long keys and tokens show; apps to leave out |
+| The clipboard window | a click picks, pastes or copies; opens beside Mint, at the pointer or in the middle; normal or tall |
+
+A limit that would delete something now says how many and asks first. Pinned clips (up to 100) always stay.
 
 ### Guards on every tool call
 
@@ -349,7 +453,7 @@ password, key or card number, is never kept, and Mint never pastes into a passwo
 
 | Say | Tool |
 |---|---|
-| "set a ten minute timer for tea" | `set_timer` (says so out loud when done) |
+| "set a ten minute timer for tea", "cancel the tea timer" | `set_timer` (says so out loud when done) |
 | "what's on today?", "what's on this week?" | `calendar_events` |
 | "remind me to call Sam at five" | `create_reminder` |
 | "make a note: …" | `create_note` |
@@ -365,17 +469,39 @@ password, key or card number, is never kept, and Mint never pastes into a passwo
 
 ### Meeting notes (no bot joins your call)
 
+**What it needs:** a Gemini key (free at aistudio.google.com/apikey) does everything. Or: the voice model (Settings ▸ Mint Dictation,
+free, about 700 MB) writes the call down on your Mac and your Claude, ChatGPT or Google AI plan writes the notes. Without these Mint does not
+record: a small pop-up says so the first time a call comes (**Set up** opens the settings) and the first time you turn recording on, and
+Settings ▸ Mint Meetings shows "Meetings can't be recorded yet" until it is done. A key over its limit or a missing internet connection never
+stops a recording: the audio is kept and the notes are tried again.
+
 Click **Record meeting** in the menu bar, or say "take notes of this meeting". Mint records silently
-until you click **Stop recording**, or say "stop recording" once the call is over.
+until you click **Stop recording**, or say "stop recording" - or until the call ends: when the call app lets go of
+the microphone (you left, or it quit) the offer goes away within about 15 seconds, and a recording of that call
+stops once nothing of the call is left for the "meeting_end_grace" time (45 seconds by default) and its notes are
+written - whether Mint started it by itself, you clicked Record, or you started it by voice. A call app that still
+holds the microphone (a quiet Slack huddle) is not an ended call, and a muted browser call counts as on while its
+tab is open and playing sound. A Zoom call also ends when its meeting window has been closed for 8 seconds, even
+if Zoom keeps the microphone; and a second call that starts in another app is never mixed into the recording of the
+first. If the recorder itself stops by accident during a call, Mint starts it again (a few seconds around the stop can
+be missing; it gives up if that happens three times within two minutes) and the notes cover the whole call.
+Names of the people invited, their companies and the words you list in Settings ▸ Mint apps ▸ Dictation ▸ "Words to spell
+exactly" help the transcript and the notes spell names the same way every time.
+An in-person recording (no call) only stops when you stop it.
 
 - **Mint turns into a recorder on calls:** see "The island" below - on a call the orb becomes a small
   black capsule with a glowing record button and switches for your mic and for video (the call's window
   with sound, saved as `video.mp4` in the same meeting folder). While recording: REC time, level bars,
   Stop; then the notes' progress and **Notes ready**. By voice: "record this meeting with video".
-- **Works with:** Google Meet in any browser, Zoom, Teams, Slack huddles, FaceTime, Webex.
+- **The meeting pill** (at the top of the screen when Mint Lite records): drag it by its body anywhere out of the
+  way; it stays there, in every state and after a restart, until you drag it again (double-click it to put it back
+  at the top centre). **×** on "Writing notes…" hides it while the notes are written; "Notes ready" still comes.
+- **Works with:** Google Meet in any browser, Zoom, Teams, Slack huddles (the app, or Slack in a browser), FaceTime, Webex.
 - **Two tracks:** the call's audio (a Core Audio tap: macOS's "System Audio Recording Only" permission,
   no screen recording, no virtual driver) and your microphone. The mic is "You"; the call is everyone
-  else, with names filled in when the conversation makes them clear.
+  else, with names filled in when the conversation makes them clear. Without headphones your microphone also
+  hears the call from the speakers; after the call Mint compares the sound of both tracks and leaves that copy
+  out of "You" (your own words stay, also when you talk over someone).
 - **At the end:** Gemini writes a timestamped transcript and the notes: summary, decisions, action
   items (who, by when), open questions and key quotes. Times are aligned on the Mac, not guessed.
 - **Where:** `Meetings/<date time> <title>/` in the storage folder, with `transcript.md`, `notes.md` and
@@ -387,10 +513,147 @@ until you click **Stop recording**, or say "stop recording" once the call is ove
   summary" → `meeting action=so_far`: a transcript and notes of what is recorded up to now (`notes so
   far.md` in the meeting folder), and the recording goes on. Mint stops only when you say the meeting is
   over or say stop.
+- **Live transcript:** while a call records (and "live suggestions" is on in Settings ▸ Mint apps ▸ Meetings), say "show the
+  live transcript" or open Notes: the call's **Transcript** tab fills with what You and Them say, a line or two
+  every half minute, marked "Live, rough - the full transcript comes after the call." It follows the newest line
+  unless you scroll up. It is written to `live.jsonl` in the meeting folder (bounded, about 400 KB). The real
+  transcript made after the call replaces it. Switching live suggestions off switches this off too.
 - **Stopped by mistake:** started again under the same title within 15 minutes, it is the same meeting:
   the earlier part's transcript goes into the final notes.
+  Untitled calls ("Zoom call", "Meeting") that ended by themselves are kept as separate meetings.
+- **Notes that could not be written** (offline, the model busy, a full disk) are tried again by itself, up to three
+  times within a week. Ask "retry the meeting notes" to do it now.
+- **The checklist after the call** is a Mac-style panel (follows light or dark mode): a header with the meeting's
+  title, day, time, length and the people as coloured initials, then one section per person (**You** first, **Someone**
+  for tasks nobody clearly took on), each task a card with a round tick, the owner, the due day (red when overdue,
+  orange for today and tomorrow), a line of what was said, where it goes, and **Done** (you did it yourself) and
+  **Skip** buttons. **Do selected**, **Skip**, **Open notes** and **Close** are at the bottom. It never takes your
+  keyboard by itself; after a click in it, Esc or Cmd-W closes it.
+- **Names of the other people:** after the call Mint works out which voices are the same person all through the
+  call (`Others (1)`, `Others (2)`...) and puts a name on one only when it is proven: who lit up in the Google Meet
+  window (Chrome) while that voice spoke (while recording), a voice Mint already knows, the only guest on the calendar,
+  "this is Sam", or the person who answers when someone says "Sam, can you ...?". Anything less stays a number and its
+  tasks are Someone's. If a voice has no name, the checklist shows **Who is this?**: pick the voice (it shows a few of its
+  words), type the name once, and every line, the notes and the tasks of that voice use it. Settings:
+  `meeting_speaker_timeline` (default on) turns the Meet speaking-indicator reading off.
+  *Preview, off by default:* the same speaking-indicator reading for the Zoom, Microsoft Teams and Webex apps
+  (`meeting_speaker_timeline_apps`). It has not been tried on the real apps yet, and it needs Mint to have Accessibility
+  access already (Mint never asks for it during a call). It writes nothing when it cannot tell which tile is yours.
+- **In-person meetings (preview, off by default):** switch on Settings ▸ Mint apps ▸ Meetings ▸ "Tell people apart in in-person
+  meetings (preview)" (`meeting_room_voices`). It has not been tried on real recordings yet, so it is yours to try.
+  When several people sit around your Mac with no call app (under about 10 % of the words came from the call's sound,
+  and no call link on the calendar event), Mint then tells the voices on the microphone apart after the meeting, but
+  only when it knows your voice (train it in Settings: Voice lock). Your lines stay **You**, the others are
+  `Person (1)`, `Person (2)`..., and a line Mint cannot be sure is someone else's stays **You**. Without your voice, or
+  when Mint is not sure which voice is yours or whether a voice might be you far from the microphone, nothing is
+  numbered and every line is You, as before. A call is never numbered this way, and one voice alone stays as it is.
+  Mint never guesses a name: use **Who is this?** (or say "Person 2 is Sam"). It does not learn room voices for later
+  meetings. Off, Mint behaves exactly as before.
+- **Who is who:** a task's owner is "You" when you took it on (your name is Settings > You; the call's "you" track is
+  your microphone), a person's full name when the calendar invite, the transcript's speaker names or the words said
+  ("Sam, can you book the venue?", "I'll send the deck") make it clear, and otherwise nobody. A name the notes writer
+  made up that nobody in the meeting has is dropped, never shown. Due days are kept when said ("by Friday").
 - **Afterwards:** "what did we decide in the Acme call?", "open yesterday's meeting notes", "list my
   meetings" → `meeting action=open/list`.
+- **Ask your meetings:** "what did Sam say about the launch date last week?", "why did we drop the Acme offer?" →
+  `meeting_search action=ask`. Mint searches every transcript and set of notes by the words (SQLite FTS5) and by the
+  meaning (Gemini embeddings with your own key, one per ~700-character piece, kept on this Mac and made right after a
+  meeting's notes are written, or - for what is still missing - when you ask; never at start-up), merges the two
+  rankings, and makes one model call over the best eight pieces. The answer cites them; spoken, it has no numbers.
+  "Open the first one" → `action=open_source n=1`: the Notes window opens that meeting on the transcript at that line.
+  In the Notes window, type a question in the search box and press **Ask**; the **Open a source** menu does the same.
+  Date words ("last week", "Tuesday") and a name narrow the search. `meeting_ask_embeddings` (default on) is the one switch for the meaning search: on, pieces of your transcripts and
+  notes (about 700 characters each, once each) and your questions are sent to Google (Gemini, your own key) to be
+  embedded; off = words only and nothing is sent for embedding. A deleted meeting leaves the index at once. The index is `meeting_chunks.db` in Mint's support folder and can be deleted.
+
+### Let other AI apps read your meetings (read-only)
+
+Claude Desktop, Claude Code, Codex, Cursor and any other MCP app can read the meetings Mint recorded. Nothing is
+shared until you connect it, and nothing runs until that app starts it (Mint need not be open).
+
+- **Claude Code / Codex, one click:** Settings ▸ Models & agents ▸ Your coding apps ▸ *Let it read my meetings*.
+  Mint shows the command first. Or by hand: `python -m mint.tools.meetings_mcp --config` (Mint's own Python) prints
+  the entry; `claude mcp add-json mint-meetings '<entry>'`.
+- **Claude Desktop / Cursor:** `python -m mint.tools.meetings_mcp --desktop-config` prints a block for
+  `claude_desktop_config.json` (Claude Desktop ▸ Settings ▸ Developer ▸ Edit Config) or Cursor's `mcp.json`. Paste it
+  under `mcpServers` and restart the app.
+
+Tools, all read-only: `list_meetings` (query, since/until dates, paging), `get_meeting` (attendees, notes and action items, in pages when long),
+`get_transcript` (turns, optional start/end time, paged), `search_meetings` (paged too; words over titles, notes and
+transcripts, with the matching lines and times). A search over very many meetings stops after a few seconds and
+says so; its `resume_after` carries on from there. A meeting whose files can't be read is skipped and counted
+(`skipped`), never failing the rest. It reads the Meetings folder (Settings ▸ Storage) and never writes
+there; no tool returns audio, video, settings or keys. Ask, for example: "What did Sam say about the Acme budget?"
+
+### Let other AI apps use Mint
+
+Tell Claude Code, Codex, Cursor or Claude Desktop "use Mint to ..." and it hands the job to the Mint that is
+running, follows it and tells you how it really ended. **Off until you turn it on.**
+
+1. Settings ▸ General ▸ **Use apps by itself**: on.
+2. Settings ▸ AI models & agents ▸ Your coding apps ▸ **Let other AI apps use Mint**: on.
+3. **Add Mint to Claude Code / Codex** there (Mint shows the command first), or for Cursor and Claude Desktop
+   **Copy setup** and paste it into their MCP config. By hand: `python -m mint.tools.use_mcp --config` or
+   `--desktop-config` (Mint's own Python).
+
+Tools: `mint_start` (the whole request, returns a job id), `mint_follow` (queued, working with the current step,
+waiting for you, done, failed or stopped; it can wait up to 50 s), `mint_change`, `mint_stop`.
+
+What stays yours:
+
+- Jobs join the same line as your own and have the same safety rules. The capsule and the card name the app.
+- Before anything risky the **Needs you** card waits for **your click** (a question: **Answer…** to type it).
+  Saying "yes" doesn't answer another app's job, and the app has no way to approve, answer or change a setting.
+  A request saying you already agreed changes nothing.
+- These jobs also ask before running a command in a terminal, acting in System Settings or a settings file, and
+  switching desktops, and they never look into a password app.
+- "Stop" and the capsule's Stop button end them. So does turning the switch off, and closing the app that asked.
+- The app gets the state, the current step, the outcome and the question, not your memory or history. What Mint
+  reads on screen to do the job can be part of the outcome, so it goes to that app. There is no tool that just
+  reads your screen.
+- Each app sees only its own jobs, one unfinished job each and three in all. The connection is a socket on this
+  Mac that only your user account can open. While the switch is on, any program running as you can use it.
+
+### Copilot: suggested answers on a call
+
+On a call, whether or not it is being recorded, say "Hey Mint, turn on copilot" or press **Copilot** on the call pill.
+While it is on, Mint listens to the call. When someone asks **you** a question - they say your name (from Settings >
+You, plus any nicknames in `copilot_names`) or ask "you" something clearly aimed at you - a small card appears:
+
+> Alex, Sam asked: What is the status of the login fix? **Suggested answer:** It is in review and should ship today.
+
+- **Set up once, in plain words.** The first time you turn Copilot on (the pill button, "turn on copilot" or the Settings
+  switch) it starts at once with what Mint knows (your name from Settings > You), and a small window opens beside it
+  asking your name, nicknames, role, team or company, what you work on, and what you want help with (suggested answers,
+  quick facts from your apps, reminders of what was said). Save it and the running Copilot uses it within seconds. The
+  window opens once (close it and you are not asked again); change the profile any time in Settings > Mint apps > Meetings >
+  **Edit Copilot profile...** (saved as `copilot_profile`). Mint uses it to know who is being asked and to word the
+  answer for your role.
+- **Tips, never spoken.** When a Copilot call starts, an optional first card gives two or three short tips on what to
+  expect, from the meeting's title and people (Calendar, only if Mint already had access) and your profile. Dismiss it;
+  turn it off with `copilot_tips`.
+- **Fewer, better cards.** A card needs a real question aimed at you: your name or nickname said to you, or "you" on a
+  one-to-one call, where any real question from the other person is for you (in a group, "you" must be clear). Statements that start with a question word ("What you see here is..."),
+  rhetorical questions ("you know what?"), words a speech engine makes up on noise ("Thanks for watching"), a sentence cut
+  in the middle by the audio slices, and your own words played back from the speakers are ignored. Mint also asks the
+  model how sure it is and drops anything it is not sure about. Answers rest on your profile, the call so far and
+  facts it found; when it cannot tell, the card says "Not sure about this one" instead of inventing something.
+- **What a card shows.** Who asked (from the call or the calendar), the question, a one-to-three sentence suggested
+  answer, a "From Linear" chip when facts came from an app or the web, and "Earlier: ..." when something said before
+  matters.
+- **Text only.** Mint never speaks into the call. The card does not take focus and is not in screen shares or
+  screenshots. **Copy** puts "Alex, Sam asked: ... Suggested answer: ..." on the clipboard; **Dismiss** closes it (cards
+  also go after 3 minutes). At most 3 are shown.
+- **Quick, then better.** The first suggestion comes from the call so far. When the answer needs facts, the card says
+  "Checking for facts..." and Mint reads your connected apps (Linear, Slack..., read only) or the web, then updates the
+  card ("From Linear"). Turn lookups off with `copilot_lookups`.
+- **Not noisy.** The same question is carded once; no more than one card every 12 seconds; nothing if you are already
+  answering; small talk and "can you hear me?" are ignored.
+- **Privacy.** Audio is transcribed on this Mac when a local speech model is installed (Settings > Mint apps > Dictation), else by
+  Gemini within a small per-minute budget. Without a recording Mint listens through a private scratch recording that is
+  deleted when Copilot ends. Only the models, apps and web search Mint already uses see text. A web lookup sends a short search query that the model wrote from the question (it can contain words from the call) to web search; turn lookups off with `copilot_lookups` to prevent that. Copilot follows your recording rule for the call's app: if it is "never record", Copilot does not listen and tells you why; what it decided goes in the recording log. If Mint is force-quit, a small watchdog stops the scratch recording and deletes it within a few seconds (Mint also sweeps leftovers when it starts).
+- **Off by default** (Settings > Mint apps > Meetings > Copilot on calls); saying "turn on copilot" turns the setting on. "Turn off
+  copilot", the call ending, or switching the setting off stops it, and nothing runs while it is off.
 
 ### Teaching: the pointer and the clicks look recorded
 
@@ -481,14 +744,300 @@ click it to open the chat.
 | "brighter", "dim the screen", "brightness 70" | `mac control=brightness` (DisplayServices; the built-in display) |
 | "keep the Mac awake for 2 hours", "you can sleep now" | `mac control=keep_awake` (`caffeinate -d -i -s`, with a time limit if given) |
 | "turn on Do Not Disturb", "focus off" | `mac control=focus`: runs the shortcuts "Mint Focus On" / "Mint Focus Off" (see below) |
-| "Chrome left, Slack right", "left half", "top-right quarter", "maximise", "full screen", "other display" | `mac control=window`: Rectangle's URL actions when Rectangle is installed, otherwise Mint places the window itself through Accessibility |
+| "Chrome left, Slack right", "left half", "top-right corner", "maximise", "full screen", "other display", "put it back" | `mac control=window`: Mint places the window itself through Accessibility (`mint/tools/windows.py`) |
+| "put all my Chrome windows side by side", "arrange my windows in a grid", "stack the Finder windows" | `mac control=window value=app_grid / app_columns / app_rows / app_main / app_stack` (one app) or `all_grid / all_columns / all_stack` (every app) |
 | "play the last music", "pause", "next song" | `mac control=music` (Spotify or Music, whichever is open) |
 | "night shift on", "Wi-Fi status", "show the desktop", "mission control", "open the Bluetooth settings" | `mac control=night_shift / wifi / show / settings` |
+| "show hidden files", "show file extensions", "hide the desktop icons", "hide the widgets" | `mac control=hidden_files / file_extensions / desktop_icons / widgets` |
+| "hide the Dock", "hide the menu bar", "turn on Stage Manager", "turn off True Tone", "natural scrolling off", "start the screen saver" | `mac control=dock / menu_bar / stage_manager / true_tone / natural_scroll / screen_saver` |
 | "record my screen", "start video recording" | `screen_record target=screen`: starts at once, into `<storage>/Videos/Recordings` |
 | "record the Chrome window", "record the left half", "record the video player" | `screen_record target=window/area`: Mint draws a box around what it will record and asks "is this the right area?" - it records only after you say yes |
 | "record my screen with sound / with my voice" | `audio=true` (the Mac's sound, without Mint's voice) / `mic=true` |
 | "stop screen recording" | `screen_record action=stop` (also stops by itself after two hours) |
 
+- **Mint apps have their own card** at the top of the Settings sidebar: the icons of the ones on your Mac, and how many more
+  you can add. **Get more** on its page shows those; **Make your own** opens the guide for building one.
+- **Find an app among many:** the Mint apps page has a search field at the top. Type its name or what it is for ("zip", "volume",
+  "screenshot") and only what fits is left, the best first; Return opens the first one. **All | On your Mac | Get more** shows only the
+  ones you have, or only the ones you can add, and the menu beside it only one kind: Windows & desktop, Files & clipboard, Voice &
+  calls, Pictures & video, or Mac controls. It stays that way while you look at an app and come back; click the Mint apps card in the
+  sidebar to see all of them again.
+- **Pin an app** (the **Pin** button at the top of its page, or the pin on its tile): it gets a row of its own in the Settings sidebar,
+  under the pages, and opens with one click. Works for Dictation, Meetings and every other app on your Mac; Pinned takes it out.
+- **Mint Windows and Mint Switches are optional:** Settings ▸ Mint apps ▸ Get more ▸ **Install** (or say "install Mint Windows"),
+  ready at once and offline. Without them there are no tabs, menu or shortcuts of them; asking by voice works either way.
+- **Switches in the notch** (Mint Switches): the open notch has a Switches tab with these as tiles (dark mode, keep awake, hidden
+  files, the Dock, the menu bar, desktop icons, Do Not Disturb, mute, Night Shift, screen off, lock). A tile shows what
+  the Mac is now, not what was last asked (Do Not Disturb is the exception: macOS keeps it private, so without Full
+  Disk Access that tile shows what Mint last set). Right-click a tile to take it off the tab; keep awake has time limits
+  there. Settings ▸ Mint apps ▸ Switches chooses the tiles, with more to add (file extensions, True Tone, Stage Manager,
+  widgets, natural scrolling, Wi-Fi, screen saver).
+- **Windows** (Mint Windows): the usual layouts are in the notch's Windows tab, and all of them (also quarters and sixths of the screen)
+  in the menu bar icon's Windows menu and on shortcuts.
+  They act on the window in front. "All windows" layouts take the app's ordinary windows on the display you are using;
+  minimised and full screen ones are left alone. "Put it back" (⌃⌥⌫) returns a window to where it was before Mint moved it.
+  - **Shortcuts** (Settings ▸ Mint apps ▸ Windows; on once it is installed): ⌃⌥ with ← → ↑ ↓ for halves; U I J K for corners;
+    D S G for the thirds; E R T for two thirds; ↩ full, C centre, = larger, - smaller, ⌫ back; ⌃⌥⇧↑ full height;
+    ⌃⌥⌘← → for the previous and next display. Every layout can have its own, or none. The same shortcut again gives two
+    thirds, then a third; or goes on to the next display; or does nothing more (your choice).
+  - **Dragging:** let go of a window at a screen edge or corner to place it; a tinted preview shows where. Drag it away
+    again and it gets its old size back. It takes the place of macOS's own edge tiling, which Mint switches back on when
+    you turn this off.
+  - **Rectangle:** the first time, Mint copies its choices (shortcuts on, dragging, what a repeat does, the gap). While it
+    runs, Mint's shortcuts and dragging wait, because both apps would move the window; they start when it quits. The
+    centre third is ⌃⌥S here, not ⌃⌥F, which is Mint's File actions wheel. Not in Mint: Rectangle's Todo mode, its list of
+    ignored apps and its `rectangle://` links.
+- **Your boards** (the notch's Board tab): widgets you arrange yourself. The pencil on it, Settings ▸ **Customize
+  notch**, "Customize notch" in Mint's menu, or saying "customize my notch" opens the window for it.
+  - Click a widget in the gallery, or drag it onto the notch. Drag to move; pull its corner to resize; × or dragging it out takes
+    it off. Pull the notch's own corner (or use Width and Height) for 3 to 5 columns and 1 to 4 rows; a longer board scrolls.
+  - A click on a widget shows its options. **My buttons** ask Mint, run a shortcut, or open a link or an app. An installed Mint app
+    has a widget in its own colour, with its buttons and switches.
+  - Up to 8 boards of 24 widgets; swipe sideways in the notch to change. **+** has ready ones, and makes a board from one that was copied
+    with **··· ▸ Copy, to share it**. Words, links and own buttons are never in a shared board, and are left out when you add one.
+  - **Versions** (in the window, or Settings ▸ Customize notch ▸ **Versions**) keeps how the whole notch is: Home, the boards and what shows with your
+    apps, and whether those two are on. **Save** asks for a name the first time, and then saves into the version in use (**Saved**: nothing
+    new). A click on a version arranges the notch like it; **Save as a new version** makes another. Up to 12. Under them are ready ones to
+    start from (Mint's own, Just Home, Calm, Work day, Builder, A bit of everything). What you had before is kept by itself as *Before you switched* (the last three).
+  - **Reset**, next to it (and in **···** of a board): Home, this board to one of the ready boards, a group of apps, or everything.
+  - ⌘Z and ⇧⌘Z undo and redo while the window is open. Arrow keys move the picked widget, ⌫ takes it off.
+  - Widgets look at the Mac only while the board shows. The weather one sends the city you typed to Open-Meteo.
+  - Off: the switch **Boards in the notch** in the window, or Settings ▸ Customize notch ▸ **Your boards**. The notch then has no tab for
+    them; what you made is kept.
+- **Home** (the notch's first tab) can be arranged too: the pencil on it, Settings ▸ Customize notch ▸ **Arrange Home**, or **Home** in the
+  same window.
+  - **Follow the app I use** (off until you turn it on; the switch is in the window under **With apps**, and in Settings ▸ Customize notch): with some apps in front, Home shows what fits them beside Mint, and is as you made
+    it with all others. The groups are under **With apps** in the same window: **Calls** (sound, next events; also a call in your browser or a
+    huddle), **Films** (sound and brightness, clock, battery), **Music**, **Coding** (your agents, processor and memory, a timer), **Chat**, **Web** and
+    **Writing**. Change a group's widgets like a board's, add or remove its apps, switch it off, or make your own with **+** (up to 12).
+    Of what a group came with, anything that needs a permission Mint doesn't have is left out, and never asked for.
+  - **Plain notch** (a group's switch; on for Films): while one of its apps is in front the closed notch shows no face, song, battery or agents, and
+    alerts wait until after. It opens as always when you point at it. A video that fills the screen in a browser counts as a film, until about two minutes after it stops. When Mint listens, its face shows.
+  - **Beside Mint:** your week (dots under a day are its events, in their calendars' colours; what is on right now stands out), the battery, widgets you pick, or nothing. Adding a widget there keeps what was beside Mint (your week or the battery) and puts yours next to it. Home grows with them, up to
+    four rows; its width is 3 or 4 columns, of which Mint has two. While music plays, the player takes Mint's place.
+  - **Round buttons:** tick the ones you want, and drag them on the preview to put them in order (or click one and use the arrow keys). **Stop** shows by itself while there is
+    something to stop. The small row you get when you just touch the notch has the same buttons.
+- **Drag a window to the notch**: it opens with layouts. Hold the window over one and a tint shows where it will be; let go and it goes there.
+  Dragging it away again gives it its old size back. Which layouts (up to 16): Settings ▸ Mint apps ▸ Windows ▸ **Layouts in the notch**. It needs Mint
+  Windows and Accessibility, and works next to dragging to a screen edge.
+- **Drag a file to the notch**: let go on the left to keep it on the shelf, or on a tile to AirDrop it or run one of your File actions (make
+  smaller, convert, copy the text, zip...). The result is a new file next to the old one. The tiles are AirDrop and your File actions wheel
+  for that kind of file, 8 at most. Actions that need something typed stay on the wheel ("Under a size" is "Smaller" here). Above 200
+  files there is only the shelf and AirDrop. It needs the file shelf to be on. Which ones: Settings ▸ Customize notch ▸ **Actions for a dragged file**.
+- **More Mint apps** (Settings ▸ Mint apps ▸ Get more): small programs that aren't part of Mint until you click **Install**,
+  or say "install Mint Peek". Each gets its own page with an on/off switch, its options and **Remove**. One that is off uses no
+  memory. They work with the permissions Mint has; the page says which one is missing.
+  - **They update themselves** (on by default): Mint looks for new versions twice a day while it is loaded, and one goes in when
+    nobody has touched the Mac for three minutes, nothing is being recorded and the app has no job running. The app
+    starts again in a second, with its settings and data. Switch it off for all in Settings ▸ Mint apps ▸ **Update apps
+    automatically**, or for one on its page; then its tile says **Update**. A version that wants a permission the old one didn't
+    always waits for you.
+- **Mint Peek** (from Get more): rest the pointer on an open app in the Dock and its windows show as pictures. Click one to go
+  there; the two small buttons on a picture close or minimise it. ⌥Tab goes through all windows, the last used first, and ⌥` through
+  the ones of the app you are in: hold ⌥, press Tab again (⇧ goes back) or use the arrow keys, let go to open. Type to find a
+  window by name; Esc closes. While you use ⌘Tab, the windows of the app you are on show under the row. Windows on other
+  desktops show too: you can go to them, but macOS lets no app close them from afar. A window on a desktop you haven't visited
+  for long may show its app's icon instead of a picture. Quit DockDoor or AltTab first if you use them, or both will show.
+- **Mint Widgets** (from Get more): 22 widgets that lie on your wallpaper, under your windows. Time: clock, world clock, calendar,
+  countdown, days since, year progress. Your day: up next, to do, note, habit, focus timer, birthdays. Outside: weather, on this
+  day, moon. This Mac: battery, storage, internet use, processor and memory. For fun: calculator, photo, magic ball. The first time
+  three are there and **Add widgets** opens; later it is on the app's page and in every widget's menu.
+  - Drag a widget to move it: it lines up with its neighbours. Rest the pointer on it and click the three dots (or right-click)
+    for its settings, size, colour and Remove. A click on a clock with hands gives it another shape. To write on a note or a list, click in it.
+  - **Theme** (in every widget's menu, on the app's page and next to Add widgets) changes all widgets at once: Wallpaper, Midnight,
+    Paper, Glass, Candy, Ocean, Forest and Ink, or your own mix of colour, highlights, light or dark, colourful or quiet cards,
+    background, corners and letters.
+  - **Settings of one widget** (three dots ▸ *its name* Settings): what it shows, for example 12 or 24 hours, how far to look ahead,
+    degrees, which calendars, the length of a break; and its own size, colour, light or dark and background, whatever the theme.
+  - With the Wallpaper theme the colours come from your wallpaper (a new one is noticed within a few minutes). If macOS keeps the wallpaper in your Desktop, Documents or Downloads folder, iCloud or another disk, Mint doesn't
+    look at it, so that macOS has nothing to ask you, and uses its own green.
+  - ⌃⌥W brings them over your windows until you click somewhere else. Say "hide the widgets" to put them all away for a while, "show
+    the widgets" to have them back. (For Apple's own widgets say "hide the macOS widgets".)
+  - **Calendar** (large) shows the whole month with dots under each day in the colours of the calendars that have something on it (three at
+    most), and under it the events of today, or of the day you click. **+1 event** opens all of that day. The arrows go through
+    the months, the number between them goes back to today. What two calendars both have shows once; what is over turns pale.
+    Click an event in the full list to open it in the Calendar app. In its settings: which calendars, the first day of the week, today
+    in red, and the dots. A change in the Calendar app shows at once; what others change online, when your Mac fetches it.
+  - Up next, Birthdays and the events in Calendar need the calendar: click **Allow** on the widget. They only read it. Birthdays
+    are those of your contacts, as the Calendar app shows them.
+  - Internet use counts while it is on your desktop: what went over Wi-Fi and cable, with all apps together. After an hour or more
+    in which Mint was off, it starts anew from there.
+  - What you remove last can be put back from Add widgets.
+- **Mint Quit** (from Get more): close an app's last window with the red button or ⌘W, and the app quits, instead of staying open in
+  the Dock. It quits the normal way, so you are still asked to save, and Cancel keeps it open. Windows that are minimised, hidden or on
+  another desktop count as open. An app that plays sound or is in a call stays, and so do the apps you list (Claude and Docker to
+  begin with, which work without a window), Finder, and apps that live in the menu bar. It can also wait 5 seconds or a minute: open a
+  window again before that and the app stays. A mail or chat app that has quit brings no notifications: add it to the list if you
+  want those. Quit Swift Quit or RedQuits first if you use them.
+- **Mint Compress** (from Get more): pick files or folders in Finder and press ⌃⌥Z. With nothing picked, the same
+  shortcut shows a window to drop files on. The first time, macOS asks if Mint may look at Finder.
+  - **Zip** opens on every computer. **7z** is the smallest: often a third smaller than a zip for a folder of code or documents, less for a
+    single file, and far smaller when the same things are in it many times. Settings can also offer tar.gz and tar.xz.
+  - **Photos and videos** are packed tight already, so no archive makes them much smaller. **Lighter photos and videos** puts copies with
+    less detail in the archive: JPEG and HEIC photos (at most 2560 pixels on the long side) and MOV and MP4 videos (1080p). Small ones, videos that are
+    light already and videos with several sound tracks go in as they are. Your own files are never changed.
+  - **A password** goes on a zip (AES-256). Windows' Explorer and some other apps can't open such a zip; 7-Zip, Keka and Mint Compress do.
+    The names of the files can be read without the password. It is never saved, so don't lose it.
+  - **In parts:** pieces of 10 MB to 4 GB, named .001, .002 and so on. Whoever gets them needs 7-Zip, Keka or Mint Compress: put them in one
+    folder and open the first.
+  - **Opening:** pick a zip, 7z, rar, tar, gz, bz2, xz, cab or lha and press the same shortcut. It opens beside the archive (or in Downloads, if
+    you chose that or nothing can be saved there), in a folder of its own if more than one thing is in it, and never over something that is there. If one of
+    several is broken, the others still open and it says which. A 7z or rar with a password can't be opened yet, and double-clicking an archive
+    in Finder still uses the app you had for it.
+  - It leaves out hidden files that only a Mac uses (.DS_Store), unless you turn that off. Finder's tags and comments, and the second part some
+    very old files have, don't go along in an archive.
+  - Compressed files can go to the Trash by themselves (off at first): only after the archive was read back, every file in it is the same, and
+    nothing changed meanwhile. With lighter copies in it, your files stay.
+- **Mint Video** (from Get more): pick videos in Finder, or a folder of them, and press ⌃⌥X. With nothing picked, the same shortcut shows a window to
+  drop them on. The first time, click **Get the engine**: HandBrake's own free program is fetched once from its page on GitHub (40 MB). It is for videos and the sound in them; for music, pictures and documents use Mint's File actions (⌃⌥F).
+  - **Four choices:** **Plays anywhere** (MP4, H.264, at most 1080p and 30 pictures a second), **Smallest** (H.265, up to 4K, for devices since about 2017), **Best picture** (big, and
+    takes longer), and **To send**, which fits in 10, 25, 50 or 100 MB, or a size of your own. The next videos start with what you chose last.
+  - **Look first:** the picture shows what will come out. Drag the white dot for another moment, and **See 6 seconds** plays a real sample (click it to stop), with
+    a guess of the size. **As it is now** plays the same seconds of the old video.
+  - **Only a part:** drag the ends of the line, or type the times.
+  - **All settings** has seven pages: Picture (size, black edges, turn, borders), Clean up (noise, sharpness, stripes, HDR to normal), Video (kind, quality, speed, pictures
+    a second), Sound (tracks, kind, louder), Subtitles (of the video, or .srt and .ass files: switched on, or drawn into the picture), Chapters, and File (MP4, MOV, MKV, WebM). **Presets**
+    has all of HandBrake's and your own; presets you made in HandBrake can be brought over. **Use for all videos** copies the settings to the others; the part, the turn and which tracks go in stay each video's own.
+  - The new video is saved beside the old one with "(converted)" in its name if it needs one, never over a file that is there. When nothing can be saved there (a DVD, a locked folder), it goes to Movies. Closing the window doesn't stop the work.
+    Pause and Stop are at the bottom. The Mac stays awake until all are done.
+  - **In its settings:** where new videos go, how many at a time, whether other apps go first (on), the old video to the Trash (off; only after the new one was
+    read back, is as long as the old one and has all of its sound tracks and subtitles), and sleep when all is done.
+  - Bought DVDs and films from shops are locked against copying: those can't be read. The engine takes about 45 MB; **Remove** on the app's page takes it away.
+- **Mint Studio** (from Get more): records your screen, and edits videos, pictures and sound. Press ⌃⌥O to record; for its window, click **Open** on the app's
+  page or say "open Mint Studio".
+  - **Record:** ⌃⌥O shows a small bar. Choose the whole screen, a window or an area, and whether your microphone, your face and the Mac's sound are recorded. The same keys
+    stop it. You can pause, or throw it away and start again. The first time, macOS asks for the camera, if you want your face in it.
+  - **It is edited already when it opens:** it zooms in where you clicked and typed, the pointer moves smoothly and a little larger, clicks show, and your voice has less noise.
+    All of that can be changed or switched off. **Make it good** does what is still missing: cuts the pauses, evens the sound, adds captions if you want.
+  - **Quick jobs:** in the window, click one of twelve (eleven before macOS 26) and pick a file, or drop a file anywhere: remove background, add captions, clean the sound, cut the pauses, crop, make it tall, make a GIF, hide
+    something, pretty screenshot, take out the sound, faster or slower, join videos. In Finder, pick files and use **Open what is picked in Finder** (give it a shortcut in its settings).
+  - **The editor:** the buttons at the side open Cut, Frame (shape, background), Zoom, Pointer, Camera, Cut out, Words (captions), Sound, Add (text, arrows, spotlight, hiding) and Colour. Below is the
+    video as a strip: drag the ends of a piece to shorten it, drag it to move it. **Space** plays, **S** splits, **Z** adds a zoom, **T** a text, Delete removes, ⌘Z takes back.
+  - **Cut by words:** with captions made, pick words in the text and press Delete: that part of the video goes. "Cut every um" does it for all of them. This needs macOS 26 or later;
+    macOS may fetch Apple's speech model for your language once, the first time.
+  - **Save** (⌘E): video (MP4, up to 4K), GIF, a picture, only the sound, or the captions as .srt. A video without a background can be saved see-through, for Keynote or Final Cut.
+  - **Your files stay as they are.** Projects are kept in Movies ▸ Mint Studio, also when you remove the app. What you type is never recorded; only shortcuts such as ⌘S can be shown,
+    if you want. Nothing is sent anywhere.
+  - The window uses memory only while it is open. It is not for joining an hour of film with ten tracks: iMovie or DaVinci Resolve do that. To make a video smaller or play elsewhere, use Mint Video.
+- **Mint Drops** (from Get more): copy two things within a minute (a screenshot is one too) and a small mint drop hangs at the top of the
+  screen, until the second of them is forgotten. One copy alone brings no drop; ⌃⌥B shows it all the same. The number on the drop is how
+  many things are there. Click it for the last two minutes (1, 5 or 10 in its settings): texts, links, colours, pictures, files and screenshots.
+  - **Click one** and it is pasted where you were typing. **For several**, click the circle on each (or ⇧-click), then Paste: they go in
+    in the order of their numbers. Texts are pasted together, one below the other; pictures go one by one. If you go to another app
+    meanwhile, it stops.
+  - **⌃⌥B** opens it for the keyboard: 1 to 9 paste, the arrows move, Space picks, ⌘A picks all, Return pastes, Esc closes.
+  - The list closes by itself when the first thing on it is due to be forgotten (up to a minute later while you use it), and when the
+    screen locks.
+  - **Drag the drop** to where you like it. Right-click it to forget everything at once, or for its settings.
+  - **Screenshots** that macOS saves as a file show when the small preview in the corner is gone; ⌃⇧⌘4 (to the clipboard) shows at once.
+    macOS may ask once if Mint may look at the folder they go to, usually the Desktop.
+  - **Not shown:** what a password app marks as hidden, and what comes from your iPhone's clipboard. Other things that look like a
+    password, key or card number show as dots. It is all in memory: nothing is saved. Mint Clipboard (⌃⌥V) is the one that remembers.
+- **Mint Clean** (from Get more): frees up storage and memory. You see everything before it goes, it goes to the Trash, and **Put it back** undoes it.
+  - **Clean up:** caches, logs, installers in Downloads older than a week, developer downloads (npm, Homebrew, Xcode builds...) and iPhone
+    backups. Ticked is only what comes back by itself. Apps that are open aren't ticked: quit them first. **Free the space now** then deletes what it
+    just put into the Trash, and nothing else that is in there. Prefer that caches and logs are deleted at once? Choose it on its page.
+  - **Storage:** every folder by its size (click to go in), your biggest files, and copies: files that are the same to the last byte. One of each always stays.
+  - **Apps:** tick apps to uninstall them with their settings, caches and data. **Left behind** lists files of apps that are long gone. Drag an app to the Trash
+    yourself, and Mint offers its files too (can be switched off).
+  - **Memory:** which apps hold how much. Those you haven't used for three hours (your choice) can be quit with one click, as with ⌘Q; an app with
+    unsaved work asks first. An app that plays, listens or is in front is never offered.
+  - **Put back:** everything Mint Clean put into the Trash and that is still there, each with **Put it back**. If something new has the name of your file or folder by now, the old one comes back next to it, as "Trip (put back)"; an app's data waits in the Trash until its place is free. It is there after you close the window or start the Mac again, too. What macOS asked your password for you take out of the Trash yourself.
+  - **Quick:** ⌃⌥L cleans up, ⌃⌥Q frees memory, in a small panel at the top. You can change both, add your own for the others, and put them on
+    your notch: the widget **Room on your Mac** shows how much storage is free and how much memory is in use, with both buttons (Mint after 1.12).
+  - **Look:** Mint, Sky, Soap bubble, Sunset or Rose, dark, light or as your Mac.
+  - For everything on your disk, switch on Hey Mint in System Settings ▸ Privacy & Security ▸ Full Disk Access. Without it, what some apps keep for
+    themselves is left out.
+- **Mint Shots** (from Get more): press ⌃⌥4 and the screen stands still. **Click a window** to take it, **drag** for a part, or click the desktop (or press
+  Return) for the whole screen. Esc cancels, Shift makes a square, and holding Space moves the area. The bar at the bottom has more: **Picture**, **Copy text**,
+  **Long page** and **Record** (keys 1 to 4).
+  - **Straight there:** ⌃⌥3 takes the whole screen, ⌃⌥2 copies text (and what a QR code says), ⌃⌥5 records, and stops. The shortcuts for a long page and for the same area again are yours to set.
+  - **Afterwards** the picture is copied, and saved where your Mac saves its own screenshots. A small card in the corner lets you mark it up, hide private things, copy it,
+    pin it on top of your windows, show it in Finder or throw it away; or drag it into any app. It goes after 10 seconds, but not while the pointer is on it.
+  - **Mark up:** arrow, box, pen, marker, text, numbers, hide and crop, seven colours and three sizes, and a soft background. Click something you drew to move or change it; ⌘Z takes
+    back any step. **Done** saves into the same file. Until the card has gone you can open it again and change everything.
+  - **Hide private things** looks for e-mail addresses, phone, card and bank numbers, passwords and keys (also QR codes with a password or a second-factor secret in them), and paints over them: not a blur, so nothing can be brought back in
+    the picture you share. It can miss some, so look it over. (After Mint Shots was installed or updated, macOS gets its text reader ready once, in the background. Until then the first look can take a minute.) The picture as it was before stays in your clipboard history if Mint Clipboard is on.
+  - **Long page:** choose the part that scrolls, then scroll down slowly, or click **Scroll for me** (needs Accessibility). Click **Done** at the end. If it went too fast it says so: scroll back a little.
+    Scroll down only; a page whose whole content moves by itself can't be joined, and rows that all look alike can be too few to go by: then it says so. An empty stretch higher than the part you chose can come out shorter.
+  - **Record** makes an MP4 with the Mac's sound (not your voice), up to two hours. If the disk fills up it stops, and what was recorded until then is saved. **GIF** on its card makes one of up to 90 seconds.
+  - **Rather ⇧⌘4?** In System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Screenshots, switch the Mac's own off, then record it on the Mint Shots page. The **Open** button there takes you.
+  - By voice: "take a screenshot with Mint Shots", "copy text from the screen", "hide the private things in my last screenshot".
+- **Mint Touch** (from Get more): the edges and corners of the trackpad, and the frame of your screen, do what you choose. Its window opens the
+  first time; later it is under **Edges, corners and taps** on the app's page.
+  - **Slide along an edge:** the right one is the volume and the bottom one the brightness. Any edge can also be the keyboard light, the next or last
+    track, or another desktop. Begin on the edge itself; pointing and scrolling stay as they are, and the pointer waits where it was.
+  - **Tap a corner twice**, lightly, without pressing down. The top right one turns the sound off or on. A single tap there still clicks, a moment later than usual.
+  - **Tap the frame of the screen**, beside the picture, on the left, the top or the right: twice, or once if you choose something for it.
+    The Mac feels it with its motion sensor (M2 or later), so it has to learn your taps first: **Teach it my taps**, eight on each side and then 15 seconds
+    of using the Mac as you always do, without tapping the frame. It says how many it can tell apart; **Add taps** makes it better. Tap with a fingertip, and never on the screen itself.
+  - **What a tap can do:** open an app, a web page (in Safari, Chrome, Edge, Brave and Vivaldi, a tab that has it open comes to the front), a file or folder, press keys, run a shortcut from
+    Shortcuts, play or pause, next or last track, sound off or on, Mission Control, the desktop, lock the Mac, or take a screenshot.
+  - **Try it:** the window shows your fingers and what it understood. With **Only show it, do nothing** ticked, nothing happens.
+  - **In its settings:** how wide an edge is, the small tick under your finger, the level on the screen, how hard a tap has to be, and apps in which it does nothing.
+  - The sensor is only on once you taught it, and off while the Mac is locked or asleep, or its lid is shut. The first web page may make macOS ask if Mint may look at your browser's tabs.
+- **Mint Sketch** (from Get more): draw and write on any picture or video, to explain something before you send it.
+  - **The Edit button.** Paste a picture or a video in a chat, a mail or a website, or drop a file there, and **Edit** shows in the picture's top right corner. Click it, draw, press
+    Return: the sketch takes the place of the picture. Where an app or a website asks you to choose a file, click a picture in that window and **Edit** shows above it; Return
+    saves your sketch beside the picture and picks it there. If Mint can't see where the picture is, the button is in the corner of the window for a few seconds. If the app
+    doesn't let the old picture go, or there are several and Mint isn't sure which one is meant, both are there, and Mint says so: take the old one out before you send. If the old
+    picture isn't there any more, or this looks like another chat, nothing is pasted by itself: your sketch is copied, so press ⌘V where you want it.
+  - It needs the Accessibility permission. It doesn't show in Finder, in Terminal and in apps for editing pictures. In its settings: off, or not in the apps you choose.
+  - **⌃⌥P** opens what you just copied, a screenshot you just took, or the files picked in Finder. A screenshot that macOS saves as a file is there when its small
+    preview in the corner is gone. **⌃⌥A** takes a picture of a part of the screen (Space: a window) and opens that. With nothing to open, a small window
+    shows your last screenshots and takes files dropped on it.
+  - **Tools**, each with a key: move (V), pen (P; hold still at the end and it becomes a straight line, a circle or a box), highlighter (H), arrow (A; pull its middle to bend
+    it), line (L), box (R), circle (O), text (T; ⇧⏎ for a new line), numbers that count themselves (N), emoji (E), hide (B), spotlight (S), magnifier (M) and crop (C). 1 to 6 are the
+    colours, ⇧ keeps things straight, ⌘Z takes back, ⌘D makes a twin, ⌘+ goes closer. Click something you drew to change it.
+  - **Hide:** blur or black. **Find private details** reads the picture on your Mac and hides email addresses, phone, card and account numbers, passwords and keys;
+    **Find faces** does it with faces. It can miss something, so look before you send. For real secrets use black.
+  - **Then:** Return pastes it in the app you were in, whose name is on the button; ⌘C copies it, ⌘S saves a new file, and **Drag** takes it anywhere. The file you opened is never
+    changed. The button in the corner copies the words in the picture.
+  - **Videos** (MOV, MP4, M4V): stop where you want to say something and draw. A mark shows for 4 seconds, or as long as you choose; pull its bar under the video to move it.
+    **Stop the video meanwhile** makes the video stand still while the mark shows. What you hide is hidden from beginning to end, but it doesn't follow things that move.
+    Pull the green ends to cut the video. Space plays it with your marks. The new video is an MP4, at most 3840 pixels wide or high.
+  - **In its settings:** the shortcuts, where new files go, and whether the window closes after Copy. macOS asks for Screen Recording for ⌃⌥A, and Accessibility for pasting.
+- **Mint Sound** (from Get more; macOS 14.4 or later): a volume of its own for every app. Click the sliders in the menu bar, or press ⌃⌥M.
+  - **Drag an app's slider.** The mark is 100 %, its own volume; past it the app is louder than it can be by itself, up to 150 %. Double-click goes back to
+    100 % (on the same speakers). The speaker beside it makes only that app silent. On top is the Mac's own volume, and a click on its name changes where the Mac plays.
+  - **The first time**, macOS asks whether Mint may record system audio. That is its name for changing an app's sound: nothing is recorded. While an
+    app with another volume plays, macOS shows its purple dot in the menu bar; at 100 % on the Mac's own output there is none.
+  - **Add an app or website** (at the bottom) puts Slack, Google Meet, YouTube or an address you type in the list before they make a sound. A website counts while it plays in
+    Chrome, Brave, Edge or Safari, and macOS asks once if Mint may see that browser's tabs. A browser makes one sound of all its tabs, so meanwhile the
+    others have that volume too.
+  - **Mint's voice** is the first row. Its slider is the same as **How loud** in Settings ▸ Voice ▸ Speaking, and silent is the same as switching off **Spoken
+    replies** there. Don't want it in the list? **…** ▸ **Remove from the list**; **Add an app or website** brings it back.
+  - **…** beside an app: play it on other speakers or headphones than the rest, keep it in the list, or take it out.
+  - **During a call** (its page in Settings, off until you switch it on): the other apps get quieter, and come back when the call ends.
+  - **Shortcuts** for the app in front (quieter, louder, silent) are on its page, without keys until you choose some. By voice: "set Spotify to 30", "mute Chrome".
+  - **What it can't:** FaceTime calls keep their volume, macOS plays those itself. On a Multi-Output Device macOS can't change one app alone. Screen recorders
+    hear an app twice while its volume isn't 100 %, so set it back before you record the screen with sound (Mint's meeting recorder is fine).
+- **Mint Face ID** (from Get more): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
+  **Faces and password** on the app's page.
+  - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks
+    once if Mint Face ID may use the camera; look straight ahead and move your head in a circle, about 15 seconds. **Try it** looks as
+    on the lock screen and unlocks nothing. Add other people the same way; macOS asks for you first.
+  - **Use:** wake your Mac, or press a key on the lock screen, look at it and blink. A small line at the top says what it is waiting
+    for. Typing your password or Touch ID work as always, and Mint Face ID stops looking when you type.
+  - **After each start** macOS asks for Touch ID or your password once: only then can this Mac open the file with your faces.
+  - **It wants your password** after five looks at strangers (a picture of you counts twice), after eight in which it saw a face and couldn't
+    be sure, after three days with only your face, and when you say so: "Lock, and want my password next time" can have a shortcut.
+  - **You changed your Mac's password?** Enter the new one under **Change**. If your Mac or Mint was started again before that, it asks for your
+    faces again too, so that nobody can slip in one of their own.
+  - **Another camera** than the Mac's own works once you added a look with it.
+  - **Not seen well?** More light helps; **Add a look** teaches it glasses, a beard or another light. Without **Wait for a blink** it is a
+    little faster, and much easier to fool with a photo: macOS asks for you before it is switched off.
+  - **How safe is it?** Good against strangers (none of 583,535 tries with other faces got in) and against photos and screens. A Mac's
+    camera can't see depth as an iPhone does: a very good mask, or someone who looks much like you, may get in. Touch ID is safer. What was
+    measured is in [Models/README.md](../mint-apps/face/Models/README.md).
+  - Quit Glance first if you use it, or both will type.
+- **Hidden files:** Finder reads this only when it starts, so Mint asks Finder to quit and opens it again with the same
+  folders (about a second). While Finder is copying it refuses to quit; Mint then changes nothing and says so. If
+  Mint may not ask Finder which folders are open, it says they weren't opened again.
+- **The first time**, macOS may ask to let Hey Mint control System Events (Dock, menu bar) or Finder (file
+  extensions, and the folders to open again). Bluetooth is not offered: macOS doesn't let Mint switch it.
+- **Keep awake** lasts until its time is up, you switch it off, or Mint quits. Meanwhile Mint neither unloads nor
+  installs an update by itself (either would end it).
 - **Do Not Disturb:** macOS has no command or API for Focus, and on macOS 27 Control Center's menu
   bar icon has no accessible name. The first time you ask, Mint builds two one-action shortcuts ("Set
   Focus" on / off), signs them with `shortcuts sign` and opens them in Shortcuts: click **Add
@@ -513,7 +1062,7 @@ click it to open the chat.
 | Key / action | What happens |
 |---|---|
 | ⌃⌥Space (`shortcuts.talk`) | Mint wakes and listens, no wake word |
-| Hold Right ⌥ (`shortcuts.dictate`) | Dictation: talk, let go, clean text is pasted at the cursor; tap twice for hands-free, once more to finish; ✕ on the island throws it away |
+| Hold fn (`shortcuts.dictate`) | Dictation: talk, let go, clean text is pasted at the cursor; tap twice for hands-free, once more to finish; ✕ on the island throws it away |
 | `shortcuts.dictate_toggle` (unset) | hands-free dictation start/stop on a key combination |
 | ⌘J (`shortcuts.toggle`) | open or close the chat |
 | Drag a file / files / folder / text | the island shows "Drop here for Mint"; dropped, a card offers actions for that kind of thing (PDF, image, video, audio, sheet, folder, text) or "Tell Mint what to do" |
@@ -521,20 +1070,47 @@ click it to open the chat.
 - **Settings ▸ Shortcuts:** click a shortcut and press the keys (Esc cancels); dictation also takes one
   modifier on its own (Right ⌥/⌘/⌃/⇧, fn). A hold of that key with any other key pressed is typing, not
   dictation. `mint/core/hotkeys.py` (Carbon press+release; `ModifierHold` for single modifiers).
-- **Settings ▸ Dictation ▸ Recent dictations / See all:** each dictation is the date, a small grey line with how
+- **fn as the dictation key:** if macOS gives the 🌐 key another job (Settings ▸ Keyboard ▸ "Press 🌐 key to" not Do Nothing, or
+  the Dictation shortcut "Press 🌐 twice"), Mint asks "Let Mint set the 🌐 key for dictation?" (`mint/ui/fn_offer.py`): in the
+  welcome window, when Lite starts or Accessibility is granted, and when the emoji picker opens after an fn tap. Yes writes
+  `AppleFnUsageType 0` (and turns the fn Dictation shortcut off) and runs `activateSettings -u`. The answer is kept in
+  `settings.json` (`fn_offer`): "Not now" is not asked again, except when the problem happens again (at most daily).
+  Settings ▸ Mint apps ▸ Dictation keeps a Fix it button.
+- **Settings ▸ Mint apps ▸ Dictation ▸ Recent dictations / See all:** each dictation is the date, a small grey line with how
   long it was, the model and the time it took, and the text across the full width (cut after three lines; hover for
   all of it). Small icons copy it (a green check says it did), transcribe it again from its recording, or delete it.
 - **Dictation** (`mint/voice/dictation.py`): the session's own microphone feed (echo-cancelled; Mint does not
   hear or answer while dictating; a separate microphone stream if Mint lent the mic to a call). Two quick
   Gemini Flash Lite steps (word for word from audio, then tidied as text: punctuation, fillers dropped,
   self-corrections applied, lists, the app's style, Hindi/English/Hinglish script), ~3 s; pasted with the
-  clipboard put back; the last 50 kept in `dictations.jsonl` ("paste my last dictation").
+  clipboard put back; the last 50 kept in `dictations.jsonl` ("paste my last dictation"). You can dictate again while the
+  last one is still being written: they are pasted in order. If you are in another app by then, the earlier one stays on
+  the clipboard, with a notification.
 - **Dropping:** `island.DropScene`; the drag pasteboard is watched while the mouse is down.
 
 ### Answers as cards, and translation in place
 
 - `show_card` (`mint/tools/cards.py`): the island shows a count as a big number or a short list (files with their
   own icons and click-to-open, emails, events, results). The automations and trackers lists show theirs.
+- `draw_card` (`mint/tools/drawn.py`): when a picture explains it better, Mint draws a hand-drawn card while it
+  talks, like a whiteboard sketch - for any subject, not only apps: "explain distance, speed and time" (Distance =
+  Speed × Time and the formula triangle), "how does HTTPS work?" (Browser and Server, the handshake's messages one
+  under another), "explain a frog's life cycle" (round in a circle), "where do I click to share this?" (a sketched
+  window, the button ringed, an arrow pointing at it), "what's left on the release?" (a checklist with a progress
+  bar). Boxes lay themselves out from their arrows: a chain reads left to right, arrows that go round make a cycle,
+  one box branching makes a tree, two or three boxes with messages back and forth make a sequence; arrows bend round
+  boxes they don't join and their words go where nothing else is. A bigger topic is a short series of cards, drawn
+  one after another as Mint talks; what doesn't fit one card moves on to the next, and a drawing asked for while
+  the last one is still being said follows it. The instructions ask for one draw_card call, not a step-by-step plan,
+  for drawing or explaining. Each step of the drawing is timed
+  to the line Mint says for it (about 15 characters a second); with Reduce Motion on, each card shows finished. Cards
+  open in the middle of the screen you are on, drawn larger to be read (never under the menu bar or the notch); up
+  to three stay open, side by side or cascaded (a fourth closes the oldest). Drag a card anywhere by its body; a
+  click only brings it to the front, and the small x that shows while the pointer is on it closes it (a click to
+  close would throw a card away on every missed drag). A card stays a few seconds after Mint has finished, longer
+  while the pointer is on it. Pieces: box, arrow (with words), formula, triangle, numbered, check, note, window,
+  button, ring, underline, group; anything else the model sends is left out. Fonts: the hand fonts that ship with
+  macOS (Noteworthy, then Chalkboard SE).
 - `translate_screen` now writes translations over the original: Vision finds each line's box, Gemini
   groups and translates by line number, the background and text colours are sampled from the screenshot,
   and `marks.cover` paints the cover and fits the text (never under ~80% of the original size; the cover
@@ -564,8 +1140,9 @@ click it to open the chat.
 |---|---|
 | "make this more formal", "fix the grammar", "turn this into bullets", "translate this to Hindi" | `edit_selection` rewrites the selected text in any app and replaces it in place; "undo that" or ⌘Z brings it back |
 | "put all the invoices in Downloads into a spreadsheet" | `make_spreadsheet` reads every file, including scans and photos of receipts, and saves an .xlsx with one row per document |
-| "clean up my Downloads", "sort my Desktop by project" | `tidy` plans first (nothing moves), asks, then moves; "undo that" puts everything back |
+| "clean up my Downloads", "sort my Desktop by project" | `tidy` plans first (nothing moves), asks, then moves; "undo that" puts everything back; Desktop icons are moved by Finder's own positions and put back exactly |
 | "volume 30", "next song", "pause", "mute", "lock the screen" | runs the moment you stop talking (`mint/app/instant.py`) |
+| "scroll down", "a little more", "again", "open Safari"; in a browser "next tab", "new tab", "reopen the closed tab", "go back", "reload", "zoom in" | the same |
 | "save everything in my Dropbox from now on" | `set_preference storage_folder` |
 
 - **Editing selected text** (`mint/tools/rewrite.py`).
@@ -586,13 +1163,112 @@ click it to open the chat.
   - Duplicates: exact duplicates go to a Duplicates folder. Nothing is ever deleted and nothing is
     overwritten.
   - Undo: every move is journaled in `~/Library/Application Support/Mint/tidy/`.
+  - **Desktop icons** (`tidy action=list_icons / move_icons / arrange`).
+    - "Move these six app icons to the right, leave three" is done with Finder's own icon positions, not by
+      dragging with the screen operator. `operate` refuses Desktop-icon jobs and points to `tidy`.
+    - Before any change Mint saves every icon's place (`~/Library/Application Support/Mint/tidy/desktop/`, the
+      last 12). "Put it back" or "undo that" restores them exactly (`tidy action=undo`), one change at a time,
+      newest first. Mint never presses ⌘Z for this: it cannot undo Finder icon moves.
+    - Finder's **snap to grid** pulls icons back to its grid as soon as they are placed. Mint switches it off while
+      it places icons, turns it back on afterwards and says so ("each icon sits on the nearest grid spot"). An
+      icon Finder still will not keep in place is named in a PARTIAL answer, never reported as moved.
+    - Tests use a fake Finder; they never touch the real Desktop.
+- **Honest "done"** (`mint/app/pending_work.py`).
+  - Work that only starts (the screen operator, a background job) answers "STARTED, not finished". Mint says it is
+    on it; the outcome is said only when the finish message arrives ("FINISHED" or "FAILED: ...").
+  - If the voice model says "done" while work is still running, Mint tells it at once that this was not true.
+  - The same when it says it sent, added, set, saved or deleted something and no call for the request shows that:
+    it is told once to do it or say it is not done.
+  - The screen operator ("Use apps by itself" in Settings ▸ General, off by default) works in the app the request
+    names, in that app's own window, while the user keeps working: Accessibility presses and typing, Mint's
+    background pointer, and the real pointer only when nothing else works (it goes back where the user had it).
+    When a step needs the app in front and the user is busy, it waits for a pause, borrows the front for that step
+    and gives it back; when the app is on another desktop or behind a full-screen app it asks first. A yes (or an
+    answer) to its question continues the same run. Per-app rules: prefs `operator_apps` {"App": "never" | "ask"}.
+    What worked is kept per app (control names only) in `~/Library/Application Support/Mint/operator-what-worked.json`.
+    The notch shows the app and the plan step it is on.
+    It reads what each box holds and whether a control is ticked, selected or greyed out (never what is in a password
+    box), can scroll to a control further down by its name, and looks closer when the window is small on a big screen.
+  - **Repeating a screen job** (Settings ▸ General ▸ Repeating screen jobs, off by default). After a job ends with its
+    result checked, Mint keeps its steps: the app, the action, the control's role and name, the menu command or keys.
+    No positions, no pictures. What it typed is kept only as a blank that your own words filled.
+    - "Do that again" (for half an hour, until Mint restarts), or the same request with other words in the blank
+      ("add milk to my list", then "add eggs to my list"), replays the steps without a model.
+    - Every other word must be the same. "Delete" for "archive", "Alexa" for "Alex", or an added "and…" takes the
+      normal path. So does a blank filled with something much longer.
+    - Before each step there must be exactly one enabled control of that name in the same window. A renamed or second
+      control, a dialog, a different window, a switch already flipped or text already in the field: the usual model
+      takes over, told what is done so that nothing is done twice. After two such misses the kept steps are dropped.
+    - Approvals, per-app rules, "stop", the queue and your own typing work as for any screen job.
+    - Never kept: a job that asked you anything, one in a window with a password field, one you changed half way, one
+      that typed words you didn't say, and one that scrolled or dragged.
+    - "What can you repeat?", "call that one morning list", "forget morning list", or the Forget buttons in Settings.
+      Saying a name runs it (only jobs with nothing to fill in). The file is `operator-repeats.json` in
+      `~/Library/Application Support/Mint/`, readable by you only, at most 40 jobs. "Forget conversation history"
+      deletes it.
+  - **Several requests:** one screen request runs at a time and up to six more wait their turn, each reported on its
+    own. Say what should be different while one runs ("make it Thursday instead") and it is read before the next
+    step (`operate action=change`); nothing starts over. Several paused requests can wait for an answer at once: when
+    it isn't clear which one a "yes" is for, Mint asks.
+  - **Stop from any app:** press Escape twice quickly, or click Stop on the capsule. "Stop" by voice works as before; each
+    also drops the requests that wait. While anything is running (screen work, a background job, speech), the menu bar
+    menu starts with **Stop what I'm doing**, which ends all of it.
+  - **Cards that stay:** "Needs you" holds a question from screen work or a background job until it is answered or 10
+    minutes have passed (a job's: 15). Time the Mac sleeps or is locked doesn't count. It stays above recording, lesson
+    and dictation views, and says when a recording is still on. "Couldn't finish" says what stopped it, the last thing
+    done and what to do next, and offers Try again.
+  - **Answer without voice:** click Yes or No, or **Type an answer** (also **Answer the question…** in the menu bar
+    menu): type, then press Return; Esc closes and the question stays. Only a plain "yes" approves a step. The card says
+    when you need the wake phrase first, or that the microphone is off.
+  - **No answer means no.** A job that gets none does not send, delete or buy on a guess. When the guard's card runs out,
+    a card says what was not done.
+  - **Outcomes stay findable.** If you weren't looking, a quiet card shows how screen work or a job ended ("Done",
+    "Stopped" with what had been done, "I stopped waiting" with Ask again). **Recent** in the menu bar menu lists the last
+    ten (kept while Mint runs).
+  - **One ask, once.** After five finished jobs (screen work or background jobs), the first at least three days ago, a card
+    asks if you'd like to star Mint on GitHub. It holds back while a job runs and when Mint can tell you're in a call or
+    recording, leaves by itself, and never comes back. The button only opens the page in your browser; Mint sends nothing.
+  - **Try again and "carry on"** tell the new run what the earlier try already did, so nothing is sent or made twice.
+  - **Changing your mind** also works while a question waits: the change goes to that request, which plans again. A change
+    is never a yes. A correction to a background job reaches the screen part it is running.
+  - **Undo:** what Mint did by clicking in an app can't be taken back by "undo that"; Mint says so, and does not undo
+    something older in its place.
+  - **Another desktop:** nothing can reach a window there from behind, and while you are in a full-screen app macOS opens new windows
+    on another desktop. Mint asks before switching; a yes holds for 30 minutes, "stop" takes it back.
+  - **An approval names the real step** (the button, menu, keys or text, and the app), not the model's description.
+  - **One more look before a click** (`mint/screen/stale.py`, about 10-25 ms): if the control moved, the click goes where
+    it is now; if something else is there, nothing is clicked and the operator looks again.
+  - **Background jobs use the screen operator too.** The job waits for its turn and for the real outcome, its questions come
+    to you as the job's own, and only your answer approves a step. Waiting for you or for the screen isn't counted
+    in the job's time. Before a job with several parts says it is finished, it checks each part against what its tools returned.
+  - **Jobs cut off by a quit or an update** are offered again for a day (`jobs.json`, on this Mac only); nothing
+    restarts by itself.
+  - The operator always writes its steps: one INFO line per step in `~/Library/Logs/Mint/tools.log`
+    (`operate:step N`, `operate:result`) and a `report.md` under `~/Library/Application Support/Mint/Operator/logs/`
+    (the newest 30), with or without `report=true` (which also saves the screenshots).
+- **Long reads** (`ask_apps`, `web_answer`).
+  - Mint says one short line at once ("Reading Slack, about 20 seconds") and the notch shows each step.
+  - If you press Stop and the answer still arrives, it is kept and shown on screen under "Here's what I found
+    before you stopped"; nothing is read out.
+  - Stop is worded plainly: "Stopped by you."
 - **Instant commands.**
   - How they work: the live transcript is checked against a short, fixed list of whole sentences.
     If one matches and nothing more is said for 0.6 s, it runs locally.
   - No doubles: when the model's own call for the same tool arrives, it is answered "already done".
   - Not covered: longer requests ("pause the video in Chrome", "volume 30 and open Slack") go the
     usual way.
+  - Sooner on a Mac with 16 GB of memory: with a dictation speech model downloaded, the words are read on the Mac
+    itself, about a third of a second after the last one (`quick_commands` in `settings.json`: `true` = with less memory
+    too, `false` = never).
+  - "Open my calendar" and names like it are left to Gemini, which knows if you mean the one on the web; "open the
+    Calendar app" is instant.
   - Off switch: "turn off instant commands".
+- **Talking while Mint works.** Say something else while a lookup runs (weather, web, files, mail, your apps): it is
+  answered, and the lookup's answer comes when it is ready.
+- **See my screen while I talk** (Settings ▸ Permissions & Privacy, off by default). A picture of the window in front goes to
+  Gemini as you begin to speak, if it has changed. Questions about the screen are answered about 0.7 s sooner; other
+  answers can start a little later. Never password managers, private windows or apps on screen memory's
+  "Never remember" list, nor while you are in a password box.
 - **Mint storage** (Settings ▸ Storage & Privacy, or by voice).
   - Where: one folder, `~/Documents/Mint` unless you choose another.
   - Sub-folders: Documents, Meetings, Videos, Agents and Spreadsheets.
@@ -677,6 +1353,9 @@ How it stays fast and cheap (`mint/tools/video.py`):
   - fewer actions were taken than the things you listed;
   - Mint said "next I'll…" or asked "shall I continue?".
 
+  It is not pushed after a question it has looked up and answered, an undo, a correction ("no, …"), a request for
+  help ("how do I …"), or when it asked you to click, allow or sign in.
+
   The note waits for 2 s of quiet from Mint. It is never sent in these cases:
   - while something is still running (`wait_until_done`, a sub-agent);
   - right after a message was sent;
@@ -744,6 +1423,13 @@ misc.
 | "what was that site you found last week?", "what did Astra find on Monday?" | `recall_history` |
 | "remember what I work on" | `set_preference activity_timeline on` (the timeline, below) |
 | "what was I working on yesterday afternoon?", "how long was I in Slack today?" | `recall_history` with the timeline |
+| "remember what I see on screen" | `set_preference screen_memory on` (screen memory, below) |
+| "is See my screen while I talk on?" / "turn off Little sounds" | `set_preference` (a Mint switch, by its name in Settings) |
+| "what was that page I saw this morning about pricing?" | `screen_memory action=search` (query, when) |
+| "what did I do today?" (on screen) | `screen_memory action=day` |
+| "stop remembering", "stop remembering for 30 minutes", "resume screen memory" | `screen_memory action=pause` (minutes; a pause is only ever made longer) / `resume` |
+| "forget the last hour", "forget today", "forget everything you saw" | `screen_memory action=forget span=hour / today / all` |
+| "never remember Slack" | `screen_memory action=skip_app app=Slack` |
 
 Only fixed memories and a group index go into the prompt; everything else is recalled on demand,
 which keeps sessions small. Facts are also extracted automatically from conversation summaries.
@@ -773,6 +1459,29 @@ Passwords, keys and card numbers are refused.
   - Safari: Safari can't tell its private windows apart, so its pages are never recorded, only that
     Safari was in front.
   - Where it's kept: `timeline.jsonl`, on this Mac only, for 14 days. "Delete my timeline" erases it.
+- **Screen memory** (`mint/knowledge/screen_memory.py`, off until you turn it on: Settings ▸ Permissions &
+  Privacy ▸ Screen memory, or "remember what I see on screen"). Lets you ask "what was that page I saw this
+  morning?".
+  - What it keeps: the text of the window in front, with its app, title and (in a browser) page address, and a
+    small picture of it. Read when something changes: you switch app, the window's title changes, you stop typing
+    or scrolling, or you copy something; and once every 5 minutes at most while you work without any of these.
+    Never a recording, never what you type key by key. The text comes from the app itself (Accessibility). A second
+    switch, "Also read text from pictures" (off by default), lets it read apps that share almost no text from the
+    window's picture on this Mac (Apple's text recognition), only when the picture changed; it keeps Mint about
+    30 MB bigger once used. Page addresses are kept without what follows `?` or `#`.
+  - What it skips: password fields (nothing at all while one is focused), password managers and Keychain Access,
+    private and incognito windows (Safari can't say which windows are private, so no Safari page is kept; nor is any
+    page of a browser Mint can't ask, such as Vivaldi or Chrome Canary), Mint itself, apps you list under "Never
+    remember". Passwords, keys, card numbers and one-time codes are replaced by ••• (the words around them stay
+    searchable; no picture is kept for those looks). A secret with no label or recognisable shape, or written in
+    words, can still be kept: turn screen memory off or pause it while you handle such things.
+  - Only you can turn it on, start it again after "stop remembering" ("resume screen memory"), let a skipped app
+    back in ("stop skipping Slack") or make it forget more than the last hour: Mint does these only when your own
+    words ask, never from a background job's text.
+  - When it rests: in Low Power Mode, on battery below 20 %, when the Mac is hot, while the screen is locked or the
+    display asleep, and while you said "stop remembering".
+  - Where it's kept: `screen-memory/` in Mint's folder, on this Mac only. Text 14 days, pictures 2 days, at most
+    300 MB in all. "Forget the last hour / today / everything" erases it (Settings has a button too).
 
 **Chat housekeeping:** "summarise and compact the session" (a Flash summary, then
 a fresh session from it), "clear the chat", "start a new session".
@@ -789,7 +1498,7 @@ GPT-6 Luna; you can give any agent other models, and make your own agents.
 | Provider | Key | Models offered (plus the live list once the key works) |
 |---|---|---|
 | OpenAI | `OPENAI_API_KEY` | GPT-6 Luna, GPT-6 Sol, GPT-6.1 Sol, GPT-6 Astra, GPT-5.6 Luna / Sol / Terra |
-| Anthropic | `ANTHROPIC_API_KEY` | Claude Opus 5.5, Sonnet 5.5, Haiku 4.5, Fable 5.1 (official SDK) |
+| Anthropic | `ANTHROPIC_API_KEY` | Claude Opus 5.5, Sonnet 5.5, Haiku 4.5, Fable 5.1 (official SDK, fetched once when you add the key) |
 | Google Gemini | `GEMINI_API_KEY` (+ `GEMINI_API_KEY_2`) | Gemini 3.5 / 3.6 / 3.7 Flash, 3.1 Pro, Flash-Lite |
 | OpenRouter | `OPENROUTER_API_KEY` | any of its models, e.g. `openrouter/deepseek/deepseek-r2` |
 | Groq | `GROQ_API_KEY` | GPT-OSS 120B / 20B, Llama 3.3 70B, Llama 3.1 8B, Qwen |
@@ -801,8 +1510,8 @@ GPT-6 Luna; you can give any agent other models, and make your own agents.
   models). Keys go to `.env` (mode 600); only their last four characters are ever shown.
 - **Model names:** models are written `provider/model` (as LiteLLM does), e.g.
   `anthropic/claude-sonnet-5-5`, `groq/llama-3.3-70b-versatile`, `ollama/llama3.2:3b`.
-- **Each agent:** a model plus two backups (**Edit…**), thinking none / low / medium, and
-  whether it can use the web or make PDFs. **Add an agent…** makes your own; your own agents
+- **Each agent:** a model plus two backups (**Edit**), thinking none / low / medium, and
+  whether it can use the web or make PDFs. **Add an agent** makes your own; your own agents
   can be removed, the built-in ones only edited.
 - **Backups for every agent:** up to three models tried after an agent's own. Then Gemini
   3.5 Flash and Flash-Lite as the last resort (a switch).
@@ -826,6 +1535,29 @@ GPT-6 Luna; you can give any agent other models, and make your own agents.
   GPT-6 Sol as backup" (`create_agent` with `model` / `backups`, names understood: Opus, Sonnet,
   Haiku, Fable, GPT-6 Sol, GPT-5.6 Terra, Luna, Grok, Groq, Llama, Gemini Pro, "ollama <name>").
 
+#### Screen work with a model of your own
+
+When Mint uses apps by itself, something has to look at your screen and choose each step. By default that is **Same as
+thinking** (your thinking plan if it can, then Gemini). **Settings ▸ AI models & agents ▸ Thinking brain ▸ Screen
+work** lets you pick one model of your own instead: from a provider you have a key for, from your own endpoint, or
+from Ollama on this Mac.
+
+- **It must see pictures.** Only models that can are listed. Where a server can't say (your own endpoint, an old
+  Ollama) the model is marked "not checked". Picking a model tries it on a made-up picture with a number in it (not
+  your screen), and **Test** does that again.
+- **Only that model looks.** If it fails, the screen job stops and says why (not running, refused key, too slow, can't
+  see). Your agents' backup models are never used for screen work.
+- **If it fails, let the usual models look** is off unless you turn it on, and the yes is for that one model. With a
+  model on this Mac and the switch off, your screen pictures are never sent to an online service for screen work.
+- **"On this Mac"** means the server's address is `localhost` / `127.0.0.1`. Ollama's cloud models (`…-cloud`) run on
+  Ollama's servers and are not counted, and an Ollama on another computer isn't either.
+- **What still goes online:** before a step that sounds like committing something ("Confirm", "Place order"), the
+  safety check sends words (your request, the app, the window title, the button) to your thinking model. No picture.
+  Mint's voice, and "look at my screen", work as before.
+- **Small local models** often can't keep to the format or aim well. Use a vision model, and give Ollama a context of
+  at least 8,000 tokens (its context length setting).
+- A change applies from the next request; one already under way keeps its model (a paused one moves to yours).
+
 ### Two Gemini keys
 
 Add **Key 2** under Gemini and each key covers for the other. By default the voice runs on key 1
@@ -839,8 +1571,10 @@ other setting is key 1 for everything, with key 2 as backup.
 - **Model order, keys and silence:** the pool is `gemini-3.1-flash-live-preview`, `gemini-3.8-live`, `gemini-4-live`
   (thinking variants are left out: they answer "let me check" and stop). Mint tries each (model, key) pair in that
   order, by the kind of trouble (`live_models.FAILURE_POLICY`, one table): quota or a refused key moves to the next key
-  on the same model; a dropped connection or handshake timeout tries the next key once, then the next model; silence
-  or a stall benches the model and the next one takes the request at once. A model that stays silent about 6 s after
+  on the same model; a dropped connection or handshake timeout tries the next key once and is never held against the
+  model; silence, or nothing at all 7 s after a request (not counting a running tool or you still talking), benches
+  the model and the next one takes the request at once. A bench is 2 minutes, then 10, 30 and at most an hour (a
+  model that refuses Mint's settings is left out for a week). A model that stays silent about 6 s after
   its tool results gets the request again in a fresh session on the next key (the silences were per session, not per
   model); silent again, the next model takes it. If none is ready Mint says a short sorry aloud. Long multi-step jobs run as
   background jobs (`background_task`, the Claude brain), not in the voice model's turns. Every request writes one
@@ -895,7 +1629,7 @@ icons are Apple SF Symbols and the apps' own icons. No animation library is used
 ## 13. Customising
 
 From the chat's settings button, the orb's right-click menu, the menu bar item or
-**Settings… (⌘,)**: theme (Mint blue, Aurora, Sunset, Mint, Rose, Mono), position,
+**Settings (⌘,)**: theme (Mint blue, Aurora, Sunset, Mint, Rose, Mono), position,
 face, captions, effects, microphone, spoken replies, voice, speaking style,
 assistant name (a new name trains its own "Hey <name>" wake word), your name and
 "about you".
@@ -903,7 +1637,65 @@ assistant name (a new name trains its own "Hey <name>" wake word), your name and
 Files: `settings.json` (applies within two seconds of an edit; shortcut
 `"toggle": "cmd+j"`, `stop_words`, `listen_while_working`, `vocabulary`) and
 `custom.json` (accounts, Slack workspaces and channels, aliases, routines, standing
-instructions).
+instructions). A stray comma before `}` or `]` in `custom.json` is tolerated; if the file can't be read at all,
+Mint says so once on screen, keeps the last version that worked and never rewrites it.
+
+### Switch off what you don't use
+
+**Settings ▸ General ▸ Switch off what you don't use** has a switch for each of **Dictation**, **Clipboard**, **Files** and
+**Meetings**; the same switch is on top of each one's page. All four are on until you change them. Off, that one doesn't run: its shortcut
+does nothing, its row in the menu bar icon's menu is gone, and nothing listens or watches for it.
+
+- **Clipboard** off: what you copy isn't kept, and the copies that were kept are deleted when their time is up. Pinned clips stay.
+- **Meetings** off: Mint doesn't notice calls or offer notes. A recording that is running is ended and its notes are still written;
+  Copilot stops too.
+  The notes you have stay, and open from the page.
+- **Files** off: the wheel and the item in Finder's right-click menu are gone. Asking Mint to convert a file still works.
+- **Dictation** off: its page still has your last dictations and the voice model, so you can delete them - and what meetings use to write down a call.
+- By voice: "turn off dictation", "turn on the clipboard".
+- Only one shortcut in the way? Clear it in **Settings ▸ Shortcuts**, or on the app's page.
+
+### Remove an app that came with Mint
+
+Dictation, Clipboard, Files and Meetings are Mint apps like the others: each page ends with **About**, with the app's own version, what
+that version brought, and **Remove**. A removed one is gone from Settings, the menu and the shortcuts. For Clipboard and Dictation you
+can tick a box to delete what they kept too; meeting notes and your files always stay. **Settings ▸ Mint apps ▸ Get more ▸ Install**
+brings it back at once, also offline. By voice: "remove Mint Meetings", "install Mint Clipboard". Their new versions come with
+Mint's own updates.
+
+### Type instead of talk: Voice off
+
+**Settings ▸ General ▸ Voice** switches off only the talking. Nothing listens for "Hey Mint", the microphone is off, answers come as text,
+and the talk keys (fn+⌃ and ⌃⌥Space) do nothing. The notch, the chat (⌘J), jobs, routines, Telegram and the Mint apps stay as they are,
+and so does dictation, which has a switch of its own.
+
+- The notch and the chat lose the buttons that are only for talking: the microphone, the speaker and sleep.
+- Turn it on again in the same place, with **Turn voice on** in the menu bar icon's menu, or by typing "turn on voice" in the chat. The microphone comes on
+  with it; spoken replies are as you had them.
+- The wake word and the voice check aren't loaded while Voice is off. If they were loaded already, Mint restarts by itself once, when
+  nobody has used the Mac for a while and nothing is under way, because macOS gets the memory back only then.
+- A Google Meet call you ask Mint to join is still a conversation: it hears you through the call, and talks in it. The Mac's own
+  microphone isn't listened to, though macOS shows it in use for the moments Mint speaks.
+- Only the microphone off for a moment? Use the microphone button in the notch. Hold-to-talk still works then.
+
+### Only the small apps: Notch and chat off
+
+**Settings ▸ General ▸ Notch and chat** switches off everything that is the assistant: the voice and the wake word, the chat, the orb
+and the notch (with Mint Switches in it), jobs, routines, meeting briefs, Telegram and email control. It isn't resting then, it isn't loaded, so it uses no
+memory (about 230 MB less) and nothing listens for "Hey Mint".
+
+These go on: dictation, the clipboard history, meeting notes, File Actions, window shortcuts and the Mint apps you added. The menu
+bar icon stays, and says **The notch and chat are off**. New versions of Mint and of the apps still go in by themselves while you're away.
+
+- Turn it on again in the same place, or with **Turn on the notch and chat** in the menu bar icon's menu. While Settings is still
+  downloading something, Mint starts when that is finished; **Start now** doesn't wait.
+- New here? **I only want the small apps** on the first page of the setup does the same. Settings then asks for the two permissions
+  that dictation, meetings and window shortcuts need.
+- Dictation needs either its free voice model (Settings ▸ Mint Dictation ▸ Download, about 700 MB, and it stays on your Mac) or a Gemini
+  key. Meetings need a Gemini key, or the voice model and your Claude, ChatGPT or Google AI plan; without them they are not recorded. The clipboard, windows and the add-ons need neither.
+- Settings opens in a few seconds and closes completely with its window.
+- If you hid the menu bar icon, open Hey Mint again (Spotlight: "Hey Mint") while it runs to get to Settings. If you had quit it, the
+  first time starts it and the second opens Settings.
 
 ### Quitting Mint (fully off)
 
@@ -912,7 +1704,7 @@ the assistant, sub-agents and Codex runs (their whole process groups), preview s
 the hidden screen-control engine. The conversation is still saved to memory on the way out,
 and if anything hangs Mint exits anyway after 15 seconds.
 
-- **Settings** (menu bar icon ▸ Settings…, or ⌘, ) ▸ **Quit Mint** at the bottom of every tab
+- **Settings** (menu bar icon ▸ Settings, or ⌘, ) ▸ **Quit Mint** at the bottom of every tab
   (⌘Q while Settings is open). Next to it: **Start Mint when I log in**.
 - The menu bar icon's menu, the orb's right-click menu, or the chat's settings button ▸ **Quit Mint**.
 - Say or type **"quit Mint"**, "turn yourself off", "close Mint", or just "quit". Mint says goodbye and
@@ -925,7 +1717,9 @@ and if anything hangs Mint exits anyway after 15 seconds.
 - **"Hey Mint"** is Mint's own on-device wake word model. Nothing leaves the Mac
   while it is asleep.
 - **Train my voice** (menu bar): about two minutes. Mint then only wakes for your
-  "Hey Mint", and only your speech reaches Gemini.
+  "Hey Mint", and only your speech reaches Gemini. The first time, Mint downloads the voice lock's model (28 MB),
+  so it needs the internet once. If that file is ever missing while the lock is on (a new Mac), Mint fetches it
+  and ignores live speech until it has it; hold to talk still works.
 - **Talking to someone else?** Jev classifies follow-ups as said to Mint or to
   someone in the room; the second kind is ignored.
 - **English and Hindi** (Hinglish included); names from `custom.json` are given to
@@ -933,6 +1727,10 @@ and if anything hangs Mint exits anyway after 15 seconds.
   remembered.
 - **Calls:** when Zoom, Meet, Teams, FaceTime and the like use the mic, Mint steps
   aside and comes back three seconds after.
+- **Other apps keep their volume.** Echo cancellation (what lets you talk over Mint) makes macOS turn every other
+  app's sound down, so it runs only while you are talking to Mint: never with the mic off, and never while Mint
+  waits for "Hey Mint" and another app is playing sound (a video, music) - not even with the voice lock on. The
+  wait goes back to the usual microphone 10 seconds after that sound stops.
 
 ## 15. Safety rules built in
 
@@ -940,6 +1738,9 @@ and if anything hangs Mint exits anyway after 15 seconds.
   writes secrets into files, skills or memories.
 - Never sends an email (drafts only). A message, post or form is sent or submitted
   only when you asked, and never twice within two minutes.
+- A button, menu command or script that buys, sends, posts, deletes or closes runs only when your request asks for
+  that action. The word alone is not enough: "sort my files in alphabetical order" never presses "Place order", and
+  "reply, but don't send it" never presses Send. When Mint isn't sure, it asks (`mint/tools/wanted.py`).
 - Never quits or closes your apps unless you asked; never deletes files (Trash
   only, and only when asked); never overwrites a file without a backup.
 - Private folders (keys, keychains, browser profiles, Mail, Messages) are off
@@ -963,6 +1764,7 @@ and if anything hangs Mint exits anyway after 15 seconds.
 | `tasks.json` | plans and their steps, open and recently finished |
 | `automations.json`, `automations-next` | automations; when the next one is due (read by Mint Ear) |
 | `timeline.jsonl` | the activity timeline, when it is on (14 days) |
+| `screen-memory/` | screen memory, when it is on: `memory.db` (text, 14 days) and `thumbs/` (pictures, 2 days) |
 | `Meetings/`, `Spreadsheets/`, `Documents/`, `Videos/`, `Agents/` in the storage folder | what Mint makes (Settings ▸ Storage & Privacy; default `~/Documents/Mint`) |
 | `~/Library/Application Support/Mint/tidy/` | journals of folder tidy-ups, for undo |
 | `memory/changes.jsonl` | what the daily memory tidy changed, with the old text |
@@ -995,10 +1797,16 @@ target is found in the front window), `harness_probe_attrs {"role": "AXRow"}`,
 
 | Problem | Fix |
 |---|---|
-| "Mint lacks Accessibility permission" | Menu bar ▸ Grant Accessibility…, switch Mint on |
+| "Mint lacks Accessibility permission" | Menu bar ▸ Grant Accessibility, switch Mint on |
 | "has not allowed Mint to control that app" | System Settings ▸ Privacy & Security ▸ Automation ▸ Mint |
 | browser: "does not allow JavaScript from Apple Events" | Fine: reading and clicking still work through Accessibility. For `js`, turn it on in Chrome's View ▸ Developer menu |
 | "macOS did not let Mint read it" | System Settings ▸ Privacy & Security ▸ Files and Folders ▸ Mint |
+| The menu says "Microphone off - Hey Mint can't hear you" | The microphone setting is off (Settings ▸ Voice). The menu's **Turn microphone on** row switches it on; the Ear and Mint follow at once. While Mint is resting and you hover the notch, the little face that appears beside it is a grey ring with a slash instead of the mint face while it is off |
+| The menu says "Paused - automations off" and the icon is dimmed | **Pause everything** is on; **Resume everything** in the same menu turns automations back on |
+| "Mint is hidden and the microphone is off" | Both "Hidden until needed" and the microphone are off, so nothing shows and nothing listens (the notch keeps a small grey ring so you can see Mint is there): turn the microphone on from the menu, or click the notch |
+| Mint "restarts" every few minutes | It does not crash: if you chose a time in Settings ▸ **Free memory when asleep** (`unload_after_minutes`; the default is **Never** since 1.0.2, which keeps Mint loaded so the notch answers a hover at once, at about 250-330 MB of memory), after that idle time it frees its memory and the Ear reloads it on the next wake word (mint.log: "reloaded ... had unloaded itself"). Hovering the notch (resting the pointer on it for a moment) or clicking it brings Mint back too. It stays loaded while Settings or any Mint window is open and for 5 minutes after the last one closed. An install or update stops the Ear with SIGTERM; mint.log says `[ear] quitting: SIGTERM (an install ...)` |
+| An orange "did not start" notice on a call | It stays with **Try again** and **Dismiss** until clicked or the call ends. Lite's log says at start whether MintRecorder was found |
+| Meeting recording says the recorder is not installed | Fixed: Mint Lite now finds MintRecorder in the installed Hey Mint.app (it is given `MINT_APP_PATH` like the full Mint). Update the app if it still happens |
 | It hears the room | Train your voice, or turn the mic off and type (⌘J) |
 | It hangs | `kill -USR1 <pid>` writes every thread's stack to the log |
 
@@ -1022,7 +1830,7 @@ each description.
 | `type_text` | text, press_return, field | Instantly insert text at the cursor in whatever field is focused, in any app. |
 | `get_selected_text` |  | Read the text the user has selected in the front app, to answer about it ('summarise this', 'what does this mean'). |
 | `get_status` |  | Current local time and date, battery level, and volume. |
-| `set_timer` | minutes, label | Start a timer. |
+| `set_timer` | minutes, label, cancel | Start a timer, or stop one. |
 | `notify` | title, message | Show a macOS notification. |
 | `system_action` | action | Lock the screen, sleep the display, switch dark mode, or mute. |
 | `calendar_events` | days | The user's calendar events from today onwards. |
@@ -1044,12 +1852,12 @@ each description.
 | `create_pdf` | title, content, save_to, open_after | Write a nicely formatted PDF and open it. |
 | `run_routine` | name | Run one of the user's saved routines by name. |
 | `desktop` | goal | Drive the screen to do something that the instant tools cannot: click a specific button or link, type into a particular field, choose a menu item, pick a search result. |
-| `set_preference` | setting, value | Change how you (Mint) behave or look, when the user asks: 'don't speak, just chat' -> spoken_replies off; 'talk to me again' / 'speak' -> spoken_replies on; 'turn off the mic' -> microphone off (then they can only type); 'make it purple' -> theme; 'move to the bottom left' -> position; also the orb's face, the on-screen effects, word-by-word captions, whether you listen while you work, and the activity timeline ('remember what I work on' -> activity_timeline on; 'delete my timeline' -> activity_timeline clear), where Mint saves what it makes ('save everything in my Dropbox' -> storage_folder = that folder's path, e.g. |
+| `set_preference` | setting, value | Read or change Mint's own settings (the Mint Settings window, not macOS): any switch by the name on screen ('is See my screen while I talk on?', 'turn off Little sounds'). Switches that let Mint see, keep or do more turn on only when the user asks in their own words; protections (Voice lock, read-only remote control) are only turned off in Settings. Also how you behave or look, when the user asks: 'don't speak, just chat' -> spoken_replies off; 'talk to me again' / 'speak' -> spoken_replies on; 'turn off the mic' -> microphone off (then they can only type); 'make it purple' -> theme; 'move to the bottom left' -> position; also the orb's face, the on-screen effects, word-by-word captions, whether you listen while you work, and the activity timeline ('remember what I work on' -> activity_timeline on; 'delete my timeline' -> activity_timeline clear), where Mint saves what it makes ('save everything in my Dropbox' -> storage_folder = that folder's path, e.g. |
 | `chat_action` | action | Manage the chat window's conversation when the user asks: 'clear the chat' -> clear (window only; memory is kept); 'summarise / compact our conversation' -> summarize (a Flash model summarises it, a summary card appears, and you are restarted with just that summary as context - like compacting); 'start a new session / start fresh / new conversation' -> new_session (saves this conversation to memory, then restarts you with a clean context). |
 | `show_chat` | open | Open or close the chat window (conversation history, typing box, settings). |
 | `stop_listening` |  | Go back to sleep and wait for the wake word. |
 | `look` | display | Capture the screen and look at it. |
-| `ui_act` | action, target, text, press_return, app | THE way to click, type into or pick anything in an app's window. |
+| `ui_act` | action, target, text, press_return, app | THE way to click, type into or pick anything in an app's window. `action=show` only points; `target=numbers` tags what can be clicked. |
 | `ui_elements` |  | List the controls in the front window right now (numbered, with role, label and where they are; says if a dialog is open). |
 | `click_text` | text, double | Click a piece of text you can name on screen - a sidebar item, tab, button or link label - in apps the desktop tool cannot see into (Slack, some Electron apps). |
 | `click_at` | x, y, button, double | Click a point you can see in the latest look screenshot. |
@@ -1087,10 +1895,11 @@ each description.
 | `edit_selection` | instruction, replace, action | Rewrite the text the user has selected, in any app, and replace it in place: more formal, friendlier, shorter, fix grammar, bullet points, translate, expand, as a reply... |
 | `make_spreadsheet` | source, pattern, what, columns, name, save_to | Read many documents (PDFs, Word, text, scans, photos of receipts) and put the same fields from each into one .xlsx spreadsheet, one row per document (or per item in a statement), then open it. |
 | `edit_spreadsheet` | path, add_rows, set_cells, total, sheet | Change an existing Excel .xlsx file in place, without opening it: add rows at the bottom, set cells, add a Total row (=SUM of every number column, below the data; an existing Total row moves below new rows). |
-| `tidy` | action, folder, how | Organise a folder's loose files into sub-folders (by kind, topic, project or month) with a preview: plan (nothing moves), apply (after the user agrees), undo (put the last tidy-up back). |
+| `tidy` | action, folder, how, names, where, leave | Desktop icons: list_icons, move_icons (saved first, undo restores exactly), arrange. Organise a folder's loose files into sub-folders (by kind, topic, project or month) with a preview: plan (nothing moves), apply (after the user agrees), undo (put the last tidy-up back). |
 | `teach` | action, goal, title, narration | Learn a task by watching the user do it once, then save it as a skill Mint can follow later. |
 | `tutor` | action, task, app | Teach the user a task on screen instead of doing it: Mint plans the steps, points at each control with an arrow and a note, waits until the user has done it, then shows the next. |
 | `meeting` | action, video, title, which, show, everyone | Record a meeting/call on this Mac without a bot (the user's microphone and the call audio as two tracks), then a transcript and notes (summary, decisions, action items, quotes) saved in Mint's Meetings folder. |
+| `copilot` | action | Mint Copilot on a call: on / off / status. Private text cards with suggested answers when someone asks the user a question; never speaks into the call. |
 | `briefing` | focus, news_topic | The user's day in one spoken summary: today's calendar, reminders due, the newest mail (what needs them), unfinished tasks, today's meetings, the weather and a few headlines. |
 | `web_answer` | question | Look something up in one call, ready to say: a few plain sentences and the sources (Google Search grounding on a fast text model, 8 s limit). Declared in every voice session; `web_search` + `read_url` are the fallback. |
 | `weather` | place, when | The weather in one quick call: temperature now, today's high and low, the sky and the chance of rain; `when` is now/today or tomorrow. Declared in every voice session, so no `find_tools` or search first. |
@@ -1098,7 +1907,7 @@ each description.
 | `find_screenshot` | query, open | Find screenshots by the text or things in them (an invoice number, an error, a booking, a chat), wherever they are saved. |
 | `translate_screen` | target, show | Translate the foreign text in the front window (any language or script, even in images) and show it in place: each paragraph covered in its own colours with the translation written over it, for a minute. |
 | `mail` | action, number, say, count | The Mail app's inbox, smarter: triage (sort the newest messages into needs a reply, to do, FYI, newsletters, promos, with one line each) and draft_reply (write a reply to message `number` in the user's own style, from what they say, and open it as a draft - never sent). |
-| `mac` | control, value, minutes, app, app2 | The Mac's own switches: brightness (up/down/0-100), keep_awake (on with minutes, off, status), focus (Do Not Disturb on/off), window (layout of the front window or of `app`: left_half, right_half, top_half, bottom_half, top_left/top_right/bottom_left/bottom_right, left_third, center_third, right_third, left_two_thirds, right_two_thirds, maximize, almost_maximize, center, restore, fullscreen, next_display, larger, smaller; split = `app` left and `app2` right), music (resume/pause/next/previous in Spotify or Music), night_shift (on/off), wifi (on/off/status), show (desktop, mission_control, launchpad, hide_others, minimize), settings (open a System Settings page: displays, sound, wifi, bluetooth, battery, notifications, focus, privacy, keyboard, trackpad, general, appearance, wallpaper, network, storage...). |
+| `mac` | control, value, minutes, app, app2 | The Mac's own switches: brightness (up/down/0-100), keep_awake (on with minutes, off, status), focus (Do Not Disturb on/off), window (layout of the front window or of `app`: left_half, right_half, top_half, bottom_half, top_left/top_right/bottom_left/bottom_right, left_third, center_third, right_third, left_two_thirds, right_two_thirds, maximize, almost_maximize, center, restore, fullscreen, next_display, previous_display, larger, smaller, and the rest of `mint.tools.windows.LAYOUTS`; app_grid/app_columns/app_rows/app_main/app_stack = all windows of `app`; all_grid/all_columns/all_stack = every app's; split = `app` left and `app2` right), music (resume/pause/next/previous in Spotify or Music), night_shift (on/off), wifi (on/off/status), show (desktop, mission_control, launchpad, hide_others, minimize), settings (open a System Settings page: displays, sound, wifi, bluetooth, battery, notifications, focus, privacy, keyboard, trackpad, general, appearance, wallpaper, network, storage...); on/off/status: hidden_files (in Finder), file_extensions, dock and menu_bar (on = auto-hide), desktop_icons and widgets (off = hidden), stage_manager, true_tone, natural_scroll; screen_saver. |
 | `screen_record` | action, target, app, region, audio, mic, confirm, reveal | Record a video (.mp4) of the screen, one window or a part of the screen, saved in Mint's Videos/Recordings folder. |
 | `track` | action, what, target, goal, which | Keep an eye on something and tell the user the moment it finishes, even hours later: a browser download, a Claude Code session finishing its turn (or waiting for approval), a reply in the ChatGPT app or a chat/session in the Claude app finishing, a command in Terminal or iTerm, an upload/render/export in any app's window (judged from the window against the goal), or a file appearing. |
 | `show_card` | title, subtitle, number, unit, items, icon, tint, more | Show an answer as a card that grows out of Mint's orb: a count as a big number, or a short list (files, emails, downloads, events, results) with icons. |
@@ -1109,7 +1918,7 @@ each description.
 | `data_to_sheet` | source, path, what, name, save_to, data, open | Turn a table or list of data into an Excel .xlsx (numbers as numbers, dates as dates, a bold frozen header, one sheet per table) and open it: from the front window or screen, a PDF, image, Word, text or CSV file, a web page (its URL in path; fetched here, it does not need to be open), or what is on the clipboard (copied cells, text or a picture). |
 | `convert_document` | path, language, format, open, status | Convert a document (PDF, scanned PDF, Word, RTF, text, Markdown, HTML, image) into Word (docx), PDF, Markdown, text, HTML or RTF, keeping headings, lists, tables and paragraphs; optionally translate it into another language (Hindi and other scripts included). |
 | `notifications` | action, app, query, index, match, text, send, limit | The user's macOS notifications (Notification Center): what they missed, read them, filter by app or words, open one, dismiss one, clear them, or reply inline (Messages/Slack). |
-| `undo` | action, count, match | Undo what Mint itself did in the last 24 hours, newest first: switches (brightness, volume, mute, dark mode, Do Not Disturb, Night Shift, keep awake, Wi-Fi), window layouts, text Mint typed or rewrote, clipboard changes, files Mint moved/renamed/trashed/created/edited, tidy-ups, reminders and notes Mint created, Mint's own settings. |
+| `undo` | action, count, match | Undo what Mint itself did in the last 24 hours, newest first: switches (brightness, volume, mute, dark mode, Do Not Disturb, Night Shift, keep awake, Wi-Fi, hidden files, the Dock and the other quick switches), window layouts, text Mint typed or rewrote, clipboard changes, files Mint moved/renamed/trashed/created/edited, tidy-ups, reminders and notes Mint created, Mint's own settings. |
 | `update` | action | Hey Mint's own updates. |
 | `agent_app` | app, action, prompt, name, chat, project, new, wait, timeout, count, what, page, more, session, view | Use the ChatGPT or Claude desktop app: see whether it is busy and which chat is open, read the latest reply or the last messages, list chats/projects/Claude Code sessions, open one, start a new chat, send a prompt (only when the user asked) and wait for the reply, or press Stop. |
 | `calculate` | expression, numbers | Exact arithmetic: an expression ('1200.50 + 85 + 310.49', 'round(49.99 * 0.79, 2)', '(3840 - 1200) / 4') or a list of numbers to total (gives total, average, min, max). |

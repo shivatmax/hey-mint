@@ -213,3 +213,54 @@ def test_the_tour_features_named_here_are_in_the_tour():
     assert set(setup_guide.TOUR_NEEDS) <= titles
     for needs in setup_guide.TOUR_NEEDS.values():
         assert all(setup_guide.get(n) for n in needs)
+
+
+@pytest.mark.parametrize("words,reason,page", [
+    ("the dictation settings", "open the dictation settings", "speech"), ("dictation", "open the dictation settings", "speech"),
+    ("clipboard settings", "open clipboard settings", "clipboard"), ("mint clipboard", "open Mint Clipboard", "clipboard"),
+    ("Mint Windows", "open Mint Windows", "windows"), ("mint files", "show me Mint Files", "files"),
+    ("meeting settings", "open meeting settings", "meetings"), ("mint apps", "open Mint apps", "mint_apps")])
+def test_the_settings_of_a_mint_app_open_its_own_page(fake, words, reason, page):
+    _, opened = fake
+    assert setup_guide.open_setup({"feature": words, "reason": reason}).startswith("OPENED")
+    assert opened == [(page, "")]
+
+
+def test_setting_up_dictation_is_still_about_its_keys(fake):
+    set_, opened = fake
+    set_("dictation", "missing", "Needs Input Monitoring")
+    setup_guide.open_setup({"feature": "dictation", "reason": "set up dictation"})
+    assert opened == [("shortcuts", "")]
+
+
+@pytest.mark.parametrize("words,reason", [("mac settings", "open my Mac settings"), ("Mac", "open the Mac settings"),
+                                          ("recording settings", "open screen recording settings")])
+def test_macos_own_settings_are_not_a_mint_app(fake, words, reason):
+    _, opened = fake
+    assert setup_guide._app_page(words, reason) == ""
+    said = setup_guide.open_setup({"feature": words, "reason": reason})
+    assert not opened and ("mac tool" in said) is ("mac" in words.lower())
+    assert setup_guide._app_page("mac switches", "open the Mac switches settings") == "switches"
+    assert setup_guide._app_page("recording settings", "open the recording settings") == "meetings"
+
+
+@pytest.mark.parametrize("words", ["my Mac's settings", "mac os settings", "mac system settings", "settings on my mac",
+                                   "System Preferences", "macOS settings", "open mac settings please"])
+def test_other_words_for_macos_own_settings(fake, words):
+    _, opened = fake
+    assert "mac tool" in setup_guide.open_setup({"feature": words, "reason": f"open {words}"}) and not opened
+
+
+def test_open_settings_is_just_settings(fake):
+    set_, opened = fake
+    set_("openai_key", "missing", "No key yet")
+    assert setup_guide.open_setup({"feature": "settings", "reason": "open settings"}).startswith("OPENED")
+    assert setup_guide.open_setup({"feature": "open settings", "reason": "open settings"}).startswith("OPENED")
+    assert opened == [("general", "")] * 2
+    for words in ("Mint's settings", "your settings", "go to settings", "open the settings for me"):
+        assert setup_guide.open_setup({"feature": words, "reason": words}).startswith("OPENED") and opened.pop() == ("general", "")
+    assert setup_guide.open_setup({"feature": "ब्लूटूथ settings", "reason": "x"}).startswith("NOT OPENED")
+    assert opened == [("general", "")] * 2
+    set_("calendar", "missing", "Not allowed yet")
+    setup_guide.open_setup({"feature": "mac calendar", "reason": "give you my Mac calendar"})
+    assert opened[-1] == ("storage", "permissions")

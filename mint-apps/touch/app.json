@@ -1,0 +1,54 @@
+{
+  "id": "touch",
+  "name": "Mint Touch",
+  "version": "1.0.3",
+  "api": 1,
+  "mint": "1.9.0",
+  "macos": "14.2",
+  "about": "Trackpad edges and taps that do things",
+  "text": "Slide a finger up the right edge of the trackpad for the volume, along the bottom for the brightness. Tap a corner twice, or the frame of your screen, and an app, a page or anything else you chose opens. A window shows your MacBook: click a place, choose, and try it right there.",
+  "privacy": "It sees where fingers touch the trackpad, how the Mac moves, and that a key was pressed, never which, except keys you record. For a web page it looks through your browser's tabs. It keeps how the Mac moved as you taught it. Nothing is sent.",
+  "credits": "After SlideSense, Edgy, TocaPad, Tapify, OpenMultitouchSupport and apple-silicon-accelerometer (all MIT). Taps on the frame: an idea of LidTap by Yemcube, written anew. THIRD_PARTY.md names them all.",
+  "words": "trackpad touchpad mouse pad mousepad gesture edge corner slide swipe volume brightness tap double knock lid frame screen open app touch",
+  "features": [
+    "Volume, brightness, keyboard light, tracks or desktops by a slide",
+    "Two taps in a corner of the trackpad",
+    "One or two taps on the left, top or right of the screen",
+    "Opens apps, pages, files and shortcuts, or presses keys",
+    "The pointer stays still while you slide"
+  ],
+  "kind": "mac",
+  "symbol": "hand.tap.fill",
+  "tint": "#4C8DF0",
+  "author": "Hey Mint",
+  "needs": ["accessibility"],
+  "run": "MintTouch",
+  "commands": [
+    {"key": "open", "title": "Choose what each place does"},
+    {"key": "teach", "title": "Teach it my taps on the screen's frame"}
+  ],
+  "widget": [
+    {"command": "open", "title": "Places", "symbol": "hand.tap.fill"},
+    {"switch": "pad", "title": "Trackpad", "symbol": "rectangle.and.hand.point.up.left.fill"},
+    {"switch": "knocks", "title": "Frame taps", "symbol": "laptopcomputer"},
+    {"switch": "tick", "title": "Tick", "symbol": "waveform"}
+  ],
+  "settings": [
+    {"title": "What it does", "rows": [
+      {"key": "places", "type": "button", "title": "Edges, corners and taps", "label": "Open", "command": "open", "hint": "Choose what each place does, and try it."}
+    ]},
+    {"title": "The trackpad", "rows": [
+      {"key": "pad", "type": "switch", "title": "Edges and corners", "default": true},
+      {"key": "width", "type": "choice", "title": "How wide an edge is", "default": "normal", "options": [["narrow", "Narrow"], ["normal", "Normal"], ["wide", "Wide"]]},
+      {"key": "tick", "type": "switch", "title": "A small tick under the finger", "default": true},
+      {"key": "pill", "type": "switch", "title": "Show the level on the screen", "default": true}
+    ]},
+    {"title": "The frame of the screen", "note": "For MacBooks with an M2 or later. It has to be taught first, in its window.", "rows": [
+      {"key": "knocks", "type": "switch", "title": "Taps on the frame", "default": true},
+      {"key": "hard", "type": "choice", "title": "How hard a tap has to be", "default": "normal", "options": [["light", "Light"], ["normal", "Normal"], ["firm", "Firm"]]}
+    ]},
+    {"title": "Not everywhere", "rows": [
+      {"key": "skip", "type": "apps", "title": "Do nothing in these apps", "hint": "Games or drawing apps, for example.", "default": []}
+    ]}
+  ]
+}

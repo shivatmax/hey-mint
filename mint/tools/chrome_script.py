@@ -39,6 +39,8 @@ function handle(chrome, m) {
   if (m.op === 'ping') return 'pong';
   if (m.op === 'windows') return chrome.windows().map(w => ({id: w.id(), tabs: w.tabs().map(t => t.url()),
                                                               title: w.activeTab().title()}));
+  if (m.op === 'active') { const w = chrome.windows[0]; const t = w.activeTab();
+                           return {w: w.id(), t: t.id(), url: t.url()}; }
   if (m.op === 'newwindow') { const w = chrome.Window().make(); return w.id(); }
   if (m.op === 'probe') { const w = chrome.windows[0]; return w.activeTab.execute({javascript: '1+1'}); }
   const w = chrome.windows.byId(m.w);
@@ -89,13 +91,45 @@ INPUT_JS = r"""(() => {
     .observe(document.documentElement, {subtree: true, childList: true, attributes: true, characterData: true});
   let pressed = null;
   const mouse = (el, type, x, y) => el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(
-    type, {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window, button: 0,
+    type, {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: el.ownerDocument.defaultView, button: 0,
            buttons: type.endsWith('down') ? 1 : 0, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
   const key = (el, type, k, code, kc) => el.dispatchEvent(new KeyboardEvent(type, {bubbles: true, cancelable: true,
     composed: true, key: k, code: code, keyCode: kc, which: kc}));
+  // Page events don't cross into shadow roots or frames by themselves: find the inner element, with its own
+  // page's coordinates.
+  const deep = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    const seen = new Set();
+    while (el && !seen.has(el)) {
+      seen.add(el);
+      let next = el.shadowRoot && el.shadowRoot.elementFromPoint(x, y);
+      if ((!next || next === el) && el.tagName === 'IFRAME' && el.contentDocument) {
+        const r = el.getBoundingClientRect(), s = el.ownerDocument.defaultView.getComputedStyle(el);
+        const ix = x - r.x - el.clientLeft - parseFloat(s.paddingLeft);
+        const iy = y - r.y - el.clientTop - parseFloat(s.paddingTop);
+        next = el.contentDocument.elementFromPoint(ix, iy);
+        if (next) { x = ix; y = iy; }
+      }
+      if (!next || next === el) break;
+      el = next;
+    }
+    return {el, x, y};
+  };
+  const focused = () => {
+    let a = document.activeElement || document.body;
+    while (a) {
+      const next = (a.shadowRoot && a.shadowRoot.activeElement) ||
+        (a.tagName === 'IFRAME' && a.contentDocument && a.contentDocument.activeElement);
+      if (!next) break;
+      a = next;
+    }
+    return a;
+  };
   window.__mintInput = (c) => {
-    const at = c.x !== undefined ? document.elementFromPoint(c.x, c.y) : null;
-    const active = document.activeElement || document.body;
+    const spot = c.x !== undefined ? deep(c.x, c.y) : null;
+    const at = spot && spot.el;
+    if (spot) { c.x = spot.x; c.y = spot.y; }
+    const active = focused();
     if (c.op === 'moved' && at) { mouse(at, 'pointerover', c.x, c.y); mouse(at, 'mouseover', c.x, c.y);
                                   mouse(at, 'pointermove', c.x, c.y); mouse(at, 'mousemove', c.x, c.y); }
     else if (c.op === 'pressed' && at) {
@@ -115,10 +149,10 @@ INPUT_JS = r"""(() => {
       }
       key(active, 'keyup', 'Enter', 'Enter', 13);
     } else if (c.op === 'selectall') {
-      if (active.select) active.select(); else document.execCommand('selectAll');
+      if (active.select) active.select(); else active.ownerDocument.execCommand('selectAll');
     } else if (c.op === 'text') {
       const before = active.value;
-      const done = document.execCommand('insertText', false, c.text);
+      const done = active.ownerDocument.execCommand('insertText', false, c.text);
       if ((!done || (before !== undefined && active.value === before && c.text)) && 'value' in active) {
         const proto = active.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         Object.getOwnPropertyDescriptor(proto, 'value').set.call(active, c.text);
@@ -248,6 +282,18 @@ class Browser:
             raise
         return tab
 
+    def current_tab(self) -> "Tab":
+        """The tab the user is looking at (the front window's), for a task about "this page". It is theirs: never
+        navigated here, never closed."""
+        now = _runner.ask({"op": "active"}) or {}
+        if not now.get("t"):
+            raise CDPError("Chrome has no window")
+        tab = Tab(self, now["w"], now["t"])
+        tab.borrowed = True
+        tab.wait_loaded()
+        tab.prepare()
+        return tab
+
     def close(self) -> None:
         pass
 
@@ -269,6 +315,7 @@ class Tab:
     def __init__(self, browser: Browser, window: int, tab: int) -> None:
         self.b, self.window, self.tab = browser, window, tab
         self.closed = False
+        self.borrowed = False                  # the user's own tab: close() leaves it alone
         self.profile = ""
 
     def _ask(self, op: str, timeout: float = 10.0, **extra):
@@ -356,7 +403,7 @@ class Tab:
         self._ask("show")
 
     def close(self) -> None:
-        if self.closed:
+        if self.closed or self.borrowed:
             return
         try:
             self._ask("close")

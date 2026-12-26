@@ -21,7 +21,7 @@ accent pill), drag-out after 3 pt. Re-implemented in AppKit.
   out is the user's own drop (Finder copies or moves as it always does).
 * Click selects (⌘ toggles, ⇧ extends), a click on empty tray clears; double-click opens; drag the
   item (or the selection) into Finder or any app. The × on a hovered item removes it.
-* Right-click: AirDrop, Share…, Open, Show in Finder, Copy, Remove from Shelf - for the selection when
+* Right-click: AirDrop, Share, Open, Show in Finder, Copy, Remove from Shelf - for the selection when
   the item is in it. Right-click on the empty tray: Clear Shelf.
 * The share tile: click = AirDrop the selection (else every file; an empty shelf opens a file
   picker); drop files on it = AirDrop them straight away without parking them. AirDrop always opens
@@ -1032,12 +1032,14 @@ class ShelfView:
             picture.setSize_(AppKit.NSMakeSize(16, 16))
             airdrop_item.setImage_(picture)
         airdrop_item.setEnabled_(can_airdrop(chosen))
-        self._item(menu, "Share…", "share", "square.and.arrow.up")
+        self._item(menu, "Share", "share", "square.and.arrow.up")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._item(menu, f"Open {len(chosen)} Items" if many else "Open", "open", "arrow.up.forward.app")
         self._item(menu, "Show in Finder", "reveal", "folder")
         self._item(menu, "Copy", "copy", "doc.on.doc")
-        self._item(menu, "Convert & More…", "file_actions", "wand.and.stars")
+        from mint.core import parts
+        if parts.on("files"):
+            self._item(menu, "Convert & More", "file_actions", "wand.and.stars")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._item(menu, f"Remove {len(chosen)} from Shelf" if many else "Remove from Shelf", "remove", "xmark.circle")
         return menu
@@ -1177,7 +1179,7 @@ class ShelfView:
 _views: list = []
 _timer: list = []
 _pace = types.SimpleNamespace(timer=None)   # the ticker: 1 s while a view shows, IDLE_EVERY while none does
-IDLE_EVERY = 5.0
+IDLE_EVERY = 30.0                 # (gfx.STANDBY) - a kick brings it back to full pace when the notch opens
 
 
 def _tick() -> None:

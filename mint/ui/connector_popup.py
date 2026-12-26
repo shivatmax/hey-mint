@@ -30,6 +30,8 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
+from mint.ui import spaces
+
 log = logging.getLogger("mint.ui.connector_popup")
 
 W = 520
@@ -110,6 +112,7 @@ class Popup:
             window.setReleasedWhenClosed_(False)
             window.setDelegate_(self.target)
             window.setLevel_(AppKit.NSFloatingWindowLevel)
+            spaces.dialog(window)
             self.window = window
             self._draw()
             window.center()
@@ -202,7 +205,7 @@ class Popup:
             return
         gen = self.gen
         self.state = "connecting"
-        self.status = ("Opening your browser - sign in there and press Allow…"
+        self.status = ("Opening your browser - sign in there and press Allow"
                        if plan.get("kind") in ("oauth", "own_client", "ready") else "Connecting…")
         self._draw()
 
@@ -260,9 +263,11 @@ class Popup:
             if gen == self.gen:
                 self.state = "ask"
             try:
+                from mint.app.pending_work import report
                 from mint.tools import hub
-                hub._tell(f"{plan.get('name')} needs its one-time setup first: Settings ▸ Connectors ▸ "
-                          f"{plan.get('name')} ▸ Set up." if words == "needs_setup" else f"{plan.get('name')}: {words}")
+                hub._tell(report(f"{plan.get('name')} needs its one-time setup first: Settings ▸ Connectors ▸ "
+                                 f"{plan.get('name')} ▸ Set up." if words == "needs_setup" else
+                                 f"{plan.get('name')}: {words}", ok and words != "needs_setup"))
             except Exception:
                 pass
             return
@@ -494,7 +499,7 @@ class Popup:
             return y + 46
         self._field(doc, "_ask", PAD, y, inner, "Zepto, Notion, “connect my Swiggy”, or https://…/mcp", self.text)
         y += 42
-        self._button(doc, "Add by link…", PAD, y, 120, lambda: self.open(link=True, after=self.after))
+        self._button(doc, "Add by link", PAD, y, 120, lambda: self.open(link=True, after=self.after))
         self._button(doc, "Cancel", W - PAD - 96 - 8 - 96, y, 96, self.close)
         self._button(doc, "Find", W - PAD - 96, y, 96, lambda: self.find(self.text), primary=True)
         return y + 46
@@ -545,7 +550,7 @@ class Popup:
             y += self._label(doc, "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)), PAD, y, inner,
                              size=12) + 8
             if plan.get("setup_url"):
-                self._button(doc, "Open the page…", PAD, y, 140, lambda: self._open(plan["setup_url"]))
+                self._button(doc, "Open the page", PAD, y, 140, lambda: self._open(plan["setup_url"]))
                 y += 40
         for key in list(plan.get("fields") or []) + list(plan.get("optional") or []):
             if plan.get("kind") == "ready":
@@ -555,7 +560,7 @@ class Popup:
             y += 58
         y += 8
         connect = ("Connect again" if plan.get("status") in ("connected", "failing") else
-                   "Set up…" if plan.get("status") == "setup" else
+                   "Set up" if plan.get("status") == "setup" else
                    "Connect anyway" if not plan.get("official") and plan.get("source") not in ("link",) and
                    plan.get("kind") != "ready" else "Connect")
         back = "Back"
@@ -570,7 +575,7 @@ class Popup:
         y += self._label(doc, "Have the server's link (from the app's website or its GitHub)? Add by link "
                               "connects any MCP server.", PAD, y, inner, size=11,
                          color=AppKit.NSColor.tertiaryLabelColor()) + 16
-        self._button(doc, "Add by link…", PAD, y, 120,
+        self._button(doc, "Add by link", PAD, y, 120,
                      lambda: self._to_link(plan))
         self._button(doc, "Close", W - PAD - 110 - 8 - 96, y, 96, self.close)
         self._button(doc, "Try again", W - PAD - 110, y, 110, self._again, primary=True)

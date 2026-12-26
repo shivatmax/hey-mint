@@ -604,3 +604,18 @@ def test_jobs_do_not_change_windows(monkeypatch):
     r.id = "task-8"
     said = run(background.call(r, "mac", {"control": "window", "value": "fullscreen"}))
     assert said.startswith("NOT RUN") and "full screen" in said
+
+
+def test_a_job_whose_folder_cannot_be_made_ends_instead_of_working_for_ever(hub, tmp_path):
+    from mint.agents import registry, runtime
+    blocker = tmp_path / "a-file"
+    blocker.write_text("x")
+    agent = dict(registry.get("Astra"), workspace=str(blocker))
+    job = runtime.Run(agent, "write a short brief", "", "low")
+    hub.runs[job.id] = job
+
+    async def go():
+        hub.loop = asyncio.get_running_loop()
+        await hub._run(job)
+    asyncio.run(go())
+    assert job.status == "failed"

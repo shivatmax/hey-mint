@@ -57,7 +57,7 @@ def test_connect_is_a_page_and_the_tour_fits():
     assert len(onboarding.TOUR) >= 10
     titles = {t[2] for t in onboarding.TOUR}
     assert {"Telegram, from your phone", "Google Meet with me", "Email, handled", "Downloads from YouTube",
-            "A team of agents", "Asks before deleting"} <= titles
+            "A team of agents", "Asks before deleting", "Small apps you add", "Unlock with your face"} <= titles
     for symbol, rgb, title, text, say, clip in onboarding.TOUR:      # 8 Oct: each feature plays its own clip
         assert symbol and len(rgb) == 3 and title and text and say and clip
         assert "Priya" not in repr((title, text, say, clip))
@@ -140,3 +140,26 @@ def test_reopening_shows_one_page_not_a_pile(monkeypatch, tmp_path):
     assert len(o.stage.subviews()) == 1 and o.view is o.stage.subviews()[0]
     o._leave()
     o.window.orderOut_(None)
+
+
+def test_the_tour_opens_on_a_mac_without_glass(monkeypatch, tmp_path):
+    """macOS 14 and 15 have no NSGlassEffectView (25 Dec): the tour took the glass off its counter, found none and
+    stopped half drawn, just before the last page of the setup."""
+    import AppKit
+    monkeypatch.setattr(onboarding.prefs, "PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(onboarding.prefs, "_values", {})
+    monkeypatch.setattr(onboarding.prefs, "_mtime", None)
+    monkeypatch.setattr(onboarding.prefs, "_listeners", [])
+    monkeypatch.setattr(AppKit, "NSGlassEffectView", None, raising=False)
+    AppKit.NSApplication.sharedApplication()
+    o = onboarding.Onboarding()
+    monkeypatch.setattr(o, "_drift", lambda page, animated=True: None)
+    monkeypatch.setattr(o, "_show_feature", lambda index, by_hand=False: None)
+    o._build()                                              # (never shown)
+    try:
+        o._go(onboarding.PAGES.index("tour"))
+        assert len(o.tour_items) == len(onboarding.TOUR)
+        o._go(onboarding.PAGES.index("done"))
+    finally:
+        o._leave()
+        o.timer.invalidate()

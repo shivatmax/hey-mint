@@ -30,9 +30,8 @@ import time
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
-from mint.ui import kinetics
 from mint.core import prefs
+from mint.ui import gfx, kinetics
 from mint.ui.critters import PINK, _keys, _symbol_layer, _text_layer, confetti, float_up
 
 log = logging.getLogger("mint.ui.flourishes")
@@ -356,11 +355,8 @@ def attach(hud) -> None:
         fx._cute_paws = True
         click = fx._click
 
-        def paw_click(x, y, label):
-            click(x, y, label)
-            if enabled():
-                try:
-                    cute.paw(x, y)
-                except Exception:
-                    log.debug("paw stamp failed", exc_info=True)
+        def paw_click(x, y, label, glide=0.0, box=None):      # effects._click's own arguments
+            click(x, y, label, glide, box)
+            if enabled():                                     # stamped as the cursor arrives
+                AppHelper.callLater(glide, cute._safe, cute.paw, x, y)
         fx._click = paw_click

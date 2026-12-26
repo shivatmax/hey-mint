@@ -14,6 +14,7 @@ import html
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -147,7 +148,7 @@ def run(name: str, args: dict, workspace: Path, team_root: Path | None = None, d
         if name == "write_file":
             path = str(args.get("path") or "")
             if os.path.isabs(os.path.expanduser(path)):
-                from mint.core import guard              # writing over an existing file outside the workspace: ask
+                from mint.core import guard  # writing over an existing file outside the workspace: ask
                 refused = guard.check_sync("write_file", {"path": path, "mode": "overwrite"}, _agent_name())
                 if refused:
                     return refused
@@ -193,8 +194,7 @@ def run(name: str, args: dict, workspace: Path, team_root: Path | None = None, d
                 lines = [ln for ln in str(args["command"]).splitlines()[:8]]
                 if not guard.ask(guard.Danger(kind, f"run a command that {why}", lines, mono=True), _agent_name()):
                     return "NOT RUN: the user didn't allow this command. Nothing was changed; don't try another way."
-            done = subprocess.run(str(args["command"]), shell=True, cwd=workspace, capture_output=True,
-                                  text=True, timeout=60)
+            done = _shell(str(args["command"]), workspace)
             out = (done.stdout + ("\n" + done.stderr if done.stderr else ""))[-6000:]
             return f"exit {done.returncode}\n{out}"
     except subprocess.TimeoutExpired:
@@ -202,6 +202,21 @@ def run(name: str, args: dict, workspace: Path, team_root: Path | None = None, d
     except Exception as error:
         return f"{name} failed: {str(error)[:300]}"
     return f"Unknown tool {name}."
+
+
+def _shell(command: str, workspace, timeout: float = 60) -> subprocess.CompletedProcess:
+    """A shell command in its own process group, so a timeout stops everything it started, not only the shell."""
+    with subprocess.Popen(command, shell=True, cwd=workspace, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, errors="replace", start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            raise
+    return subprocess.CompletedProcess(command, proc.returncode, out, err)
 
 
 DDG_GAP = 1.0              # seconds between two DuckDuckGo requests from this process
@@ -355,8 +370,9 @@ def fetch_url(url: str, max_chars: int = 8000) -> str:
     kind = response.headers.get("content-type", "")
     if "html" not in kind and "text" not in kind and "json" not in kind:
         return f"{url} is {kind or 'not text'}; cannot read it as text."
-    body = response.text
+    body, links = response.text, []
     if "html" in kind:
+        links = _menu_links(response.text, str(getattr(response, "url", "") or url))
         body = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header)[^>]*>.*?</\1>", " ", body)
         title = re.search(r"(?is)<title[^>]*>(.*?)</title>", response.text)
         body = re.sub(r"(?i)<br\s*/?>|</p>|</h[1-6]>|</li>|</div>", "\n", body)
@@ -366,7 +382,36 @@ def fetch_url(url: str, max_chars: int = 8000) -> str:
         if title:
             body = f"# {_strip(title.group(1))}\n\n{body}"
     max_chars = max(500, min(max_chars, 30000))
-    return f"{url}\n\n{body[:max_chars]}" + ("\n…(truncated)" if len(body) > max_chars else "")
+    # The footer and menu links are inside the same limit: a fifth of it, or whatever the page leaves unused.
+    room, kept = max(max_chars // 5, max_chars - len(body)), []
+    for line in links:
+        if len(line) + 1 <= room:
+            kept.append(line)
+            room -= len(line) + 1
+    tail = "\n\nLinks in the page's footer and menus:\n" + "\n".join(kept) if kept else ""
+    max_chars -= len(tail)
+    return f"{url}\n\n{body[:max_chars]}" + ("\n…(truncated)" if len(body) > max_chars else "") + tail
+
+
+def _menu_links(page: str, base: str) -> list[str]:
+    """"text -> address" for the links in the footer, menus and header, which fetch_url leaves out of the text
+    (where a return policy or a contact page usually is). Footer first."""
+    page = re.sub(r"(?is)<!--.*?-->|<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", page)
+    rows, seen = [], set()
+    for region in ("footer", "nav", "header"):
+        for part in re.findall(rf"(?is)<{region}\b[^>]*>(.*?)</{region}>", page):
+            for attrs, inner in re.findall(r"(?is)<a\b([^>]*)>(.*?)</a>", part):
+                href = re.search(r"""(?is)\bhref\s*=\s*(["'])(.*?)\1""", attrs)
+                named = re.search(r"""(?is)\b(?:aria-label|title)\s*=\s*(["'])(.*?)\1""", attrs)
+                text = " ".join(_strip(inner).split()) or (html.unescape(named.group(2)) if named else "")
+                target = html.unescape(href.group(2)).strip() if href else ""
+                if not text or not target or target.startswith(("#", "javascript:", "data:")):
+                    continue
+                target = urllib.parse.urljoin(base, target)
+                if target not in seen and target.startswith(("http://", "https://", "mailto:", "tel:")):
+                    seen.add(target)
+                    rows.append(f"{text[:80]} -> {target[:300]}")
+    return rows
 
 
 def describe_args(name: str, args: dict) -> str:

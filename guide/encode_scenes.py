@@ -54,8 +54,6 @@ CUTS = {
     "clipboard-preview": ("clipboard-preview", 660, 334, 780, 532, 0, None),
     "clipboard-save":  ("clipboard-save", 1028, 334, 412, 532, 0, None),
     "apps-answer":     ("apps-answer", 450, 150, 990, 720, 0, 18.2),     # the answer panel and the orb
-    "claude-plan":     ("claude-plan", 290, 244, 860, 626, 0, 10.1),     # the Settings window (until it closes)
-    "usage":           ("usage", 290, 244, 860, 626, 0, 10.1),           # Settings ▸ Usage (until it closes)
     "forget":          ("forget", 560, 230, 320, 360, 0, None),          # the question before forgetting
     "notch-ask-apps":  ("notch-ask-apps", 500, 0, 440, 110, 0, None),   # the notch and its line
     "image-card":      ("image-card", 1028, 232, 412, 634, 0, None),
@@ -79,7 +77,6 @@ CUTS = {
     "badge":           ("badge", 1130, 756, 310, 112, 0, None),       # the badge, the hover pill, the bubble
     "poke":            ("poke", 1290, 760, 150, 108, 0, None),        # the dizzy stars just above the head
     "glow":            ("glow", 180, 120, 740, 690, 0, None),          # the document card and its glow
-    "settings-look":   ("settings-look", 290, 244, 860, 626, 0, 12.6),  # the Settings window (until it closes)
     # Notch mode: the open notch's scenes and outline, as notch-agents.
     "notch-greet":     ("notch-greet", 370, 0, 700, 272, 0, None),
     "notch-error":     ("notch-error", 370, 0, 700, 272, 0, None),

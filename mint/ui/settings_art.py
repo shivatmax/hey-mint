@@ -670,7 +670,7 @@ def add_item(button, title: str, icon=None, subtitle: str = "", attributed=None)
 
 class MintSettingsButton(AppKit.NSButton):
     """A push button at least `min_w` wide that grows to fit its title (and image) - again whenever the title
-    changes (Connect… -> Disconnect), keeping its right edge where it was. The pointer is a pointing hand."""
+    changes (Connect -> Disconnect), keeping its right edge where it was. The pointer is a pointing hand."""
 
     def resetCursorRects(self):
         if self.isEnabled():

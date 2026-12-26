@@ -2,7 +2,9 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """`mint --doctor`: one line per check, the key shown only as ••••last4, a ✗ makes the exit code non-zero, and one
 check that breaks never stops the rest. No network and no real key: the Google check is replaced."""
+import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -136,3 +138,65 @@ def test_the_google_check_uses_the_function_of_the_moment_it_was_asked(monkeypat
     monkeypatch.setattr(onboarding, "_verify_key", lambda key: calls.append("real") or ("ok", ""))
     started[0]()                                         # now it runs
     assert calls == ["fake"]
+
+
+def _row(capsys, name):
+    doctor.run(as_json=True)
+    return next(c for c in json.loads(capsys.readouterr().out)["checks"] if c["name"] == name)
+
+
+def test_json_has_no_key_in_googles_own_words(quiet, capsys):
+    quiet.setattr(doctor, "_verify", lambda key, timeout=1: ("bad", f"Google refused it: Consumer 'api_key:{key}' has been suspended"))
+    quiet.setattr(doctor, "CHECKS", (("Gemini key", doctor.check_key),))
+    row = _row(capsys, "Gemini key")
+    assert FAKE not in str(row) and row["detail"].endswith("; not accepted by Google") and row["status"] == "bad"
+    assert FAKE not in doctor._private("Disk", f"see {FAKE}") and "AIza" not in doctor._private("Disk", "x AIza" + "b" * 35)
+
+
+def test_json_names_no_connected_service_in_the_hint(quiet, capsys):
+    from types import SimpleNamespace
+
+    from mint.tools import hub
+    crm = SimpleNamespace(name="Acme Private CRM")
+    quiet.setattr(hub, "connected", lambda: [])
+    quiet.setattr(hub, "services", lambda: [crm])
+    quiet.setattr(hub, "status", lambda s: "needs_signin")
+    quiet.setattr(doctor, "CHECKS", (("Connectors", doctor.check_connectors),))
+    row = _row(capsys, "Connectors")
+    assert "Acme" not in str(row) and row["detail"] == "sign-in expired" and "Settings" in row["hint"]
+
+
+def test_a_warning_a_check_prints_is_not_in_the_json(quiet, capsys):
+    quiet.setattr(doctor, "CHECKS", (("Disk", lambda: print("[settings.json is not valid JSON]") or (doctor.OK, "fine", "")),))
+    assert _row(capsys, "Disk")["detail"] == "fine"
+
+
+def test_json_keeps_the_rest_of_the_line():
+    none = "none connected (optional: Settings ▸ Connectors)"
+    assert doctor._private("Connectors", none) == none
+    assert doctor._private("Gemini key", "••••1234 from .env, key 2 ••••5678; offline") == "•••• from .env, key 2 ••••; offline"
+
+
+def test_json_hides_whole_account_names_and_leaves_addresses_alone(monkeypatch):
+    base = Path("/" + "Users")
+    monkeypatch.setattr(doctor, "HOME", base / "al")
+    assert doctor._private("App", f"{base}/alice/Applications/Mint.app") == "~/Applications/Mint.app"
+    assert doctor._private("App", f"'{base}/al/x' {base}/al") == "'~/x' ~"
+    monkeypatch.setattr(doctor, "HOME", Path("/root"))
+    assert doctor._private("Updates", "https://example.com/install.sh") == "https://example.com/install.sh"
+
+
+def test_json_has_no_key_home_or_account_names(quiet, capsys):
+    quiet.setattr(doctor, "CHECKS", (*doctor.CHECKS[:3],
+                                     ("Connectors", lambda: (doctor.OK, "connected: Acme Mail, Alex's Drive", "")),
+                                     ("Mint's folder", lambda: (doctor.WARN, f"{doctor.HOME}/x alex@example.com",
+                                                                f"see {doctor.HOME.parent / 'alex'}")),
+                                     ("Boom", lambda: (_ for _ in ()).throw(ValueError("secret text")))))
+    doctor.run(as_json=True)
+    out = capsys.readouterr().out
+    data = json.loads(out)
+    assert [c["name"] for c in data["checks"]][-3:] == ["Connectors", "Mint's folder", "Boom"]
+    assert {c["status"] for c in data["checks"]} <= {"ok", "warn", "bad"} and isinstance(data["ok"], bool)
+    for secret in (FAKE, FAKE[-4:], "Acme Mail", "alex@example.com", str(doctor.HOME.parent / "alex"), str(doctor.HOME),
+                   "secret text"):
+        assert secret not in out, secret

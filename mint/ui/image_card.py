@@ -8,11 +8,11 @@
     [                                      ]
     [ ▢ ▢ ▢  versions: variations, edits    ]      click one to go back to it
     [ Describe a change…                 ↑ ]      Return redraws the picture with the change
-    [ Save…  Another  Improve  Copy  Playground ]
+    [ Save  Another  Improve  Copy  Playground ]
 
 * Type a change and press Return: Image Playground redraws the picture (a shimmer and "Redrawing…" on it
   meanwhile) and the new one joins the versions strip, so earlier ones are a click away.
-* Save… asks where (the Desktop by default, named after the prompt). Another draws the same prompt again,
+* Save asks where (the Desktop by default, named after the prompt). Another draws the same prompt again,
   Improve has Gemini rewrite the prompt with more detail and draws that, Copy puts the picture on the
   clipboard (as Mint's clip), Playground opens it in the Image Playground app (Visual Edit, captions).
 * × , Esc, ⌘W or a click on the face close it. Voice drives the same card through the make_image tool
@@ -50,7 +50,7 @@ SURFACE = (0.035, 0.035, 0.045)
 INK = (1.0, 1.0, 1.0)
 DIM = (0.62, 0.63, 0.68)
 ORANGE = (1.0, 0.62, 0.04)
-TILES = (("save", "Save…", "square.and.arrow.down", "Save a copy (⌘S)"),
+TILES = (("save", "Save", "square.and.arrow.down", "Save a copy (⌘S)"),
          ("another", "Another", "arrow.triangle.2.circlepath", "Draw the same prompt again"),
          ("improve", "Improve", "wand.and.sparkles", "Rewrite the prompt with more detail, then draw it"),
          ("copy", "Copy", "doc.on.doc", "Copy the picture"),
@@ -218,6 +218,7 @@ class _ImageCardTarget(AppKit.NSObject):
 class ImageCard:
     def __init__(self) -> None:
         self.panel = None
+        self.ticker = None
         self.versions: list[dict] = []      # {"path", "prompt", "note"}, oldest first
         self.index = -1
         self.style = ""
@@ -402,8 +403,14 @@ class ImageCard:
         self.hint.setAlignment_(AppKit.NSTextAlignmentCenter)
         card.addSubview_(self.hint)
 
-        self.ticker = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            1 / 20, self.target, "tick:", None, True)
+    def _ticking(self, on: bool) -> None:
+        """The face and the × follow the pointer only while the card is up: a closed card keeps no timer."""
+        if on and self.ticker is None:
+            self.ticker = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                1 / 20, self.target, "tick:", None, True)
+        elif not on and self.ticker is not None:
+            self.ticker.invalidate()
+            self.ticker = None
 
     def _round_button(self, symbol, action, size, bg, alpha, ink, symbol_size, tip):
         button = _ImageCardButton.buttonWithImage_target_action_(gfx.symbol(symbol, symbol_size, "bold"),
@@ -651,6 +658,7 @@ class ImageCard:
             self.refresh()
             return
         self.opened = True
+        self._ticking(True)
         front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         if front is not None and front.processIdentifier() != os.getpid():
             self.previous_app = front
@@ -679,6 +687,8 @@ class ImageCard:
                 self.panel.setAlphaValue_(1.0)
                 self.panel.orderFront_(None)
                 return
+            self._ticking(False)
+            self._images.clear()                            # full-size pictures; read again from disk if reopened
             self._orb_alpha(1.0, 0.18)
             if previous is not None and not previous.isTerminated() and AppKit.NSApp().isActive():
                 previous.activateWithOptions_(0)

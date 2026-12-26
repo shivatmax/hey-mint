@@ -36,7 +36,8 @@ import threading
 import time
 from pathlib import Path
 
-from mint.core import config
+from mint.app.pending_work import report
+from mint.core import config, nudge
 
 log = logging.getLogger("mint.tools.screenrec")
 
@@ -55,15 +56,10 @@ _last: dict = {}           # the last finished recording: file, seconds, why
 
 def helper_path() -> Path | None:
     """MintScreen: $MINT_SCREEN, inside the running Mint.app, the dev build, the installed app."""
-    places = [os.environ.get("MINT_SCREEN", "")]
-    if os.environ.get("MINT_APP_PATH"):
-        places.append(os.path.join(os.environ["MINT_APP_PATH"], "Contents", "MacOS", "MintScreen"))
-    places += [str(config.PROJECT_ROOT / "build" / "MintScreen"),
-               str(Path.home() / "Applications" / "Mint.app" / "Contents" / "MacOS" / "MintScreen")]
-    for place in places:
-        if place and os.path.isfile(place) and os.access(place, os.X_OK):
-            return Path(place)
-    return None
+    explicit = os.environ.get("MINT_SCREEN", "")
+    if explicit and os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+        return Path(explicit)
+    return config.bundled_binary("MintScreen", config.PROJECT_ROOT / "build" / "MintScreen")
 
 
 def _helper_json(*args: str, timeout: float = 8):
@@ -284,6 +280,17 @@ def _clip(rect: tuple, screen: tuple | None = None) -> tuple:
     return (round(x0), round(y0), round(x1 - x0), round(y1 - y0))
 
 
+def _display_at(rect: tuple, fallback: tuple) -> tuple:
+    """The display holding the middle of `rect`: what was found by looking may be on a second one."""
+    cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+    try:
+        from mint.screen.operator import displays
+        return next((d for d in displays() if d[0] <= cx < d[0] + d[2] and d[1] <= cy < d[1] + d[3]), fallback)
+    except Exception:
+        log.debug("displays", exc_info=True)
+        return fallback
+
+
 # --- Recording ----------------------------------------------------------------------------
 
 def _duration(seconds: float) -> str:
@@ -378,11 +385,11 @@ def _reader(rec: dict, started: threading.Event) -> None:
     if done.get("seconds"):
         why = (f"it reached the {_duration(MAX_RECORDING)} limit" if rec.get("why") == "time limit"
                else rec.get("error") or rec.get("why") or f"the recorder exited ({proc.returncode})")
-        _notify(f"(Screen recording stopped by itself: {why}. Saved {_duration(done['seconds'])} to "
-                f"{done['file']}. Tell the user briefly.)")
+        _notify(report(f"(Screen recording stopped by itself: {why}. Saved {_duration(done['seconds'])} to "
+                       f"{done['file']}. Tell the user briefly.)", True))
     else:
-        _notify(f"(The screen recording ended without a video: {rec.get('error') or 'nothing was captured'}. "
-                "Tell the user briefly.)")
+        _notify(report(f"(The screen recording ended without a video: {rec.get('error') or 'nothing was captured'}. "
+                       "Tell the user briefly.)", False))
 
 
 def _finish(rec: dict) -> dict:
@@ -394,6 +401,7 @@ def _finish(rec: dict) -> dict:
              "why": rec.get("why") or rec.get("error") or "", "what": rec.get("what", ""), "ended": time.time()}
     if _rec is rec:
         _rec = {}
+        nudge.poke()
     return _last
 
 
@@ -410,19 +418,28 @@ def _record(what: str, target_args: list[str], audio: bool = False, mic: bool = 
             return f"Already recording {_rec['what']} ({_duration(elapsed())} so far). Say 'stop recording' first."
         rec = {"starting": True, "what": what, "started": time.time()}
         _rec = rec
+        nudge.poke()
     binary = helper_path()
     if binary is None:
         with _lock:
             _rec = {}
+            nudge.poke()
         return "The screen recorder (MintScreen) is not installed. Run install.sh to rebuild Mint."
     permission = check()
     if permission and permission.get("screen_recording") is False:
         _helper_json("check", "--request")        # puts Mint in the list and shows the system prompt
         with _lock:
             _rec = {}
+            nudge.poke()
         return ("Mint needs the Screen Recording permission to record the screen: System Settings > Privacy & "
                 "Security > Screen & System Audio Recording > turn on Mint, then ask again.")
-    path = out or _new_file()
+    try:
+        path = out or _new_file()
+    except OSError as error:
+        with _lock:
+            _rec = {}
+            nudge.poke()
+        return f"Could not save a recording there: {error}"
     command = [str(binary), "record", "--out", str(path), "--seconds", str(MAX_RECORDING),
                "--exclude-pid", f"{os.getpid()},{os.getppid()}", *target_args]
     if audio:
@@ -435,6 +452,7 @@ def _record(what: str, target_args: list[str], audio: bool = False, mic: bool = 
     except OSError as error:
         with _lock:
             _rec = {}
+            nudge.poke()
         return f"Could not start the screen recorder: {error}"
     started = threading.Event()
     with _lock:
@@ -563,6 +581,7 @@ def start(target: str = "screen", app: str = "", region: str = "", audio: bool =
     if target == "screen":
         with _lock:
             _pending = {}
+            nudge.poke()
         return _record("the whole screen", [], audio, mic)
 
     window, rect, what = None, None, ""
@@ -584,7 +603,7 @@ def start(target: str = "screen", app: str = "", region: str = "", audio: bool =
                         rect, label = locate(region)
                     except LookupError as error:
                         return f"Could not find that on the screen: {error}. Ask the user to describe it differently."
-                    rect, what = _clip(rect, screen), f"the {label}" if not label.lower().startswith("the ") else label
+                    rect, what = _clip(rect, _display_at(rect, screen)), f"the {label}" if not label.lower().startswith("the ") else label
     except RuntimeError as error:
         return f"Could not look at the screen: {error}"
     except Exception as error:
@@ -605,9 +624,11 @@ def start(target: str = "screen", app: str = "", region: str = "", audio: bool =
     if not confirm:
         with _lock:
             _pending = {}
+            nudge.poke()
         return _record(what, args, audio, mic)
     with _lock:
         _pending = plan
+        nudge.poke()
     _show(rect, "Record this window?" if window is not None else "Record this area?")
     x, y, w, h = (int(v) for v in rect)
     return (f"Showing {what} with a box on the screen ({w}x{h} points at {x},{y}) - NOT recording yet. Ask the "
@@ -622,11 +643,21 @@ def call_window(app: str = "", title: str = "") -> dict | None:
         rows = windows()
     except RuntimeError:
         return None
-    words = [w for w in re.findall(r"[a-z0-9]+", (title or "").lower()) if len(w) > 2]
+    if app.lower() == "slack huddle":
+        # Slack in a browser: its huddle window ends in a microphone; else the smallest of its windows, which is the
+        # huddle's next to the big one with the chats. (Not the Slack app's window: this call isn't in it.)
+        from mint.tools import meetings
+        slack = [w for w in rows if meetings.browser_bundle(str(w.get("bundle") or ""))
+                 and re.search(r"(?:^|\s)[-\u2013|]\s+Slack\b", w.get("title") or "", re.I)]
+        marked = [w for w in slack if "\U0001f3a4" in w["title"]]
+        return min(marked or slack, key=lambda w: w["frame"][2] * w["frame"][3], default=None)
     for w in rows:
-        name = (w.get("title") or "").lower()
-        if re.search(r"\bmeet\b|google meet|microsoft teams|zoom meeting|huddle", name) or \
-                (words and all(x in name for x in words[:3])):
+        if re.search(r"\bmeet\b|google meet|microsoft teams|zoom meeting|huddle", (w.get("title") or "").lower()):
+            return w
+    # Then by the meeting's name - after every window was looked at: its agenda may be open in front of it.
+    words = [w for w in re.findall(r"[a-z0-9]+", (title or "").lower()) if len(w) > 2][:3]
+    for w in rows:
+        if words and set(words) <= set(re.findall(r"[a-z0-9]+", (w.get("title") or "").lower())):
             return w
     if app and app.lower() not in ("helper", "browser"):
         return find_window(app, rows)

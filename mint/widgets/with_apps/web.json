@@ -1,0 +1,31 @@
+{
+ "name": "Web",
+ "about": "What you copied, and your windows side by side.",
+ "order": 6,
+ "apps": [
+  "com.apple.Safari",
+  "com.google.Chrome",
+  "com.brave.Browser",
+  "company.thebrowser.Browser",
+  "company.thebrowser.dia",
+  "org.mozilla.firefox",
+  "com.microsoft.edgemac",
+  "com.vivaldi.Vivaldi",
+  "com.operasoftware.Opera",
+  "com.kagi.kagimacOS",
+  "app.zen-browser.zen",
+  "com.openai.atlas",
+  "com.openai.chat",
+  "com.google.GeminiMacOS"
+ ],
+ "items": [
+  {
+   "w": "clipboard",
+   "size": "2x1"
+  },
+  {
+   "w": "windows",
+   "size": "2x1"
+  }
+ ]
+}

@@ -12,6 +12,7 @@ Pure Python (no AppKit, no timers), so it is unit-tested. notch.py feeds it what
     st.open_by("hover", now)            # opened another way: resting on it ("hover"), the sparkles button or voice
     st.keep(now)                        # something opened from it is up (a menu, Quick Look, typing): don't close
     st.snooze(now)                      # Esc: closes, news goes, needs-you alerts wait until you open it
+    st.hush(quiet, now)                 # a film is on: every alert waits
     st.idle(seconds)                    # the computer's idle time: >= 180 s you're away and news waits
     st.alert(id, kind, now, session=)   # "need" | "done" | "error" (ignored if that id is already queued)
     st.resolve(now, id= | session=, kind=)   # an alert is over (answered, the agent moved on)
@@ -92,8 +93,10 @@ class NotchState:
     inside_at: float = 0.0          # the last look that found the pointer over it
     armed: bool = True              # hovering may peek / open it (False after it closed under the pointer)
     away: bool = False
+    quiet: bool = False             # a film is on (notch_follow): the closed notch says nothing by itself
     open: Opened | None = None
     alerts: list = field(default_factory=list)
+    hushed_at: float = 0.0          # when the film began
     _anchor: tuple | None = None    # where the current rest started
     _last: tuple | None = None      # the pointer at the last look
 
@@ -106,8 +109,17 @@ class NotchState:
     def is_open(self) -> bool:
         return self.open is not None
 
+    @property
+    def silent(self) -> bool:
+        """A film is on, and the notch closed: nothing about agents shows."""
+        return self.quiet and self.open is None
+
+    def _waits(self, a: Alert) -> bool:
+        """News while you're away; anything at all during a film, unless you open the notch."""
+        return self.away and a.news or self.silent
+
     def _ok(self, a: Alert) -> bool:
-        return (not a.snoozed or self.open is not None) and not (self.away and a.news)
+        return (not a.snoozed or self.open is not None) and not self._waits(a)
 
     def shown(self) -> Alert | None:
         """The alert on show: needs-you first, then news, each in arrival order."""
@@ -122,7 +134,7 @@ class NotchState:
     def queued(self) -> int:
         """Alerts waiting behind the one on show ("+N waiting")."""
         on = self.shown()
-        return sum(1 for a in self.alerts if a is not on and not (self.away and a.news))
+        return sum(1 for a in self.alerts if a is not on and not self._waits(a))
 
     def lasts(self, a: Alert) -> float:
         return self.T["error"] if a.kind == ERROR else self.T["done"]
@@ -210,6 +222,15 @@ class NotchState:
                 self.open.left_at = self.inside_at
         self.tick(now)
 
+    def rest_already(self, now: float) -> bool:
+        """The pointer has been resting on the notch since before this look (Mint was started by hovering it, and the
+        Ear already waited out the dwell): the peek is due now, not another 0.3 s later. True if it was hovering."""
+        if not self.hover or self.open is not None:
+            return False
+        self.armed = True
+        self.hover_at = self.still_at = now - self.T["peek"] - 1e-3
+        return True
+
     def click(self, now: float) -> str:
         """A click on the notch: open it, or fold it back. Returns "opened" or "closed"."""
         self.away = False
@@ -259,6 +280,16 @@ class NotchState:
     def idle(self, seconds: float) -> None:
         self.away = float(seconds) >= self.T["away"]
 
+    def hush(self, quiet: bool, now: float) -> None:
+        """A film begins or ends: what waited shows after it, as new as it was."""
+        if quiet != self.quiet:
+            self.quiet = quiet
+            if quiet:
+                self.hushed_at = now
+            for a in () if quiet else self.alerts:
+                a.at += now - max(a.at, self.hushed_at)
+            self.tick(now)
+
     def alert(self, id: str, kind: str, now: float, session: str | None = None, text: str | None = None) -> bool:
         """Queue an alert. False if one with this id is already queued."""
         if id is None or any(a.id == id for a in self.alerts):
@@ -291,7 +322,7 @@ class NotchState:
     def tick(self, now: float) -> None:
         """Apply what time decides: news runs out, a notch you opened closes by itself."""
         was = self.open is not None or self.shown() is not None
-        self.alerts = [a for a in self.alerts if not a.news or now - a.at < self.T["stale_news"]]
+        self.alerts = [a for a in self.alerts if not a.news or self.quiet or now - a.at < self.T["stale_news"]]
         for _guard in range(50):
             on = self.shown()
             for a in self.alerts:
@@ -327,7 +358,7 @@ class NotchState:
         if end is not None:
             at += [end - cd, end]
         for a in self.alerts:
-            if a.news:
+            if a.news and not self.quiet:
                 at.append(a.at + self.T["stale_news"])
         future = [t for t in at if t > now]
         return max(0.0, min(future) - now) if future else math.inf

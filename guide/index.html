@@ -1,215 +1,352 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hey Mint · the open-source voice assistant for your Mac</title><meta name="description" content="Hey Mint is a free, open-source Jarvis for macOS. Say “Hey Mint” and it talks back, clicks and types in your apps, finds things on screen, and hands big jobs to little agents.">
-<link rel="canonical" href="https://hey-mint.pages.dev/"><meta name="theme-color" content="#F3F6FB" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0D1219" media="(prefers-color-scheme: dark)">
+<script>(function(d){var t;try{t=localStorage.getItem('mint-theme')}catch(e){}d.classList.add('js');
+if(t)d.dataset.theme=t;addEventListener('load',function(){window.PageMint||d.classList.remove('js')})})(document.documentElement)</script>
+<title>Hey Mint: the open-source voice agent that lives in your Mac&#x27;s notch</title><meta name="description" content="Hey Mint is a free (with a free Gemini API key), open-source alternative to OpenAI Skydive for the Mac, and a notch app too. It talks back, clicks and types in your apps, takes meeting notes, and asks before risky steps.">
+<link rel="canonical" href="https://hey-mint.pages.dev/"><meta name="theme-color" content="#000000">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="assets/og.png">
 <meta property="og:type" content="website"><meta property="og:site_name" content="Hey Mint">
-<meta property="og:title" content="Hey Mint · the open-source voice assistant for your Mac"><meta property="og:description" content="Hey Mint is a free, open-source Jarvis for macOS. Say “Hey Mint” and it talks back, clicks and types in your apps, finds things on screen, and hands big jobs to little agents.">
+<meta property="og:title" content="Hey Mint: the open-source voice agent that lives in your Mac&#x27;s notch"><meta property="og:description" content="Hey Mint is a free (with a free Gemini API key), open-source alternative to OpenAI Skydive for the Mac, and a notch app too. It talks back, clicks and types in your apps, takes meeting notes, and asks before risky steps.">
 <meta property="og:url" content="https://hey-mint.pages.dev/"><meta property="og:image" content="https://hey-mint.pages.dev/assets/og.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Hey Mint: a Jarvis-style voice assistant for your Mac. A teal orb with eyes, a row of little critters, and the request “Hey Mint, do a trick”.">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Hey Mint · the open-source voice assistant for your Mac">
-<meta name="twitter:description" content="Hey Mint is a free, open-source Jarvis for macOS. Say “Hey Mint” and it talks back, clicks and types in your apps, finds things on screen, and hands big jobs to little agents."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/og.png">
-<meta name="twitter:image:alt" content="Hey Mint: a Jarvis-style voice assistant for your Mac. A teal orb with eyes, a row of little critters, and the request “Hey Mint, do a trick”.">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Hey Mint", "alternateName": ["Mint", "Hey Mint assistant"], "operatingSystem": "macOS", "applicationCategory": "UtilitiesApplication", "description": "Hey Mint is a free, open-source Jarvis for macOS. Say “Hey Mint” and it talks back, clicks and types in your apps, finds things on screen, and hands big jobs to little agents.", "url": "https://hey-mint.pages.dev/", "downloadUrl": "https://github.com/shivatmax/hey-mint/releases/latest", "image": "https://hey-mint.pages.dev/assets/og.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "codeRepository": "https://github.com/shivatmax/hey-mint", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "keywords": "voice assistant, macOS, Jarvis, AI agent, Gemini Live, open source, desktop automation"}</script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/guide.css"></head>
-<body data-hello="My crew is hiding in the gift box. Click it!" data-page="index" data-doc="" data-root="">
-<header class="top"><div class="top-in"><a class="brand" href="./"><span class="dot"></span>Hey Mint</a>
-<nav aria-label="Site"><a href="docs">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a class="btn primary small" href="https://github.com/shivatmax/hey-mint/releases/latest">Download</a></nav></div></header>
+<meta property="og:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Hey Mint: the open-source voice agent that lives in your Mac&#x27;s notch">
+<meta name="twitter:description" content="Hey Mint is a free (with a free Gemini API key), open-source alternative to OpenAI Skydive for the Mac, and a notch app too. It talks back, clicks and types in your apps, takes meeting notes, and asks before risky steps."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/og.png">
+<meta name="twitter:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Hey Mint", "alternateName": ["Hey Mint for Mac", "Hey Mint assistant"], "operatingSystem": "macOS", "applicationCategory": "UtilitiesApplication", "description": "Hey Mint is a free (with a free Gemini API key), open-source alternative to OpenAI Skydive for the Mac, and a notch app too. It talks back, clicks and types in your apps, takes meeting notes, and asks before risky steps.", "url": "https://hey-mint.pages.dev/", "downloadUrl": "https://github.com/shivatmax/hey-mint/releases/latest", "image": "https://hey-mint.pages.dev/assets/og.png", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "codeRepository": "https://github.com/shivatmax/hey-mint", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "keywords": "open-source Skydive alternative, voice agent, macOS, notch app, computer use, AI agent, dictation, meeting notes, Gemini Live, open source"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is it really free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The app costs nothing, the code is GPL-3.0, and it runs on a free Gemini API key. Google's free tier has daily limits. If you talk to it all day, you may want to turn on billing at Google, which you then pay to Google, not to us."}}, {"@type": "Question", "name": "Is it an open-source alternative to Skydive?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, for the Mac. Like Skydive it hears you, sees your screen and works in your apps. It also talks back, the code is public, it needs no ChatGPT plan, and it adds the notch, meeting notes, dictation and the crew. Skydive runs on Windows as well. Hey Mint doesn't."}}, {"@type": "Question", "name": "My Mac has no notch. Does it still work?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Hey Mint can hang from the top of any screen, or be a small round face in a corner you choose. Say “become the notch” or “go out of my notch” and it moves."}}, {"@type": "Question", "name": "Does it take over my mouse?", "acceptedAnswer": {"@type": "Answer", "text": "Mostly not. It works in the app's own window, behind yours, and keeps its own pointer. When a step truly needs the window in front, it waits for you to pause, borrows it, and gives it back. “Use apps by itself” is off until you turn it on."}}, {"@type": "Question", "name": "What goes to Google?", "acceptedAnswer": {"@type": "Answer", "text": "Once you wake it: your voice, and a picture of the screen when a request needs one. Also your dictation, unless you keep it on your Mac, and the meetings, documents and videos you ask it to work on. The wake word and the voice lock run on your Mac, and password fields are never read. Google's free tier may use what it gets to improve its models; its paid tier usually doesn't."}}, {"@type": "Question", "name": "Why does macOS warn me the first time?", "acceptedAnswer": {"@type": "Answer", "text": "The app isn't notarized by Apple, so macOS asks once if you download it yourself. Open Privacy & Security in System Settings and press Open Anyway. The Terminal line does that step for you; the script is short and public, so you can read it first. Updates after that install themselves, and each one is checked before it goes in."}}, {"@type": "Question", "name": "How reliable is it?", "acceptedAnswer": {"@type": "Answer", "text": "On our own test of 70 long, messy tasks, the last full run passed 67. The test is in the repository, so you can run it yourself. It still gets things wrong, which is why it asks first and can undo."}}, {"@type": "Question", "name": "Can I change it?", "acceptedAnswer": {"@type": "Answer", "text": "Please do. It's Python, with a guide to how it's built. Fork it, open a pull request, or make an add-on that other people can install. The name and the character are ours, the code is everyone's."}}]}</script>
+<link rel="preload" href="assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/mint.css"><link rel="stylesheet" href="assets/landing.css">
+<noscript><style>[data-copy]{display:none}</style></noscript></head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="bezel"><div class="bezel-in"><a class="brand" href="./">Hey Mint</a>
+<nav aria-label="Site"><a href="#notch">Notch</a><a href="#hands">Hands</a><a href="#crew">Crew</a><a href="#add-ons">Add-ons</a><a href="#compare">Compare</a><a href="docs">Docs</a></nav>
+<span class="gap"></span>
+<a class="b-star" href="https://github.com/shivatmax/hey-mint" data-star><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l3 6.300 6.900.9-5.100 4.800 1.300 6.800L12 17.700 5.900 21l1.300-6.800L2.100 9.400l6.900-.9z"/></svg><span>Star on GitHub</span></a>
+<a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
+<div class="lip island" data-island="lip"><svg class="shape" aria-hidden="true"><path/></svg>
+<div class="pane lip-closed" data-name="closed"><button type="button" data-open><span class="orb-slot" data-slot="lip"></span><span>Ask this page</span></button></div>
+<div class="pane lip-open" data-name="open"><span class="orb-slot" data-slot="talk"></span><p class="reply" data-reply aria-live="polite">What should I do?</p>
+<div class="yesno" data-yesno hidden><button type="button" data-yes>Yes, go</button><button type="button" data-no>No</button></div>
+<form class="ask" data-ask autocomplete="off"><label class="vh" for="ask-lip">Ask this page to do something</label>
+<input id="ask-lip" type="text" name="q" placeholder="compare, show numbers, lights off" enterkeyhint="go" autocapitalize="off" spellcheck="false"><button type="submit">Do it</button></form></div></div>
+<main id="main">
 
-<header class="hero">
-  <div class="hero-in">
-    <div>
-      <div class="eyebrow">Voice assistant for macOS · free and open source</div>
-      <h1>Say <span class="q">“<i>Hey</i>&nbsp;<i>Mint</i>.”</span></h1>
-      <p class="sub">It listens, talks back, and does the thing on your screen. Opens apps, clicks and types, finds what you're looking for, and hands big jobs to little agents.</p>
-      <div class="ctas">
-        <a class="btn primary" href="https://github.com/shivatmax/hey-mint/releases/latest"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.8-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.1zM13.9 5c.7-.9 1.2-2.1 1.1-3.3-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.2 1.1.1 2.3-.6 3-1.5z"/></svg>Download for Mac</a>
-        <a class="btn ghost" href="docs">Read the docs</a>
+<section class="hero" id="top">
+  <div class="hangs l">
+    <button type="button" class="hg hg-day" style="--n:0" data-hang="my day" aria-label="Your day, in the notch"><span data-wd>Tue</span><b data-dn>22</b></button>
+    <button type="button" class="hg hg-song" style="--n:1" data-hang="music" aria-label="Now playing, in the notch"><span class="eq" aria-hidden="true"><i style="--v:.4"></i><i style="--v:.85"></i><i style="--v:.55"></i><i style="--v:.95"></i></span></button>
+  </div>
+  <div class="hangs r">
+    <button type="button" class="hg hg-file" style="--n:2" data-hang="shelf" aria-label="The file shelf, in the notch"><svg viewBox="0 0 40 50" aria-hidden="true"><path d="M0 0h26l14 14v28a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z"/></svg><span>3 files</span></button>
+    <button type="button" class="hg hg-rec" style="--n:3" data-hang="meeting" aria-label="Meeting notes"><i aria-hidden="true"></i><span>12:04</span></button>
+  </div>
+  <div class="hero-notch island" data-island="hero">
+    <svg class="shape" aria-hidden="true"><path/></svg>
+    <div class="hero-in">
+      <p class="hero-ph"><a href="https://www.producthunt.com/products/hey-mint?utm_source=badge-featured&amp;utm_medium=badge"><i aria-hidden="true">P</i>Featured on Product Hunt <b>See it</b></a></p>
+      <h1><span class="ln"><span>Your notch</span></span> <span class="ln"><span>woke up.</span></span></h1>
+      <p class="lead">Hey Mint is the open-source voice agent for your Mac. It lives in the notch, talks back, and clicks and types in your apps.</p>
+      <div class="hero-cmd"><p>Install it: paste this into Terminal</p><div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div></div>
+      <form class="ask" data-ask autocomplete="off">
+        <label class="vh" for="ask-hero">Ask this page to do something</label>
+        <input id="ask-hero" type="text" name="q" placeholder="Try me on this page" enterkeyhint="go" autocapitalize="off" spellcheck="false">
+        <button type="submit">Do it</button>
+      </form>
+      <div class="chips">
+        <button type="button" data-say="Where's the install button?">Where's the install button?</button>
+        <button type="button" data-say="Show numbers">Show numbers</button>
+        <button type="button" data-say="Lights off">Lights off</button>
+        <button type="button" data-say="Put on a show">Put on a show</button>
       </div>
-      <div class="meta">Apple silicon · macOS 14.2+ · needs a free Gemini key</div>
+      <p class="reply" data-reply aria-live="polite"></p>
+      <div class="yesno" data-yesno hidden><button type="button" data-yes>Yes, go</button><button type="button" data-no>No</button></div>
     </div>
-
-    <div class="hero-stage">
-      <div class="playground" data-playground>
-        <button class="orb big-orb" type="button" aria-label="Mint. Poke it."><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></button>
-      </div>
-      <div class="play-actions">
-        <button class="chip" data-big-emote="love">♥ love</button><button class="chip" data-big-emote="laugh">laugh</button>
-        <button class="chip" data-big-emote="cool">cool</button><button class="chip" data-big-emote="surprised">surprised</button>
-        <button class="chip" data-big-emote="sleepy">sleepy</button><button class="chip" data-big-emote="dance">dance</button>
-        <button class="chip go" data-show>▶ put on a show</button>
-      </div>
-      <p class="play-hint">Poke Mint. The crew is in the gift box: click it to let them out.</p>
-    </div>
+    <div class="orb-slot" data-slot="hero"><button class="orb" type="button" aria-label="Hey Mint. Poke it."><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></button></div>
   </div>
-</header>
-
-<section class="band film-band" id="film">
-  <div class="band-in">
-    <div class="eyebrow rise">The launch film</div>
-    <h2 class="rise">Meet Mint, in under two minutes.</h2>
-    <div class="film rise" data-film data-youtube="dmxK-wFhuow">
-      <video src="media/film.mp4?v=4" poster="media/film.jpg" preload="none" playsinline width="1920" height="1080" aria-label="Hey Mint, the launch film"></video>
-      <button class="film-play" type="button" aria-label="Play the launch film"><span class="pb"><svg viewBox="0 0 18 20" aria-hidden="true"><path d="M3 1.8 L16 10 L3 18.2 Z"/></svg></span>Play the film<small>1:51</small></button>
-    </div>
-    <p class="film-links rise">Starts muted: turn the sound on for the voiceover · <a href="https://youtu.be/dmxK-wFhuow" target="_blank" rel="noopener">Watch on YouTube ↗</a></p>
+  <div class="hero-foot">
+    <div class="hero-get"><a class="btn" href="https://github.com/shivatmax/hey-mint/releases/latest" data-download>Or download it</a>
+      <p>A download needs your OK once in System Settings. Free, with a free Gemini API key. macOS 14.2+, Apple silicon.</p></div>
+    <div class="hero-star"><a class="btn dark" href="https://github.com/shivatmax/hey-mint" data-star><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l3 6.3 6.9.9-5.1 4.8 1.3 6.8L12 17.7 5.9 21l1.3-6.8L2.100 9.400l6.900-.9z"/></svg>Star on GitHub</a>
+      <p>GPL-3.0. Every line is public.</p></div>
   </div>
 </section>
 
-<section class="band watch" id="watch">
-  <div class="band-in watch-grid" data-player>
-    <div>
-      <div class="eyebrow rise">Watch it work</div>
-      <h2 class="rise">Real Mint, doing the real thing.</h2>
-      <p class="intro rise">Pick something to say. Each clip is Mint doing exactly that on a Mac.</p>
-      <ul class="phrases" role="tablist" aria-label="Things you can say">
-        <li><button role="tab" data-v="talk"><small>Open an app</small>open Slack and go to the on-call channel</button></li>
-        <li><button role="tab" data-v="mark-box"><small>Find it on screen</small>where's the deadline?</button></li>
-        <li><button role="tab" data-v="agent"><small>Hand off a big job</small>have Astra research keyboards and write a brief</button></li>
-        <li><button role="tab" data-v="show"><small>Just for fun</small>put on a show</button></li>
-      </ul>
-    </div>
-    <div class="player">
-      <div class="screen">
-        <video data-v="talk" src="media/talk.mp4" poster="media/talk.jpg" width="880" height="406" preload="metadata" muted playsinline aria-label="Mint: talk"></video><video data-v="mark-box" src="media/mark-box.mp4" poster="media/mark-box.jpg" width="1300" height="600" preload="metadata" muted playsinline aria-label="Mint: mark box"></video><video data-v="agent" src="media/agent.mp4" poster="media/agent.jpg" width="880" height="406" preload="metadata" muted playsinline aria-label="Mint: agent"></video><video data-v="show" src="media/show.mp4" poster="media/show.jpg" width="880" height="406" preload="metadata" muted playsinline aria-label="Mint: show"></video>
-        <span class="tag" data-for="agent">Real agent run · middle 2× faster</span>
+<section class="show" id="notch">
+  <div class="wrap show-grid">
+    <div class="show-text">
+      <h2 data-in>A notch that does things.</h2>
+      <p class="body" data-in>This one works. Press play, search the files, flip a switch.</p>
+      <div class="names" role="tablist" aria-label="What the notch can show" data-in>
+        <button role="tab" id="t-music" aria-controls="p-music" aria-selected="true" data-pane="music">Now playing</button>
+        <button role="tab" id="t-day" aria-controls="p-day" aria-selected="false" data-pane="day">Your day</button>
+        <button role="tab" id="t-shelf" aria-controls="p-shelf" aria-selected="false" data-pane="shelf">File shelf</button>
+        <button role="tab" id="t-search" aria-controls="p-search" aria-selected="false" data-pane="search">Search</button>
+        <button role="tab" id="t-switches" aria-controls="p-switches" aria-selected="false" data-pane="switches">Mac switches</button>
+        <button role="tab" id="t-code" aria-controls="p-code" aria-selected="false" data-pane="code">Coding agents</button>
+        <button role="tab" id="t-answer" aria-controls="p-answer" aria-selected="false" data-pane="answer">Answers</button>
       </div>
     </div>
-  </div>
-</section>
-
-<section class="band">
-  <div class="band-in">
-    <div class="eyebrow rise">How it goes</div>
-    <h2 class="rise">Talk to it like a person.</h2>
-    <p class="intro rise">No commands to learn. Mint works out how to do it with your Mac's own controls, and shows you each step.</p>
-    <ol class="flow">
-      <li class="rise"><span class="orb listen" aria-hidden="true"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span><h3>Say “Hey Mint”</h3>
-        <p>The wake word is heard on your Mac. Nothing leaves it until you say it, and only your voice counts.</p></li>
-      <li class="rise"><span class="orb think" aria-hidden="true"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span><h3>Ask your way</h3>
-        <p>Talk, or press <kbd>⌘J</kbd> and type. Keep going without the wake word; it's one conversation.</p></li>
-      <li class="rise"><span class="orb happy" aria-hidden="true"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span><span class="tick">✓</span></span><h3>Watch it happen</h3>
-        <p>The orb turns into what it's doing and shows a ✓. Say “stop” and everything halts.</p></li>
-    </ol>
-  </div>
-</section>
-
-<section class="band" style="padding-top:0">
-  <div class="band-in">
-    <div class="eyebrow rise">What it can do</div>
-    <h2 class="rise">Most of what you do with a mouse.</h2>
-    <p class="intro rise">About 100 tools across your apps, files, browser and day. A few of them:</p>
-    <div class="can rise">
-      <a href="docs/using#ask-apps"><h3><span>📊</span>Deep answers from your apps</h3><p>Linear, Slack and your other apps: Mint reads them properly, shows what it's checking as it goes, then a clean panel with status, priority and due dates.</p><q>what's in progress for me in Linear?</q></a>
-      <a href="docs/agents#think-with-claude"><h3><span>✳️</span>Thinks with your plan</h3><p>Long jobs run on your own Claude or ChatGPT plan, through Claude Code or Codex. Gemini stays the voice and steps in as backup.</p><q>Settings ▸ AI models &amp; agents</q></a>
-      <a href="docs/using#clipboard-save"><h3><span>💾</span>Save what you copied</h3><p>Pick clips and press Save (or ⌘S): text, screenshots and files land in Downloads. Copy something twice and it simply moves back to the top.</p><q>save the last copy</q></a>
-      <a href="docs/voice#light-listening"><h3><span>🔋</span>Light on your battery</h3><p>Waiting for “Hey Mint” takes about 5% of a core in a quiet room, and 1-3% when paused.</p><q>Low-power listening</q></a>
-      <a href="docs/learning#forget-all"><h3><span>🧽</span>Forget means forget</h3><p>One menu item wipes your conversations, their search index and every fact Mint remembered. It asks first.</p><q>Forget conversations and memories…</q></a>
-      <a href="docs/using#doing"><h3><span>🪟</span>Apps and windows</h3><p>Opens, switches, and finds the tab that's already open.</p><q>switch to the Jira tab</q></a>
-      <a href="docs/using#doing"><h3><span>👆</span>Clicks and types</h3><p>Finds controls by name, presses them, checks it worked.</p><q>click Sign in</q></a>
-      <a href="docs/using#files"><h3><span>📄</span>Files and PDFs</h3><p>Searches, reads, writes and tidies, with backups.</p><q>find the PDF about the lease</q></a>
-      <a href="docs/using#browser"><h3><span>🌐</span>Browser and web</h3><p>Tabs, forms, tab groups, in Chrome, Safari, Arc, Brave, Edge.</p><q>group my YouTube tabs</q></a>
-      <a href="docs/using#showing"><h3><span>🔎</span>Shows you where</h3><p>Boxes, underlines or points at things on screen.</p><q>where's the total?</q></a>
-      <a href="docs/learning#memory"><h3><span>🧠</span>Remembers you</h3><p>Facts about you, and skills it learns from doing things.</p><q>remember my manager is Meera</q></a>
-      <a href="docs/using#videos"><h3><span>🎬</span>Watches videos</h3><p>Key moments with timestamps and the look and feel, in seconds.</p><q>what's this video about?</q></a>
-      <a href="docs/using#automations"><h3><span>⏰</span>Runs by itself</h3><p>On a schedule, or when a file lands or a meeting nears.</p><q>every weekday at 9, brief me</q></a>
-      <a href="docs/using#meetings"><h3><span>🎙️</span>Meeting notes, no bot</h3><p>On a call the orb becomes a recorder: audio or video, then transcript and to-dos.</p><q>what did we decide?</q></a>
-      <a href="docs/learning#teach"><h3><span>🎓</span>Learns by watching</h3><p>Show it a task once. Or it points at each step while you do it.</p><q>show me how to export a PDF</q></a>
-      <a href="docs/using#edit"><h3><span>✍️</span>Edits what you select</h3><p>Rewrite, fix, shorten or translate text in any app.</p><q>make this more formal</q></a>
-      <a href="docs/learning#history"><h3><span>🧭</span>Picks up again</h3><p>Plans survive restarts, and it knows what happened when.</p><q>where were we?</q></a>
-      <a href="docs/using#island"><h3><span>🫧</span>Changes shape</h3><p>The orb turns into a recorder, your day's card, a lesson, a video it's watching.</p><q>what's on my calendar today?</q></a>
-      <a href="docs/using#mac"><h3><span>🎛️</span>Mac switches</h3><p>Brightness, Do Not Disturb, window layouts, and recording just part of the screen.</p><q>Chrome left, Slack right</q></a>
-      <a href="docs/start#notch"><h3><span>🏝️</span>Lives in the notch</h3><p>A Dynamic Island at the camera: words, tasks and cards grow out of the notch. Switch live.</p><q>become the notch</q></a>
-      <a href="docs/start#notch-scenes"><h3><span>🎇</span>Notch scenes</h3><p>A sparkly hello each morning, an error card with Retry, a drop zone, Mint riding a progress bar, and a + to type a request.</p><q>Ask Mint anything…</q></a>
-      <a href="docs/personality#personality"><h3><span>👀</span>A livelier Mint</h3><p>A status badge on its face, eyes that change shape with the mood, and pokes: a slap, three quick ones for dizzy, more and it's annoyed.</p><q>poke it three times</q></a>
-      <a href="docs/settings#appearance"><h3><span>🌈</span>Glow and soft sounds</h3><p>A rainbow glow round the window Mint works in, soft sounds that stay out of your calls, and Full, Calm or Minimal motion.</p><q>Settings ▸ Appearance &amp; Sound</q></a>
-      <a href="docs/safety#guard"><h3><span>🛡️</span>Asks before deleting</h3><p>Before anything is deleted, overwritten or changed, Mint shows exactly what and waits for your yes - at the Mac or on Telegram.</p><q>delete last year's invoices</q></a>
-      <a href="docs/remote#meet"><h3><span>📹</span>Google Meet with Mint</h3><p>Mint starts a Meet, shares your screen and sends you the link: talk to it from your phone, anywhere, and watch it work.</p><q>start a Google Meet</q></a>
-      <a href="docs/remote#email"><h3><span>✉️</span>Control by email</h3><p>Email Mint from anywhere: it does it and answers in the same thread, with the steps, files and a Join button.</p><q>Mint: what's on today?</q></a>
-      <a href="docs/using#web-tasks"><h3><span>⚡</span>Web tasks in seconds</h3><p>Flight searches, forms and lookups done in one go in Mint's own browser tab - no screen used, your logins when you allow it.</p><q>find the cheapest flight to London on Friday</q></a>
-      <a href="docs/agents#parallel"><h3><span>🔀</span>Several things at once</h3><p>Hand Mint one job, then another, and keep talking: they run side by side and each tells you when it's done.</p><q>also tidy my Downloads folder</q></a>
-      <a href="docs/agents#claude-mode"><h3><span>✳️</span>Claude mode</h3><p>Claude Code and Codex live in the notch, each with its own little face: every step, the diff, the tests, and Allow or Deny without leaving what you're doing.</p><q>what is Claude Code doing?</q></a>
-      <a href="docs/personality#personality"><h3><span>🥹</span>Feels the moment</h3><p>A laugh at your joke, a sad face for bad news, sunglasses when a task is done.</p><q>I got the job!</q></a>
-      <a href="docs/using#briefing"><h3><span>☀️</span>Your day, briefed</h3><p>A spoken minute and a card: weather, today's timeline, reminders, headlines.</p><q>good morning, brief me</q></a>
-      <a href="docs/using#trackers"><h3><span>🔔</span>Tells you when it's done</h3><p>Downloads, uploads, builds, a Claude session: Mint watches and speaks up.</p><q>let me know when the download finishes</q></a>
-      <a href="docs/learning#teach"><h3><span>🎥</span>Records what you teach</h3><p>A Mint-coloured pointer, every click captured, then saved as a skill.</p><q>watch me do this once</q></a>
-      <a href="docs/using#videos"><h3><span>🎞️</span>Shows what it watches</h3><p>Keyframes pop in on the island while it listens and writes it up.</p><q>watch this video</q></a>
-      <a href="docs/start#shortcuts"><h3><span>⌨️</span>Dictate anywhere</h3><p>Hold fn, talk, let go: clean text lands where you're typing.</p><q>hold fn and talk</q></a>
-      <a href="docs/using#drop"><h3><span>📥</span>Drop files on it</h3><p>Drag a PDF, a video or a folder to Mint and pick what to do.</p><q>translate it into Hindi</q></a>
-      <a href="docs/start#install"><h3><span>👋</span>A proper welcome</h3><p>Your name, a voice, each permission explained, your shortcuts and a tour, in about two minutes.</p><q>Welcome tour…</q></a>
-      <a href="docs/using#clipboard"><h3><span>📋</span>A clipboard that remembers</h3><p>Everything you copy and every screenshot. Pick several, pin up to 20, paste them in order.</p><q>paste the last 5 screenshots in the chat</q></a>
-      <a href="docs/using#images"><h3><span>🎨</span>Make and edit pictures</h3><p>Image Playground draws it on your Mac; say a change and it redraws.</p><q>add a sailing boat</q></a>
-      <a href="docs/using#apple-shortcuts"><h3><span>⚡</span>Shortcuts, made for you</h3><p>Describe it, hear the steps, say yes: a new Apple Shortcut, one click to add.</p><q>make a shortcut that turns on dark mode</q></a>
-      <a href="docs/using#music"><h3><span>🎵</span>Music, by voice</h3><p>Spotify or Apple Music: any song, artist or mood, with a mini player.</p><q>play some lo-fi</q></a>
-      <a href="docs/using#apple-apps"><h3><span>📝</span>Notes and the Apple apps</h3><p>Change a note, tick off reminders, move events, find a contact.</p><q>add bread to my grocery note</q></a>
-      <a href="docs/using#connectors"><h3><span>🧩</span>Connectors</h3><p>Linear, Notion, Google Sheets, Slack and more: their data, without opening them. Any other app: Mint researches it.</p><q>connect Linear</q></a>
-      <a href="docs/remote#telegram"><h3><span>📱</span>Control it from your phone</h3><p>Text or voice-note your own Telegram bot from anywhere; watch each step arrive.</p><q>what's on my calendar today?</q></a>
-      <a href="docs/agents#agent-apps"><h3><span>🤖</span>Talks to ChatGPT and Claude</h3><p>Asks them, reads the answers back, and tells you when they finish.</p><q>ask ChatGPT to outline my talk</q></a>
-      <a href="docs/using#notifications"><h3><span>🔔</span>What did I miss?</h3><p>Reads Notification Center, groups it by app, opens or clears the one you mean.</p><q>any messages from Slack?</q></a>
-      <a href="docs/safety#undo"><h3><span>↩️</span>Undo anything it did</h3><p>Brightness, windows, text, files, reminders: “undo that” puts it back.</p><q>undo the last three things</q></a>
-      <a href="docs/start#shortcuts"><h3><span>🎹</span>Your own shortcuts</h3><p>Talk without “Hey Mint”: hold fn and ⌃, talk, let go. Or set your own keys.</p><q>hold fn ⌃ and talk</q></a>
-      <a href="docs/using#documents"><h3><span>📄</span>Converts documents</h3><p>PDF to a Hindi Word doc, a table to Excel, any text copied off the screen.</p><q>make an Excel of this table</q></a>
-      <a href="docs/using#video-editing"><h3><span>✂️</span>Edits videos</h3><p>Trim, captions, vertical for Reels, silences out, then checks its own work.</p><q>make it vertical and add captions</q></a>
-      <a href="docs/using#island"><h3><span>🔢</span>Shows the answer</h3><p>Counts and lists as cards: unread emails, downloads, your automations.</p><q>how many unread emails?</q></a>
-    </div>
-  </div>
-</section>
-
-<section class="band agents-band">
-  <div class="band-in agents-grid">
-    <div>
-      <div class="eyebrow rise">Agents</div>
-      <h2 class="rise">Big jobs go to little agents.</h2>
-      <p class="intro rise" style="margin-bottom:26px">Research, reports, code and whole websites run in the background while you keep talking to Mint. Each one pops out of a toy box, works, asks if it needs you, and hops back in.</p>
-      <ul class="crew rise">
-        <li><span class="who" style="--c:#A99CFF"></span><div><b>Astra</b> <span>researches and writes sourced briefs</span></div></li>
-        <li><span class="who" style="--c:#5FE0CF"></span><div><b>Luna</b> <span>writes code you can run</span></div></li>
-        <li><span class="who" style="--c:#FFC870"></span><div><b>Sage</b> <span>turns notes into reports and PDFs</span></div></li>
-        <li><span class="who" style="--c:#58C79E"></span><div><b>Cody</b> <span>builds websites and apps with Claude Code or Codex</span></div></li>
-      </ul>
-      <a class="btn ghost rise" href="docs/agents#agents">How agents work</a>
-    </div>
-    <figure class="clip rise" style="margin:0"><div class="frame" style="--w:660px"><video src="media/agent.mp4" poster="media/agent.jpg" width="880" height="406" style="--ar:880/406" preload="none" muted loop playsinline aria-label="agent"></video></div>
-      <figcaption><span class="stamp">A real run: Astra searching, reading and writing the brief (middle 2× faster)</span></figcaption></figure>
-  </div>
-</section>
-
-<section class="band">
-  <div class="band-in">
-    <div class="eyebrow rise">Safe by design</div>
-    <h2 class="rise">It asks before anything you can't undo.</h2>
-    <div class="promises" style="margin-top:36px">
-      <div class="rise"><h3>Only your voice</h3><p>Train it once and nobody else can wake it or talk over it.</p></div>
-      <div class="rise"><h3>No passwords</h3><p>It never types a password or card number, and never saves one.</p></div>
-      <div class="rise"><h3>Asks first</h3><p>Emails stay drafts. Messages and forms go out only when you said so.</p></div>
-      <div class="rise"><h3>Trash, not delete</h3><p>“Delete” means the Trash, and files are backed up before Mint changes them.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="band" id="get" style="padding-top:0">
-  <div class="band-in">
-    <div class="get rise">
-      <div>
-        <h2>Get Mint.</h2>
-        <p class="intro">One app with everything inside. No Python, Homebrew or Terminal.</p>
-        <a class="btn primary" href="https://github.com/shivatmax/hey-mint/releases/latest">Download for Mac</a>
-        <p class="alt">Prefer the source? <a href="docs/start#install">Build it yourself</a> · <a href="https://github.com/shivatmax/hey-mint">GitHub</a></p>
+    <div class="stage" data-in="pic">
+      <div class="island show-island" data-island="show" data-ui>
+        <svg class="shape" aria-hidden="true"><path/></svg>
+        <div class="pane on" id="p-music" role="tabpanel" aria-labelledby="t-music" data-name="music">
+          <div class="u-music"><div class="cover" aria-hidden="true"><i></i><b></b></div>
+            <div class="u-track"><strong>Low Tide</strong><span>Night Ferry</span>
+              <div class="u-bar"><i></i></div><div class="u-time"><span data-t>0:48</span><span>3:14</span></div></div>
+            <button class="u-play" type="button" aria-label="Play or pause" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pp-pause" d="M7 5h3.600v14H7zM13.400 5H17v14h-3.600z"/><path class="pp-play" d="M8 5l11 7-11 7z"/></svg></button></div>
+        </div>
+        <div class="pane" id="p-day" role="tabpanel" aria-labelledby="t-day" data-name="day">
+          <div class="u-day"><div class="u-week" data-week></div>
+            <ul><li style="--c:#5FE0CF"><b>Design review</b><span>Room 4</span><time>2:00</time></li>
+            <li style="--c:#FFD166"><b>Lunch with Sam</b><span>The corner place</span><time>4:30</time></li>
+            <li style="--c:#FF8FB8"><b>Ship the beta build</b><span>Reminder</span><time>6:00</time></li></ul></div>
+        </div>
+        <div class="pane" id="p-shelf" role="tabpanel" aria-labelledby="t-shelf" data-name="shelf">
+          <div class="u-shelf"><div class="u-air"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="5"/><path d="M15 33a13 13 0 1 1 18 0M10 38a20 20 0 1 1 28 0" fill="none" stroke-width="3.500" stroke-linecap="round"/></svg>AirDrop</div>
+            <div class="u-files" data-files><button type="button" class="f pic">Sunset.jpg</button><button type="button" class="f doc">Launch plan.pdf</button><button type="button" class="f dir">Brand assets</button></div></div>
+          <p class="u-note" data-shelf-note>Drop files here, carry them to another app, drag them back out.</p>
+        </div>
+        <div class="pane" id="p-search" role="tabpanel" aria-labelledby="t-search" data-name="search">
+          <div class="u-search"><label class="vh" for="find-files">Search the demo files</label><input id="find-files" type="text" value="launch" autocomplete="off" spellcheck="false"><ul data-results></ul></div>
+        </div>
+        <div class="pane" id="p-switches" role="tabpanel" aria-labelledby="t-switches" data-name="switches">
+          <div class="u-switches">
+            <button type="button" aria-pressed="false" data-switch="dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></svg>Dark mode</button>
+            <button type="button" aria-pressed="true" data-switch="awake"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 9.500h1.500a2.500 2.500 0 0 1 0 5H17zM8 3v3M12 3v3" stroke-width="1.800" stroke-linecap="round"/></svg>Keep awake</button>
+            <button type="button" aria-pressed="false" data-switch="dnd"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM7.500 10.700h9v2.600h-9z"/></svg>Do Not Disturb</button>
+            <button type="button" aria-pressed="false" data-switch="mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 19V5L7.500 9.500zM15 9l5 6M20 9l-5 6" stroke-width="2" stroke-linecap="round"/></svg>Mute</button>
+            <button type="button" aria-pressed="false" data-switch="night"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.500"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100" stroke-width="2" stroke-linecap="round"/></svg>Night Shift</button>
+            <button type="button" aria-pressed="false" data-switch="dock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM6 14.500h12V17H6z" fill-rule="evenodd"/></svg>Hide the Dock</button>
+          </div>
+        </div>
+        <div class="pane" id="p-code" role="tabpanel" aria-labelledby="t-code" data-name="code">
+          <div class="u-code"><div class="u-job"><strong>Fix the invoice total</strong><span>Claude Code</span>
+            <ol><li class="done">Read invoice.ts</li><li class="done">Edited 2 lines</li><li class="now" data-code-now>Wants to run the tests</li></ol></div>
+            <div class="u-ask" data-code-ask><code>npm test</code><div><button type="button" data-code="yes">Allow</button><button type="button" data-code="no">Deny</button></div></div></div>
+        </div>
+        <div class="pane" id="p-answer" role="tabpanel" aria-labelledby="t-answer" data-name="answer">
+          <div class="u-answer"><p>“What needs me in my inbox?”</p><div class="u-big"><b>3</b> need a reply</div>
+            <ul><li><b>Sam at Acme</b><span>draft ready</span></li><li><b>Launch plan, final review</b><span>draft ready</span></li><li><b>Electricity bill</b><span>due Friday</span></li></ul></div>
+        </div>
       </div>
-      <ol>
-        <li><div><b>Drag it to Applications, approve it once</b><span>The first time, macOS asks: click Done, then <b>Open Anyway</b> in System Settings ▸ Privacy &amp; Security. Once per Mac - updates install themselves. (Or one line in Terminal, which asks nothing: <a href="docs/start#install">how</a>.)</span></div></li>
-        <li><div><b>Paste your Gemini key</b><span>Free from Google AI Studio. It stays on your Mac.</span></div></li>
-        <li><div><b>Say “Hey Mint”</b><span>Allow the microphone and Accessibility when asked. That's it.</span></div></li>
-      </ol>
+      <div class="fact"><p class="phrase" data-phrase>“play some lo-fi”</p><p data-fact>Spotify or Apple Music, any song, artist or mood.</p></div>
     </div>
   </div>
 </section>
-<footer><span>Hey Mint · open-source voice assistant for macOS · GPL-3.0</span><span class="grow"></span>
-<a href="docs">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a href="https://github.com/shivatmax/hey-mint/releases">Releases</a><a href="https://github.com/shivatmax/hey-mint/blob/main/docs/development.md">Contribute</a></footer>
-<div class="bubble" id="bubble" role="status" aria-live="polite"></div>
-<div class="buddy" aria-hidden="true"><div class="body"><button class="orb" tabindex="-1" aria-label="The page's Mint. Poke it."><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></button></div></div>
-<script src="assets/guide.js"></script><script src="assets/critters.js"></script>
+
+<section class="hands" id="hands">
+  <div class="clause">
+    <h2 class="clauses" aria-live="polite"><span class="on">It hears you once.</span><span>It finds the right box.</span><span>It asks before sending.</span><span>It checks it worked.</span></h2>
+    <p class="body say-line" data-stage-note>“Hey Mint, answer Alex, Friday is fine.” Talk, or press Command J and type.</p>
+  </div>
+  <div class="desk" data-ui data-stage="0">
+    <div class="win back"><header><i></i><i></i><i></i><b>Alex</b></header>
+      <div class="chat"><p class="in">Can we move the review to Friday?</p><p class="in">Morning is best for me.</p><p class="out">Friday works.</p></div>
+      <div class="compose"><span class="ph">Message Alex</span><span class="typed">Friday works.</span></div>
+      <span class="ghost" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 2l15 11.500-6.700.8L16 21.500l-3 1.300-3.500-7.200L4 20z"/></svg></span></div>
+    <div class="win front"><header><i></i><i></i><i></i><b>Notes</b></header><p>Q3 report</p><p class="yours">You keep typing here. Hey Mint works in the window behind<span class="caret"></span></p></div>
+    <div class="need"><strong>Send this to Alex?</strong><q>Friday works.</q><div><button type="button" data-send="yes">Send it</button><button type="button" data-send="no">Not yet</button></div></div>
+    <div class="toast">Sent. I looked, and it's there.</div>
+  </div>
+  <div class="track"><input type="range" min="0" max="3" step="1" value="0" aria-label="Drag Hey Mint through the four steps" aria-valuetext="Hears"><span class="rail"><i></i></span><span class="thumb orb" aria-hidden="true" data-ui><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span>
+    <ol><li class="on"><button type="button" data-step="0">Hears</button></li><li><button type="button" data-step="1">Finds</button></li><li><button type="button" data-step="2">Asks</button></li><li><button type="button" data-step="3">Checks</button></li></ol></div>
+</section>
+
+<section class="board" id="more">
+  <div class="wrap">
+    <div class="tiles">
+      <div class="t-head" data-in><h2>Then it does the rest.</h2>
+        <p class="body">More than 100 tools for your apps, files, calls and day. Drawn small here; the docs have recordings of the real thing.</p>
+        <a class="more" href="docs">See everything in the docs</a></div>
+      <figure class="t t-film" id="film" data-in="pic"><a class="film" href="media/film.mp4" data-film aria-label="Play the launch film, 1 minute 51">
+        <img src="media/film.jpg" width="1920" height="1080" alt="A frame of the launch film: Hey Mint saying hello on a Mac" loading="lazy"><span class="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>Play the film, 1:51</span></a></figure>
+      <a class="t t-marks pale" href="docs/using#showing" data-in="pic" data-scene="4">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-w"><span class="sc-wb"><i></i><i></i><i></i><b>Launch plan</b></span><span class="sc-doc"><strong>Launch plan</strong><span>We ship the new voice to everyone next week.</span><span class="sc-hl" data-lit="1 2">The deadline is Friday, 16 January.</span><span class="sc-hl" data-lit="3 4">The design review is on Tuesday.</span><span>The event stays under $4,000.</span><span class="orb sc-o"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span></span></span><span class="sc-line"><span data-s="0" data-until="1">“where's the deadline?”</span><span data-s="2" data-until="4" data-last>“and the review?”</span></span></span>
+        <span class="cap"><b>Shows you where</b>Ask where something is and it circles the line.</span></a>
+      <a class="t t-dict" href="docs/start#shortcuts" data-in="pic" data-scene="4">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-w"><span class="sc-wb"><i></i><i></i><i></i><b>Comment</b></span><span class="sc-box"><span class="sc-raw" data-s="1" data-until="2">um looks good, ship it Thursday, no wait, Friday</span><span class="sc-clean" data-s="3" data-last>Looks good. Ship it Friday.</span></span></span><span class="sc-keys"><kbd data-lit="0 1 2">fn</kbd><span class="sc-wave"><i style="--v:.3"></i><i style="--v:.7"></i><i style="--v:1"></i><i style="--v:.5"></i><i style="--v:.85"></i><i style="--v:.4"></i><i style="--v:.65"></i><i style="--v:.25"></i></span></span></span>
+        <span class="cap"><b>Types what you mean</b>Hold fn, talk, let go. The ums go too. English or Hindi, even fully on your Mac.</span></a>
+      <a class="t t-meet rose" href="docs/using#meetings" data-in="pic" data-scene="4">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-hang"><span data-s="0" data-until="0">Record this call?</span><span class="sc-rec" data-s="1" data-until="2"><i></i>32:10<span class="sc-eq"><i style="--v:.4"></i><i style="--v:.9"></i><i style="--v:.6"></i><i style="--v:1"></i></span></span><span data-s="3" data-last>Notes are ready</span></span><span class="sc-note"><b>Acme call</b><span data-s="2"><em>Decided</em>Ship on Friday, not Thursday.</span><span data-s="3"><em>To do</em>Alex sends the pricing page.</span><span data-s="4"><em>Open</em>Who writes the launch post?</span></span></span>
+        <span class="cap"><b>Meeting notes, no bot</b>It records on your Mac, then writes what was decided and who does what.</span></a>
+      <a class="t t-tele mint-f" href="docs/remote#telegram" data-in="pic" data-scene="4">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-ph"><span class="sc-ph-top"><span class="orb sc-o"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span><b>Mint</b></span><span class="sc-chat-m"><span class="sc-me">Is the export finished?</span><span class="sc-it">Yes, at 9:42. It's in Downloads.</span><span class="sc-me" data-s="0">Send me yesterday's sales report</span><span class="sc-it" data-s="1"><b>Working</b>Finding “sales report”</span><span class="sc-it" data-s="2"><b>Done in 6 seconds</b>Up 12% on the week before.</span><span class="sc-it sc-file" data-s="3"><svg viewBox="0 0 40 50"><path d="M0 0h26l14 14v28a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z"/></svg>Sales report.pdf</span><span class="sc-me" data-s="4">Show me the screen</span></span><span class="sc-ph-in">Message</span></span></span>
+        <span class="cap"><b>Works from your phone</b>Text or voice-note your own Telegram bot. The Mac does it, and can show you its screen.</span></a>
+      <a class="t t-clip sun" href="docs/using#clipboard" data-in="pic" data-scene="5">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-w sc-night"><span class="sc-wb"><i></i><i></i><i></i><b>Clipboard</b></span><span class="sc-clips"><span data-lit="1 2 3 4 5">Ship it on Friday.<i>1</i></span><span data-lit="2 3 4 5">Pricing screenshot<i>2</i></span><span>example.com/launch</span><span data-lit="3 4 5">Invoice 204, Acme<i>3</i></span></span><span class="sc-acts"><span data-lit="4 5">Paste 3 in order</span><span>Pin</span></span></span></span>
+        <span class="cap"><b>Remembers what you copied</b>Text, links and screenshots. Pick several, paste them in order.</span></a>
+      <a class="t t-files" href="docs/using#file-actions" data-in="pic" data-scene="4">
+        <span class="sc" data-ui aria-hidden="true"><svg class="sc-wheel" viewBox="0 0 300 300"><g data-lit="3 4" class="sc-lit"><path d="M79.6 19.8A148 148 0 0 1 220.4 19.8L178.5 97.2A60 60 0 0 0 121.5 97.2Z"/><text x="150.0" y="54.0">To Word</text></g><g data-lit="1"><path d="M227.5 23.9A148 148 0 0 1 297.9 145.9L210.0 148.3A60 60 0 0 0 181.4 98.9Z"/><text x="237.5" y="104.5">Shrink</text></g><g data-lit="2"><path d="M297.9 154.1A148 148 0 0 1 227.5 276.1L181.4 201.1A60 60 0 0 0 210.0 151.7Z"/><text x="237.5" y="205.5">Merge</text></g><g data-lit="9"><path d="M220.4 280.2A148 148 0 0 1 79.6 280.2L121.5 202.8A60 60 0 0 0 178.5 202.8Z"/><text x="150.0" y="256.0">Split</text></g><g data-lit="9"><path d="M72.5 276.1A148 148 0 0 1 2.1 154.1L90.0 151.7A60 60 0 0 0 118.6 201.1Z"/><text x="62.5" y="205.5">Copy text</text></g><g data-lit="9"><path d="M2.1 145.9A148 148 0 0 1 72.5 23.9L118.6 98.9A60 60 0 0 0 90.0 148.3Z"/><text x="62.5" y="104.5">Zip</text></g><path class="sc-sheet" d="M129 120h28l14 14v40a7 7 0 0 1-7 7h-35a7 7 0 0 1-7-7v-47a7 7 0 0 1 7-7z"/><text class="sc-ft" x="147" y="160">PDF</text></svg><span class="sc-line"><span data-s="0" data-until="3">Control Option F</span><span data-s="4" data-last>Lease.docx is ready</span></span></span>
+        <span class="cap"><b>Fixes a file on the spot</b>Select it and pick: convert, merge, split, shrink, cut out a background, zip.</span></a>
+      <a class="t t-call deep" href="docs/remote#meet" data-in="pic" data-scene="4">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-land"><span class="sc-mac"><span class="sc-mac-n"></span><span class="sc-slide"><b data-s="0" data-until="2">Slide 1</b><b data-s="3" data-last>Slide 4</b></span></span><span class="sc-me-t"><span class="orb sc-o"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span></span></span><span class="sc-talk"><span data-s="1">“open the deck, go to slide 4”</span><span data-s="3">“There. Want the notes too?”</span></span></span>
+        <span class="cap"><b>Call your Mac</b>Send /meet. It starts a Google Meet, shares its screen, and you talk to it from your phone.</span></a>
+      <a class="t t-web ink" href="docs/using#web-tasks" data-in="pic" data-scene="6">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-w"><span class="sc-wb"><i></i><i></i><i></i><b>Flights</b></span><span class="sc-fields"><span><em>From</em><b data-s="1">Zürich</b></span><span><em>To</em><b data-s="2">London</b></span><span><em>When</em><b data-s="3">Fri 16 Jan</b></span></span><span class="sc-found"><span data-s="4"><b>7:10</b>1 stop<i>$84</i></span><span data-s="4" data-lit="5 6"><b>8:05</b>Nonstop<i>$96</i></span><span data-s="4"><b>11:15</b>Nonstop<i>$142</i></span></span></span><span class="sc-line"><span data-s="0" data-until="4">“cheapest nonstop to London on Friday?”</span><span data-s="5" data-last>The 8:05, for $96. I haven't booked it.</span></span></span>
+        <span class="cap"><b>Web errands in one go</b>It fills the form, reads the results and answers, in a browser tab of its own.</span></a>
+      <a class="t t-conn pale" href="docs/using#connectors" data-in="pic" data-scene="9">
+        <span class="sc" data-ui aria-hidden="true"><span class="sc-tabs"><span class="sc-tab" data-s="1" style="--h:1.1"><img src="assets/brands/slack.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="2" style="--h:1.55"><img src="assets/brands/notion.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="3" style="--h:0.9"><img src="assets/brands/linear.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="4" style="--h:1.75"><img src="assets/brands/github.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="5" style="--h:1.2"><img src="assets/brands/todoist.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="6" style="--h:1.6"><img src="assets/brands/trello.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="7" style="--h:1"><img src="assets/brands/canva.svg" alt="" width="30" height="30" loading="lazy"></span><span class="sc-tab" data-s="8" style="--h:1.4"><img src="assets/brands/googledrive.svg" alt="" width="30" height="30" loading="lazy"></span></span><span class="sc-line"><span data-s="0" data-until="8">“anything urgent in Linear?”</span><span data-s="9" data-last>Two issues. One is due today.</span></span></span>
+        <span class="cap"><b>Plugs into your apps</b>Linear, Slack, Notion, Google and more. Each is tested before it says connected. Any MCP link works too.</span></a>
+    </div>
+  </div>
+  <div class="ticker" aria-label="Things people can say to Hey Mint"><div class="row"><ul>
+    <li>find the PDF about the lease</li><li>Chrome left, Slack right</li><li>undo that</li><li>translate this page into Hindi</li><li>what did we decide in the Acme call?</li><li>make an Excel of this table</li><li>what did I miss?</li></ul></div>
+    <div class="row rev"><ul><li>let me know when the download finishes</li><li>every weekday at 9, brief me</li><li>watch me do this once</li><li>paste the last 5 screenshots</li><li>where were we?</li><li>add captions and make it vertical</li><li>play some lo-fi</li></ul></div></div>
+</section>
+
+<section class="crew" id="crew">
+  <div class="wrap crew-grid">
+    <h2 data-in>Big jobs go to the crew.</h2>
+    <p class="body" data-in>Research, code, reports, whole websites. They work in the background, ask when they need you, and hop back in the box. Several can run at once, on the model you pick.</p>
+    <dl data-in><div><dt>Astra</dt><dd>researches and cites</dd></div><div><dt>Luna</dt><dd>writes code</dd></div><div><dt>Sage</dt><dd>writes reports</dd></div><div><dt>Cody</dt><dd>builds with Claude Code or Codex</dd></div></dl>
+  </div>
+  <div class="playground" data-playground data-auto data-spots="7,62 17,97 28,70 37,99 63,99 72,70 83,97 93,62"></div>
+  <div class="crew-act"><button type="button" class="btn" data-show>Put on a show</button><p>Poke them. Press the box to send them home.</p></div>
+</section>
+
+<section class="adds" id="add-ons">
+  <div class="wrap">
+    <div class="cmp-head"><h2 data-in>Add only what you want.</h2>
+      <p class="body" data-in>Add-ons are small apps that stay out of Hey Mint until you click Install. They're free, each one is reviewed first, and one that's off uses no memory.</p></div>
+    <div class="ad-show" data-in="pic"><div><h3>They have a home.</h3>
+        <p>One page in Settings for all of them. Click Install, open one to set it up, and pin the ones you use most to the sidebar.</p>
+        <a class="btn" href="docs/settings#settings">How Settings works</a></div>
+      <img src="media/fa/settings-apps-dark.webp" width="1400" height="1067" loading="lazy" alt="Hey Mint's Settings on the Mint apps page: a colourful tile for each app, a short sidebar with three pinned apps, and blocks at the bottom."></div>
+    <div class="ad-grid">
+      <article class="ad" data-in><div class="ad-pic ad-face" aria-hidden="true"><div><span><i></i><i></i><b></b></span></div></div>
+        <h3>Mint Face ID</h3><p>Look at your locked Mac and blink, and it unlocks. The camera is off while you work.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-peek" aria-hidden="true"><div><span><i></i><b></b><b></b></span><span><i></i><b></b></span></div><p><em></em><em class="on"></em><em></em><em></em></p></div>
+        <h3>Mint Peek</h3><p>Rest on an app in the Dock and see its windows as pictures. ⌥Tab goes through all of them.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-quit" aria-hidden="true"><div><span><i></i><i></i><i></i></span></div><p><em></em><em class="on"></em><em></em></p></div>
+        <h3>Mint Quit</h3><p>Close an app's last window and the app quits too, instead of staying open in the Dock.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-win" aria-hidden="true"><span></span><span></span><span></span></div>
+        <h3>Mint Windows</h3><p>Halves, corners, thirds and grids: with a shortcut, by dragging to an edge, or from the notch.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-sw" aria-hidden="true"><p class="on">Dark mode<i></i></p><p>Hidden files<i></i></p><p class="on">Keep awake<i></i></p></div>
+        <h3>Mint Switches</h3><p>Dark mode, keep awake, hidden files and more, one click away in the notch.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-wid" aria-hidden="true"><span class="clock"><i></i><i></i></span><span class="day"><small>Thu</small><b>24</b></span><span class="sky"><b>21°</b><i></i></span><span class="list"><i></i><b></b><i></i><b></b></span></div>
+        <h3>Mint Widgets</h3><p>22 soft widgets on your desktop: calendar, clocks, weather, notes, to do and more, with themes.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-zip" aria-hidden="true"><p><i></i><i></i><i></i></p><div><b></b><em></em></div></div>
+        <h3>Mint Compress</h3><p>Pick files, press ⌃⌥Z, and they are one small zip or 7z. The same keys open a zip, 7z or rar.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-film" aria-hidden="true"><div><i></i></div><span><i></i></span></div>
+        <h3>Mint Video</h3><p>Pick videos, press ⌃⌥X, and they play anywhere, get smaller, or fit in 25 MB.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-rec" aria-hidden="true"><div><b></b><b></b><em></em><i></i></div><span></span></div>
+        <h3>Mint Studio</h3><p>Record your screen and it zooms in where you click. Remove backgrounds, cut pauses, add captions (macOS 26).</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-drop" aria-hidden="true"><i></i><p><span><b></b><b></b></span><span class="shot"></span><span class="on"><b></b><b></b></span></p></div>
+        <h3>Mint Drops</h3><p>Copy two things within a minute, and a drop hangs at the top. Click it to paste one of them, or several.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-shot" aria-hidden="true"><div><b></b><b></b><b></b><i></i></div><span><i></i><em></em><em></em><em></em></span></div>
+        <h3>Mint Shots</h3><p>Press ⌃⌥4, click a window or drag. Then draw on it, hide private things, take a long page, or record.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-touch" aria-hidden="true"><div><i></i></div><span><b></b></span></div>
+        <h3>Mint Touch</h3><p>Slide up the trackpad's edge for the volume. Tap a corner or your screen's frame twice, and the app you chose opens.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-clean" aria-hidden="true"><i></i><i></i><i></i><div><b></b></div></div>
+        <h3>Mint Clean</h3><p>Finds caches, big files and copies, and uninstalls apps with all they kept. You see everything first, and can put it back.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-sketch" aria-hidden="true"><div><b></b><b></b><i></i><svg viewBox="0 0 220 130"><path d="M34 100C48 52 92 44 128 78"/><path d="M106 78l24 3 1-25"/><ellipse cx="168" cy="96" rx="42" ry="21"/></svg></div></div>
+        <h3>Mint Sketch</h3><p>Paste a picture in a chat and an Edit button shows on it. Draw, press Return, and it is back in its place.</p></article>
+      <article class="ad" data-in><div class="ad-pic ad-sound" aria-hidden="true"><p><i></i></p><p><i></i></p><p><i></i></p></div>
+        <h3>Mint Sound</h3><p>Music quieter, the call louder. Every app has its own volume, and so do websites such as Google Meet.</p></article>
+      <article class="ad ad-make" data-in><div><h3>Make your own.</h3>
+          <p>An add-on is a folder with one small file that describes it, and your Swift code. Hey Mint draws its page in Settings for you. Send it in, and once it's reviewed and merged, everyone can add it.</p>
+          <a class="btn" href="https://github.com/shivatmax/hey-mint/blob/main/mint-apps/README.md">Make one in five minutes</a></div>
+        <ol><li><b>Describe it</b><code>mint-apps/hello/app.json</code></li><li><b>Write it</b><code>Sources/main.swift</code></li><li><b>Try it in your Hey Mint</b><code>make try-app APP=hello</code></li><li><b>Share it</b>Open a pull request</li></ol></article>
+    </div>
+    <p class="ad-note">In Hey Mint: Settings ▸ Mint apps ▸ Get more. Or say “install Mint Peek”. <a href="docs/using#more-apps">More about add-ons</a></p>
+  </div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2 data-in>Next to the others.</h2>
+      <p class="body" data-in>Hey Mint is a talking agent and a notch app in one. This is what it does today, and what the others say about the same things.</p></div>
+    <div class="pick" role="group" aria-label="Compare Hey Mint with"><button type="button" data-col="2" aria-pressed="true">Skydive</button><button type="button" data-col="3" aria-pressed="false">Freefall</button><button type="button" data-col="4" aria-pressed="false">Boring Notch</button></div>
+    <div class="cmp" data-in="pic"><table data-col="2"><caption class="vh">Hey Mint, Skydive, Freefall and Boring Notch compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">Hey Mint</th><th scope="col" class="c2">Skydive</th><th scope="col" class="c3">Freefall</th><th scope="col" class="c4">Boring Notch</th></tr></thead><tbody>
+      <tr><th scope="row">Price</th><td class="c1">Free, with a free Gemini API key</td><td class="c2">In ChatGPT Pro and Business Premium</td><td class="c3">Free, with your own key or a local model</td><td class="c4">Free</td></tr>
+      <tr><th scope="row">Source code</th><td class="c1">Open, <span class="nb">GPL-3.0</span></td><td class="c2 u">Not listed</td><td class="c3">Open, MIT</td><td class="c4">Open, <span class="nb">GPL-3.0</span></td></tr>
+      <tr><th scope="row">Talks out loud with you</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2">Answers in text on screen</td><td class="c3">Optional, off at first</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Clicks and types in your apps</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c3 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Asks before risky steps</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c3 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Wakes when you say its name</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Lives in the notch</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Music, calendar and a file shelf there</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Works from your phone, over Telegram</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Joins a Google Meet and shares your Mac's screen</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Meeting notes without a bot</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Dictation, even fully on your Mac</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3">Local speech, for requests</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Clipboard history</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">File actions: convert, merge, shrink, zip</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3">Moves files in Finder</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Mac switches by voice</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Connectors for your other apps</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">A crew for long jobs</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+      <tr><th scope="row">Follows Claude Code and Codex</th><td class="c1 y"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4L16.500 6"/></svg>Yes</td><td class="c2 u">Not listed</td><td class="c3 u">Not listed</td><td class="c4 u">Not listed</td></tr>
+    </tbody></table></div>
+    <p class="src">Checked on 22 December 2026 against <a href="https://openai.com/index/meet-skydive/">OpenAI's Skydive page</a>, <a href="https://freefall.run/">freefall.run</a> and <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch on GitHub</a>. The rows are Hey Mint's features, so theirs can have others. “Not listed” means their pages don't mention it. Something out of date? <a href="https://github.com/shivatmax/hey-mint/issues">Tell us</a>.</p>
+  </div>
+</section>
+
+<section class="price" id="price">
+  <div class="wrap price-grid">
+    <div class="price-text"><h2 data-in>No plan to buy.</h2>
+      <p class="body" data-in>The app is free and runs on a free Gemini API key. <a href="https://aistudio.google.com/apikey">Google AI Studio</a> gives you one in a minute. It has a daily limit, and it stays on your Mac.</p></div>
+    <div class="figure" aria-label="0 dollars"><span class="dollar" aria-hidden="true">$</span><span class="zero" aria-hidden="true"><span class="orb" data-ui><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span></span></div>
+    <ul data-in><li>Everything on this page</li><li>All the source code</li><li>Updates that install themselves</li><li>No account with us</li></ul>
+    <div class="brains" data-in><p>Already pay for Claude, ChatGPT or Google AI Pro? Hey Mint can do its thinking on that plan. Agents also run on OpenRouter, Groq or your own Ollama. The voice is always Gemini Live.</p></div>
+  </div>
+</section>
+
+<section class="safe" id="safety">
+  <div class="wrap">
+    <div class="safe-grid">
+      <div class="s s-head"><div class="need2" data-ui data-guard><strong>Move 3 files to the Trash?</strong><ul><li>Old invoice.pdf</li><li>Draft (2).docx</li><li>IMG_0412.jpg</li></ul><div><button type="button" data-ok="yes">Yes, move them</button><button type="button" data-ok="no">Leave them</button></div></div><h2>It asks first.</h2></div>
+      <p class="s" data-in><b>Email stays a draft.</b> Hey Mint writes it. You press send. Only email control, if you set it up, sends replies by itself.</p>
+      <p class="s" data-in><b>Delete means Trash.</b> And files are copied before Hey Mint changes them.</p>
+      <p class="s" data-in><b>Never a password.</b> It won't type one, and it won't read one.</p>
+      <p class="s" data-in><b>“Undo that.”</b> Files, windows, text and switches go back.</p>
+      <p class="s" data-in><b>Escape, twice.</b> Hey Mint's work on the screen stops, whatever app you're in.</p>
+      <p class="s wide" data-in><b>What leaves your Mac.</b> The wake word and the voice lock run on your Mac. Once you wake it, your voice goes to Google's Gemini, with a picture of the screen when a request needs one. So do your dictation, unless you keep it on your Mac, and the meetings, documents and videos you ask it to work on. Web searches, the weather, headlines and update checks go straight to the sites that answer them. Telegram, Claude and other AI services get something only if you add them, or, for coding jobs, if Codex is already signed in on your Mac. There is no Hey Mint server, and we collect nothing. <a href="https://github.com/shivatmax/hey-mint/blob/main/PRIVACY.md">The full list</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid">
+    <h2 data-in>Good questions.</h2>
+    <div class="qs">
+      <details name="faq" data-in open><summary>Is it really free?<i aria-hidden="true"></i></summary><p>Yes. The app costs nothing, the code is GPL-3.0, and it runs on a free Gemini API key. Google's free tier has daily limits. If you talk to it all day, you may want to turn on billing at Google, which you then pay to Google, not to us.</p></details>
+      <details name="faq" data-in><summary>Is it an open-source alternative to Skydive?<i aria-hidden="true"></i></summary><p>Yes, for the Mac. Like Skydive it hears you, sees your screen and works in your apps. It also talks back, the code is public, it needs no ChatGPT plan, and it adds the notch, meeting notes, dictation and the crew. Skydive runs on Windows as well. Hey Mint doesn't.</p></details>
+      <details name="faq" data-in><summary>My Mac has no notch. Does it still work?<i aria-hidden="true"></i></summary><p>Yes. Hey Mint can hang from the top of any screen, or be a small round face in a corner you choose. Say “become the notch” or “go out of my notch” and it moves.</p></details>
+      <details name="faq" data-in><summary>Does it take over my mouse?<i aria-hidden="true"></i></summary><p>Mostly not. It works in the app's own window, behind yours, and keeps its own pointer. When a step truly needs the window in front, it waits for you to pause, borrows it, and gives it back. “Use apps by itself” is off until you turn it on.</p></details>
+      <details name="faq" data-in><summary>What goes to Google?<i aria-hidden="true"></i></summary><p>Once you wake it: your voice, and a picture of the screen when a request needs one. Also your dictation, unless you keep it on your Mac, and the meetings, documents and videos you ask it to work on. The wake word and the voice lock run on your Mac, and password fields are never read. Google's free tier may use what it gets to improve its models; its paid tier usually doesn't.</p></details>
+      <details name="faq" data-in><summary>Why does macOS warn me the first time?<i aria-hidden="true"></i></summary><p>The app isn't notarized by Apple, so macOS asks once if you download it yourself. Open Privacy &amp; Security in System Settings and press Open Anyway. The Terminal line does that step for you; the script is short and public, so you can read it first. Updates after that install themselves, and each one is checked before it goes in.</p></details>
+      <details name="faq" data-in><summary>How reliable is it?<i aria-hidden="true"></i></summary><p>On our own test of 70 long, messy tasks, the last full run passed 67. The test is in the repository, so you can run it yourself. It still gets things wrong, which is why it asks first and can undo.</p></details>
+      <details name="faq" data-in><summary>Can I change it?<i aria-hidden="true"></i></summary><p>Please do. It's Python, with a guide to how it's built. Fork it, open a pull request, or <a href="https://github.com/shivatmax/hey-mint/blob/main/mint-apps/README.md">make an add-on</a> that other people can install. The name and the character are ours, the code is everyone's.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="start" id="get">
+  <div class="start-notch island" data-island="start"><svg class="shape" aria-hidden="true"><path/></svg>
+    <div class="start-in">
+      <div class="start-text"><h2>Say hey.</h2>
+        <p class="lead">Paste this line into Terminal, add your free Gemini API key, say “Hey Mint”.</p>
+        <div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
+        <p class="line">Rather download it? Drag it to Applications. The first time, macOS wants one extra yes: <b>Open Anyway</b> in Privacy &amp; Security.</p></div>
+      <form class="welcome" data-ui data-welcome autocomplete="off"><span class="orb" aria-hidden="true"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span>
+        <p class="hi" data-hi>Hi! What should I call you?</p>
+        <label class="vh" for="name">Your name</label><input id="name" type="text" value="Alex" maxlength="24">
+        <fieldset><legend>Where should I live?</legend><label><input type="radio" name="home" value="notch" checked><span>In the notch</span></label><label><input type="radio" name="home" value="orb"><span>In a corner</span></label></fieldset>
+        <a class="btn" href="#get" data-install>Install on your Mac</a></form>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="end"><div class="wrap">
+<div class="mark" aria-label="Hey Mint" role="img"><span style="--i:0" class="k0"><b>H</b></span><span style="--i:1" class="k1"><b>e</b></span><span style="--i:2" class="k2"><b>y</b></span><span style="--i:3" class="k3"><b>M</b></span><span style="--i:4" class="k4"><b>i</b></span><span style="--i:5" class="k5"><b>n</b></span><span style="--i:6" class="k6"><b>t</b></span></div>
+<div class="end-grid"><ul><li><a href="docs/start">Install</a></li><li><a href="docs">Docs</a></li><li><a href="https://github.com/shivatmax/hey-mint/releases">What's new</a></li></ul>
+<ul><li><a href="https://github.com/shivatmax/hey-mint">GitHub</a></li><li><a href="https://github.com/shivatmax/hey-mint/issues">Report a problem</a></li><li><a href="https://github.com/shivatmax/hey-mint/blob/main/CONTRIBUTING.md">Contribute</a></li></ul>
+<ul><li><a href="docs/safety">Safety and privacy</a></li><li><a href="https://github.com/shivatmax/hey-mint/blob/main/LICENSE">GPL-3.0 licence</a></li><li><a href="https://youtu.be/dmxK-wFhuow">Launch film</a></li></ul>
+<ul><li><a href="skydive-alternative">Skydive alternative</a></li><li><a href="wispr-flow-alternative">Wispr Flow alternative</a></li><li><a href="granola-alternative">Granola alternative</a></li><li><a href="notch-app">Notch app</a></li><li><a href="mint-apps">Mint apps</a></li></ul>
+<p>The notch in Hey Mint grew out of <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch</a>, also GPL-3.0. Thank you. Skydive, ChatGPT, Claude, Gemini and the other names belong to their owners, who have nothing to do with this page.</p></div>
+<p class="copy">© 2026 shivatmax and the Hey Mint contributors</p></div></footer>
+<dialog class="cinema" data-cinema aria-label="The launch film"><button type="button" data-close>Close</button><video controls playsinline preload="none" poster="media/film.jpg" src="media/film.mp4?v=4"></video></dialog>
+<script src="assets/install.js"></script><script src="assets/landing.js"></script><script src="assets/critters.js"></script>
 </body></html>

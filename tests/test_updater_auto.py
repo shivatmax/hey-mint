@@ -222,3 +222,111 @@ def test_install_runs_once(up, monkeypatch):
     called = []
     monkeypatch.setattr(updater, "_install_now", lambda *a: called.append(a))
     assert updater.install_now() == "Already installing the update." and not called
+
+
+# --- an update must not lose the race against the idle unload (Dec 2026) --------------------------------------
+
+def test_a_staged_update_holds_the_idle_unload_until_it_can_install(up, monkeypatch):
+    monkeypatch.setattr(updater, "_held_since", 0.0)
+    monkeypatch.setattr(updater, "_can_install", lambda: True)
+    monkeypatch.setattr(updater, "idle_enough", lambda: False)
+    assert updater.unload_gate() == ""                          # nothing downloaded: unload as usual
+    updater._staged = Path("/tmp/x/9.9.9/Hey Mint.app")
+    assert updater.unload_gate() == "hold"                      # downloaded, the Mac in use: stay loaded
+    monkeypatch.setattr(updater, "idle_enough", lambda: True)
+    assert updater.unload_gate() == "install"                   # idle now: install instead of unloading
+    monkeypatch.setattr(updater, "_can_install", lambda: False)
+    assert updater.unload_gate() == "hold"                      # mid-conversation: wait
+    updater._staged = None
+    assert updater.unload_gate() == "" and updater._held_since == 0.0
+
+
+def test_a_download_in_progress_holds_the_unload(up, monkeypatch):
+    import threading
+    monkeypatch.setattr(updater, "_held_since", 0.0)
+    gate = threading.Event()
+    worker = threading.Thread(target=gate.wait, daemon=True)
+    worker.start()
+    monkeypatch.setattr(updater, "_worker", worker)
+    assert updater.unload_gate() == "hold"
+    gate.set()
+    worker.join(2)
+    assert updater.unload_gate() == ""
+
+
+def test_an_update_that_never_installs_cannot_hold_the_memory_for_ever(up, monkeypatch):
+    monkeypatch.setattr(updater, "_held_since", time.monotonic() - updater.UNLOAD_HOLD - 1)
+    monkeypatch.setattr(updater, "_can_install", lambda: False)
+    updater._staged = Path("/tmp/x/9.9.9/Hey Mint.app")
+    assert updater.unload_gate() == ""
+
+
+def test_a_reload_picks_the_downloaded_update_up_again_without_the_network(up, monkeypatch):
+    updater._offer = None
+    folder = updater.CACHE / "9.9.9" / updater.APP_NAME
+    folder.mkdir(parents=True)
+    updater._save(latest="9.9.9", latest_url="https://example.invalid/x.dmg", latest_page="https://example.invalid")
+    monkeypatch.setattr(updater, "check", lambda *a, **k: pytest.fail("no network look is due"))
+    asked = []
+    monkeypatch.setattr(updater, "_prepare_async", lambda: asked.append(updater._offer["version"]))
+    updater._recover_staged()
+    assert asked == ["9.9.9"]
+    # one that is not newer than this Mint (installed meanwhile), or not on disk, is left alone
+    updater._offer = None
+    updater._save(latest="1.0.0")
+    updater._recover_staged()
+    assert updater._offer is None
+
+
+def test_the_cleanup_keeps_a_waiting_download_however_old(up, tmp_path):
+    import os
+    old = updater.CACHE / "9.9.9"
+    (old / updater.APP_NAME).mkdir(parents=True)
+    os.utime(old, (1, 1))                                       # untouched for years
+    assert updater.sweep_stale(keep="9.9.9") == []
+    assert old.is_dir()
+    assert updater.sweep_stale() == ["9.9.9"]
+
+
+def test_a_failed_install_from_the_unload_watch_is_not_retried_every_look(up, monkeypatch):
+    monkeypatch.setattr(updater, "_held_since", 0.0)
+    monkeypatch.setattr(updater, "_install_failed_until", 0.0)
+    monkeypatch.setattr(updater, "_can_install", lambda: True)
+    monkeypatch.setattr(updater, "idle_enough", lambda: True)
+    updater._staged = Path("/tmp/x/9.9.9/Hey Mint.app")
+    assert updater.unload_gate() == "install"
+    updater.install_failed()
+    assert updater.unload_gate() == ""                           # no new try, and Mint is not held for it
+    monkeypatch.setattr(updater, "fetch_release", lambda channel: {})
+    monkeypatch.setattr(updater, "parse_release", lambda raw: dict(OFFER, min_macos=""))
+    monkeypatch.setattr(updater, "_prepare_async", lambda: None)
+    updater._offer = dict(OFFER)
+    updater.check(now=True)                                      # the same update found again: still backed off
+    assert updater.unload_gate() == ""
+    monkeypatch.setattr(updater, "parse_release", lambda raw: dict(OFFER, version="9.9.10", min_macos=""))
+    updater.check(now=True)                                      # a different one: worth trying
+    assert updater.unload_gate() == "install"
+
+
+def test_the_hold_budget_counts_real_holding_not_the_time_mint_was_busy(up, monkeypatch):
+    now = time.monotonic()
+    monkeypatch.setattr(updater, "_can_install", lambda: False)
+    updater._staged = Path("/tmp/x/9.9.9/Hey Mint.app")
+    monkeypatch.setattr(updater, "_held_since", now - updater.UNLOAD_HOLD - 5)
+    monkeypatch.setattr(updater, "_held_last", now - 600)        # not asked for 10 minutes: Mint was in use
+    assert updater.unload_gate() == "hold"                       # counted afresh
+    monkeypatch.setattr(updater, "_held_since", now - updater.UNLOAD_HOLD - 5)
+    monkeypatch.setattr(updater, "_held_last", now - 15)         # asked every 15 s the whole time: really held
+    assert updater.unload_gate() == ""
+
+
+def test_a_dead_partial_download_ages_out_even_when_it_is_the_latest(up):
+    import os
+    folder = updater.CACHE / "9.9.9"
+    folder.mkdir(parents=True)
+    os.utime(folder, (1, 1))
+    updater._save(latest="9.9.9")
+    assert not (folder / updater.APP_NAME).is_dir()
+    latest = updater._load().get("latest")
+    staged_there = (updater.CACHE / latest / updater.APP_NAME).is_dir()
+    assert updater.sweep_stale(keep=latest if staged_there else "") == ["9.9.9"]

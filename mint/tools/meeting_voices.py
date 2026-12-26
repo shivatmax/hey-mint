@@ -192,6 +192,7 @@ def _embed_audio(samples):
     replace it). The model is the voice lock's own session: loaded on first use and let go afterwards unless the
     voice lock is on (then the gate may be using it)."""
     from mint.voice import voicelock
+    voicelock.ensure_model()            # meeting work, in the background: may wait for the one-time download
     return voicelock.lock.embed(samples)
 
 
@@ -210,7 +211,7 @@ def _release_model(loaded_here: bool) -> None:
     try:
         from mint.core import prefs
         from mint.voice import voicelock
-        if prefs.get("voice_lock"):
+        if prefs.get("voice_lock") and prefs.voice():
             return
         owner = voicelock.lock
         for v in (owner, getattr(voicelock, "plain", None)):      # the plain-mic lock embeds through owner's model
@@ -417,8 +418,7 @@ def label_meeting(folder, engine: str | None = None) -> int:
     folder = Path(folder)
     if not enabled():
         return 0
-    engine = engine if engine is not None else _meta(folder).get("engine")
-    if engine != "local":
+    if not _stable_labels(folder, engine):
         return 0
     profiles = _load()["profiles"]
     turns = turns_from_transcript(folder, named=False)
@@ -485,8 +485,31 @@ def _confirmed_names(folder: Path) -> set[str]:
     return out
 
 
+def _room_names(folder: Path) -> set[str]:
+    """The labels and names of the voices heard on the microphone in an in-person meeting (speakers.json "room"): their
+    audio is in you.wav, not in the call's others.wav, so they are never matched or learned from the call audio."""
+    try:
+        from mint.tools import meeting_speakers
+        voices = meeting_speakers.load(folder).get("voices", [])
+    except Exception:
+        return set()
+    out: set[str] = set()
+    for v in voices:
+        if isinstance(v, dict) and v.get("room"):
+            out |= {_key(v.get("label") or ""), _key(v.get("name") or "")}
+    out.discard("")
+    return out
+
+
 def _stable_labels(folder: Path, engine: str | None = None) -> bool:
-    """Numbered labels are one voice per label only when the local diarizer made them (meta.json "engine")."""
+    """Numbered labels are one voice per label when the call's voices were made from the whole call (speakers.json,
+    written by meeting_speakers) or the local diarizer made them (meta.json "engine")."""
+    try:
+        from mint.tools import meeting_speakers
+        if meeting_speakers.load(folder):
+            return True
+    except Exception:
+        log.debug("speakers.json", exc_info=True)
     engine = engine if engine is not None else _meta(folder).get("engine")
     return engine == "local"
 
@@ -503,12 +526,16 @@ def learn(folder, names: list[str] | None = None, engine: str | None = None) -> 
         return []
     if not _stable_labels(folder, engine):
         return []
+    from mint.tools import meeting_speakers
+    if meeting_speakers.is_room(folder):
+        return []             # a room's voices are on the microphone, not in others.wav, whoever named them
     mine = _self_names(folder)
     confirmed = _confirmed_names(folder)
     guessed = {_key(n) for n in _read_json(_state_path(folder)).get("matched", {}).values()}
+    room = _room_names(folder)
     asked = {_key(n) for n in names} if names else None
     turns = [t for t in turns_from_transcript(folder, named=True)
-             if _key(t[2]) not in mine and not is_generic(t[2])
+             if _key(t[2]) not in mine and _key(t[2]) not in room and not is_generic(t[2])
              and (_key(t[2]) in asked if asked is not None else _key(t[2]) in confirmed and _key(t[2]) not in guessed)]
     if not turns:
         return []
@@ -587,6 +614,18 @@ def rename(meeting: str, speaker: str, name: str) -> str:
     if not found:
         return f"NOT DONE: no meeting matches \"{meeting}\"."
     folder = Path(found[0]["folder"])
+    from mint.tools import meeting_speakers
+    if meeting_speakers.load(folder):
+        done = meeting_speakers.rename_voice(folder, speaker, name)
+        if not done["ok"]:
+            return "NOT DONE: " + done["message"]
+        learned = []
+        if enabled():
+            try:
+                learned = learn(folder, names=[name])
+            except Exception:
+                log.info("learning a renamed voice", exc_info=True)
+        return f"DONE: {done['message']}" + (" I learned their voice for next time." if learned else "")
     path = folder / "transcript.md"
     try:
         lines = path.read_text().split("\n")

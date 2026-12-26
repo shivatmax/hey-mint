@@ -468,6 +468,7 @@ def windows(args: dict) -> str:
     """List an app's windows; with fix=true, leave full screen and close floating panels."""
     import AppKit
     import ApplicationServices as AX
+
     from mint.screen import axkit
     name = args.get("app", "Finder")
     app = next((a for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications()

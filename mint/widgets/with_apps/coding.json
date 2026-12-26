@@ -1,0 +1,48 @@
+{
+ "name": "Coding",
+ "about": "Your coding agents, how busy the Mac is, and a focus timer.",
+ "order": 4,
+ "apps": [
+  "com.anthropic.claudefordesktop",
+  "com.openai.codex",
+  "com.microsoft.VSCode",
+  "com.microsoft.VSCodeInsiders",
+  "com.todesktop.230313mzl4w4u92",
+  "com.exafunction.windsurf",
+  "com.google.antigravity",
+  "com.google.antigravity-ide",
+  "com.apple.dt.Xcode",
+  "dev.zed.Zed",
+  "com.sublimetext.4",
+  "com.jetbrains.intellij",
+  "com.jetbrains.intellij.ce",
+  "com.jetbrains.pycharm",
+  "com.jetbrains.pycharm.ce",
+  "com.jetbrains.WebStorm",
+  "com.jetbrains.goland",
+  "com.google.android.studio",
+  "com.apple.Terminal",
+  "com.googlecode.iterm2",
+  "com.mitchellh.ghostty",
+  "dev.warp.Warp-Stable",
+  "com.github.wez.wezterm",
+  "net.kovidgoyal.kitty",
+  "org.alacritty",
+  "com.docker.docker",
+  "com.github.GitHubClient"
+ ],
+ "items": [
+  {
+   "w": "agents",
+   "size": "2x1"
+  },
+  {
+   "w": "system",
+   "size": "1x1"
+  },
+  {
+   "w": "timer",
+   "size": "1x1"
+  }
+ ]
+}

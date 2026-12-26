@@ -15,6 +15,8 @@ __pycache__/
 /.env
 /custom.json
 /settings.json
+/settings.json.damaged
+/settings.json.lock
 /agents.json
 /history.jsonl
 /history-archive/
@@ -29,12 +31,15 @@ __pycache__/
 /made_files.json
 /agents-experience.jsonl
 /automations.json
+/operator-repeats.json
 /automations-next
 /automation-state/
 /voice-models.json
 
 # Large or downloaded
 /models/*.onnx
+/models/*.part
+/models/.*.lock
 
 # Cloudflare
 .wrangler/
@@ -50,6 +55,7 @@ __pycache__/
 /lite.clipboard
 /lite.log
 /meeting-ready.json
+/meeting-pill.json
 /meeting.recording-here
 /file-requests/
 
@@ -69,10 +75,13 @@ node_modules/
 /profile-*.txt
 /connections/
 /tasks.json
+/jobs.json
 /providers.json
 /update.json
 /timeline.jsonl
+/screen-memory/
 /wake/
 /ear/
 /extras/
+/installed-apps/
 /hey_mint_personal.json

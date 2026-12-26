@@ -22,10 +22,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import effects
-from mint.ui import gfx
-from mint.ui import look
 from mint.core import prefs
+from mint.ui import effects, gfx, look
 
 W, H = 360, 470
 HEADER = 54
@@ -245,6 +243,26 @@ class ChatPanel:
         line.setAlphaValue_(0.6)
         parent.addSubview_(line)
 
+    def _place_buttons(self) -> float:
+        """The header's buttons from the right, without a gap for the ones that don't apply (Stop takes the place of Sleep, More
+        and the eye while something is going on; voice off: no microphone, speaker or Sleep). -> the leftmost one's x."""
+        voice, busy = prefs.voice(), not self._stop.isHidden()
+        x = W - PAD - 26 - 30                       # (Close and the settings are always there)
+        for button, shown in ((self._voice, voice), (self._mic, voice), (self._sleep, voice and not busy), (self._more, not busy),
+                              (self._eye, not busy), (self._stop, busy)):
+            button.setHidden_(not shown)
+            if shown:
+                x -= 30
+                button.setFrameOrigin_(AppKit.NSMakePoint(x, button.frame().origin.y))
+        return x
+
+    @staticmethod
+    def _empty_words() -> str:
+        if not prefs.voice():
+            return "Type below what you need.\nThe stop button ends anything that is going on."
+        from mint.voice.wake import display_phrase
+        return f"Say “{display_phrase()}”, or type below.\nSay “stop” any time to stop everything."
+
     def _build_body(self, parent) -> None:
         scroll = AppKit.NSScrollView.alloc().initWithFrame_(
             AppKit.NSMakeRect(0, INPUT, W, H - HEADER - INPUT - 2))
@@ -256,9 +274,7 @@ class ChatPanel:
         scroll.setDocumentView_(doc)
         parent.addSubview_(scroll)
         self._scroll, self._doc = scroll, doc
-        from mint.voice.wake import display_phrase
-        self._empty = AppKit.NSTextField.labelWithString_(
-            f"Say “{display_phrase()}”, or type below.\nSay “stop” any time to stop everything.")
+        self._empty = AppKit.NSTextField.labelWithString_(self._empty_words())
         self._empty.setFont_(_font(12))
         self._empty.setAlignment_(AppKit.NSTextAlignmentCenter)
         self._empty.setTextColor_(AppKit.NSColor.tertiaryLabelColor())
@@ -413,6 +429,9 @@ class ChatPanel:
             tw, th = math.ceil(rect.size.width) + 4, math.ceil(rect.size.height) + 2
             label, view = row["label"], row["view"]
             label.setAttributedStringValue_(attributed)
+            # The field's own lines can be taller than the string's measure: a point short, and it drops the last one.
+            need = label.cell().cellSizeForBounds_(AppKit.NSMakeRect(0, 0, tw, 10000))
+            th = max(th, math.ceil(need.height))
             if bubble:
                 bw, bh = tw + 22, th + 14
                 x = W - PAD - bw if kind == "user" else PAD
@@ -529,9 +548,10 @@ class ChatPanel:
     def clear(self) -> None:
         """Clear chat: the window only. Long-term memory is kept; a marker in the
         history keeps the cleared lines from coming back after a restart."""
-        from mint.knowledge.conversation import HISTORY
         import os
         import time as _time
+
+        from mint.knowledge.conversation import HISTORY
         try:
             with open(HISTORY, "a") as f:
                 f.write(json.dumps({"t": _time.strftime("%Y-%m-%d %H:%M"), "role": "marker",
@@ -574,12 +594,9 @@ class ChatPanel:
         self._stop.setHidden_(not busy)
         # While working, Stop takes the place of Sleep, More and the eye (not needed mid-task), so the
         # task's name has room; the status gets all the space left of the buttons either way.
-        x = W - PAD - 26
-        for button in (self._sleep, self._more, self._eye):
-            button.setHidden_(busy)
-        top = self._stop.frame().origin.y
-        self._stop.setFrameOrigin_(AppKit.NSMakePoint(x - (120 if busy else 210), top))
-        leftmost = x - (120 if busy else 180)
+        self._fit_status(self._place_buttons())
+
+    def _fit_status(self, leftmost: float) -> None:
         frame = self._status.frame()
         self._status.setFrame_(AppKit.NSMakeRect(frame.origin.x, frame.origin.y,
                                                  max(60, leftmost - frame.origin.x - 6), frame.size.height))
@@ -599,7 +616,9 @@ class ChatPanel:
     def refresh(self) -> None:
         if self.window is None:
             return
-        mic, voice = bool(prefs.get("mic")), bool(prefs.get("voice"))
+        mic, voice = prefs.hears(), prefs.speaks()
+        self._empty.setStringValue_(self._empty_words())
+        self._fit_status(self._place_buttons())
         self._mic.setImage_(gfx.symbol("mic.fill" if mic else "mic.slash.fill", 12))
         self._voice.setImage_(gfx.symbol("speaker.wave.2.fill" if voice else "speaker.slash.fill", 12))
         on, off = AppKit.NSColor.secondaryLabelColor(), AppKit.NSColor.systemRedColor()

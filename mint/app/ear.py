@@ -4,7 +4,7 @@
 
 Mint.app's main executable (launcher/main.swift) is Mint Ear. It starts this
 app as a child, and when this app has been asleep and idle for a while
-(Settings: unload_after_minutes, default 20) this app unloads itself: it takes a
+(Settings: unload_after_minutes, default 0 = never; 5-60 to choose) this app unloads itself: it takes a
 picture of the orb for the Ear to show, folds the conversation into memory and
 exits with UNLOADED. Idle, only the Ear runs (~30 MB against ~260 MB): it
 listens for "Hey Mint" with the same detector and keeps the menu-bar glyph, the
@@ -45,6 +45,21 @@ import threading
 log = logging.getLogger("mint.app.ear")
 
 UNLOADED = 75
+UNLOADED_HOVERED = 77       # unloaded while the pointer moved on the notch: the Ear starts Mint again once
+HOVER_WINDOW = 10.0         # seconds: a move on the notch this recently counts as "while it unloaded"
+
+
+def notch_in_use(hovering: bool, is_open: bool) -> bool:
+    """The pointer is on the notch, or the notch is open: Mint does not unload now (it would unload and reload under
+    the user); it checks again later."""
+    return hovering or is_open
+
+
+def unload_code(hovering: bool, seen_ago: float) -> int:
+    """The exit code for unloading (never while hovering: see notch_in_use). A pointer that was on the notch within
+    HOVER_WINDOW seconds and has just left, or a hover that came while Mint was shutting down, makes the Ear start
+    Mint again; a pointer that was there long ago does not (it would reload Mint every idle period)."""
+    return UNLOADED_HOVERED if not hovering and seen_ago < HOVER_WINDOW else UNLOADED
 
 
 def managed() -> bool:

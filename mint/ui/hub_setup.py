@@ -137,7 +137,8 @@ def show(s: hub.Service, after=None) -> None:
         else:
             words = hub.connect(s.id, say=_note)
             text = words.split(": ", 1)[-1] if words.startswith("DONE") else words.replace("FAILED: ", "")
-        hub._tell(text)
+        from mint.app.pending_work import report
+        hub._tell(report(text, ok if s.kind in ("token", "spec") else words.startswith("DONE")))
         if after:
             after(text)
     threading.Thread(target=run, name=f"setup-{s.id}", daemon=True).start()

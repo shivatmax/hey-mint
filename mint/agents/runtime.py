@@ -26,18 +26,20 @@ import asyncio
 import datetime as dt
 import itertools
 import logging
+import re
 import time
 from pathlib import Path
 
-from mint.agents import deliver
-from mint.agents import providers
-from mint.agents import registry
-from mint.agents import team
+from mint.agents import deliver, providers, registry, team
 from mint.agents import tools as agent_tools
+from mint.app import pending_work
 
 log = logging.getLogger("mint.agents")
 
 ANSWER_TIMEOUT = 15 * 60
+ANSWER_LOOK = 5.0           # s between looks at whether the Mac is asleep or locked, while a question is open
+NO_ANSWER = ("(no answer. Do not send, delete, buy or post anything on a guess: do the safe part, and say in your result "
+             "what is waiting for the user.)")
 _ids = itertools.count(1)
 GATHER = 2.0          # results finishing this close together are reported to Mint as one message
 KEEP_FINISHED = 20    # finished runs kept in hub.runs (status, follow-ups); older ones are dropped (Hub.prune)
@@ -91,6 +93,7 @@ class Run:
         self.inbox: list[str] = []
         self.question: str | None = None
         self.answer: asyncio.Future | None = None
+        self.asking_why = ""            # the screen operator's kind of question ("risk", "space"): a yes-or-no one
         self.stop = False
         self.started = time.time()
         self.finished: float | None = None
@@ -135,7 +138,50 @@ class Run:
         return line
 
 
+HELD_SPEAKING = 30.0      # a note waits at most this long for the user to stop speaking
+
+
+# How each sender words work that went well (background.report, _end, finish_message, work.py, automations.py).
+_SUCCESS = re.compile(
+    r"^\(FINISHED\b(?!.*\)\s*(?:FAILED|STOPPED|NEEDS THE USER|NOT DONE)\b)"
+    r"|Background job \S+ \"[^\"]*\" finished\. Result: "
+    r"|Background job \S+ \(.*?\) finished: "
+    r"|\] finished \""
+    r"|(?:The answer to your interrupted call .*? is in|Your interrupted call .*? did finish): "
+    r"| is done \(\d+s: "
+    r"|^\(Automation '.*?' ran by itself", re.S)
+
+
+# ... and how it says it did not. Only for a sender that gives no flag of its own (pending_work.Report).
+_FAILED = re.compile(r"\b(?:FAILED|STOPPED|NEEDS THE USER|NOT DONE)\b|(?i:\bfailed\b|could not|couldn't|is stuck|"
+                     r"stopped before it answered|without saying what|did not finish|did end:)")
+
+
+def succeeded(message: str) -> bool:
+    """Does this report (or one of a batch) stand behind "I did it"? The sender's flag; else yes, unless the words
+    say it failed: a wrong "that was not done" gets things done twice."""
+    ok = getattr(message, "ok", None)
+    if ok is not None:
+        return ok
+    return any((_SUCCESS.search(part) or not _FAILED.search(part)) and "could NOT be saved" not in part
+               for part in message.split(" | "))
+
+
+def held_back(mint) -> str:
+    """Why nothing may be sent to the model just now: "tool" (a call is pending - the Live server reads realtime
+    input as the user talking over it and cancels the call), "user" (they are speaking), or ""."""
+    batch, task = getattr(mint, "_batch", None), getattr(mint, "_tool_task", None)
+    if (isinstance(batch, list) and batch) or (isinstance(task, asyncio.Task) and not task.done()):
+        return "tool"
+    speaking = getattr(mint, "user_speaking", None)
+    return "user" if callable(speaking) and speaking() is True else ""
+
+
 class Hub:
+    _flushing = False
+    _speech_since = 0.0
+    _retry = None             # (loop, timer): the next look at a note held back
+
     def __init__(self) -> None:
         self.runs: dict[str, Run] = {}
         self.listeners: list = []
@@ -161,11 +207,16 @@ class Hub:
             background.attach(self)
         except Exception:
             log.debug("no notch feed for jobs", exc_info=True)
+        self.on(self._ended)                   # "Recent" and the result card
         try:                                   # the orbs and chat lines, when there is a UI
             from mint.ui import agent_view
             agent_view.attach(self)
         except Exception:
             log.debug("no agent view", exc_info=True)
+
+    def _ended(self, event: dict) -> None:
+        from mint.app import outcomes
+        outcomes.on_agent(event, self)
 
     def on(self, listener) -> None:
         if listener not in self.listeners:
@@ -201,23 +252,65 @@ class Hub:
         except Exception:
             log.debug("could not wait for a quiet moment", exc_info=True)
         self._outbox.append(text)
+        stir = getattr(mint, "stir", None)
+        if stir is not None:
+            stir()                    # a resting connection is made now, not at the session's next look
         await self.flush()
 
     async def flush(self) -> None:
         """Deliver what was said to Mint while its session was (re)connecting. Called by
         tell_mint and by the session as soon as it is connected."""
         mint = self.mint
-        session = getattr(mint, "session", None) if mint is not None else None
-        if session is None:
-            return
-        while self._outbox:
-            message = self._outbox.pop(0)
-            try:
-                await session.send_realtime_input(text=message)
-            except Exception:
-                self._outbox.insert(0, message)
-                log.debug("could not reach Mint; will retry", exc_info=True)
-                return
+        if mint is None or self._flushing:
+            return                        # (one sender at a time, so they arrive in order)
+        self._flushing = True
+        try:
+            while self._outbox:
+                session = getattr(mint, "session", None)
+                if session is None:
+                    return                # the next connection flushes
+                if self._must_wait(mint):
+                    return
+                message = self._outbox.pop(0)
+                try:
+                    cut = getattr(mint, "_reply_cut", None)
+                    if cut is not None:
+                        cut().asked()     # what Mint says about it is heard
+                    await session.send_realtime_input(text=str(message))
+                    if succeeded(message):
+                        from mint.app import autopilot
+                        autopilot.acted("report")      # "I've saved it", reading this out, has work behind it
+                except Exception:
+                    self._outbox.insert(0, message)
+                    log.debug("could not reach Mint; will retry", exc_info=True)
+                    return
+        finally:
+            self._flushing = False
+
+    def _must_wait(self, mint) -> bool:
+        """Held back (held_back): look again shortly. A tool call is waited out however long; speech (or a noise
+        taken for it) for HELD_SPEAKING at most, so nothing is lost."""
+        why = held_back(mint)
+        if why != "user":
+            self._speech_since = 0.0
+        else:
+            self._speech_since = self._speech_since or time.monotonic()
+            if time.monotonic() - self._speech_since > HELD_SPEAKING:
+                why = ""
+        if why:
+            loop = asyncio.get_running_loop()
+            if self._retry is None or self._retry[0] is not loop:
+                self._retry = (loop, loop.call_later(0.5, self._again))
+        return bool(why)
+
+    def _again(self) -> None:
+        self._retry = None
+        asyncio.ensure_future(self.flush())
+
+    def later(self, text: str) -> None:
+        """On the loop: a note for the model that goes as soon as it may (flush)."""
+        self._outbox.append(pending_work.Report(text, False))       # (a timer's note: nothing was done)
+        asyncio.ensure_future(self.flush())
 
     # --- what Mint's tools call (any thread) ---------------------------------------------
 
@@ -358,6 +451,9 @@ class Hub:
     def steer(self, ref: str, message: str, thinking: str | None = None) -> str:
         run = self.find(ref)
         if run is not None and not run.active and run.thread_id and registry.is_coder(run.agent):
+            from mint.tools import automations
+            if automations.refused():
+                return automations.refused()
             # A change to a finished build: continue the same Claude Code / Codex session.
             if thinking in providers.EFFORTS:
                 run.effort = thinking
@@ -387,9 +483,22 @@ class Hub:
             run = waiting[0]
         if run is None or run.status != "asking" or run.answer is None:
             return "No agent is waiting for an answer right now."
+        if getattr(run, "asking_why", "") == "risk":     # (the card's own Yes comes through reply_to)
+            from mint.screen import operator
+            if operator.too_long_to_say(str(getattr(run, "question", "") or "").removesuffix(operator._SAY_YES), answer,
+                                        getattr(run, "asking_step", None)):
+                return operator.NOT_HEARD
         self.loop.call_soon_threadsafe(run.answer.set_result, answer)
         self.emit("answered", run, answer)
         return f"Passed the answer to {run.name}; it carries on."
+
+    def reply_to(self, run: Run, future, answer: str) -> bool:
+        """A click or typed words on a question's card (any thread): for that question only, never a newer one."""
+        if run.status != "asking" or run.answer is not future or future is None or future.done():
+            return False
+        self.loop.call_soon_threadsafe(lambda: future.done() or future.set_result(answer))
+        self.emit("answered", run, answer)
+        return True
 
     def cancel(self, ref: str) -> str:
         if (ref or "").strip().lower() in ("all", "everyone", "every agent", "all agents"):
@@ -455,8 +564,7 @@ class Hub:
 
     async def _run_codex(self, run: Run, follow_up: bool = False) -> None:
         """Cody's job, on the engine the run started with (a follow-up resumes the same engine's session)."""
-        from mint.agents import claude_code
-        from mint.agents import codex
+        from mint.agents import claude_code, codex
         if run.agent.get("engine") not in registry.ENGINES:
             run.agent = registry.resolve_coder(run.agent)       # (a helper's or older run: decide it now)
         engine = claude_code if registry.engine_of(run.agent) == "claude" else codex
@@ -474,6 +582,15 @@ class Hub:
         await self._end(run, status, result)
 
     async def _run(self, run: Run, follow_up: bool = False) -> None:
+        try:
+            return await self._work(run, follow_up)
+        except Exception:                      # (before the loop's own handling: a folder that can't be made)
+            log.exception("agent run %s could not start", run.id)
+            if run.active:
+                return await self._end(run, "failed", "Something went wrong on my side, so this job stopped. "
+                                                      "Ask me to try it again.")
+
+    async def _work(self, run: Run, follow_up: bool = False) -> None:
         if registry.is_coder(run.agent):
             return await self._run_codex(run, follow_up)
         agent = run.agent
@@ -510,6 +627,23 @@ class Hub:
                 return cap
             remaining = max(0.0, run.deadline_at - time.monotonic())
             return min(cap, remaining) if cap is not None else remaining
+
+        async def in_time(work):
+            """`work` within the job's deadline - which moves on while a question waits for the user, or the job for
+            its turn on the screen, so it is looked at again each time instead of once at the start."""
+            task = asyncio.ensure_future(work)
+            try:
+                while True:
+                    done, _ = await asyncio.wait({task}, timeout=1.0 if run.status == "asking" else
+                                                 min(5.0, max(0.05, left())))
+                    if done:
+                        return task.result()
+                    if run.status != "asking" and time.monotonic() >= run.deadline_at:
+                        raise asyncio.TimeoutError
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.wait({task}, timeout=5)
 
         def out_of_time() -> str:
             return (f"Ran out of time: background jobs get {background.JOB_DEADLINE / 60:.0f} minutes and this one "
@@ -563,6 +697,12 @@ class Hub:
                                              "what you actually found or read (quote it). Say plainly if you "
                                              "could not check it."})
                         continue
+                    again = background.final_check(run) if mint_job else ""
+                    if again:
+                        run.messages.append({"role": "assistant", "content": out["text"] or "(done)",
+                                             **_continuation(out)})
+                        run.messages.append({"role": "user", "content": again})
+                        continue
                     return await self._end(run, "done", out["text"] or "(no summary given)")
                 run.messages.append({"role": "assistant", "content": out["text"], "tool_calls": out["tool_calls"],
                                      **_continuation(out)})
@@ -594,12 +734,12 @@ class Hub:
                             asked = True
                         else:
                             try:
-                                results.append(await asyncio.wait_for(self._tool(run, call, workspace), left()))
+                                results.append(await in_time(self._tool(run, call, workspace)))
                             except asyncio.TimeoutError:
                                 return await self._end(run, "failed", out_of_time())
                 else:
                     try:
-                        results = await asyncio.wait_for(act(), left())
+                        results = await in_time(act())
                     except asyncio.TimeoutError:
                         return await self._end(run, "failed", out_of_time())
                 for call, result in zip(calls, results):
@@ -613,34 +753,46 @@ class Hub:
             return await self._end(run, "failed", str(error))
         except Exception as error:
             log.exception("agent run %s crashed", run.id)
-            return await self._end(run, "failed", f"{type(error).__name__}: {str(error)[:300]}")
+            return await self._end(run, "failed", "Something went wrong on my side, so this job stopped. What it had "
+                                   "done stays done. Ask me to try it again.")
+
+    async def ask(self, run: Run, question: str) -> str:
+        """Ask the user (Mint says it aloud) and wait for their answer: "(no answer ...)" after ANSWER_TIMEOUT."""
+        run.status, run.question = "asking", question
+        run.doing = "waiting for your answer"
+        run.answer = self.loop.create_future()
+        self.emit("ask", run, question)
+        if run.agent.get("runner") == "mint":
+            ask = (f"(Background work update - not from the user.) Background job {run.id} "
+                   f"(\"{getattr(run, 'title', run.task[:60])}\") asks: \"{question}\". Ask the user this now, "
+                   f"briefly and in your own words; pass their answer with answer_agent '{run.id}'.")
+        else:
+            ask = (f"(A message from your sub-agent {run.name} [{run.id}], not from the user.) {run.name} asks: "
+                   f"\"{question}\". Ask the user this now, briefly and in your own words; when they answer, "
+                   "pass the answer back with answer_agent.")
+        asked_at = time.monotonic()             # (Mint may have to finish a sentence first: not the job's time either)
+        await self.tell_mint(pending_work.Report(ask, False), wake=True)
+        from mint.core import powerstate
+        left, answer = ANSWER_TIMEOUT, NO_ANSWER
+        try:
+            while left > 0:
+                step = min(left, ANSWER_LOOK)
+                try:
+                    answer = await asyncio.wait_for(asyncio.shield(run.answer), step)
+                    break
+                except asyncio.TimeoutError:
+                    if not powerstate.away():       # asleep or locked: that time is not theirs to answer in
+                        left -= step
+        finally:
+            if getattr(run, "deadline_at", None) is not None:
+                run.deadline_at += time.monotonic() - asked_at
+        run.status, run.question, run.answer = "working", None, None
+        return answer
 
     async def _tool(self, run: Run, call: dict, workspace: Path) -> str:
         name, args = call["name"], call.get("args") or {}
         if name == "ask_user":
-            question = str(args.get("question", "")).strip() or "(no question text)"
-            run.status, run.question = "asking", question
-            run.doing = "waiting for your answer"
-            run.answer = self.loop.create_future()
-            self.emit("ask", run, question)
-            if run.agent.get("runner") == "mint":
-                ask = (f"(Background work update - not from the user.) Background job {run.id} "
-                       f"(\"{getattr(run, 'title', run.task[:60])}\") asks: \"{question}\". Ask the user this now, "
-                       f"briefly and in your own words; pass their answer with answer_agent '{run.id}'.")
-            else:
-                ask = (f"(A message from your sub-agent {run.name} [{run.id}], not from the user.) {run.name} asks: "
-                       f"\"{question}\". Ask the user this now, briefly and in your own words; when they answer, "
-                       "pass the answer back with answer_agent.")
-            await self.tell_mint(ask, wake=True)
-            asked_at = time.monotonic()
-            try:
-                answer = await asyncio.wait_for(asyncio.shield(run.answer), ANSWER_TIMEOUT)
-            except asyncio.TimeoutError:
-                answer = "(no answer in 15 minutes - make a sensible assumption and say which)"
-            finally:
-                if getattr(run, "deadline_at", None) is not None:
-                    run.deadline_at += time.monotonic() - asked_at
-            run.status, run.question, run.answer = "working", None, None
+            answer = await self.ask(run, str(args.get("question", "")).strip() or "(no question text)")
             return f"The user answered: {answer}"
         if name == "report_progress":
             message = str(args.get("message", ""))[:200]
@@ -650,8 +802,8 @@ class Hub:
         if name in team.TEAM_TOOLS:
             return await self._team_tool(run, name, args)
         if run.agent.get("runner") == "mint":
-            from mint.ui import activity
             from mint.app import background
+            from mint.ui import activity
             try:
                 run.doing = activity.phrase(name, args) or name.replace("_", " ")
             except Exception:
@@ -809,7 +961,8 @@ class Hub:
             background.learn(run, status, result)
             text = background.report(run, status, result)
             if text:
-                self._finished.append(text)
+                done = status == "done" and "without saying what it found" not in text
+                self._finished.append(pending_work.Report(text, done))
                 if self._flush_handle is None:
                     self._flush_handle = self.loop.call_later(
                         GATHER, lambda: asyncio.ensure_future(self._flush_results()))
@@ -834,7 +987,8 @@ class Hub:
         if text:
             # Results landing together go to Mint as one message, so it can
             # report several agents' outputs in one breath.
-            self._finished.append(text)
+            done = status == "done" and "could NOT be saved" not in delivered
+            self._finished.append(pending_work.Report(text, done))
             if self._flush_handle is None:
                 self._flush_handle = self.loop.call_later(
                     GATHER, lambda: asyncio.ensure_future(self._flush_results()))
@@ -847,7 +1001,7 @@ class Hub:
         still = [r for r in self.runs.values() if r.active]
         pending = (f" Still working: {', '.join(r.id if r.id.startswith('task-') else r.name for r in still)}."
                    if still else "")
-        jobs_only = all(b.startswith("Background job") or b.startswith("Your interrupted") for b in batch)
+        jobs_only = all(b.startswith("Background job") or b.startswith(("The answer to your interrupted", "Your interrupted")) for b in batch)
         head = ("(Background work update - not from the user.) " if jobs_only else
                 "(A message from your sub-agents, not from the user.) " if len(batch) > 1 else
                 "(A message from your sub-agent, not from the user.) ")
@@ -857,13 +1011,14 @@ class Hub:
                     " The agents' account is out of credits: tell the user plainly they need to add credits (or "
                     "use another key) - you and the agents cannot fix that. Offer to do a small task yourself."
                     if any("has no credits left" in b for b in batch) else "")
-        quiet_ones = all(b.startswith("Your interrupted") for b in batch)
-        await self.tell_mint(head + " | ".join(batch) + pending + key_note + (
+        quiet_ones = all(b.startswith("Your interrupted") for b in batch)     # ended without an answer: context only
+        ok = any(succeeded(b) for b in batch)
+        await self.tell_mint(pending_work.Report(head + " | ".join(batch) + pending + key_note + (
             " This is for your context only: say nothing about it unless it changes what the user is doing now."
             if quiet_ones else
             " Tell the user the outcome briefly - one sentence per job; offer to open files."
             if jobs_only else
-            " Tell the user the outcome briefly - one sentence per agent; offer to open files."))
+            " Tell the user the outcome briefly - one sentence per agent; offer to open files."), ok))
 
 
 hub = Hub()

@@ -46,8 +46,8 @@ import AppKit
 import ApplicationServices as AX
 import Quartz
 
-from mint.screen import axkit
 from mint.core import config
+from mint.screen import axkit
 
 log = logging.getLogger("mint.screen.ground")
 
@@ -83,23 +83,34 @@ def _own_panel(pid: int):
 OWN_CHAT = None      # the ChatPanel, registered by chat.py
 
 
-def _on_main(fn, timeout: float = 3.0):
-    """Run fn on the main thread and wait for its result (AppKit objects live there)."""
+def _on_main(fn, timeout: float = 3.0, run_for: float | None = None):
+    """Run fn on the main thread and wait for its result (AppKit objects live there).
+
+    `timeout` is how long the main thread may take to START fn (it is busy or tracking a menu); once fn is running
+    it gets `run_for` seconds (default: as long as it takes, up to 30 s) - a click that opens the settings window
+    can take more than 3 s on the main thread and used to be reported as "the main thread did not answer" although
+    it had worked. With run_for set, a still-running fn returns None instead (fire and carry on)."""
     import threading
+
     from PyObjCTools import AppHelper
     if threading.current_thread() is threading.main_thread():
         return fn()
-    box, done = {}, threading.Event()
+    box, started, done = {}, threading.Event(), threading.Event()
 
     def run():
+        started.set()
         try:
             box["value"] = fn()
         except Exception as error:
             box["error"] = error
         done.set()
     AppHelper.callAfter(run)
-    if not done.wait(timeout):
+    if not started.wait(timeout):
         raise TimeoutError("the main thread did not answer")
+    if not done.wait(30.0 if run_for is None else run_for):
+        if run_for is None:
+            raise TimeoutError("the main thread did not finish")
+        return None
     if "error" in box:
         raise box["error"]
     return box["value"]
@@ -134,6 +145,11 @@ def own_act(action: str, target: str, text: str = "") -> str:
     if chat is None or not chat.is_open:
         from mint.core import prefs
         return f"FAILED: {prefs.name()}'s chat is not open; open it first (show_chat)."
+    if action in ("show", "point", "where", "locate"):
+        for c in own_controls():
+            if set(_words(c["label"])) & (set(_words(target)) - _FILLER):
+                return f"SHOWN, nothing pressed: the '{c['label']}' button is in Mint's chat."
+        return "FAILED: Mint's chat has no such button."
     if action == "type":
         def put():
             chat._field.setStringValue_(text)
@@ -151,7 +167,7 @@ def own_act(action: str, target: str, text: str = "") -> str:
     if best is None or best_score < 0.5:
         names = ", ".join(c["label"] for c in controls)
         return f"FAILED: Mint's chat has no '{target}'. Its buttons: {names}."
-    _on_main(lambda: best["view"].performClick_(None))
+    _on_main(lambda: best["view"].performClick_(None), run_for=0.5)   # a click may open a window: no wait for it
     from mint.core import prefs
     return f"Clicked {prefs.name()}'s '{best['label']}' button."
 
@@ -167,6 +183,7 @@ def is_own(app) -> bool:
 def _client():
     from google import genai
     from google.genai import types
+
     from mint.core import gemini_keys
     return gemini_keys.client(http_options=types.HttpOptions(timeout=12000,
                                                              retry_options=types.HttpRetryOptions(attempts=1)))
@@ -238,6 +255,7 @@ INTERACTIVE = {
     "AXDisclosureTriangle", "AXSlider", "AXIncrementor", "AXSwitch", "AXTab", "AXCell", "AXRow",
     "AXColorWell", "AXDockItem",
 }
+_SECURE = "AXSecureTextField"
 TEXT_INPUT = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"}
 DIALOG_SUBROLES = {"AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXFloatingWindow"}
 ROLE_WORDS = {
@@ -249,7 +267,8 @@ ROLE_WORDS = {
     "AXStaticText": "text", "AXImage": "image", "AXGroup": "group", "AXHeading": "heading",
 }
 _ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue",
-          "AXHelp", "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXChildren", "AXRoleDescription"]
+          "AXHelp", "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXChildren", "AXRoleDescription",
+          "AXSelected"]
 
 
 def _debug(message: str) -> None:
@@ -357,6 +376,25 @@ def _actionable(element, role: str, enabled: bool) -> bool:
     return role in _VALUE_ROLES and _settable(element)
 
 
+_TICKED = {"AXCheckBox", "AXRadioButton", "AXSwitch"}
+_SHOWS = {"AXPopUpButton", "AXMenuButton", "AXSlider", "AXIncrementor"}
+
+
+def _state(role: str, value) -> dict:
+    """What a control says about itself besides its name: ticked or not, the choice or number it shows."""
+    if role in _TICKED:
+        try:
+            return {"checked": "mixed" if int(value) == 2 else int(value) == 1}
+        except (TypeError, ValueError):
+            return {}
+    if role in _SHOWS and value is not None:
+        shows = _text(value)
+        if not shows and isinstance(value, (int, float)):
+            shows = f"{float(value):g}"
+        return {"shows": shows[:80]} if shows else {}
+    return {}
+
+
 def inventory(app=None, limit: int = 5000, window_id: int | None = None,
               budget: float = WALK_SECONDS) -> dict:
     """Everything visible and usable in the front window (or the window with server id `window_id`).
@@ -456,7 +494,7 @@ def inventory(app=None, limit: int = 5000, window_id: int | None = None,
             hidden.append({"role": role, "subrole": subrole, "kind": ROLE_WORDS.get(role, "text field"),
                            "label": (_text(v.get("AXTitle")) or _text(v.get("AXDescription"))
                                      or _text(v.get("AXPlaceholderValue")))[:90],
-                           "value": _text(v.get("AXValue"))[:80], "hint": "", "box": box,
+                           "value": "" if subrole == _SECURE else _text(v.get("AXValue"))[:80], "hint": "", "box": box,
                            "enabled": enabled, "focused": bool(v.get("AXFocused")),
                            "interactive": True, "actionable": enabled, "dialog": dialog, "ref": node,
                            "depth": depth, "hidden": True, "in_web_content": web})
@@ -477,7 +515,7 @@ def inventory(app=None, limit: int = 5000, window_id: int | None = None,
             box = _clip_to(seen_area, box) or box     # half scrolled away: the part that can be seen
         help_ = _text(v.get("AXHelp"))
         label = _text(v.get("AXTitle")) or _text(v.get("AXDescription")) or _text(v.get("AXPlaceholderValue"))
-        value = _text(v.get("AXValue"))
+        value = "" if subrole == _SECURE else _text(v.get("AXValue"))   # a password never leaves the field
         interactive = role in INTERACTIVE
         if interactive and not label:
             label = _control_name(node, role, value, children, web, help_)
@@ -498,6 +536,7 @@ def inventory(app=None, limit: int = 5000, window_id: int | None = None,
             "label": label[:90], "value": value[:80] if role in TEXT_INPUT else "",
             "help": help_[:80] if help_ and help_ != label else "", "in_web_content": web,
             "box": box, "enabled": enabled, "focused": bool(v.get("AXFocused")),
+            "selected": v.get("AXSelected") is True or v.get("AXSelected") == 1, **_state(role, v.get("AXValue")),
             "interactive": interactive,
             # Only controls are asked for their actions; text, images and named groups are context.
             "actionable": interactive and _actionable(node, role, enabled),
@@ -1085,6 +1124,7 @@ def _zoom_check(target: str, chosen: dict, pool: list[dict], image, area, model:
     at most 500 px wide), the boxes inside it listed again, and the model's answer - a box, or a
     point mapped back to screen points - checked against them. -> (element or None, note)."""
     from google.genai import types
+
     from mint.screen import choose
     scale = image.size[0] / max(area[2], 1)
     zoom = choose.plan_zoom(choose.zoom_region(chosen["box"], area), area, scale, image.size)
@@ -1123,6 +1163,7 @@ def choose_by_vision(target: str, pool: list[dict], inv: dict, model: str | None
     """A vision model picks a numbered box; it never invents coordinates. A pick smaller than
     choose.SMALL points, or one the model is unsure of, gets a zoomed second look."""
     from google.genai import types
+
     from mint.screen import choose
 
     image, area = marked(inv, pool)
@@ -1165,6 +1206,7 @@ def point_by_vision(target: str, area, model: str = "gemini-robotics-er-2-previe
     a point on a screenshot of the area - normalised to 0-1000 across the image it was sent, which
     is downscaled here so its size is known - then points again on a zoomed crop around it."""
     from google.genai import types
+
     from mint.screen import choose
 
     image, scale = screenshot(area, window_id)
@@ -1266,6 +1308,10 @@ def _scroll_region_search(target: str, action: str, inv: dict):
     wx, wy, ww, wh = inv["window"]
     x = wx + ww * (0.12 if "left" in sides else 0.88)
     point = Quartz.CGPointMake(x, wy + wh * 0.6)
+    pid = inv.get("pid")
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if pid else None
+    if app is None or owner_at(x, wy + wh * 0.6) != pid:
+        return None             # the wheel goes to the window on top there, and this one is not it
     from mint.app import control
     for direction in (-1, 1):                      # down first, then back up
         for _ in range(8):
@@ -1275,7 +1321,7 @@ def _scroll_region_search(target: str, action: str, inv: dict):
             Quartz.CGEventSetLocation(event, point)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
             time.sleep(0.35)
-            fresh = inventory()
+            fresh = inventory(app, window_id=inv.get("window_id"))
             pool = [e for e in candidates(fresh, action) if _place_ok(e, place_words, fresh["window"]) > 0]
             hit, why = choose_by_text(target, pool, fresh["window"])
             if hit is not None:
@@ -1584,9 +1630,9 @@ def ground(target: str, action: str = "click", inv: dict | None = None,
 
 # --- 3. acting --------------------------------------------------------------------------------
 
-def _post(kind, point, button=Quartz.kCGMouseButtonLeft, clicks=1):
+def _post(kind, point, button=Quartz.kCGMouseButtonLeft, clicks=1, even_if_stopped=False):
     from mint.app import control
-    if control.stopped():
+    if control.stopped() and not even_if_stopped:
         return
     event = Quartz.CGEventCreateMouseEvent(None, kind, point, button)
     Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, clicks)
@@ -1600,8 +1646,7 @@ def mouse_click(x: float, y: float, button: str = "left", double: bool = False, 
     window is not raised); when that can't be used, or the window does not change, with the user's real
     pointer, which then goes back where they had it, unless they moved it meanwhile.
     -> the route used: bg_pointer.BACKGROUND ("background_pointer") or bg_pointer.REAL ("global_input")."""
-    from mint.screen import bg_pointer
-    from mint.screen import effect
+    from mint.screen import bg_pointer, effect
     from mint.ui.effects import fx
 
     if spark:
@@ -1623,10 +1668,13 @@ def mouse_click(x: float, y: float, button: str = "left", double: bool = False, 
     # Enter first, then press: Chromium ignores a press with no hover before it.
     _post(Quartz.kCGEventMouseMoved, point, which)
     time.sleep(0.09)
+    from mint.app import control
     for n in range(count):
+        if control.stopped():
+            break
         _post(down, point, which, n + 1)
         time.sleep(0.045)
-        _post(up, point, which, n + 1)
+        _post(up, point, which, n + 1, even_if_stopped=True)     # never leave the button held down
         time.sleep(0.06)
     axkit.note_click(owner_at(x, y), x, y, label)
     if button != "right":          # an open context menu follows the pointer; leave it
@@ -1649,17 +1697,21 @@ def _learn(mine) -> None:
 def mouse_drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.6, pid: int | None = None) -> str:
     """Press at (x0, y0), move to (x1, y1) over `seconds`, release. With Mint's own pointer when both ends are
     in one window (bg_pointer.drag), else with the user's pointer, which goes back where they had it
-    afterwards (unless they moved it meanwhile). -> the route used, as mouse_click."""
-    from mint.screen import bg_pointer
-    from mint.app import control
-    from mint.screen import effect
+    afterwards (unless they moved it meanwhile). -> the route used, as mouse_click, or bg_pointer.CANCELLED when
+    the user said stop on the way."""
+    from mint.screen import bg_pointer, effect
+    from mint.tools import fastinput
     mine = bg_pointer.drag(x0, y0, x1, y1, seconds, pid=pid)
+    if mine.cancelled:
+        return bg_pointer.CANCELLED
     if mine.landed:
         _debug(f"background pointer drag in {mine.target.app}")
         return bg_pointer.BACKGROUND
     if mine.why:
         _debug(f"background pointer not used for the drag: {mine.why}")
     was = effect.pointer_at()
+    if fastinput.stop_asked():
+        return bg_pointer.CANCELLED
     start = Quartz.CGPointMake(x0, y0)
     _post(Quartz.kCGEventMouseMoved, start)
     time.sleep(0.08)
@@ -1667,16 +1719,25 @@ def mouse_drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.6,
     time.sleep(0.12)                        # a held press: lists and canvases tell a drag from a click by it
     steps = max(12, int(seconds * 60))
     for i in range(1, steps + 1):
-        if control.stopped():
+        if fastinput.stop_asked():
             break
         t = i / steps
         t = t * t * (3 - 2 * t)             # ease in and out, like a hand
         _post(Quartz.kCGEventLeftMouseDragged, Quartz.CGPointMake(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
         time.sleep(seconds / steps)
     time.sleep(0.08)
-    _post(Quartz.kCGEventLeftMouseUp, Quartz.CGPointMake(x1, y1))
+    end = Quartz.CGPointMake(x1, y1)
+    if cancelled := fastinput.stop_asked():      # stopped: back to where it began, so nothing is dropped anywhere
+        end = start
+        for kind in (Quartz.kCGEventLeftMouseDragged, Quartz.kCGEventLeftMouseUp):     # (_post sends nothing now)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap,
+                               Quartz.CGEventCreateMouseEvent(None, kind, end, Quartz.kCGMouseButtonLeft))
+    else:
+        _post(Quartz.kCGEventLeftMouseUp, end)      # the button always comes up
     time.sleep(0.1)
-    effect.give_pointer_back(was, (x1, y1))
+    effect.give_pointer_back(was, (end.x, end.y))
+    if cancelled:
+        return bg_pointer.CANCELLED
     _learn(mine)
     return bg_pointer.REAL
 
@@ -1890,6 +1951,24 @@ def _changes(before: dict, after: dict) -> str:
     if appeared:
         notes.append("new on screen: " + ", ".join(appeared))
     return "; ".join(notes)
+
+
+def show_numbers(app=None) -> str:
+    """Tag what can be clicked in the front window (or `app`'s)."""
+    from mint.screen import numbers
+    if not numbers.available():
+        return "FAILED: the numbers can't be drawn here. Name the control instead."
+    if app is not None and not is_own(app):
+        show_window(app)
+    inv = inventory(app)
+    inv = settle_pending(inv) or inv
+    found = numbers.clickable(inv)
+    if not found:
+        return (f"FAILED: {inv.get('app') or 'the app'} shows no controls to Accessibility, so there is nothing to "
+                "number. Use click_text with words you see.")
+    lines = numbers.offer(found, inv, "click")
+    return (f"SHOWN: {len(found)} numbered tags on {inv.get('app')}. Tell the user to say a number; then call ui_act "
+            "action=click target='number N'. The tags: " + "; ".join(lines))
 
 
 def dismiss() -> str:
@@ -2215,8 +2294,39 @@ def _read_menu(chosen: dict, name: str, why: str, plan: str, inv: dict, app, fro
                          [f"its menu listed {len(listed.titles)} choices (read while it was open)"]).render()
 
 
+def _which_one(target: str, action: str, inv: dict, app, front, text: str, press_return: bool,
+               replace: bool) -> str:
+    """Several controls carry the name asked for: tag them and ask which. '' when that is not so (or no tags
+    can be drawn), and the usual choosing goes on."""
+    from mint.screen import numbers
+    if action not in ("click", "double_click", "right_click", "type") or not numbers.available():
+        return ""
+    ties = numbers.tied(target, candidates(inv, action), inv.get("window"))
+    if not ties or len(ties) > numbers.MOST_ALIKE:
+        return ""
+    if front is not None and not front.need():          # the tags must be where the user can see them
+        return ""
+    lines = numbers.offer(ties, inv, action, text, press_return, replace)
+    return (f"WHICH ONE? Nothing was done yet: {len(ties)} controls in {inv.get('app')} match '{target}', now "
+            f"tagged 1-{len(ties)} on screen: " + "; ".join(lines) + ". Ask the user \"Which number?\" and wait. "
+            f"Then call ui_act action={action} target='number N'.")
+
+
+def which_one(action: str, target: str, text: str = "", press_return: bool = False, app=None) -> str:
+    """act()'s question about several controls alike, asked before the user's yes to pressing one of them is."""
+    from mint.app import control
+    from mint.screen import numbers
+    if control.stopped() or numbers.current() is not None and numbers.parse(target):
+        return ""
+    target_app = app or front_app()
+    if target_app is None or is_own(target_app) or _ID_TARGET.fullmatch(target or ""):
+        return ""
+    return _which_one(target, (action or "click").lower().replace(" ", "_"), inventory(target_app), target_app,
+                      _Front(target_app, False), text, press_return, True)
+
+
 def act(action: str, target: str, text: str = "", press_return: bool = False,
-        replace: bool = True, app=None) -> str:
+        replace: bool = True, app=None, number: int | None = None) -> str:
     """The whole thing: find it, do it, check it happened - and say so as an effect (effect.py).
 
     Doing it: through Accessibility first (AXPress, AXSelected, AXFocused, AXSelectedText): the
@@ -2227,14 +2337,39 @@ def act(action: str, target: str, text: str = "", press_return: bool = False,
     from mint.screen import effect
     if control.stopped():
         return "STOPPED by the user; nothing was done."
+    asked_at = control.generation()
+    from mint.screen import numbers
     action = (action or "click").lower().replace(" ", "_")
+    tags = numbers.command(action, target)
+    if tags == "hide":
+        numbers.clear()
+        return "The numbers are gone."
+    if tags:
+        return show_numbers(app)
+    if action in ("show", "point", "where", "locate"):
+        from mint.screen import where
+        picked = numbers.take("show", target, number=number)
+        if picked is None:
+            return where.show(target, app)
+        if picked.problem:
+            return effect.refused(picked.problem)
+        return where._found(picked.element, inventory(picked.app))
     if action in ("dismiss", "close_dialog", "close"):
+        numbers.clear()
         return dismiss()
     if action in ("fill", "enter", "input", "type_into"):
         action = "type"
     started = time.monotonic()
-    by_id = None
-    if _ID_TARGET.fullmatch(target or ""):
+    by_id, by_number = None, ""
+    picked = numbers.take(action, target, text, press_return, replace, number)
+    if picked is not None:
+        if picked.problem:
+            return effect.refused(picked.problem)
+        by_id, app, by_number = picked.element, picked.app, f"exact: number {picked.number}"
+        action, text, press_return, replace = picked.action, picked.text, picked.press_return, picked.replace
+    else:
+        numbers.clear()                       # a new request: the old tags are over
+    if by_id is None and _ID_TARGET.fullmatch(target or ""):
         # An id from ui_elements ("s12:7"). Resolved before anything is read again: a new reading of
         # the window makes it stale. (A bare "7" stays a label - Calculator has a button called 7.)
         by_id, problem = resolve(target)
@@ -2260,8 +2395,12 @@ def act(action: str, target: str, text: str = "", press_return: bool = False,
             back = front.give_back()
             return picked + (f" ({back}.)" if back else "")
     before = inventory(app)
+    if by_id is None and not own:
+        asked = _which_one(target, action, before, app, front, text, press_return, replace)
+        if asked:
+            return asked
     if by_id is not None:
-        chosen, inv, why = dict(by_id), before, f"by id {target.strip(' []')}"
+        chosen, inv, why = dict(by_id), before, by_number or f"by id {target.strip(' []')}"
         box = axkit.frame(chosen["ref"])            # where it is now, for the pointer
         if box and box[2] >= 1 and box[3] >= 1:
             chosen["box"] = tuple(float(c) for c in box)
@@ -2269,6 +2408,9 @@ def act(action: str, target: str, text: str = "", press_return: bool = False,
         chosen, inv, why = ground(target, "type" if action == "type" else "click", before)
     if chosen is not None:
         before = inv                    # ground may have taken a fresher look (Electron)
+    if control.generation() != asked_at:      # "stop" said while it was choosing (the vision model takes seconds)
+        front.give_back()
+        return "STOPPED by the user; nothing was done."
     if chosen is None and not own and front.need():
         by_text = _by_screen_text(action, target, text, press_return, inv)   # reads the front window
         if by_text:
@@ -2290,7 +2432,7 @@ def act(action: str, target: str, text: str = "", press_return: bool = False,
     windows_before = effect.window_snapshot()
     if action == "type":
         return _act_type(chosen, name, why, text, press_return, replace, inv, before, app, own, front,
-                         started, windows_before)
+                         started, windows_before, asked_at)
     return _act_click(action, chosen, name, why, inv, before, app, own, front, started, windows_before)
 
 
@@ -2440,10 +2582,11 @@ def _act_click(action, chosen, name, why, inv, before, app, own, front, started,
 
 
 def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, own, front, started,
-              windows_before) -> str:
+              windows_before, asked_at) -> str:
+    from mint.app import control
     from mint.screen import effect
-    from mint.tools import fastinput
     from mint.tools import everyday as skills
+    from mint.tools import fastinput
     from mint.ui.effects import fx
     wipe = _would_wipe(chosen, text) if replace else ""
     if wipe:
@@ -2491,13 +2634,24 @@ def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, 
         keyed = not (web or chromium or own or chosen.get("hidden")) and len(text) <= fastinput.UNICODE_MAX
         if keyed:
             # 2. The characters as key events, to this app only. Still no clipboard.
-            fastinput.type_unicode(text, pid=pid)
+            sent = fastinput.type_unicode(text, pid=pid)
+            if fastinput.why_stopped():     # the user moved on: no paste of the rest, no Return
+                return effect.Effect(effect.PARTIAL if sent else effect.REFUSED,
+                                     fastinput.stopped_words(sent, len(text), fastinput.why_stopped()),
+                                     "synthetic_events", "foreground", delivered=sent).render()
             time.sleep(0.15)
             raw = axkit.attr(ref, "AXValue")
             after = raw if isinstance(raw, str) else None
-            progress, count = (effect.replaced_progress if whole else effect.typed_progress)(value_before, after, text)
+            read = effect.replaced_progress if whole else effect.typed_progress
+            progress, count = read(value_before, after, text)
             route, delivery = "synthetic_events", "foreground"
-        if not keyed or progress == "unchanged":
+            for _ in range(8):          # a busy app shows the keys late: pasting then would type it twice
+                if progress != "unchanged" or control.generation() != asked_at:
+                    break
+                time.sleep(0.15)
+                raw = axkit.attr(ref, "AXValue")
+                progress, count = read(value_before, raw if isinstance(raw, str) else None, text)
+        if control.generation() == asked_at and (not keyed or progress == "unchanged"):
             # 3. Last resort: paste, borrowing the clipboard and putting it back.
             with skills._Clipboard() as clip:
                 clip.board.clearContents()
@@ -2510,10 +2664,15 @@ def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, 
                 "unverifiable"
             count = len(text) if progress == "complete" else 0
             route, delivery = "global_input", "foreground"
+    if not route:
+        return effect.refused("the user said stop, so nothing was typed")
     typed_ok = {"complete": True, "partial": True, "unchanged": False}.get(progress)
     sent_note, how = "", ""
     if press_return and progress != "unchanged":
         time.sleep(0.3)             # let the editor take the text before Return
+    if press_return and control.generation() != asked_at:
+        sent_note, press_return = "; the user said stop, so it was not sent", False
+    if press_return and progress != "unchanged":
         # A chat box with a Send button: click it, as a person would. In
         # ChatGPT (24 Sep) Return emptied the box and the message vanished,
         # unsent, three times in a row, while clicking Send worked at once.

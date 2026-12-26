@@ -2,7 +2,7 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The microphone test: is Mint hearing you, and if not, why.
 
-Settings ▸ Microphone & voice ▸ Test microphone, and the "Say Hey Mint" step of
+Settings ▸ Voice ▸ Test microphone, and the "Say Hey Mint" step of
 onboarding. For a few seconds it listens to exactly what Mint hears (the
 session's own microphone stream, session._mic_probes) while the user says the
 wake word, and reports in plain words:
@@ -61,7 +61,7 @@ def diagnose(facts: dict) -> list[tuple[str, str]]:
         return [("problem", f"{facts['lent_to']} is using the microphone, and Mint is set to step aside during "
                             "calls. Turn on “Listen during calls” to keep the wake word working.")]
     if not facts.get("frames"):
-        return [("problem", "No sound at all reached Mint. Check the microphone in Settings ▸ Microphone & voice (or System "
+        return [("problem", "No sound at all reached Mint. Check the microphone in Settings ▸ Voice (or System "
                             "Settings ▸ Sound ▸ Input), and that it is plugged in.")]
     if facts.get("zeros", 0) > 0.9:
         where = f" - {facts['in_call']} may have it to itself during the call" if facts.get("in_call") else ""
@@ -71,7 +71,7 @@ def diagnose(facts: dict) -> list[tuple[str, str]]:
     if facts.get("peak", 0) < QUIET:
         found.append(("problem", f"Very quiet{device}: Mint barely heard anything. Speak closer, raise the input "
                                  "level in System Settings ▸ Sound ▸ Input, or choose another microphone in "
-                                 "Settings ▸ Microphone & voice."))
+                                 "Settings ▸ Voice."))
     elif facts.get("heard"):
         found.append(("ok", f"Heard “{phrase}” (score {facts['wake_best']:.2f}, needs {facts['wake_need']:.2f})."))
     elif facts.get("speech"):
@@ -188,8 +188,8 @@ class MicTest:
             self.on_done(findings, facts)
 
     def facts(self) -> dict:
-        from mint.voice import devices as audio_devices
         from mint.core import prefs
+        from mint.voice import devices as audio_devices
         session = self.session
         with self._lock:
             frames, zeros, peak, speech, best = self._frames, self._zero_frames, self._peak, self._speech, self._best

@@ -10,8 +10,9 @@ try:
     from mint.core import prefs
     from mint.ui import settings as settings_window
     from mint.ui import settings_sheets, settings_speech
+    from mint.voice import fn_key
 except ImportError:
-    from mint import prefs, settings_sheets, settings_speech, settings_window
+    from mint import fn_key, prefs, settings_sheets, settings_speech, settings_window
 
 AppKit = pytest.importorskip("AppKit")
 
@@ -39,6 +40,8 @@ def fresh(monkeypatch, tmp_path):
     monkeypatch.setattr(settings_window.AppHelper, "callAfter", lambda fn, *a: None)
     monkeypatch.setattr(settings_window.AppHelper, "callLater", lambda *a: None)
     monkeypatch.setattr(settings_window.SettingsWindow, "_facts_speech", lambda self: dict(SPEECH))
+    monkeypatch.setitem(settings_speech._fn, "state", "")
+    monkeypatch.setattr(fn_key, "current_usage", lambda: 0)       # fn is only for dictation: no "The fn key" card on top
     yield prefs
     settings_window._FACTS_CACHE.clear()
 
@@ -124,6 +127,17 @@ def test_recent_tile_is_near_the_top_and_copy_uses_the_clipboard(fresh, theme, m
     assert copied == ["dictation number 8"]
     assert str(copies[0].toolTip()) == "Copied"                   # a green check for a moment, not words
     assert copies[0].contentTintColor() == AppKit.NSColor.systemGreenColor()
+
+
+def test_on_a_mac_just_set_up_the_fn_key_comes_first(fresh, monkeypatch):
+    """macOS opens Emoji & Symbols on fn until it is told not to: that is said, with Fix it, above the recent dictations."""
+    assert "The fn key" not in _texts(_build(_window()).doc)
+    monkeypatch.setattr(fn_key, "current_usage", lambda: None)
+    page = _build(_window())
+    words = _texts(page.doc)
+    assert words.index("The fn key") < words.index("Recent dictations") < words.index("Dictate key")
+    fix = _titled(page.doc, "Fix it")
+    assert len(fix) == 1 and _top(fix[0], page.doc) < _top(_titled(page.doc, "Copy")[0], page.doc)
 
 
 def test_see_all_opens_the_full_history_with_copy_again_delete(fresh, theme, monkeypatch):

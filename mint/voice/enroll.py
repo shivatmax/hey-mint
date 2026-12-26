@@ -47,13 +47,17 @@ SENTENCES = [
 
 def _name() -> str:
     """The name in the wake phrase the user trains with: from a custom "Hey <name>" phrase when one
-    is set (Settings ▸ Microphone & voice), else the assistant's name."""
+    is set (Settings ▸ Voice), else the assistant's name."""
     from mint.core import prefs
     from mint.voice import wake
     phrase = wake.active_phrases()[0]
     if phrase.lower().startswith("hey ") and wake.ready(phrase[4:].strip()):
         return phrase[4:].strip()
     return prefs.name() if wake.ready(prefs.name()) else "Mint"
+
+
+WAIT_FOR_MODEL = 900.0        # seconds
+RETRY_MODEL = 10.0
 
 
 class Enroller:
@@ -73,6 +77,7 @@ class Enroller:
         self.wakes: list[np.ndarray] = []
         self.sentences: list[np.ndarray] = []
         self.cancelled = False
+        self._still_wanted = voicelock.as_of(voicelock._epoch)       # until "Forget my voice"
         self._noise = 0.004
         self._segment: list[bytes] = []
         self._voiced = 0.0
@@ -109,13 +114,18 @@ class Enroller:
         self._update()
 
     def cancel(self) -> None:
-        self.cancelled = True
+        with voicelock.saving():             # before or after what was learned is saved, never halfway
+            self.cancelled = True
         self.step = "done"
 
     # --- audio (session loop thread) ------------------------------------------------
 
     def feed(self, pcm: bytes, level: float) -> None:
         if self.step in ("training", "done") or self.cancelled:
+            return
+        if self.step == "test" and time.monotonic() > self._test_until:      # also when nobody says anything
+            self.step = "done"
+            self.on_done(True, self._summary())
             return
         self._level_seen = level
         if self.on_level is not None and time.monotonic() - self._level_pushed > 0.08:
@@ -150,9 +160,6 @@ class Enroller:
             voiced = self._voiced
             self._segment, self._pre, self._loud = [], [], 0
             self._finished(audio, voiced)
-        if self.step == "test" and time.monotonic() > self._test_until:
-            self.step = "done"
-            self.on_done(True, self._summary())
 
     def _finished(self, audio: np.ndarray, voiced: float) -> None:
         if self.step == "wake":
@@ -183,22 +190,53 @@ class Enroller:
 
     # --- training (its own thread) -----------------------------------------------------
 
+    def _wait_for_model(self) -> None:
+        """The sentences are read: a Mac that is offline just now does not cost them. Tries for WAIT_FOR_MODEL
+        seconds, while the window is open."""
+        end = time.monotonic() + WAIT_FOR_MODEL
+        while True:
+            try:
+                voicelock.ensure_model(self._update)
+                return
+            except Exception as error:
+                if self.cancelled or time.monotonic() > end:
+                    raise
+                log.info("training waits for the speaker model: %s", error)
+                self._update("Your recordings are kept. Waiting for the internet to finish…")
+            for _ in range(20):
+                if self.cancelled:
+                    break
+                time.sleep(RETRY_MODEL / 20)
+
     def _train(self) -> None:
         try:
+            # First, so nothing is half saved if it can't be had. Normally already here: main.train_voice asks for
+            # it as the window opens.
+            self._wait_for_model()
+            if self.cancelled:
+                return
+            # Everything is worked out first and saved together at the end: Cancel (or "Forget my voice") until then
+            # leaves nothing behind, and an earlier voiceprint as it was.
+            lock, wakes, sentences = voicelock.lock, self.wakes, self.sentences
             if self.plain:
-                voicelock.save_recordings(self.sentences, self.wakes, voicelock.RECORDINGS_PLAIN)
-                report = voicelock.plain.enroll(self.sentences, self.wakes)
+                lock = voicelock.plain
                 # "Hey Mint" from both microphones: it is listened for on the plain one now, and heard through
                 # voice processing in a conversation.
                 wakes, sentences = list(self.wakes), list(self.sentences)
                 before = voicelock.load_recordings()
                 if before:
                     sentences, wakes = sentences + before[0], wakes + before[1]
-                report["hey_mint"] = train_personal_wake(wakes, sentences)
-            else:
-                voicelock.save_recordings(self.sentences, self.wakes)
-                report = voicelock.lock.enroll(self.sentences, self.wakes)
-                report["hey_mint"] = train_personal_wake(self.wakes, self.sentences)
+            learned, report = lock.learn(self.sentences, self.wakes)
+            try:
+                model, report["hey_mint"] = learn_personal_wake(wakes, sentences)
+            except Exception as error:               # the voice lock works without it; the wake word stays as it was
+                log.exception("the personal wake word was not learned")
+                model, report["hey_mint"] = None, f"not learned ({error})"
+            with voicelock.saving(lambda: not self.cancelled and self._still_wanted(), newer=not self.plain):
+                voicelock.save_recordings(self.sentences, self.wakes, voicelock.RECORDINGS_PLAIN if self.plain else None)
+                lock.adopt(learned)
+                if model is not None:
+                    save_personal_wake(model)
             log.info("enrolled: %s", report)
             print(f"  [voice lock: enrolled {report['seconds']} s of speech, consistency "
                   f"{report['consistency']}, thresholds {report['thresholds']}, "
@@ -211,11 +249,20 @@ class Enroller:
             self._test_until = time.monotonic() + self.test_seconds
             self._update("Saved - now listening on the plain microphone." if self.plain else "Voice lock is on.")
         except Exception as error:
+            if self.cancelled:
+                log.info("training was cancelled: %s", error)
+                return
+            if isinstance(error, voicelock.Dropped):
+                self.step = "done"
+                self.on_done(False, "You chose “Forget my voice” meanwhile, so this training was not saved.")
+                return
             log.exception("enrolment failed")
             self.step = "done"
             self.on_done(False, f"Could not learn your voice: {error}")
 
     def _summary(self) -> str:
+        if not self.target.enrolled:
+            return "Your voice was forgotten, so nothing is checked against it."
         mine = sum(1 for _, passed in self.results if passed)
         done = ("Low-power listening is on: Mint waits for your voice without echo cancellation."
                 if self.plain else "Voice lock is on.")
@@ -223,14 +270,27 @@ class Enroller:
                 "were let through." if self.results else done)
 
 
-def train_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray]) -> dict:
-    """Retrain "Hey Mint" with the user's own recordings, on top of the shipped
-    data (12 voices, lookalikes, real speakers). Writes hey_mint_personal.json."""
+def train_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray], wanted=None) -> dict:
+    """learn_personal_wake and keep it, unless `wanted()` says no by then (voicelock.Dropped). -> the report."""
+    model, report = learn_personal_wake(wakes, sentences)
+    with voicelock.saving(wanted):
+        save_personal_wake(model)
+    return report
+
+
+def save_personal_wake(model: tuple) -> None:
+    path, text = model
+    path.write_text(text)
+    path.chmod(0o600)
+
+
+def learn_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray]) -> tuple[tuple, dict]:
+    """Retrain "Hey Mint" with the user's own recordings, on top of the shipped data (12 voices, lookalikes, real
+    speakers). -> (what save_personal_wake writes: hey_mint_personal.json, report)."""
     import json
 
-    from mint.voice.features import Features
-
     from mint.voice import wake
+    from mint.voice.features import Features
 
     name = _name()
     wake._set_paths(wake.slug(name))          # the personal model is saved under this name
@@ -266,9 +326,8 @@ def train_personal_wake(wakes: list[np.ndarray], sentences: list[np.ndarray]) ->
     peaks.sort()
     if peaks and peaks[len(peaks) // 8] < model["threshold"]:
         model["threshold"] = round(max(0.6, peaks[len(peaks) // 8] - 0.05), 2)
-    wake.MintWake.PERSONAL.write_text(json.dumps(model))
-    wake.MintWake.PERSONAL.chmod(0o600)
-    return {"threshold": model["threshold"], "your_scores": [round(float(p), 2) for p in peaks]}
+    return ((wake.MintWake.PERSONAL, json.dumps(model)),
+            {"threshold": model["threshold"], "your_scores": [round(float(p), 2) for p in peaks]})
 
 
 def forget_personal_wake() -> list[str]:

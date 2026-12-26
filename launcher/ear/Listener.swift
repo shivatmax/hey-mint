@@ -352,6 +352,15 @@ enum Settings {
         return object
     }
 
+    /// "Notch and chat" (settings "assistant_on"): off, Mint itself never loads. A file that can't be read right now says nothing: on.
+    static func talk() -> Bool { read()["assistant_on"] as? Bool ?? true }
+
+    /// "Voice" (settings "voice_on"): off, nothing listens for the wake word; the notch and the chat stay.
+    static func voice(_ prefs: [String: Any]) -> Bool { prefs["voice_on"] as? Bool ?? true }
+
+    /// May anything listen for the wake word: voice is on, and its microphone too.
+    static func hears(_ prefs: [String: Any]) -> Bool { voice(prefs) && (prefs["mic"] as? Bool ?? true) }
+
     static func stamp() -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: Bundled.root + "/settings.json"))?[.modificationDate] as? Date
     }

@@ -905,3 +905,112 @@ def test_run_worker_stops_on_sigterm(tmp_path, monkeypatch):
     begin = time.perf_counter()
     assert ml.run_worker(tmp_path) == 0
     assert time.perf_counter() - begin < 3 and ml.active() == []
+
+
+# --- the live transcript file (live.jsonl) ----------------------------------------------------------------------
+
+def test_a_tick_keeps_each_side_s_text_for_the_live_view(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD], words=("Them", "the weather is nice and sunny today"))
+    monkeypatch.setattr(ml, "transcribe_pcm", lambda pcm, who: "the weather is nice" if who == "Them" else "I agree")
+    assert s.tick() is None
+    lines = ll.read(tmp_path)
+    assert {(r["who"], r["text"]) for r in lines} == {("Them", "the weather is nice"), ("You", "I agree")}
+    assert all(r["t"] == 0.0 for r in lines)               # the first chunk starts at the start of the call
+    grow(tmp_path)
+    clock.t += 45
+    s.tick()
+    later = [r for r in ll.read(tmp_path) if r["t"] > 0]
+    assert later and all(abs(r["t"] - 1000 / 16000) < 0.06 for r in later)     # 1000 samples later
+
+
+def test_the_echo_of_the_call_is_not_kept_as_you(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+    monkeypatch.setattr(ml, "transcribe_pcm", lambda pcm, who: "we should ship the new pricing page today")
+    s.tick()
+    assert [r["who"] for r in ll.read(tmp_path)] == ["Them"]
+
+
+def test_nothing_is_written_when_live_is_off_paused_or_silent(tmp_path, monkeypatch, _env):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+    _env["meeting_live"] = False
+    s.tick()
+    _env["meeting_live"] = True
+    s.paused = True
+    grow(tmp_path)
+    s.tick()
+    assert not (tmp_path / ll.NAME).exists()
+    s.paused = False
+    monkeypatch.setattr(ml, "transcribe_pcm", lambda pcm, who: "")
+    grow(tmp_path)
+    s.tick()
+    assert not (tmp_path / ll.NAME).exists()
+
+
+def test_a_broken_log_never_breaks_the_tick(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+    monkeypatch.setattr(ll, "append", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    assert s.tick() is not None                             # the suggestion still comes
+
+
+def test_a_stopped_session_writes_no_more_lines(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+    s.stopped = True
+    s._log({"Them": (0.0, 1.0)}, (("Them", "late words"),))
+    assert not (tmp_path / ll.NAME).exists()
+
+
+def test_speech_that_could_not_be_transcribed_leaves_a_marker_not_a_silent_gap(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+
+    def fake(pcm, who):
+        if who == "Them":
+            raise RuntimeError("model down")
+        return ""                                          # You: silence, no marker
+    monkeypatch.setattr(ml, "transcribe_pcm", fake)
+    for name in ("you", "others"):
+        (tmp_path / f"{name}.wav").write_bytes(header() + loud(16000))      # one second of speech
+    s.tick()
+    assert [(r["who"], r["text"]) for r in ll.read(tmp_path)] == [("Them", "(not transcribed)")]
+
+
+def test_a_used_up_budget_leaves_a_marker(tmp_path, monkeypatch, _env):
+    from mint.tools import meeting_live_log as ll
+    real = ml.transcribe_pcm
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+    monkeypatch.setattr(ml, "transcribe_pcm", real)         # the real one, with the Gemini budget refused
+    monkeypatch.setattr(ml, "_gemini_allowed", lambda now: False)
+    _env["meeting_transcriber"] = "gemini"
+    for name in ("you", "others"):
+        (tmp_path / f"{name}.wav").write_bytes(header() + loud(16000))      # one second of speech
+    s.tick()
+    assert {r["text"] for r in ll.read(tmp_path)} == {"(not transcribed)"}
+
+
+def test_an_echo_blanked_you_gets_no_marker(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD])
+    monkeypatch.setattr(ml, "transcribe_pcm", lambda pcm, who: "we should ship the new pricing page today")
+    s.tick()
+    assert [r["who"] for r in ll.read(tmp_path)] == ["Them"]
+
+
+def test_a_restarted_worker_does_not_log_the_last_minute_again(tmp_path, monkeypatch):
+    from mint.tools import meeting_live_log as ll
+    s, clock, calls = make(tmp_path, monkeypatch, [GOOD], words=("Them", "the weather is nice and sunny today"))
+    monkeypatch.setattr(ml, "transcribe_pcm", lambda pcm, who: (
+        "the weather is nice and sunny today" if who == "Them" and len(pcm) > 1000 else ""))
+    s.tick()
+    first = ll.read(tmp_path)
+    assert first
+    s2 = ml.Session(tmp_path, clock=clock)                 # the worker restarted mid-call: a new Tail
+    s2.tick()
+    assert ll.read(tmp_path) == first
+    grow(tmp_path)
+    s2.tick()
+    assert len(ll.read(tmp_path)) > len(first)             # new audio is still picked up

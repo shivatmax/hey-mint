@@ -1,0 +1,13 @@
+{
+ "name": "Mint’s own",
+ "about": "As it came: your calendar beside Mint, and the Everyday board.",
+ "order": 1,
+ "show": {
+  "boards": true,
+  "apps": false
+ },
+ "side": "calendar",
+ "boards": [
+  "everyday"
+ ]
+}

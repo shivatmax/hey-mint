@@ -19,6 +19,7 @@ from pathlib import Path
 
 from mint.tools import fastinput
 
+
 def _output() -> Path:
     """Where PDFs go: the Documents folder of Mint's storage (Settings > Storage)."""
     from mint.core import config
@@ -103,7 +104,7 @@ def _terminal_text(window) -> str:
     return ""
 
 
-def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: bool = False) -> str:
+def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: bool = False, pid: int | None = None) -> str:
     """All the text in the front window, in reading order, through Accessibility.
 
     Unlike a screenshot this includes text scrolled out of view, and it is
@@ -114,7 +115,8 @@ def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: boo
 
     if not fastinput.has_accessibility():
         return "FAILED: Mint lacks Accessibility permission, so it cannot read windows."
-    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    front = (AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if pid else     # (the
+             AppKit.NSWorkspace.sharedWorkspace().frontmostApplication())        # operator's app, maybe behind)
     if front is None:
         return "FAILED: no app is in front."
     app = AX.AXUIElementCreateApplication(front.processIdentifier())
@@ -181,7 +183,7 @@ def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: boo
     body = "\n".join(lines)
     truncated = total >= max_chars or time.monotonic() >= deadline
     print(f"  [read_window: {len(lines)} lines, {total} chars from '{title[:60]}']", flush=True)
-    if total < 300:
+    if total < 300 and not pid:
         # Apps like Slack expose almost nothing to Accessibility (19 controls,
         # no messages). Fall back to reading the pixels on the Mac itself.
         visible = _ocr_front_window()
@@ -194,6 +196,42 @@ def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: boo
                 "Try look instead.")
     return (f"{front.localizedName()} - {title}\n\n{body[:max_chars]}"
             + ("\n\n(truncated)" if truncated else ""))
+
+
+def _doc_title() -> str:
+    """The open Google Doc's name, from Chrome's window title ("Plan - Google Docs - Google Chrome – Alex")."""
+    from mint.tools import workspace
+    chrome = workspace._chrome()
+    if chrome is None:
+        return ""
+    import ApplicationServices as AX
+    app = AX.AXUIElementCreateApplication(chrome.processIdentifier())
+    window = _ax(app, "AXFocusedWindow") or _ax(app, "AXMainWindow")
+    title = str(_ax(window, "AXTitle") or "") if window is not None else ""
+    return _title_of(title)
+
+
+def _title_of(window: str) -> str:
+    page = window.rsplit(" - Google Chrome", 1)[0]
+    page = re.sub(r"( - (Audio (playing|muted)|High memory usage - [\d.,]+ \wB|[\w ]+ recording))+$", "", page)
+    found = re.fullmatch(r"(.*) - Google (?:(?! - ).)+", page)    # ("Docs" is another word, or two, elsewhere)
+    return found[1] if found else ""
+
+
+def _is_export(pdf: Path, doc_id: str, title: str) -> bool:
+    """Is this new file the document just asked for, and not something else that landed in Downloads? By its
+    name (the doc's title, less what a file name can't hold), else by the address macOS noted it came from."""
+    def plain(text: str) -> str:
+        return "".join(c for c in text.casefold() if c.isalnum())
+    name, wanted = plain(re.sub(r"( \(\d+\))+$", "", pdf.stem)), plain(title)
+    if wanted and (name == wanted or (len(name) >= 40 and wanted.startswith(name))):
+        return True
+    got = subprocess.run(["xattr", "-px", "com.apple.metadata:kMDItemWhereFroms", str(pdf)], capture_output=True,
+                         text=True, check=False, timeout=10)
+    try:
+        return got.returncode == 0 and doc_id.encode() in bytes.fromhex("".join(got.stdout.split()))
+    except ValueError:
+        return False
 
 
 def export_doc_pdf(open_after: bool = True) -> str:
@@ -216,6 +254,7 @@ def export_doc_pdf(open_after: bool = True) -> str:
     if not match:
         return f"FAILED: the front tab is not a Google Doc ({url[:80]})."
     doc_id = match.group(1)
+    title = _doc_title()
 
     downloads = Path.home() / "Downloads"
     started = time.time()
@@ -225,12 +264,13 @@ def export_doc_pdf(open_after: bool = True) -> str:
     found_file, deadline = None, time.monotonic() + 30
     while time.monotonic() < deadline and found_file is None:
         time.sleep(0.5)
-        fresh = [p for p in downloads.glob("*.pdf") if p.stat().st_mtime >= started - 1]
+        fresh = [p for p in downloads.glob("*.pdf")
+                 if p.stat().st_mtime >= started - 1 and _is_export(p, doc_id, title)]
         if fresh:
             found_file = max(fresh, key=lambda p: p.stat().st_mtime)
     if found_file is None:
-        return ("FAILED: the export started but no PDF arrived in Downloads within 30 seconds. "
-                "Chrome may be asking where to save it.")
+        return ("FAILED: the export started but the document's PDF did not arrive in Downloads within 30 seconds. "
+                "Chrome may be asking where to save it. Any other new file there was left alone.")
     output = _output()
     target = output / found_file.name
     if target.exists():
@@ -296,9 +336,10 @@ def create_pdf(title: str, content: str, open_after: bool = True, save_to: str =
     try:
         page = work / "page.html"
         page.write_text(_to_html(title, content))
-        # A separate profile so this never touches the user's running Chrome.
+        # A separate profile so this never touches the user's running Chrome, and no Keychain (a throwaway profile
+        # keeps nothing: Chrome would still read or create its "Chrome Safe Storage" item).
         process = subprocess.Popen(
-            [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+            [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--use-mock-keychain",
              f"--user-data-dir={work / 'profile'}", f"--print-to-pdf={target}", page.as_uri()],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # Headless Chrome writes the file and then often does not exit (seen in

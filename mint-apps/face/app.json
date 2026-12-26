@@ -1,0 +1,45 @@
+{
+  "id": "face",
+  "name": "Mint Face ID",
+  "version": "1.0.1",
+  "api": 1,
+  "mint": "1.9.0",
+  "macos": "14.2",
+  "about": "Unlock your Mac by looking at it",
+  "text": "Look at your locked Mac, blink, and it opens. Teach it your face in about 15 seconds, and the faces of others you trust. It all happens on your Mac.",
+  "privacy": "The camera is on only while your Mac is locked and awake, or while you add or try a face. No picture is kept or sent. It can't see depth as an iPhone does: a very good mask or a film of you may fool it. Touch ID is safer.",
+  "credits": "Built on ideas and code from Glance by Jonathan Zhou (MIT). Networks: GhostFaceNets (MIT) and Silent-Face-Anti-Spoofing by MiniVision (Apache 2.0).",
+  "words": "face id faceid unlock lock screen login camera recognition biometric password touch id glance hello",
+  "features": [
+    "Unlocks when it sees you and you blink",
+    "Several people, each with several looks: glasses, beard, other light",
+    "Tells photos and screens from a real face",
+    "The camera is off while you work",
+    "After a few wrong tries, or three days, it wants your password"
+  ],
+  "kind": "mac",
+  "symbol": "faceid",
+  "tint": "#3BB08F",
+  "author": "Hey Mint",
+  "needs": ["accessibility", "camera"],
+  "run": "MintFace",
+  "commands": [
+    {"key": "window", "title": "Add or change faces"},
+    {"key": "lock", "title": "Lock the Mac and want the password next time"}
+  ],
+  "widget": [
+    {"command": "lock", "title": "Lock", "symbol": "lock.fill"},
+    {"command": "window", "title": "Faces", "symbol": "person.crop.square"},
+    {"switch": "unlock", "title": "Unlock", "symbol": "faceid"}
+  ],
+  "settings": [
+    {"title": "Your face", "note": "Your password is typed for you on the lock screen, so Mint Face ID has to know it. It stays on this Mac.", "rows": [
+      {"key": "faces", "type": "button", "title": "Faces and password", "label": "Open", "command": "window", "hint": "Add a face, try it, or remove one."},
+      {"key": "unlock", "type": "switch", "title": "Unlock with my face", "default": true},
+      {"key": "blink", "type": "switch", "title": "Wait for a blink", "hint": "Much harder to fool with a photo or a video. Off is a little faster, and asks for you first.", "default": true}
+    ]},
+    {"title": "Shortcut", "rows": [
+      {"key": "keys_lock", "type": "shortcut", "title": "Lock, and want my password next time", "hint": "For when nobody should unlock your Mac by holding it up to your face.", "command": "lock", "default": ""}
+    ]}
+  ]
+}

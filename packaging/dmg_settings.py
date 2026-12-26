@@ -10,7 +10,7 @@ link = defines["link"]            # noqa: F821  (a .webloc: the page with the in
 background = defines["background"]  # noqa: F821
 icon = defines.get("icon")        # noqa: F821
 
-format = "UDZO"
+format = "ULMO"                    # LZMA: 55 MB instead of 72; macOS 10.15+ reads it (Mint needs 14.2)
 size = None
 files = [app, link]
 symlinks = {"Applications": "/Applications"}

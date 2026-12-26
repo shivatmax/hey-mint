@@ -16,7 +16,7 @@
     {name: 'Astra', s: 'owl', c: '#8B7CFF', job: 'researches'},
     {name: 'Luna', s: 'bun', c: '#2EC4B6', job: 'writes code'},
     {name: 'Sage', s: 'kit', c: '#FFB547', job: 'writes reports'},
-    {name: 'Codex', s: 'sprout', c: '#10A37F', job: 'builds websites'},
+    {name: 'Cody', s: 'sprout', c: '#10A37F', job: 'builds websites'},
     {name: 'Mochi', s: 'cat', c: '#FF6FB5', job: 'naps a lot'},
     {name: 'Pip', s: 'chick', c: '#FFD166', job: 'cheers you on'},
     {name: 'Ember', s: 'drake', c: '#FF7A6B', job: 'keeps it warm'},
@@ -298,7 +298,10 @@
 
   // ---------- the stage: Mint in the middle, the crew hiding in the gift box ----------
   // Where each critter stands once out: feet at (x% of the width, y% of the height), around Mint.
-  const SPOTS = [[15, 31], [6, 60], [16, 88], [31, 99], [69, 99], [84, 88], [94, 60], [85, 31]];
+  // A stage of its own shape brings its own places: data-spots="x,y x,y ..." (wide screens; phones use the square ones).
+  const ownSpots = stage.dataset.spots && innerWidth > 620 && stage.dataset.spots.split(' ').map(s => s.split(',').map(Number));
+  const SPOTS = ownSpots || (stage.dataset.spots ? [[14, 28], [50, 26], [86, 28], [16, 62], [84, 62], [14, 97], [86, 97], [50, 56]]
+    : [[15, 31], [6, 60], [16, 88], [31, 99], [69, 99], [84, 88], [94, 60], [85, 31]]);
   const mint = stage.querySelector('.big-orb');
   const box = document.createElement('button');
   box.type = 'button'; box.className = 'toybox';
@@ -421,7 +424,7 @@
           play(c.drawing.body, [{scale: '1 1'}, {scale: '1.18 .8', offset: .3}, {scale: '.94 1.06', offset: .65}, {scale: '1 1'}], 420, {fill: 'none', composite: 'replace'});
           c.say(c.name, 900);
         });
-      }, i * 120);
+      }, reduce ? 0 : i * 120);
     });
     await wait(crew.length * 120 + 600);
     lidTo(false, 380);
@@ -433,6 +436,7 @@
   }
   async function callBack() {
     if (state !== 'out') return;
+    stop();                                          // home time ends the show
     state = 'moving'; emote('wave');
     lidTo('wide', 320);
     [...crew].reverse().forEach((c, i) => setTimeout(() => {
@@ -441,7 +445,7 @@
         {transform: `translate(${dx * .5}px,${dy * .5 - 90}px) scale(.9) rotate(${dir * 180}deg)`, offset: .5},
         {transform: `translate(${dx}px,${dy}px) scale(.2) rotate(${dir * 360}deg)`, opacity: 0}], 620, {easing: 'cubic-bezier(.4,0,.6,1)', fill: 'none'});
       (fly ? fly.finished : Promise.resolve()).then(() => c.el.classList.add('inside'));
-    }, i * 90));
+    }, reduce ? 0 : i * 90));
     await wait(crew.length * 90 + 700);
     await lidTo(false, 320);
     play(box, [{scale: '1 1'}, {scale: '1.08 .9'}, {scale: '1 1'}], 300, {fill: 'none'});
@@ -453,30 +457,43 @@
   box.addEventListener('click', () => state === 'in' ? letOut() : state === 'out' ? callBack() : null);
 
   // The show: a stadium wave, a solo each, a dance, a bow. Mint claps along.
-  let showing = false;
+  let showing = false, turn = 0;
   async function show() {
     if (showing) return;
-    if (state === 'in') await letOut();
-    while (state !== 'out') await wait(100);
+    const mine = ++turn, on = () => mine === turn;
     showing = true;
+    // they may be on their way in or out just now
+    while (state !== 'out' && on()) { if (state === 'in') await letOut(); else await new Promise(r => setTimeout(r, 100)); }
+    if (!on()) return;
     say('Showtime!'); emote('smile');
-    for (let k = 0; k < 2; k++) crew.forEach((c, i) => setTimeout(() => { c.mood('happy', 700); c.hop(22, 420); }, (k * crew.length + i) * 90));
+    for (let k = 0; k < 2; k++) crew.forEach((c, i) => setTimeout(() => { if (on()) { c.mood('happy', 700); c.hop(22, 420); } }, (k * crew.length + i) * 90));
     await wait(crew.length * 180 + 500);
-    for (const c of crew) { c.say(c.signature(), 1300); c.mood('happy', 1200); await wait(900); }
+    for (const c of crew) { if (!on()) return; c.say(c.signature(), 1300); c.mood('happy', 1200); await wait(900); }
+    if (!on()) return;
     emote('dance');
     crew.forEach((c, i) => {
-      c.anim(c.drawing.body, [{rotate: '-.18rad'}, {rotate: '.18rad'}], 380, {iterations: 8, direction: 'alternate', delay: i * 40});
+      c.anim(c.drawing.body, [{rotate: '-.18rad'}, {rotate: '.18rad'}], 380, {iterations: 8, direction: 'alternate', delay: i * 40, id: 'show'});
       c.float(['♪', '♫'], 2);
     });
     await wait(3000);
+    if (!on()) return;
     emote('clap');
     crew.forEach(c => { c.mood('happy', 1500); c.anim(c.drawing.body, [{scale: '1 1'}, {scale: '1.05 .8', offset: .5}, {scale: '1 1'}], 700, {composite: 'replace'}); });
     await wait(600);
+    if (!on()) return;
     crew.forEach((c, i) => setTimeout(() => c.float(['✦', '★'], 3, '#FFC83D'), i * 60));
     say('Ta-da! 🎉');
     await wait(900);
-    showing = false;
+    if (on()) showing = false;
   }
+  function stop() {
+    if (!showing) return;
+    turn++; showing = false;
+    crew.forEach(c => { c.drawing.body.getAnimations().forEach(a => { if (a.id === 'show') a.cancel(); }); c.el.classList.remove('saying'); c.mood('normal'); });
+  }
+  // data-auto: the crew comes out by itself once the stage is on screen.
+  if ('auto' in stage.dataset) new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { o.disconnect(); setTimeout(letOut, 500); } }, {threshold: .45}).observe(stage);
+  window.MintCrew = {letOut, callBack, show, stop};
   document.querySelectorAll('[data-show]').forEach(b => b.addEventListener('click', show));
   document.querySelectorAll('[data-big-emote]').forEach(b => b.addEventListener('click', () => {
     emote(b.dataset.bigEmote);

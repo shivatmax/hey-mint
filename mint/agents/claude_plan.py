@@ -408,15 +408,19 @@ def _count_usage(alias: str, event: dict, one_shot: bool = False) -> None:
 # --- one Claude session ----------------------------------------------------------------------------------------
 
 class _Session:
-    def __init__(self, exe: str, which: str, tools: str = WEB_TOOLS, system: str = PROTOCOL) -> None:
+    def __init__(self, exe: str, which: str, tools: str = WEB_TOOLS, system: str = PROTOCOL,
+                 partial: bool = False) -> None:
         """A live `claude -p` stream-json session. `tools`: Claude's own tools it may use ("" = none at all - then
-        WebSearch/WebFetch are refused too); `system`: its system prompt."""
+        WebSearch/WebFetch are refused too); `system`: its system prompt; `partial`: the reply's text also comes in
+        pieces while it is written (ask's `on_text`)."""
         args = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--model", which, "--effort", EFFORT, "--tools", tools]
         args += ["--allowedTools", tools, "--disallowedTools", _NO_LOCAL_FETCH] if tools else \
             ["--disallowedTools", "WebSearch,WebFetch," + _NO_LOCAL_FETCH]
         args += ["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--setting-sources",
                  "", "--system-prompt", system]
+        if partial:
+            args.append("--include-partial-messages")
         config_dir().mkdir(parents=True, exist_ok=True)
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      text=True, bufsize=1, cwd=str(work_dir()), env=_env(), start_new_session=True)
@@ -445,9 +449,13 @@ class _Session:
     def alive(self) -> bool:
         return self.proc.poll() is None
 
-    def ask(self, text, timeout: float) -> str:
+    def ask(self, text, timeout: float, on_text=None) -> str:
         """Send one user turn - text, or a list of content blocks (text and base64 images) - and wait for its
-        result. -> Claude's reply text."""
+        result. -> Claude's reply text.
+
+        `on_text(piece)` (a partial=True session) gets each new piece of the reply as it is written, on this thread;
+        on_text(None) when the reply started over. Time spent in it doesn't count towards `timeout`. The returned
+        text is the reply; the pieces are only an early look at it."""
         self.used = time.monotonic()
         message = {"type": "user", "message": {"role": "user", "content": text}}
         deadline = time.monotonic() + timeout
@@ -470,6 +478,8 @@ class _Session:
         if killed.is_set():
             self.close()
             raise ClaudeError(f"Claude timed out after {timeout:.0f} s", "timeout")
+        seen: set = set()                    # pieces already passed on, by the event's own id
+        begun = passed = 0
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -489,6 +499,32 @@ class _Session:
                 continue
             if event.get("type") == "rate_limit_event":
                 note_rate_limit(event)
+                continue
+            if event.get("type") == "stream_event":
+                part = event.get("event")
+                if on_text is None or not isinstance(part, dict) or event.get("parent_tool_use_id"):
+                    continue
+                piece: str | None = ""
+                if part.get("type") == "message_start":
+                    begun += 1
+                    if begun > 1 and passed:
+                        piece = None                        # written again from the start
+                elif part.get("type") == "content_block_delta":
+                    delta = part.get("delta") or {}
+                    ident = event.get("uuid")
+                    if delta.get("type") == "text_delta" and not (ident and ident in seen):
+                        seen.add(ident)
+                        piece = str(delta.get("text") or "")
+                if piece == "":
+                    continue
+                passed += 1
+                since = time.monotonic()
+                try:
+                    on_text(piece)
+                except BaseException:
+                    self.close()                            # half a turn is unread: the session is no use now
+                    raise
+                deadline += time.monotonic() - since
                 continue
             if event.get("type") == "assistant":     # a native tool call that isn't web search/fetch: noted
                 for block in (event.get("message") or {}).get("content") or []:
@@ -1358,7 +1394,7 @@ def _one_shot(prompt: str, system: str, which: str, tools: str, timeout: float) 
     return str(data.get("result") or "")
 
 
-def seeing_session(system: str, which: str | None = None) -> _Session:
+def seeing_session(system: str, which: str | None = None, partial: bool = False) -> _Session:
     """A private session that sees pictures and has NO tools of its own (no web, no files): for Mint's operator,
     which sends screenshots and gets back one action at a time. Not pooled: the caller closes it. ClaudeError when
     Claude Code can't run here."""
@@ -1366,7 +1402,7 @@ def seeing_session(system: str, which: str | None = None) -> _Session:
     if not exe:
         raise ClaudeError("Claude Code isn't installed on this Mac.", "missing")
     config_dir().mkdir(parents=True, exist_ok=True)
-    return _Session(exe, which or model(), tools="", system=system)
+    return _Session(exe, which or model(), tools="", system=system, **({"partial": True} if partial else {}))
 
 
 LOOK_SYSTEM = ("You look at pictures (screenshots, scans, photos) and text for Mint, a Mac assistant, and answer exactly "

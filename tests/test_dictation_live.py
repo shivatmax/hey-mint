@@ -59,6 +59,19 @@ def _release():
     dictation._live_stop()
 
 
+def _until(ready, seconds=20.0):
+    end = time.monotonic() + seconds
+    while not ready() and time.monotonic() < end:
+        time.sleep(0.01)
+    return bool(ready())
+
+
+def _previews_ended():
+    for thread in [t for t in threading.enumerate() if t.name == "dictation-preview"]:
+        thread.join(20)
+        assert not thread.is_alive(), "the preview loop did not end when the key went up"
+
+
 def test_previews_only_with_a_local_model(monkeypatch):
     view = _setup(monkeypatch, local=False)
     monkeypatch.setattr(dictation, "prefs_get", lambda key: False if key == "dictation_live_text" else None)   # (off: no Gemini previews either)
@@ -82,11 +95,10 @@ def test_previews_flow_to_the_view_and_stop_on_release(monkeypatch):
     monkeypatch.setattr(dictation, "_preview_text", lambda pcm: seen.append(len(pcm)) or "hello world")
     _hold()
     dictation._live_start()
-    time.sleep(0.35)
+    assert _until(lambda: ("update", "hello world", 0.0) in [c[:3] for c in view.calls])
     assert view.names()[0] == "show"
-    assert ("update", "hello world", 0.0) in [c[:3] for c in view.calls]
     _release()
-    time.sleep(0.2)
+    _previews_ended()
     count, updates = len(seen), len(view.calls)
     time.sleep(0.3)
     assert len(seen) == count and len(view.calls) == updates     # nothing after the key went up
@@ -94,20 +106,24 @@ def test_previews_flow_to_the_view_and_stop_on_release(monkeypatch):
 
 def test_a_slow_preview_never_overlaps_the_next(monkeypatch):
     _setup(monkeypatch)
-    running, worst = [0], [0]
+    running, worst, started = [0], [0], []
 
     def slow(pcm):
         running[0] += 1
         worst[0] = max(worst[0], running[0])
+        started.append(1)
+        more = _speech()                            # still talking: there is something new for the next preview
+        dictation._rec.chunks.append(more)
+        dictation._rec._bytes += len(more)
         time.sleep(0.3)
         running[0] -= 1
         return "x"
     monkeypatch.setattr(dictation, "_preview_text", slow)
     _hold()
     dictation._live_start()
-    time.sleep(0.8)
+    assert _until(lambda: len(started) >= 3)
     _release()
-    time.sleep(0.4)
+    _previews_ended()
     assert worst[0] == 1
 
 

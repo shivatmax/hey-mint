@@ -47,6 +47,7 @@ def scratch(monkeypatch, tmp_path):
     monkeypatch.setattr(meetings, "_view", {"mode": "full"})
     monkeypatch.setattr(meetings, "_held", {})
     monkeypatch.setattr(meetings, "_listeners", [])
+    monkeypatch.setattr(meetings, "guess_title", lambda: "")
     monkeypatch.setattr(meetings, "worker_log", lambda: tmp_path / "worker.log")
     yield folder
     shutil.rmtree(folder, ignore_errors=True)
@@ -70,7 +71,7 @@ class FakeMeetings:
     def call_started(self, app):
         self.calls.append(("call_started", app))
 
-    def call_ended(self):
+    def call_ended(self, app_gone=True):
         self.calls.append(("call_ended",))
 
     def is_recording(self):
@@ -688,7 +689,7 @@ def test_the_service_drives_the_status_item_from_the_meeting_state(monkeypatch):
 
 # --- audit round 4 -----------------------------------------------------------------------------------------------------------
 
-def test_a_failed_start_shows_its_reason_in_the_pill_for_a_few_seconds(monkeypatch):
+def test_a_failed_start_stays_in_the_pill_until_clicked_or_the_call_ends(monkeypatch):
     class Refused(Rec):
         def __init__(self):
             super().__init__()
@@ -714,8 +715,46 @@ def test_a_failed_start_shows_its_reason_in_the_pill_for_a_few_seconds(monkeypat
     state = service.state()
     assert state["mode"] == "problem" and "microphone permission" in state["text"]
     assert meeting_pill.layout(state)[1][1].startswith("Could not record")
+    assert [b[1:] for b in meeting_pill.layout(state) if b[0] == "button"] == [("Try again", "retry"), ("Dismiss", "close")]
     monkeypatch.setattr(lite_meetings.time, "time", lambda: time.time_ns() / 1e9 + lite_meetings.PROBLEM_SHOW + 1)
-    assert service.state()["mode"] == "offer", "the reason goes after a few seconds; the call is still offered"
+    assert service.state()["mode"] == "problem", "a failed auto-record no longer flashes by in 4 s"
+    service.close_done()                                             # Dismiss
+    assert service.state()["mode"] == "offer"
+    service.run_start()
+    rec.on_call = lambda: None                                       # the call ended
+    assert service.state() is None
+
+
+def test_try_again_starts_the_recording_again_and_clears_the_notice(monkeypatch):
+    rec = Rec()
+    service = lite_meetings.Service(meetings=rec, prefs_get=lambda k: True)
+    started = []
+    monkeypatch.setattr(service, "record", lambda: started.append(1))
+    monkeypatch.setattr(service, "refresh", lambda: None)
+    service.problem = ("Could not record", time.time(), None, True)
+    assert service.actions()["retry"] == service.retry
+    service.retry()
+    assert service.problem is None and started == [1]
+
+
+def test_a_notice_without_a_call_goes_after_ten_minutes_and_a_minor_one_after_four_seconds():
+    rec = Rec()
+    now = time.time()
+    assert lite_meetings.problem_shown(rec, now + 60, ("x", now, None, True))
+    assert not lite_meetings.problem_shown(rec, now + lite_meetings.PROBLEM_STICKY_MAX + 1, ("x", now, None, True))
+    assert lite_meetings.problem_shown(rec, now + 1, ("x", now))
+    assert not lite_meetings.problem_shown(rec, now + lite_meetings.PROBLEM_SHOW + 1, ("x", now))
+
+
+def test_lite_checks_for_the_recorder_at_start_and_says_so_once(caplog):
+    rec = Rec()
+    rec.recorder_path = lambda: None
+    service = lite_meetings.Service(meetings=rec, prefs_get=lambda k: True)
+    with caplog.at_level("WARNING"):
+        assert service.check_recorder() is False
+    assert "MintRecorder" in caplog.text
+    rec.recorder_path = lambda: "/x/MintRecorder"
+    assert service.check_recorder() is True
 
 
 def test_dismiss_survives_a_call_that_already_ended():
@@ -789,3 +828,465 @@ def test_only_the_holding_thread_may_re_enter_the_notes_lock(tmp_path):
     assert results == {"got": False}, "another thread of the same process does not get it"
     with meetings.notes_lock(folder) as free:
         assert free is True, "and it is free once the holder is done"
+
+
+def test_a_later_successful_start_clears_an_old_did_not_start_notice():
+    rec = Rec()
+    rec.start = lambda title="", video=False, mic=True: "Recording."
+    rec.is_recording = lambda: True
+    service = lite_meetings.Service(meetings=rec, prefs_get=lambda k: True)
+    service.problem = ("Could not record", time.time(), None, True)
+    service.run_start()
+    assert service.problem is None
+
+
+# --- the call ends: whatever was going on, it stops (fix/meeting-stop-on-call-end) -------------------------------------------
+
+class FakeProc:
+    def __init__(self):
+        self.stdin = types.SimpleNamespace(write=lambda t: None, flush=lambda: None)
+        self.pid = 4242
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def live_recording(monkeypatch, in_call):
+    rec = {"proc": FakeProc(), "folder": Path("/nonexistent"), "title": "Weekly sync", "started": time.time(),
+           "eof": threading.Event(), "in_call": in_call}
+    monkeypatch.setattr(meetings, "_rec", rec)
+    stops = []
+    monkeypatch.setattr(meetings, "_finish_recording", lambda r, reason="": stops.append(reason))
+    monkeypatch.setattr(meetings, "_notify", lambda text: None)
+    return rec, stops
+
+
+def wait_for(cond, seconds=3.0):
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.02)
+    return bool(cond())
+
+
+def test_call_end_stops_a_recording_that_belongs_to_the_call(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    meetings.call_started("zoom.us")
+    meetings.call_ended()
+    assert rec.get("call_over_at"), "the recording is not marked: the watch would never stop it"
+    assert stops == [] and meetings.on_call() == {}, "the offer is gone; the recording stops once the recorder agrees"
+
+
+def test_call_end_stops_a_recording_started_by_hand_before_the_call_was_noticed(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    meetings.call_started("Google Meet")          # the call is noticed while the recording runs: it belongs to it
+    assert rec["in_call"] is True
+    meetings.call_ended()
+    assert rec.get("call_over_at")
+
+
+def test_call_end_leaves_an_in_person_recording_alone(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    meetings.call_ended()
+    time.sleep(0.2)
+    assert stops == [] and not rec.get("stopping")
+
+
+def test_detector_ends_the_call_and_its_recording_after_a_short_gap(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    answers = {"users": [{"pid": 7, "bundle": "us.zoom.xos"}], "meeting": ZOOM}
+    clock = [1000.0]
+    det = lite_meetings.Detector(users=lambda: answers["users"], caller=lambda u: answers["meeting"],
+                                 prefs_get={"share_mic": True, "meeting_offer": True}.get, clock=lambda: clock[0],
+                                 away=lambda: False, meetings=meetings, start=lambda: None)
+    monkeypatch.setattr(det, "offer", lambda app, now: meetings.call_started(app))
+    run(det, clock, 40)
+    assert meetings.on_call()
+    answers["users"], answers["meeting"] = [], None
+    run(det, clock, lite_meetings.GONE_AFTER + 6)
+    assert rec.get("call_over_at"), "the call left the microphone but the recording was not marked over"
+    assert meetings.on_call() == {}
+    assert lite_meetings.GONE_AFTER <= 15
+
+
+def test_share_mic_off_still_ends_a_tracked_call():
+    det, fake, answers, clock, _ = detector()
+    run(det, clock, 40)
+    det.prefs_get = {"share_mic": False}.get
+    run(det, clock, 30)
+    assert ("call_ended",) in fake.calls, "the offer would stay up for ever"
+
+
+def test_a_muted_browser_call_is_not_an_ended_call():
+    def tabs(name):
+        return ("Google Meet", "Meet - Weekly sync")
+    key = "com.google.Chrome:Google Meet"
+    found = meetings.meeting_caller([], tabs=tabs, running={"com.google.Chrome"},
+                                    outputs={"com.google.chrome.helper"}, keep=key)
+    assert found and found["key"] == key and found["muted"]
+
+    def left(name):
+        return ("Google Meet", "You left the meeting - Meet")
+    assert meetings.meeting_caller([], tabs=left, running={"com.google.Chrome"},
+                                   outputs={"com.google.chrome.helper"}, keep=key) is None
+    assert meetings.meeting_caller([], tabs=tabs, running={"com.google.Chrome"}, outputs=set(), keep=key) is None
+
+
+def test_the_recorder_side_watch_counts_a_recording_started_inside_a_call_as_seen(monkeypatch):
+    seen = []
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    monkeypatch.setattr(meetings, "_stop", lambda rec, reason="": seen.append(reason) or "Stopped 'x'")
+    monkeypatch.setattr(meetings, "_notify", lambda text: None)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            return self.n > 6
+    rec = {"proc": FakeProc(), "eof": Eof(), "title": "x", "in_call": True}
+    monkeypatch.setattr(meetings, "_rec", rec)
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"]
+
+
+# --- audit round 1: a call app that still holds the mic is never an ended call -------------------------------------------------
+
+SLACK = {"pid": 9, "bundle": "com.tinyspeck.slackmacgap", "name": "Slack"}
+SLACK_CALL = {"key": "com.tinyspeck.slackmacgap", "name": "Slack", "user": SLACK}
+
+
+def slack_detector(monkeypatch, rec_in_call=True):
+    rec, stops = live_recording(monkeypatch, in_call=rec_in_call)
+    answers = {"users": [SLACK], "meeting": SLACK_CALL}
+    clock = [1000.0]
+    det = lite_meetings.Detector(users=lambda: answers["users"], caller=lambda u: answers["meeting"],
+                                 prefs_get={"share_mic": True, "meeting_offer": True}.get, clock=lambda: clock[0],
+                                 away=lambda: False, meetings=meetings, start=lambda: None)
+    det.offer_calls = []
+    monkeypatch.setattr(det, "offer", lambda app, now: (det.offer_calls.append(app), meetings.call_started(app)))
+    return det, answers, clock, rec, stops
+
+
+def test_a_quiet_call_that_still_holds_the_mic_does_not_stop_the_recording(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    run(det, clock, 40)
+    answers["meeting"] = None                      # everyone is quiet: no sound, but Slack still holds the mic
+    run(det, clock, 60)
+    time.sleep(0.3)
+    assert stops == [] and not rec.get("stopping"), "stopped mid-call while Slack held the microphone"
+    assert not rec.get("call_over_at")
+
+
+def test_a_quiet_call_resuming_is_the_same_call_and_never_auto_starts_a_second_recording(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    starts = []
+    det.start = lambda: starts.append(1)
+    run(det, clock, 40)
+    answers["meeting"] = None
+    run(det, clock, 30)
+    answers["meeting"] = SLACK_CALL
+    run(det, clock, 30)
+    assert starts == [] and det.offers == [] and det.offer_calls == ["Slack"], "one offer for the whole call"
+    assert meetings.on_call().get("app") == "Slack", "the call is on again (a manual record belongs to it)"
+
+
+def test_call_end_with_the_app_gone_marks_the_recording_and_the_watch_stops_it_after_the_grace(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    meetings.call_started("zoom.us")
+    meetings.call_ended()                          # the app let go of the mic
+    assert rec.get("call_over_at")
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: None)      # the recorder cannot tell
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            return self.n > 6
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"]
+
+
+# --- audit round 2 ---------------------------------------------------------------------------------------------------------
+
+def test_watch_stops_when_the_call_was_noticed_mid_recording_and_the_recorder_hears_no_call(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)       # the recorder: no call
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5
+            self.n += 1
+            if self.n == 2:
+                meetings.call_started("Slack")       # the detector notices the call: in_call is set mid-recording
+            if self.n == 4:
+                meetings.call_ended()                # the app quits: call_over_at
+            return self.n > 14
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == ["the call ended"], "recording never stopped after the call app quit"
+
+
+def test_a_recorder_that_hears_the_call_cancels_the_call_over_mark(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=True)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: True)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 5)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    rec["call_over_at"] = time.time() - 100
+    rec["eof"] = types.SimpleNamespace(wait=lambda t, n=[0]: (n.__setitem__(0, n[0] + 1), n[0] > 3)[1])
+    meetings._watch_call(rec)
+    assert seen == [] and "call_over_at" not in rec
+
+
+def test_the_full_mint_does_not_mark_a_call_over_while_its_app_holds_the_mic(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    slack = {"key": "com.tinyspeck.slackmacgap", "name": "Slack",
+             "user": {"bundle": "com.tinyspeck.slackmacgap", "name": "Slack", "pid": 9}}
+    mint._meeting_watch_step(slack, 100.0)
+    assert mint._meeting_watch_step(None, 200.0, True) == ""
+    assert mint._meeting_watch_step(None, 220.0, True) == ""
+    assert calls == [False], "a quiet call that still holds the mic must only lose its offer"
+    mint._meeting_watch_step(None, 300.0, False)
+    assert calls == [False, True]
+
+
+def test_the_full_mints_call_over_paths_say_whether_the_app_let_go(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    mint._in_call, mint._mic_lent_to = "Slack", ""
+    mint.audio = types.SimpleNamespace()
+    mint._print = lambda text: None
+    mint._state = lambda *a, **k: None
+    mint._idle_state = lambda: "idle"
+    mint._call_over(app_gone=False)         # call sharing switched off says nothing about the app
+    mint._in_call = "Slack"
+    mint._call_over()                       # the call app stopped capturing
+    assert calls == [False, True]
+
+
+# --- audit round 3 ---------------------------------------------------------------------------------------------------------
+
+def test_a_call_noticed_mid_recording_is_quiet_from_then_not_from_the_watchers_start(monkeypatch):
+    rec, stops = live_recording(monkeypatch, in_call=False)
+    monkeypatch.setattr(meetings, "_call_active", lambda pid, state=None: False)
+    monkeypatch.setattr(meetings, "end_grace", lambda: 45)
+    seen = []
+    monkeypatch.setattr(meetings, "_stop", lambda r, reason="": seen.append(reason) or "Stopped 'x'")
+    clock = {"t": time.time()}
+    monkeypatch.setattr(meetings.time, "time", lambda: clock["t"])
+
+    class Eof:
+        n = 0
+
+        def wait(self, timeout):
+            clock["t"] += 5 if self.n else 600       # a 10 minute in-person recording first
+            self.n += 1
+            if self.n == 2:
+                meetings.call_started("Slack")
+            return self.n > 4                        # 15 s after the call was noticed: well inside the 45 s grace
+    rec["eof"] = Eof()
+    meetings._watch_call(rec)
+    assert seen == [], "an in-person recording stopped seconds after a call was noticed"
+
+
+def test_lite_with_call_sharing_off_ends_the_offer_but_does_not_mark_the_recording_over(monkeypatch):
+    det, answers, clock, rec, stops = slack_detector(monkeypatch)
+    run(det, clock, 40)
+    assert meetings.on_call()
+    det.prefs_get = {"share_mic": False}.get
+    run(det, clock, 30)
+    assert meetings.on_call() == {}, "the offer must not stay up"
+    assert not rec.get("call_over_at"), "sharing off says nothing about the app: no stop mark"
+
+
+def test_the_full_mint_ends_a_stale_offer_when_call_sharing_goes_off(monkeypatch):
+    from mint.app import session
+    calls = []
+    monkeypatch.setattr(meetings, "call_ended", lambda app_gone=True: calls.append(app_gone))
+    mint = object.__new__(session.Mint)
+    slack = {"key": "com.tinyspeck.slackmacgap", "name": "Slack",
+             "user": {"bundle": "com.tinyspeck.slackmacgap", "name": "Slack", "pid": 9}}
+    mint._meeting_watch_step(slack, 100.0)
+    mint._meeting_watch_step(None, 200.0, False, app_gone_known=False)
+    mint._meeting_watch_step(None, 220.0, False, app_gone_known=False)
+    assert calls == [False]
+
+
+# --- Dec 2026: the pill can be dragged out of the way, and "Writing notes…" can be hidden ---------------------------------
+
+def test_writing_notes_has_a_hide_button_and_hiding_it_lets_the_notes_go_on():
+    assert [i[2] for i in meeting_pill.layout({"mode": "writing"}) if i[0] == "button"] == ["hide_writing"]
+
+    class M:
+        state = {"phase": "", "view": "full", "processing": {"/a": "transcribing"}, "ready": {}, "call": {}}
+
+        def phase(self):
+            return self.state["phase"]
+
+        def recorder_view(self):
+            return self.state["view"]
+
+        def processing(self):
+            return self.state["processing"]
+
+        def last_ready(self):
+            return self.state["ready"]
+
+        def on_call(self):
+            return self.state["call"]
+
+        def last_problem(self):
+            return {}
+    m = M()
+    service = lite_meetings.Service(meetings=m, prefs_get=lambda k: False)
+    service.copilot_state = lambda: None
+    assert service.state()["mode"] == "writing"
+    service.actions()["hide_writing"]()
+    assert service.state() is None, "hidden: nothing shows while those notes are written"
+    m.state["processing"] = {"/a": "summarising", "/b": "transcribing"}
+    assert service.state()["mode"] == "writing", "another meeting's notes start: shown again"
+    service.actions()["hide_writing"]()
+    m.state.update(processing={}, ready={"folder": "/a", "title": "Sync", "at": time.time()})
+    assert service.state()["mode"] == "done", '"Notes ready" still comes after a hidden "Writing notes…"'
+
+
+def test_the_pill_goes_where_it_was_dragged_and_stays_on_screen():
+    import AppKit
+    area = AppKit.NSMakeRect(0, 0, 1440, 875)
+    size = AppKit.NSMakeSize(300, 34)
+    assert meeting_pill.placed(area, size, None) == (570.0, 835.0)                    # top centre, 6 pt down
+    frame = AppKit.NSMakeRect(100, 400, 300, 34)
+    place = meeting_pill.offset_of(area, frame)
+    assert meeting_pill.placed(area, size, place) == (100.0, 400.0)                   # back where it was dropped
+    wider = AppKit.NSMakeSize(500, 34)
+    x, _y = meeting_pill.placed(area, wider, place)
+    assert x + 250 == 250.0, "kept by its centre when the pill grows"
+    assert meeting_pill.placed(area, size, [5000, -40]) == (1140.0, 841.0), "never off the screen"
+    small = AppKit.NSMakeRect(0, 0, 800, 600)
+    assert meeting_pill.placed(small, size, place)[0] >= 0                            # another, smaller display
+
+
+def test_the_dragged_place_is_remembered_in_its_own_file(tmp_path, monkeypatch):
+    path = tmp_path / "meeting-pill.json"
+    monkeypatch.setattr(meeting_pill, "_place_file", lambda: path)
+    assert meeting_pill._load_place() == (None, None)
+    meeting_pill._save_place([-120.5, 300.0], 69734208)
+    assert meeting_pill._load_place() == ([-120.5, 300.0], 69734208)
+    path.write_text('{"place": "garbage"}')
+    assert meeting_pill._load_place() == (None, None)
+    meeting_pill._save_place([1.0, 2.0])
+    assert meeting_pill._load_place() == ([1.0, 2.0], None)
+    meeting_pill._save_place(None)                                                       # double-click: back to the top
+    assert not path.exists() and meeting_pill._load_place() == (None, None)
+
+
+def test_dragging_the_pill_body_moves_it_and_a_click_on_the_small_pill_opens_it(tmp_path, monkeypatch):
+    import AppKit
+    monkeypatch.setattr(meeting_pill, "_place_file", lambda: tmp_path / "meeting-pill.json")
+    pressed = []
+    shown = [{"mode": "recording", "view": "mini", "elapsed": 5.0}]
+    pill = meeting_pill.Pill(lambda: shown[0], {"expand": lambda: pressed.append("expand")})
+    try:
+        pill.update()
+        root = pill.panel.contentView()
+        assert isinstance(root, meeting_pill.MintMeetingPillRoot) and pill.whole_click == "expand"
+        assert not any(isinstance(v, AppKit.NSButton) for v in root.subviews()), "no button over the small pill's body"
+        where = [AppKit.NSMakePoint(500, 500)]
+        monkeypatch.setattr(meeting_pill, "_pointer", lambda: where[0])
+
+        class Event:
+            def __init__(self, clicks=1):
+                self.clicks = clicks
+
+            def clickCount(self):
+                return self.clicks
+        start = pill.panel.frame().origin
+        root.mouseDown_(Event())
+        root.mouseUp_(Event())
+        assert pressed == ["expand"], "a click on the small pill opens it"
+        root.mouseDown_(Event())
+        where[0] = AppKit.NSMakePoint(440, 380)
+        root.mouseDragged_(Event())
+        root.mouseUp_(Event())
+        assert pressed == ["expand"], "a drag is not a click"
+        moved = pill.panel.frame().origin
+        assert (round(moved.x - start.x), round(moved.y - start.y)) != (0, 0)
+        assert pill.place is not None and (tmp_path / "meeting-pill.json").exists()
+        root.mouseDown_(Event(clicks=2))
+        root.mouseUp_(Event(clicks=2))
+        assert pill.place is not None, "a double-click on the small pill opens it; it doesn't forget the spot"
+        shown[0] = {"mode": "recording", "view": "mini", "elapsed": 6.0}
+        pill.update()
+        root = pill.panel.contentView()
+        root.mouseDown_(Event())
+        root.mouseUp_(Event())                                                            # opens it...
+        shown[0] = {"mode": "recording", "view": "full", "title": "Sync", "elapsed": 6.0}
+        pill.update()
+        full = pill.panel.contentView()
+        full.mouseDown_(Event(clicks=2))                                                  # ...the 2nd press lands on the full one
+        full.mouseUp_(Event(clicks=2))
+        assert pill.place is not None, "the second press of that double-click doesn't reset the spot"
+        pill.opened_at = 0.0
+        shown[0] = {"mode": "writing"}
+        pill.update()
+        root = pill.panel.contentView()
+        assert pill.whole_click == ""
+        title = next(v for v in root.subviews() if isinstance(v, AppKit.NSTextField))
+        inside = title.frame()
+        point = AppKit.NSMakePoint(inside.origin.x + 2, inside.origin.y + inside.size.height / 2)
+        assert root.hitTest_(point) is root, "a press on the words drags the pill"
+        button = next(v for v in root.subviews() if isinstance(v, AppKit.NSButton))
+        bf = button.frame()
+        assert root.hitTest_(AppKit.NSMakePoint(bf.origin.x + bf.size.width / 2, bf.origin.y + bf.size.height / 2)) \
+            is button, "buttons still take their clicks"
+        root.mouseDown_(Event())
+        held = pill.panel.frame().origin
+        pill.place = [0.0, 6.0]
+        pill._place()
+        assert pill.panel.frame().origin == held, "no snapping back while the user holds it"
+        root.mouseUp_(Event())
+        root.mouseDown_(Event(clicks=2))                                                  # the full pill: back to the top
+        root.mouseUp_(Event(clicks=2))
+        assert pill.place is None and not (tmp_path / "meeting-pill.json").exists()
+        old_root = root
+        shown[0] = {"mode": "done", "title": "Sync"}
+        old_root.mouseDown_(Event())
+        where[0] = AppKit.NSMakePoint(where[0].x - 50, where[0].y - 40)
+        old_root.mouseDragged_(Event())
+        held = pill.panel.frame().origin
+        pill.update()                                                                     # rebuilt mid-press
+        assert pill.panel.frame().origin == held, "a redraw mid-drag doesn't make it jump"
+        where[0] = AppKit.NSMakePoint(300, 300)
+        old_root.mouseDragged_(Event())                                                   # the old body: no error
+        old_root.mouseUp_(Event())
+        assert not pill.dragging
+    finally:
+        pill._hide()
+        pill.panel.close()

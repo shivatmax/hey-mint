@@ -1,0 +1,59 @@
+{
+  "id": "video",
+  "name": "Mint Video",
+  "version": "1.0.2",
+  "api": 1,
+  "mint": "1.7.0",
+  "macos": "14.2",
+  "about": "Smaller videos that play anywhere",
+  "text": "Drop a video, pick what it is for, and press Convert. It opens almost any video: MKV, AVI, MOV, WebM and more. You see a picture of the result before you start. HandBrake's presets and much more are under All settings.",
+  "privacy": "Everything happens on your Mac. Once, when you say so, it fetches HandBrake's engine (40 MB) from HandBrake's page on GitHub and checks that it is the real one. Nothing about your videos is sent.",
+  "words": "video convert converter handbrake mkv mp4 avi mov webm h264 h265 hevc av1 smaller shrink transcode encode subtitles trim rotate crop",
+  "features": [
+    "Four simple choices, or all of HandBrake's presets",
+    "Fits a video in 10, 25 or any number of MB",
+    "See 6 seconds of the result before you start",
+    "Cut, turn, crop, add borders, clean up old videos",
+    "Pick the sound tracks and subtitles, or add your own",
+    "Many videos in a row: pause, go on, stop",
+    "Never writes over a file"
+  ],
+  "kind": "pictures",
+  "symbol": "film.stack",
+  "tint": "#E0605E",
+  "author": "Hey Mint",
+  "credits": "The engine is HandBrake (handbrake.fr), by the HandBrake Team, GPL-2.0. It is fetched from its makers and run unchanged. Mint Video is not made or endorsed by them.",
+  "needs": [],
+  "run": "MintVideo",
+  "commands": [
+    {"key": "go", "title": "Convert the videos picked in Finder"},
+    {"key": "now", "title": "Convert them at once, as the last time"},
+    {"key": "window", "title": "Open Mint Video"},
+    {"key": "engine", "title": "Remove HandBrake's engine"}
+  ],
+  "widget": [
+    {"command": "window", "title": "Open", "symbol": "film.stack"},
+    {"command": "go", "title": "Convert", "symbol": "wand.and.stars"},
+    {"command": "now", "title": "Same again", "symbol": "arrow.triangle.2.circlepath"}
+  ],
+  "settings": [
+    {"title": "Shortcuts", "note": "They work on the videos that are picked in Finder. The first time, macOS asks if Mint may look at Finder.", "rows": [
+      {"key": "keys_go", "type": "shortcut", "title": "Convert", "command": "go", "default": "ctrl+option+x"},
+      {"key": "keys_now", "type": "shortcut", "title": "Convert at once, as the last time", "command": "now", "default": ""},
+      {"key": "open", "type": "button", "title": "The window", "label": "Open", "command": "window"}
+    ]},
+    {"title": "Work", "rows": [
+      {"key": "many", "type": "choice", "title": "Videos at the same time", "hint": "One is best on most Macs: it already uses all of the processor.", "default": "1", "options": [["1", "One"], ["2", "Two"], ["3", "Three"]]},
+      {"key": "quiet", "type": "switch", "title": "Let other apps go first", "hint": "The Mac stays quick while it converts. It can take longer.", "default": true}
+    ]},
+    {"title": "Afterwards", "rows": [
+      {"key": "save", "type": "choice", "title": "Save the new video", "default": "beside", "options": [["beside", "Beside the old one"], ["movies", "In Movies"], ["downloads", "In Downloads"]]},
+      {"key": "show", "type": "switch", "title": "Show it in Finder", "default": false},
+      {"key": "trash", "type": "switch", "title": "Put the old video in the Trash", "hint": "Only after the new one was checked: as long as the old one, with all of its sound tracks and subtitles.", "default": false},
+      {"key": "sleep", "type": "switch", "title": "Then put the Mac to sleep", "hint": "It counts down first, so you can stop it.", "default": false}
+    ]},
+    {"title": "The engine", "note": "HandBrake's own program does the work. It takes about 45 MB. Without it Mint Video can't work until it is fetched again.", "rows": [
+      {"key": "remove", "type": "button", "title": "HandBrake's engine", "label": "Remove", "command": "engine"}
+    ]}
+  ]
+}

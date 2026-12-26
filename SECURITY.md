@@ -26,7 +26,8 @@ accepting someone else's voice.
 
 ## What leaves your Mac
 
-There is no Hey Mint server, no account and no analytics. Everything below goes straight from your Mac to
+There is no Hey Mint server, no account and no analytics in the app. (The website, hey-mint.pages.dev, counts
+visits with Cloudflare Web Analytics, without cookies.) Everything below goes straight from your Mac to
 the service, with **your own** keys or accounts, and only when the feature is in use. While Mint is asleep, no
 audio leaves the Mac: the wake word and the voice lock run on it.
 

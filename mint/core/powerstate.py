@@ -75,6 +75,10 @@ def _notice(asleep: bool | None = None, locked: bool | None = None, trust: float
         _state["until"] = time.monotonic() + trust
         now_away = _away(_state)
         if now_away != was:
+            if now_away:
+                _state["since"] = time.time()
+            else:
+                _state["away"] = _state.get("away", 0.0) + max(0.0, time.time() - _state.pop("since", time.time()))
             _state["gen"] += 1
             _cond.notify_all()
     if was and not now_away:
@@ -97,6 +101,14 @@ def away() -> bool:
     """The display sleeps or the screen is locked."""
     _fresh()
     return _away(_state)
+
+
+def away_time() -> float:
+    """Seconds, all together, that the display slept or the screen was locked: a question waiting for the user
+    takes the difference off its age. (Wall clock: the monotonic one stops while the Mac sleeps.)"""
+    _fresh()
+    since = _state.get("since")
+    return _state.get("away", 0.0) + (max(0.0, time.time() - since) if since else 0.0)
 
 
 def display_asleep() -> bool:

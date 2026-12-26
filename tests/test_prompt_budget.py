@@ -12,7 +12,8 @@ pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Mint's tools i
 
 try:
     from mint.app import background, session, tasks
-    from mint.core import custom, prefs
+    from mint.agents import claude_plan
+    from mint.core import custom, permit, prefs
     from mint.knowledge import conversation
     from mint.knowledge import memory as membank
     from mint.knowledge import skills as skillbook
@@ -25,7 +26,8 @@ except ImportError:
                       skillbook, tasks, tool_diet, vocab)
     from mint import memory as conversation
 
-HEAVY_BUDGET = 26_000          # characters, ~6.5k tokens: instruction + declared tools for the heaviest user
+HEAVY_BUDGET = 26_500          # characters, ~6.6k tokens (the ask was 5k-7k): instruction + declared tools for the heaviest user
+#   (26,000 before the test pinned the permissions and Claude notes: then it measured 25,834 on a Mac with Claude signed out)
 WORDS = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa ".split()
 
 
@@ -37,8 +39,10 @@ def _long(n: int, line: int = 90) -> str:
     return "\n".join(out)[:n]
 
 
-@pytest.fixture
-def heavy(monkeypatch):
+@pytest.fixture(params=[False, True], ids=["plain", "screen operator on"])
+def heavy(request, monkeypatch):
+    from mint.screen import operator as screen_operator
+    monkeypatch.setattr(screen_operator, "enabled", lambda: request.param)
     tool_diet.reset()
     tool_diet._on = True
     settings = {"about_me": _long(4000), "instructions": _long(4000),
@@ -48,6 +52,7 @@ def heavy(monkeypatch):
     monkeypatch.setattr(custom, "get", lambda: settings)
     monkeypatch.setattr(custom, "routines", lambda: {f"routine {i}": {"description": _long(120)} for i in range(40)})
     real_get = prefs.get
+    real_note = permit.prompt_note
     extra = {"about_me": _long(3000), "personality": _long(400), "speaking_style": _long(800), "user_name": "Sam"}
     monkeypatch.setattr(prefs, "get", lambda key, *a, **k: extra[key] if key in extra else real_get(key, *a, **k))
     monkeypatch.setattr(vocab, "terms", lambda: [f"Name{i}" for i in range(300)])
@@ -62,6 +67,12 @@ def heavy(monkeypatch):
     monkeypatch.setattr(app_library, "prompt_text", lambda: _long(5000))
     monkeypatch.setattr(background, "running_note", lambda: _long(400))
     monkeypatch.setattr(session, "_carry_over", _long(20_000))
+    # Nothing here may depend on this Mac: the permissions paragraph grows with every permission that is off (a lookup
+    # of the real macOS permissions: 381 characters with all on, up to 760 with all off) and Claude's hand-over note
+    # appears only while a Claude CLI is signed in. Pinned to "all on" and "Claude ready" (the heavy, normal user).
+    monkeypatch.setattr(permit, "prompt_note",
+                        lambda statuses=None: real_note(dict.fromkeys(permit._KNOWN, "allowed")))
+    monkeypatch.setattr(claude_plan, "_ready_cached", lambda: True)
     yield
     tool_diet.reset()
 
@@ -70,9 +81,11 @@ def test_the_heaviest_user_still_gets_a_small_prompt(heavy):
     config = session._live_config()
     instruction = config.system_instruction.parts[0].text
     declared = [d for t in config.tools for d in t.function_declarations or []]
-    tools_chars = len(json.dumps([d.model_dump(exclude_none=True, mode="json") for d in declared],
+    # (behavior is a switch for the server, not words the model reads.)
+    tools_chars = len(json.dumps([d.model_dump(exclude_none=True, mode="json", exclude={"behavior"}) for d in declared],
                                  ensure_ascii=False, separators=(",", ":")))
     assert "SKILL INDEX" not in instruction                  # skills are picked per request, never listed
+    print(f"instruction {len(instruction)} + tools {tools_chars} = {len(instruction) + tools_chars}")
     assert len(declared) <= 26
     assert len(instruction) + tools_chars <= HEAVY_BUDGET, (len(instruction), tools_chars)
 

@@ -2,14 +2,14 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Connectors (round 2): what works first, as compact coloured tiles; everything else behind one button.
 
-    hero                 "4 connected · 1 needs setup" and the one main action, Add a connector…
+    hero                 "4 connected · 1 needs setup" and the one main action, Add a connector
     Connected            tiles (data connectors from hub.py and the apps Mint already works with), each with a chip:
                          Ready (green) / Needs setup (orange). A tile opens its details sheet (Test, Disconnect…)
     On this Mac          installed apps Mint has not tested yet (grey chip Not tested; Test in its details)
     Make your own        the connectors made from plain words: one tile each ("3 actions · tested"); and Teach Mint an
                          app's actions (More… row: a sheet, or inline with All settings)
 
-Add a connector… opens a picker sheet: a search field over everything not connected yet (Connect / Set up / Get it /
+Add a connector opens a picker sheet: a search field over everything not connected yet (Connect / Set up / Get it /
 Use in browser), and "Find it online" for anything else (connector_popup.py: finds the official server, checks it,
 connects on Connect). The sheet keeps its search field when it is rebuilt, so typing never loses focus.
 
@@ -27,14 +27,14 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
-from mint.tools import connectors
 from mint.core import prefs
+from mint.tools import connectors
 from mint.ui import settings_art
 
 ICON = 28
 STATUS_W = 150
 BUTTONS_W = 96
-FIRST_TILES = 8                # tiles per group before the "Show all N…" row (which opens a sheet)
+FIRST_TILES = 8                # tiles per group before the "Show all N" row (which opens a sheet)
 UNTESTED_TILES = 4
 PICKER_FIRST = 40              # rows in the picker before anything is typed
 GREEN, ORANGE = (0.2, 0.7, 0.4), (1.0, 0.6, 0.2)
@@ -94,7 +94,13 @@ def facts(win) -> dict:
             failed = dict(app_library._failed_checks)
     except Exception:
         failed = {}
-    return {"snap": snap, "groups": app_library.groups(), "real": real, "failed": failed}
+    try:                                         # the Keychain answers here, off the main thread
+        from mint.tools import composio
+        composio_key = composio.has_key()
+    except Exception:
+        composio_key = False
+    return {"snap": snap, "groups": app_library.groups(), "real": real, "failed": failed,
+            "composio_key": composio_key}
 
 
 # --- words (pure) ------------------------------------------------------------------------------------------------
@@ -180,6 +186,15 @@ def _hub_names(facts: dict) -> set:
         except (KeyError, AttributeError):
             pass
     return names
+
+
+def _brief(text: str, most: int = 150) -> str:
+    """A tile's line about an app, whole (the tile grows with it). Only a long one is its first sentence, shortened at a
+    word if need be; its details have it all."""
+    words = " ".join(str(text or "").split())
+    if len(words) > most:
+        words = words.split(". ")[0]
+    return words if len(words) <= most else words[:most].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
 
 
 def _no_html(text: str) -> str:
@@ -396,7 +411,7 @@ def page(win, page, facts: dict) -> None:
 
     def hub_connect(item: dict, again: bool = False) -> None:
         from mint.tools import hub
-        say(item, "Opening your browser - sign in there and press Allow…")
+        say(item, "Opening your browser - sign in there and press Allow")
 
         def run() -> None:
             words = hub.connect(item["hub"], say=lambda w: say(item, w), again=again)
@@ -452,6 +467,8 @@ def page(win, page, facts: dict) -> None:
 
     def hub_remove(item: dict) -> None:
         """An added connector (the popup, the AI builder): signed out and its file removed."""
+        if str(item.get("hub") or "").startswith("composio_"):
+            return composio_remove(item)
         alert = AppKit.NSAlert.alloc().init()
         alert.setMessageText_(f"Remove {item['name']}?")
         alert.setInformativeText_("Its sign-in is deleted from this Mac and it leaves your connectors. You can add "
@@ -470,6 +487,25 @@ def page(win, page, facts: dict) -> None:
             state["fresh"] = True
             later(refresh)
         background(run, "hub-remove")
+
+    def composio_remove(item: dict) -> None:
+        """An app added through Composio: it leaves Mint; its sign-in stays in the user's Composio account."""
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(f"Remove {item['name']}?")
+        alert.setInformativeText_("It leaves Mint. Its sign-in stays in your Composio account - remove it there "
+                                  "if you want it gone. You can add it again any time.")
+        alert.addButtonWithTitle_("Remove")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+        say(item, "Removing…")
+
+        def run() -> None:
+            from mint.tools import composio
+            say(item, composio.remove(item["hub"]).split(": ", 1)[-1])
+            state["fresh"] = True
+            later(refresh)
+        background(run, "composio-remove")
 
     # --- the model: every connector once, with its chip and buttons (rebuilt from fresh facts in a sheet) ------
     def hub_items(f: dict) -> list:
@@ -500,7 +536,7 @@ def page(win, page, facts: dict) -> None:
                 buttons = [("Sign in", 84, lambda i=item: hub_connect(i), True)] + extra
                 chip, detail = ("Needs setup", "warn"), "Sign in again"
             elif st == "setup":
-                buttons = [("Set up…", 92, lambda i=item: hub_setup_form(i), True)] + extra
+                buttons = [("Set up", 92, lambda i=item: hub_setup_form(i), True)] + extra
                 chip, detail = None, "One-time setup"
             else:
                 buttons = [("Connect", 92, lambda i=item: hub_connect(i), True)] + extra
@@ -508,7 +544,7 @@ def page(win, page, facts: dict) -> None:
                 if added and (entry.get("state") or {}).get("last_error"):
                     item["what"] = "Last try: " + _no_html(entry["state"]["last_error"])
             item.update(buttons=buttons, chip=chip, detail=detail,
-                        sub=(item["what"] or "").split(". ")[0][:70], tone=chip[1] if chip else None)
+                        sub=_brief(item["what"]), tone=chip[1] if chip else None)
             out.append(item)
         return out
 
@@ -516,12 +552,12 @@ def page(win, page, facts: dict) -> None:
         item = dict(row_, kind_="app", failed=failed.get(row_.get("id"), ""))
         item["chip"] = _chip_for_app(item, failed)
         item["tone"] = item["chip"][1] if item["chip"] else None
-        item["sub"] = (item.get("what") or "")[:70]
+        item["sub"] = _brief(item.get("what"))
         state_ = item.get("state")
         if state_ == "connected":
             item["buttons"] = [("Test", 64, lambda i=item: check(i))]
         elif state_ == "get":
-            item["buttons"] = [("Get it…", 84, lambda i=item: connect(i), True)]
+            item["buttons"] = [("Get it", 84, lambda i=item: connect(i), True)]
             if item.get("browser_ok"):
                 item["buttons"].insert(0, ("Use in browser", 124, lambda i=item: in_browser(i)))
         elif state_ == "web":
@@ -529,7 +565,7 @@ def page(win, page, facts: dict) -> None:
         elif _own_check_only(item):
             item["buttons"] = [("Test", 76, lambda i=item: connect(i), True)]
         else:
-            item["buttons"] = [(f"{item.get('button') or 'Set up'}…", 100, lambda i=item: connect(i), True)]
+            item["buttons"] = [(item.get("button") or "Set up", 100, lambda i=item: connect(i), True)]
             if kind == "untested":
                 item["buttons"].insert(0, ("Test", 64, lambda i=item: check(i)))
         item["detail"] = (item.get("detail") or "Ready") if state_ == "connected" else (
@@ -551,7 +587,7 @@ def page(win, page, facts: dict) -> None:
                 f"{n} · not tested", "off")
             what = str(c.get("enables") or "").strip()
             item = dict(c, kind_="custom", state="setup" if failed else "connected", chip=chip, tone=chip[1],
-                        sub=(what.split(". ")[0] or "Made from plain words")[:80],
+                        sub=_brief(what) or "Made from plain words",
                         what=what + (f"  Actions: {', '.join(acts[:6])}." if acts else ""),
                         detail=chip[0],
                         buttons=[("Test", 64, lambda i=c: test_custom(i)), ("Remove", 84,
@@ -611,7 +647,7 @@ def page(win, page, facts: dict) -> None:
                 "on_click": lambda t, k=item["id"]: open_details(k), "tooltip": _explain(item)}
 
     def tile_grid(w, p, items: list, title: str, limit: int = FIRST_TILES, cols: int = 2) -> None:
-        """The first `limit` tiles in the open card, then one row - Show all N… - that opens every tile in a sheet."""
+        """The first `limit` tiles in the open card, then one row - Show all N - that opens every tile in a sheet."""
         w._tiles(p, [tile(i) for i in items[:limit]], cols=cols)
         if len(items) <= limit:
             return
@@ -627,7 +663,7 @@ def page(win, page, facts: dict) -> None:
                 sheet_page.end()
             settings_sheets.open_sheet(win, f"{title} ({len(items)})", fill)
         names = ", ".join(str(r.get("name") or "") for r in rest[:5]) + ("…" if len(rest) > 5 else "")
-        w._row_buttons(p, f"{len(rest)} more", [(f"Show all {len(items)}…", 120, show_all)], hint=names)
+        w._row_buttons(p, f"{len(rest)} more", [(f"Show all {len(items)}", 120, show_all)], hint=names)
 
     def open_details(item_id: str) -> None:
         from mint.ui import settings_sheets
@@ -648,10 +684,9 @@ def page(win, page, facts: dict) -> None:
         settings_sheets.open_sheet(win, first["name"], fill)
 
     def open_picker() -> None:
-        """Add a connector…: everything not connected yet, with a search field (kept when the sheet is rebuilt, so
+        """Add a connector: everything not connected yet, with a search field (kept when the sheet is rebuilt, so
         typing never loses focus), and Find it online for anything else."""
-        from mint.ui import connector_popup
-        from mint.ui import settings_sheets
+        from mint.ui import connector_popup, settings_sheets
         pk = {"q": "", "field": None, "sheet": None}
         state["picker"] = pk
 
@@ -683,7 +718,7 @@ def page(win, page, facts: dict) -> None:
             state["sheet"] = pk["sheet"] = sheet
             got = sheet._facts("connectors")
             current_model = build_model(got[1]) if got and got[0] else model
-            sheet.extra_buttons = [("Add by link…", by_link), ("Browse all apps…", lambda: library())]
+            sheet.extra_buttons = [("Add by link", by_link), ("Browse all apps", lambda: library())]
             p.section()
             card, top, x, h = p.row("", height=52, control_w=p.width - 32)
             field = pk["field"]
@@ -709,7 +744,7 @@ def page(win, page, facts: dict) -> None:
                 p.text(f"{len(hits) - len(shown)} more - type to search them.", size=11, alpha=0.6)
             p.end()
             p.section()
-            sheet._row_buttons(p, "Not in the list?", [("Find it online…", 140, find_online, True)],
+            sheet._row_buttons(p, "Not in the list?", [("Find it online", 140, find_online, True)],
                                hint=f"Any app or service - “Zepto”, “Swiggy”, a link. {name} finds its official "
                                     "connector and checks it works before anything is connected.")
             p.end()
@@ -726,7 +761,7 @@ def page(win, page, facts: dict) -> None:
         title = "Nothing connected yet"
         words = f"Add Gmail, Slack, Notion… {name} checks each one works before it is connected."
     win._hero(page, title, words, PAGE_TINTS["connectors"], "puzzlepiece.extension.fill",
-              buttons=[("Add a connector…", 170, open_picker, True)])
+              buttons=[("Add a connector", 170, open_picker, True)])
     page.end()
 
     if connected:
@@ -739,6 +774,50 @@ def page(win, page, facts: dict) -> None:
         page.section("On this Mac", icon=("desktopcomputer", (0.2, 0.6, 1.0)))
         tile_grid(win, page, untested, "On this Mac")
         page.end("Installed apps Mint can use. Grey means not tested yet: open one and press Test.")
+
+    # --- Composio (optional): the user's own key; the apps added through it are tiles in Connected ---
+    def composio_said(words: str) -> None:
+        state["composio_msg"] = words
+        state["fresh"] = True
+        later(refresh)
+
+    def composio_key() -> None:
+        from mint.ui import composio_setup
+        composio_setup.show_key(after=composio_said)
+
+    def composio_add() -> None:
+        from mint.ui import composio_setup
+        composio_setup.ask_app(after=composio_said)
+
+    def composio_forget() -> None:
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_("Stop using Composio?")
+        alert.setInformativeText_("Your Composio key is deleted from this Mac and the apps added through it leave "
+                                  "Mint. Their sign-ins stay in your Composio account.")
+        alert.addButtonWithTitle_("Remove key")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+
+        def run() -> None:
+            from mint.tools import composio
+            composio_said(composio.forget_key().split(": ", 1)[-1])
+        background(run, "composio-forget")
+
+    from mint.tools import composio as _composio
+    page.section("Composio (optional)", icon=("cloud.fill", (0.45, 0.45, 0.95)))
+    page.text(f"Reach apps {name} has no connection of its own for - Jira, HubSpot, Salesforce, Microsoft Teams, "
+              f"ClickUp… - through Composio, with your own Composio account. {_composio.CLOUD_NOTE} Mail, "
+              "Calendar, Notes, Reminders, Messages and Finder always stay on your Mac. Each app is added only "
+              "after a test read works.", size=12, alpha=0.7)
+    if facts.get("composio_key"):
+        win._row_buttons(page, "Your Composio key is saved",
+                         [("Add an app", 120, composio_add, True), ("Remove key", 110, composio_forget)],
+                         hint=state.get("composio_msg") or "Added apps appear under Connected.")
+    else:
+        win._row_buttons(page, "Not set up", [("Add your key", 130, composio_key, True)],
+                         hint=state.get("composio_msg") or "Nothing is sent to Composio until you add a key.")
+    page.end()
 
     deep_refresh()
     views = {"field": None, "status": None}
@@ -834,5 +913,5 @@ def page(win, page, facts: dict) -> None:
         teach_rows(page)
     else:
         win._more(page, "Teach Mint an app's actions", teach_rows,
-                  f"Name an app on this Mac and {name} plans actions for it, for you to check.", "Open…")
+                  f"Name an app on this Mac and {name} plans actions for it, for you to check.", "Open")
     page.end()

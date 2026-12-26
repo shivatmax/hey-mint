@@ -23,7 +23,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qsl
 
 from mint.core import config
 
@@ -296,13 +296,27 @@ def _q(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# Query values that say how you got somewhere, not what the page is.
+_TRACKING = re.compile(r"^(utm_\w+|authuser|fbclid|gclid|si|feature)$")
+
+
+def _asks_for(query: str) -> set:
+    return {(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if not _TRACKING.match(k)}
+
+
 def _same_page(a: str, b: str) -> bool:
+    """Is the tab at `a` already showing the wanted address `b`? Same site and path, and everything b asks for in
+    its query and #part is there: another video, search or mail view is another page."""
     pa, pb = urlparse(a), urlparse(b)
     host_a, host_b = pa.netloc.lower().removeprefix("www."), pb.netloc.lower().removeprefix("www.")
     if host_a != host_b:
         return False
     path_a, path_b = pa.path.rstrip("/") or "/", pb.path.rstrip("/") or "/"
-    return path_a == path_b or (path_a in {"/", "/home"} and path_b in {"/", "/home"})
+    if not (path_a == path_b or (path_a in {"/", "/home"} and path_b in {"/", "/home"})):
+        return False
+    if pb.fragment and pa.fragment.rstrip("/") != pb.fragment.rstrip("/"):
+        return False
+    return _asks_for(pb.query) <= _asks_for(pa.query)
 
 
 def _is_blank(url: str) -> bool:
@@ -331,7 +345,9 @@ def open_in(url: str, bundle: str, why: str = "") -> str:
             ok, _ = _osascript(script, 6)
             if ok:
                 _front(app)
-                return f"Switched to your already-open {name} tab '{same['title'][:60]}' - reused it{reason}."
+                from mint.core import untrusted
+                return (f"Switched to your already-open {name} tab - reused it{reason}. Its title:\n"
+                        + untrusted.wrap("tab_title", same["title"][:60]))
         blank = next((t for t in tabs if t["window"] == 1 and t["active"] and _is_blank(t["url"])), None)
         if family == "chrome" and blank is not None:
             # A fresh window's empty New Tab takes the page instead of leaving a blank tab beside it.

@@ -6,16 +6,17 @@
     keep_awake      "keep the Mac awake for 2 hours", "stay awake", "you can sleep now"
     focus           "turn on Do Not Disturb", "focus off"
     window          "put this window on the left half", "Chrome left, Slack right", "maximise",
-                    "full screen", "centre it", "move it to the other display"
+                    "full screen", "centre it", "move it to the other display",
+                    "put all my Chrome windows side by side", "tidy up all the windows"
     music           "play the last music", "resume my music"
     night_shift     "night shift on"
     wifi            "turn Wi-Fi off"
     show            "show the desktop", "mission control", "hide the other apps"
     settings        "open the Bluetooth settings"
+    and the quick switches of mint.tools.switches: "show hidden files", "hide the Dock", "hide the desktop icons"...
 
 Brightness uses DisplayServices (the built-in display); keep-awake is `caffeinate`;
-windows go through Rectangle when it is installed (its URL actions) and otherwise are
-placed by Mint itself through Accessibility. Do Not Disturb runs two shortcuts, "Mint
+windows are placed by mint.tools.windows (through Accessibility). Do Not Disturb runs two shortcuts, "Mint
 Focus On" and "Mint Focus Off" (one 'Set Focus' action each): macOS has no command for
 Focus, so the first time Mint builds and signs them and the user adds each with one click.
 """
@@ -31,19 +32,6 @@ import time
 log = logging.getLogger("mint.tools.mac")
 
 _caffeinate: dict = {"proc": None, "until": 0.0}
-LAYOUTS = {
-    # name -> Rectangle action, and (x, y, w, h) as fractions of the screen's visible area
-    "left_half": ("left-half", (0, 0, .5, 1)), "right_half": ("right-half", (.5, 0, .5, 1)),
-    "top_half": ("top-half", (0, 0, 1, .5)), "bottom_half": ("bottom-half", (0, .5, 1, .5)),
-    "top_left": ("top-left", (0, 0, .5, .5)), "top_right": ("top-right", (.5, 0, .5, .5)),
-    "bottom_left": ("bottom-left", (0, .5, .5, .5)), "bottom_right": ("bottom-right", (.5, .5, .5, .5)),
-    "left_third": ("first-third", (0, 0, 1 / 3, 1)), "center_third": ("center-third", (1 / 3, 0, 1 / 3, 1)),
-    "right_third": ("last-third", (2 / 3, 0, 1 / 3, 1)), "left_two_thirds": ("first-two-thirds", (0, 0, 2 / 3, 1)),
-    "right_two_thirds": ("last-two-thirds", (1 / 3, 0, 2 / 3, 1)),
-    "maximize": ("maximize", (0, 0, 1, 1)), "almost_maximize": ("almost-maximize", (.05, .05, .9, .9)),
-    "center": ("center", None), "restore": ("restore", None), "next_display": ("next-display", None),
-    "previous_display": ("previous-display", None), "larger": ("larger", None), "smaller": ("smaller", None),
-}
 SETTINGS = {
     "displays": "com.apple.Displays-Settings.extension", "sound": "com.apple.Sound-Settings.extension",
     "wifi": "com.apple.wifi-settings-extension", "bluetooth": "com.apple.BluetoothSettings",
@@ -124,6 +112,12 @@ def keep_awake(state: str = "on", minutes: float = 0) -> str:
     return said
 
 
+def awake_left() -> float | None:
+    """Minutes keep-awake still runs; 0 = until told otherwise; None = it is off."""
+    now = _awake()
+    return float(now["minutes"]) if now["state"] == "on" else None
+
+
 def _keep_awake(state: str = "on", minutes: float = 0) -> str:
     proc = _caffeinate["proc"]
     running = proc is not None and proc.poll() is None
@@ -140,7 +134,8 @@ def _keep_awake(state: str = "on", minutes: float = 0) -> str:
         return "Keeping the Mac awake" + (f" for another {int(left // 60)} min." if _caffeinate["until"] else " until told otherwise.")
     if running:
         proc.terminate()
-    command = ["caffeinate", "-d", "-i", "-s"]
+    # -w: it ends with Mint. Without it, it outlived a Mint that quit, and nothing could switch it off any more.
+    command = ["caffeinate", "-d", "-i", "-s", "-w", str(os.getpid())]
     if minutes and float(minutes) > 0:
         command += ["-t", str(int(float(minutes) * 60))]
         _caffeinate["until"] = time.time() + float(minutes) * 60
@@ -155,6 +150,19 @@ def _keep_awake(state: str = "on", minutes: float = 0) -> str:
 # --- Focus / Do Not Disturb ---------------------------------------------------------------
 
 FOCUS_SHORTCUTS = {"on": "Mint Focus On", "off": "Mint Focus Off"}
+_focus_set: dict = {"on": None}         # what Mint last set it to, for when macOS doesn't say
+
+
+def focus_now() -> bool | None:
+    """Whether a Focus is on. macOS keeps that in a file only apps with Full Disk Access may read; without it, what
+    Mint itself last set (None = it hasn't)."""
+    import json
+    from pathlib import Path
+    try:
+        found = json.loads((Path.home() / "Library/DoNotDisturb/DB/Assertions.json").read_text())
+        return any(entry.get("storeAssertionRecords") for entry in found.get("data") or [])
+    except (OSError, ValueError, AttributeError):
+        return _focus_set["on"]
 
 
 def _shortcuts() -> set[str]:
@@ -219,20 +227,18 @@ def focus(state: str = "on") -> str:
     done = subprocess.run(["shortcuts", "run", FOCUS_SHORTCUTS[want]], capture_output=True, text=True, timeout=30)
     if done.returncode != 0:
         return f"FAILED: the shortcut '{FOCUS_SHORTCUTS[want]}' did not run: {(done.stderr or '').strip()[:200]}"
-    from mint.tools import undo      # macOS doesn't say what it was before: the way back is the opposite
+    _focus_set["on"] = want == "on"
+    from mint.tools import undo  # macOS doesn't say what it was before: the way back is the opposite
     undo.record("focus", f"Do Not Disturb {want}", {"kind": "focus", "state": "off" if want == "on" else "on"})
     return f"Do Not Disturb is {want}."
 
 
 # --- Windows -------------------------------------------------------------------------------
 
-def _rectangle() -> bool:
-    return os.path.isdir("/Applications/Rectangle.app")
-
-
 def _activate(app: str) -> str:
     """Bring `app` to the front. -> its real name, or '' if not running."""
     import AppKit
+
     from mint.tools import appfinder
     name, _ = appfinder.resolve(app) if app else ("", None)
     wanted = (name or app).lower()
@@ -243,27 +249,6 @@ def _activate(app: str) -> str:
             time.sleep(0.35)
             return title
     return ""
-
-
-def _place_ax(fractions) -> bool:
-    """Place the front window without Rectangle: Accessibility position and size."""
-    import AppKit
-    import ApplicationServices as AX
-    import Quartz
-    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-    element = AX.AXUIElementCreateApplication(front.processIdentifier())
-    err, window = AX.AXUIElementCopyAttributeValue(element, "AXFocusedWindow", None)
-    if err != 0 or window is None:
-        return False
-    screen = AppKit.NSScreen.mainScreen()
-    full, visible = screen.frame(), screen.visibleFrame()
-    top = full.size.height - (visible.origin.y + visible.size.height)      # flip to top-left origin
-    fx, fy, fw, fh = fractions
-    x, y = visible.origin.x + fx * visible.size.width, top + fy * visible.size.height
-    w, h = fw * visible.size.width, fh * visible.size.height
-    AX.AXUIElementSetAttributeValue(window, "AXPosition", AX.AXValueCreate(AX.kAXValueCGPointType, Quartz.CGPoint(x, y)))
-    AX.AXUIElementSetAttributeValue(window, "AXSize", AX.AXValueCreate(AX.kAXValueCGSizeType, Quartz.CGSize(w, h)))
-    return True
 
 
 def _fullscreen() -> str:
@@ -283,10 +268,12 @@ def _fullscreen() -> str:
 
 
 def window(layout: str, app: str = "", app2: str = "") -> str:
+    """A layout of mint.tools.windows for the front window (or `app`'s, or all of them), full screen, or two apps side by side."""
+    from mint.tools import windows
     layout = str(layout or "").strip().lower().replace(" ", "_").replace("-", "_")
-    layout = {"left": "left_half", "right": "right_half", "top": "top_half", "bottom": "bottom_half",
-              "max": "maximize", "maximise": "maximize", "full": "maximize", "centre": "center",
-              "side_by_side": "split", "split_screen": "split", "other_display": "next_display"}.get(layout, layout)
+    layout = {"side_by_side": "split", "split_screen": "split"}.get(layout, layout)
+    if layout == "split" and app and not app2:
+        layout = "app_columns"                       # "my Chrome windows side by side"
     if app2 or layout == "split":
         if not (app and app2):
             return "FAILED: side by side needs two apps (app and app2)."
@@ -294,35 +281,25 @@ def window(layout: str, app: str = "", app2: str = "") -> str:
         with undo.together("window", f"{app} left and {app2} right"):
             first = window("left_half", app)
             second = window("right_half", app2)
+        if first.startswith("FAILED") != second.startswith("FAILED"):       # what went wrong comes first
+            return " ".join(sorted((first, second), key=lambda said: not said.startswith("FAILED")))
         return f"{first} {second}"
     if layout in ("fullscreen", "full_screen", "native_fullscreen"):
         if app and not _activate(app):
             return f"FAILED: {app} is not running."
         return _fullscreen()
-    if layout not in LAYOUTS:
-        return f"FAILED: unknown layout '{layout}'. Layouts: {', '.join(LAYOUTS)}, fullscreen, split."
+    key = windows.named(layout)
+    if not key:
+        return f"FAILED: unknown layout '{layout}'. Layouts: {', '.join(windows.BY_KEY)}, fullscreen, split."
     name = ""
-    if app:
+    if app and not key.startswith("all_"):
         name = _activate(app)
         if not name:
             return f"FAILED: {app} is not running (open_app it first)."
-    action, fractions = LAYOUTS[layout]
-    before = window_place()
-    if _rectangle():
-        subprocess.run(["open", "-g", f"rectangle://execute-action?name={action}"], check=False)
-        time.sleep(0.3)
-        how = "Rectangle"
-    elif fractions is not None and _place_ax(fractions):
-        how = "Accessibility"
-    else:
-        return f"FAILED: '{layout}' needs Rectangle (not installed)."
-    import AppKit
-    front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-    __import__("mint.ui.window_glow", fromlist=["glow"]).glow(seconds=2.5)   # the window just placed glows
-    if before:
-        from mint.tools import undo
-        undo.record("window", f"{before['app']} window → {layout.replace('_', ' ')}", before)
-    return f"{name or (front.localizedName() if front else 'The window')} → {layout.replace('_', ' ')} ({how})."
+    said = windows.do(key, name, cycle=False)            # (said by name: that place, however often)
+    if not said.startswith("FAILED") and not windows.many(key):
+        __import__("mint.ui.window_glow", fromlist=["glow"]).glow(seconds=2.5)   # the window just placed glows
+    return said
 
 
 def _ax_window(app_name: str = "", title: str = ""):
@@ -370,6 +347,17 @@ def put_window(spec: dict):
     """Move a window back to a saved place (undo); -> (what happened, the place it left, for redo)."""
     import ApplicationServices as AX
     import Quartz
+
+    from mint.tools import windows
+    if spec.get("wid"):                          # which window, not only what it was called (two can share a name)
+        found = windows._mac.by_id(int(spec.get("pid") or 0), int(spec["wid"]))
+        if found is None:
+            return f"FAILED: that {spec.get('app') or ''} window isn't open here any more.".replace("  ", " ")
+        now = windows._step(found, found.frame)
+        target = (spec["x"], spec["y"], spec["w"], spec["h"])
+        if windows.near(windows._mac.put(found, target), found.frame, 1) and not windows.near(target, found.frame):
+            return f"FAILED: {spec.get('app') or 'the app'} didn't let Mint move its window."
+        return f"{spec.get('app')} window back where it was.", now
     app, window = _ax_window(spec.get("app", ""), spec.get("title", ""))
     if window is None:
         return f"FAILED: {spec.get('app') or 'that'} window isn't open any more."
@@ -447,7 +435,11 @@ def wifi(state: str = "on") -> str:
         return out.strip() or "Unknown."
     on = str(state).lower() not in ("off", "disable", "false")
     was = subprocess.run(["networksetup", "-getairportpower", device], capture_output=True, text=True).stdout
-    subprocess.run(["networksetup", "-setairportpower", device, "on" if on else "off"], check=False)
+    set_it = subprocess.run(["networksetup", "-setairportpower", device, "on" if on else "off"],
+                            capture_output=True, text=True, check=False)
+    if set_it.returncode != 0:
+        why = (set_it.stderr or set_it.stdout or "").strip()[:160]
+        return f"FAILED: Wi-Fi could not be turned {'on' if on else 'off'}. {why}".strip()
     if was.strip().endswith(("On", "Off")) and was.strip().endswith("On") != on:
         from mint.tools import undo
         undo.record("wifi", f"Wi-Fi {'on' if on else 'off'}", {"kind": "wifi", "on": not on})
@@ -488,7 +480,12 @@ def settings(pane: str) -> str:
 
 # --- The tool ------------------------------------------------------------------------------
 
-PROMPT = """Volume and mute: set_volume / system_action; the other Mac switches and window layouts: mac."""
+PROMPT = """The Mac's volume and mute: set_volume / system_action (one app's own: mac mint_app, Mint Sound); the other Mac switches and window layouts: mac."""
+
+
+# The controls that mint.tools.switches does (it has the rest too, for the notch's Switches tab).
+QUICK = ("hidden_files", "file_extensions", "dock", "menu_bar", "desktop_icons", "widgets", "stage_manager",
+         "true_tone", "natural_scroll", "screen_saver")
 
 
 def declarations():
@@ -499,20 +496,26 @@ def declarations():
         description=("The Mac's own switches: brightness (up/down/0-100), keep_awake (on with minutes, off, status), "
                      "focus (Do Not Disturb on/off), window (layout of the front window or of `app`: left_half, "
                      "right_half, top_half, bottom_half, top_left/top_right/bottom_left/bottom_right, left_third, "
-                     "center_third, right_third, left_two_thirds, right_two_thirds, maximize, almost_maximize, "
-                     "center, restore, fullscreen, next_display, larger, smaller; split = `app` left and `app2` "
-                     "right), music (resume/pause/next/previous in Spotify or Music), night_shift (on/off), wifi "
+                     "center_third, right_third, left_two_thirds, right_two_thirds, first_fourth...last_fourth, "
+                     "maximize, almost_maximize, center, restore, fullscreen, next_display, larger, smaller; split = "
+                     "`app` left and `app2` right; ALL windows of `app`: app_grid, app_columns (side by side), app_rows, "
+                     "app_main (a big one and the rest), app_stack; every app's: all_grid, all_columns, all_stack), music (resume/pause/next/previous in Spotify or Music), night_shift (on/off), wifi "
                      "(on/off/status), show (desktop, mission_control, launchpad, hide_others, minimize), settings "
-                     "(open a System Settings page: displays, sound, wifi, bluetooth, battery, notifications, focus, "
-                     "privacy, keyboard, trackpad, general, appearance, wallpaper, network, storage...)."),
+                     "(open a macOS System Settings page, never for Mint's own settings (set_preference): displays, sound, wifi, bluetooth, battery, notifications, focus, "
+                     "privacy, keyboard, trackpad, general, appearance, wallpaper, network, storage...); on/off/status: "
+                     "hidden_files (in Finder), file_extensions, dock and menu_bar (on = auto-hide), desktop_icons and "
+                     "widgets (macOS's own on the desktop; off = hidden), stage_manager, true_tone, natural_scroll; screen_saver; mint_app: Mint's add-on apps such as Mint "
+                     "Peek, Mint Widgets, Mint Windows, Mint Switches (`app`; value: list, install, remove, on, off, or something it can do, "
+                     "such as hide, show, front or gallery (add one) for Mint Widgets, or for Mint Sound one app's own volume: set Spotify 30, "
+                     "mute Chrome, Zoom louder; your own voice: Mint 60)."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "control": types.Schema(type=S, enum=["brightness", "keep_awake", "focus", "window", "music",
-                                                  "night_shift", "wifi", "show", "settings"]),
+                                                  "night_shift", "wifi", "show", "settings", "mint_app", *QUICK]),
             "value": types.Schema(type=S, description="brightness: up/down/number; keep_awake/focus/night_shift/"
                                                       "wifi: on/off/status; window: the layout; music: resume/"
                                                       "pause/next/previous; show: what; settings: the page"),
             "minutes": types.Schema(type=types.Type.NUMBER, description="keep_awake: how long (0 = until told)"),
-            "app": types.Schema(type=S, description="window: which app's window (default the front one)"),
+            "app": types.Schema(type=S, description="window: which app's window (default the front one); widgets: macOS, if the user says macOS's or Apple's own"),
             "app2": types.Schema(type=S, description="window split: the app for the right side")},
             required=["control"]))]
 
@@ -539,6 +542,17 @@ def tool(args: dict) -> str:
             return show(value)
         if control == "settings":
             return settings(value)
+        if control == "mint_app":
+            from mint.tools import mint_apps
+            return mint_apps.control(value or "list", str(args.get("app") or ""))
+        if control == "widgets":                 # "hide the widgets": Mint's, when they are on the desktop; else macOS's own
+            from mint.tools import mint_apps, switches
+            ours, want = mint_apps.get("widgets"), switches.meaning(control, value)
+            if ours is not None and mint_apps.is_on("widgets") and "mac" not in str(args.get("app") or "").lower() and want in (True, False, "toggle"):
+                return mint_apps.control("toggle" if want == "toggle" else "show" if want else "hide", "widgets")
+        if control in QUICK:
+            from mint.tools import switches
+            return switches.control(control, value)
     except Exception as error:
         log.exception("mac %s failed", control)
         return f"FAILED: {control}: {error}"

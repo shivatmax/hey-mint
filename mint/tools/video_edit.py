@@ -41,6 +41,8 @@ import threading
 import time
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.video_edit")
 
 HOME = Path.home()
@@ -57,7 +59,7 @@ RATIOS = {"9:16": (9, 16), "16:9": (16, 9), "1:1": (1, 1), "4:5": (4, 5), "5:4":
 AUDIO_FORMATS = {"mp3", "m4a", "wav"}
 
 _lock = threading.Lock()
-_jobs: dict[str, dict] = {}
+_jobs: dict[str, dict] = nudge.NudgeDict()
 _reserved: set[str] = set()
 
 
@@ -1232,7 +1234,8 @@ def _output_path(info: dict, edit: dict, name: str) -> Path:
     candidate = folder / f"{stem}{ext}"
     n = 2
     with _lock:
-        while candidate.exists() or str(candidate) in _reserved or candidate.resolve() == source.resolve():
+        while (candidate.exists() or str(candidate) in _reserved or candidate.resolve() == source.resolve()
+               or (edit.get("captions") and candidate.with_suffix(".srt").exists())):   # captions go beside it
             candidate = folder / f"{stem} {n}{ext}" if name else folder / f"{stem[:-1]} {n}){ext}"
             n += 1
         _reserved.add(str(candidate))
@@ -1397,8 +1400,9 @@ def edit_video(args: dict) -> str:
             _jobs.pop(key, None)
             late = state.get("late")
         if late:
-            _notify("(Mint's video editor, not the user.) The video edit finished:\n" + state["result"]
-                    + "\nTell the user in a sentence or two.")
+            from mint.app.pending_work import report
+            _notify(report("(Mint's video editor, not the user.) The video edit finished:\n" + state["result"]
+                           + "\nTell the user in a sentence or two.", state["result"]))
 
     thread = threading.Thread(target=run, daemon=True, name="edit-video")
     with _lock:

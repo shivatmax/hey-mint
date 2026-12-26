@@ -17,7 +17,7 @@ except ImportError:
 
 AppKit = pytest.importorskip("AppKit")
 
-PAGES = ("general", "voice", "speaking", "looks", "shortcuts", "files", "accounts", "storage", "meetings", "help",
+PAGES = ("general", "notch", "voice", "speaking", "looks", "shortcuts", "files", "accounts", "storage", "meetings", "help",
          "brain", "usage")
 
 
@@ -127,7 +127,7 @@ def _sheets(monkeypatch):
 
 
 def test_more_pages_are_in_the_essentials_switch():
-    for key in ("general", "voice", "speaking", "looks", "shortcuts", "files", "accounts", "meetings", "help"):
+    for key in ("general", "notch", "voice", "speaking", "looks", "shortcuts", "files", "accounts", "meetings", "help"):
         assert key in settings_window.ADVANCED_PAGES
 
 
@@ -160,22 +160,73 @@ def test_more_rows_are_inline_with_all_settings():
     assert "Ask before deleting or changing" in words and "Visible in screen sharing" in words
     assert "More behaviour options" not in words
     looks = _texts(_built(_window(), "looks").doc)
-    assert "Face on the orb" in looks and "Words in the notch" in looks and "Hear them" in looks
+    assert "Face on the orb" in looks and "Hear them" in looks
     assert "Face and animation" not in looks
+    prefs.set("notch_mode", True)
+    assert "Words in the notch" in _texts(_built(_window(), "notch").doc)
 
 
 def test_looks_groups_view_and_sounds():
     words = _texts(_built(_window(), "looks").doc)
     assert "View" in words and "Sounds" in words and "Little sounds" in words and "Volume" in words
-    for more in ("More view options", "Face and animation", "Notch parts", "Which sounds"):
+    for more in ("More view options", "Face and animation", "Which sounds"):
         assert more in words
     for rare in ("Face on the orb", "Words in the notch", "Hear them", "Expressions during conversation"):
         assert rare not in words
-    assert "Open the full notch after" not in words                # only in notch mode
+    assert "Customize your notch" not in words                     # only in notch mode
     prefs.set("notch_mode", True)
-    assert "Open the full notch after" not in _texts(_built(_window(), "looks").doc)      # behind More view options
+    words = _texts(_built(_window(), "looks").doc)
+    assert words.index("View") + 1 == words.index("Customize your notch") < words.index("Where Mint lives")     # the first row
+
+
+def test_the_notch_has_its_own_page_near_the_top_of_the_sidebar(monkeypatch):
+    """The user, 26 Dec: customizing the notch is a main feature, and it was hard to find."""
+    assert settings_window.SIDE_ROWS[:2] == ("general", "notch") and settings_window.page_title("notch") == "Customize notch"
+    prefs.set("notch_mode", True)
+    opened = []
+    monkeypatch.setattr(settings_window.SettingsWindow, "_customize_notch", lambda self: opened.append(1))
+    win = _window()
+    page = _built(win, "notch")
+    words = _texts(page.doc)
+    assert words[0] == "Boards and widgets"
+    _press(win, next(b for b in _buttons(page.doc) if _plain(b.title()) == "Customize"))
+    assert opened == [1]
+    for here in ("The open notch shows", "Beside Mint on Home", "File shelf", "Actions for a dragged file", "Fold it after you move away"):
+        assert here in words, here
+    assert settings_window.search("customize notch")[0][0] == "notch" and settings_window.page_for("your notch") == "notch"
+    from mint.core import own_settings
     prefs.set("settings_advanced", True)
-    assert "Open the full notch after" in _texts(_built(_window(), "looks").doc)
+    words = _texts(_built(_window(), "notch").doc)
+    for one in own_settings.SWITCHES:                              # where Mint says a setting is, it is
+        if one.page == "notch" and one.key not in ("notch_windows", "notch_switches"):     # (only with those Mint apps)
+            assert one.title in words, one.title
+
+
+def test_what_the_notch_page_has_is_found_by_searching():
+    for mode in (True, False):
+        prefs.set("notch_mode", mode)
+        for query in ("battery", "file shelf", "fold", "hover", "playful", "little mint", "airdrop"):
+            assert "notch" in [page for page, _, _ in settings_window.search(query)], (mode, query)
+
+
+def test_layouts_are_offered_only_where_they_can_be_chosen(monkeypatch):
+    prefs.set("notch_mode", True)
+    monkeypatch.setattr(settings_window.parts, "has", lambda key: True)
+    assert "Layouts for a dragged window" in _texts(_built(_window(), "notch").doc)
+    prefs.set("assistant_on", False)
+    assert "Layouts for a dragged window" not in _texts(_built(_window(), "notch").doc)
+
+
+def test_the_notch_page_offers_to_move_mint_there():
+    prefs.set("notch_mode", False)
+    win = _window()
+    page = _built(win, "notch")
+    words = _texts(page.doc)
+    assert "Mint isn't in the notch" in words and "Boards and widgets" not in words
+    for row in ("Beside Mint on Home", "File shelf", "Fold it after you move away"):         # still there to change, as search and the voice say
+        assert row in words, row
+    _press(win, next(b for b in _buttons(page.doc) if _plain(b.title()) == "Move it there"))
+    assert prefs.get("notch_mode") is True
 
 
 def test_voice_keeps_the_basics_and_folds_the_technical_rows():
@@ -193,7 +244,7 @@ def test_voice_keeps_the_basics_and_folds_the_technical_rows():
 
 def test_speaking_groups_voice_language_and_replies():
     words = _texts(_built(_window(), "speaking").doc)
-    assert {"Voice", "Replies", "Speaking style", "Answer in", "Spoken replies"} <= set(words)
+    assert {"Voice", "Replies", "Speaking style", "Answer in", "Spoken replies", "How loud"} <= set(words)
     assert "Style" not in words
     prefs.set("settings_advanced", True)
     assert "Style" in _texts(_built(_window(), "speaking").doc)
@@ -281,28 +332,31 @@ def test_meetings_have_a_hero_call_tiles_and_one_more_row():
     win = _window()
     page = _built(win, "meetings")
     words = _texts(page.doc)
-    assert words[0] == "Meeting notes" and "Record meetings automatically" in words
+    assert words[0] == "Mint Meetings" and "Record meetings automatically" in words
     assert "Open Mint notes" in _titles(page.doc)
     assert {"Zoom", "Google Meet", "Microsoft Teams"} <= {t.item["title"] for t in _tiles(page.doc)}
     assert "More meeting options" in words
     for rare in ("Offer to take notes on calls", "Suggest actions during the call", "Brief me before meetings",
-                 "Add a site…", "Stop recording after the call ends", "Keep the recording", "Recognise voices"):
+                 "Add a site", "Stop recording after the call ends", "Keep the recording", "Recognise voices"):
         assert rare not in words, rare
     assert {"meetings", "meeting_rules"} <= set(win._anchors)
     prefs.set("settings_advanced", True)
     words = _texts(_built(_window(), "meetings").doc)
     for rare in ("Offer to take notes on calls", "Suggest actions during the call", "Brief me before meetings",
-                 "Add a site…", "Calendar events", "Recording log", "Stop recording after the call ends",
+                 "Add a site", "Calendar events", "Recording log", "Stop recording after the call ends",
                  "Keep the recording", "Keep meetings for", "Recognise voices", "Transcribe with"):
         assert rare in words, rare
 
 
-def test_storage_merges_clipboard_and_privacy():
+def test_storage_leaves_the_clipboard_to_its_own_page():
     words = _texts(_built(_window(), "storage").doc)
-    assert "Clipboard and privacy" in words and "Clipboard" not in words and "Privacy" not in words
+    assert "What Mint notes" in words and "Clipboard" not in words and "Privacy" not in words
     assert "Activity timeline" in words and "Screenshots go to" not in words and "8 of 8 allowed" in words
     prefs.set("settings_advanced", True)
-    assert "Screenshots go to" in _texts(_built(_window(), "storage").doc)
+    advanced = _texts(_built(_window(), "storage").doc)
+    assert "Screenshots go to" not in advanced and "Timeline history" in advanced
+    clipboard = _texts(_built(_window(), "clipboard").doc)
+    assert {"Screenshots go to", "History", "Shortcut"} <= set(clipboard)
 
 
 def test_help_keeps_editable_files_in_the_advanced_sheet():

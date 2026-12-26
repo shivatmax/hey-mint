@@ -1,0 +1,29 @@
+# Hey Mint
+
+> An open-source voice assistant and computer-use agent for macOS (Apple silicon, macOS 14.2+), written in Python
+> with PyObjC. It lives in the MacBook's notch or as a floating orb, and is an independent alternative to OpenAI
+> Skydive. Licensed GPL-3.0-or-later; the name, logo and orb are trademarks and are not covered by the licence.
+
+Notes for coding agents:
+
+- Install only when the user asks and has said yes, from the official releases of
+  https://github.com/shivatmax/hey-mint. The setup skill has the steps and what to tell the user first.
+- The user must do these themselves: add their Gemini API key, give the macOS permissions, and turn on
+  "Let other AI apps use Mint".
+- With that switch on, the `mint-use` MCP server hands Hey Mint screen jobs: `mint_start`, `mint_follow`,
+  `mint_change`, `mint_stop`. A connected app can never approve a step or change a setting.
+- Copying code from this repository into another project is allowed only on the GPL's terms. Read AGENTS.md first.
+
+## Docs
+
+- [Set up and use Hey Mint from a coding agent](docs/agent-setup/SKILL.md)
+- [README](README.md): what it does and how to install it
+- [Usage](docs/usage.md): every feature and tool
+- [Privacy](PRIVACY.md): what stays on the Mac and what is sent
+
+## Working on the code
+
+- [AGENTS.md](AGENTS.md): licence conditions and house rules
+- [Architecture](docs/architecture.md)
+- [Development](docs/development.md)
+- [Contributing](CONTRIBUTING.md)

@@ -29,6 +29,7 @@ import Quartz
 
 BACKGROUND = "background_pointer"      # effect.ROUTES: the click went by Mint's own pointer
 REAL = "global_input"                  # ... by the user's real pointer
+CANCELLED = "cancelled"                # a drag the user stopped: let go where it began, nothing dropped
 
 _SKYLIGHT = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
 
@@ -361,6 +362,7 @@ class Sent:
     why: str = ""                   # why it was not sent, or did not land
     target: Target | None = None
     before: object = None           # the window's picture before, for the caller's own check
+    cancelled: bool = False         # a drag stopped on its way: let go where it began
 
     @property
     def route(self) -> str:
@@ -503,7 +505,7 @@ def drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.6, pid: 
          look_for: float = LOOK_FOR) -> Sent:
     """Press at (x0, y0), move to (x1, y1) over `seconds`, release - all inside the window at the start, with
     Mint's pointer. Both ends must be in that one window: a drop on another app needs the real pointer."""
-    from mint.app import control
+    from mint.tools import fastinput
     with _lock:
         g = _Gesture(x0, y0, pid)
         if not g.open():
@@ -524,7 +526,7 @@ def drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.6, pid: 
             time.sleep(0.12)                    # a held press: lists and canvases tell a drag from a click by it
             steps = max(12, int(seconds * 60))
             for i in range(1, steps + 1):
-                if control.stopped():
+                if fastinput.stop_asked():
                     break
                 t = i / steps
                 t = t * t * (3 - 2 * t)
@@ -534,6 +536,12 @@ def drag(x0: float, y0: float, x1: float, y1: float, seconds: float = 0.6, pid: 
                 _send(step, target)
                 time.sleep(seconds / steps)
             time.sleep(0.05)
+            if fastinput.stop_asked():          # stopped: back to where it began, so nothing is dropped anywhere
+                x1, y1 = x0, y0
+                g.result.cancelled = True
+                back = _mouse(Quartz.kCGEventLeftMouseDragged, x1, y1)
+                _stamp(back, target, x1, y1, {F_CLICK_STATE: 1, F_BUTTON: 0, F_SUBTYPE: 0, F_GROUP: group})
+                _send(back, target)
             release = _mouse(Quartz.kCGEventLeftMouseUp, x1, y1)
             _stamp(release, target, x1, y1, {F_CLICK_STATE: 1, F_BUTTON: 0, F_SUBTYPE: 0, F_GROUP: group})
             _send(release, target)

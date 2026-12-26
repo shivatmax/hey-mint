@@ -79,7 +79,7 @@ class DesktopBridge:
                 result = await asyncio.wait_for(self._run(goal), timeout=timeout)
             except asyncio.TimeoutError:
                 result = (f"FAILED: timed out after {timeout:.0f}s waiting for '{goal}'. "
-                          "The action may still be running.")
+                          "It may still be going on: look at the screen before doing anything again, so it isn't done twice.")
             return result + self._vision_hint(result)
 
     def _vision_hint(self, result: str) -> str:

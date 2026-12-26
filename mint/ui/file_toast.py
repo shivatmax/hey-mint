@@ -25,8 +25,7 @@ import Quartz
 from PyObjCTools import AppHelper
 
 from mint.tools import file_ops
-from mint.ui import file_style
-from mint.ui import look
+from mint.ui import file_style, look
 
 log = logging.getLogger("mint.ui.file_toast")
 
@@ -119,6 +118,7 @@ class ToastView(AppKit.NSView):
         title.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle if self.state == "running"
                                 else AppKit.NSLineBreakByWordWrapping)
         title.setPreferredMaxLayoutWidth_(right - text_x)
+        title.cell().setTruncatesLastVisibleLine_(True)     # what doesn't fit ends in …
         th = max(17.0, title.fittingSize().height)
         detail = None
         dh = 0.0
@@ -131,6 +131,7 @@ class ToastView(AppKit.NSView):
             detail.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle if self.state == "running"
                                      else AppKit.NSLineBreakByWordWrapping)
             detail.setPreferredMaxLayoutWidth_(right - text_x)
+            detail.cell().setTruncatesLastVisibleLine_(True)     # what doesn't fit ends in …
             dh = max(15.0, detail.fittingSize().height)
         body = th + (dh + 2 if detail is not None else 0)
         buttons = self.state == "done" and (self.on_open is not None or self.on_reveal is not None)
@@ -333,6 +334,11 @@ class Toast:
         self.view = view
         if not had:
             self.window.setAlphaValue_(0.0)
+            try:
+                from mint.ui import sharing
+                sharing.dress(self.window)          # fades in from alpha 0: no occlusion note to dress it
+            except Exception:
+                pass
             self.window.orderFrontRegardless()
             AppKit.NSAnimationContext.beginGrouping()
             AppKit.NSAnimationContext.currentContext().setDuration_(0.18)

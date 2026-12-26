@@ -4,6 +4,7 @@
 
 Messages are kept in a neutral shape and converted per provider:
     {"role": "user" | "assistant" | "tool", "content": str,
+     "images": [{"mime", "data": base64}],        # user turns that show pictures (screen_model.py)
      "tool_calls": [{"id", "name", "args"}],   # assistant turns that call tools
      "tool_call_id": str, "name": str}          # tool results
 Assistant turns also carry what one provider needs to continue exactly (`_via` = "provider/model" that wrote
@@ -21,6 +22,7 @@ provider; the next model in the chain answers instead.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import logging
@@ -150,7 +152,10 @@ def _client():
     global _http
     if _http is None:
         import httpx
-        _http = httpx.Client(limits=httpx.Limits(max_connections=24, max_keepalive_connections=12))
+        # A server on this Mac is never reached through a proxy (the system's or HTTP_PROXY): what is sent to a
+        # local model stays here.
+        _http = httpx.Client(limits=httpx.Limits(max_connections=24, max_keepalive_connections=12),
+                             mounts={f"all://{host}": None for host in ("localhost", "127.0.0.1", "[::1]")})
     return _http
 
 
@@ -353,7 +358,8 @@ def chat(agent: dict, system: str, messages: list[dict], tools: list[dict], effo
 
 
 def _call(provider: str, model: str, system: str, messages: list[dict], tools: list[dict],
-          effort: str | None) -> dict:
+          effort: str | None, timeout: float | None = None) -> dict:
+    """One model, once. `timeout`: seconds to wait for it (else each API's own default)."""
     from mint.agents import catalog
     if provider == "claude":                 # the user's Claude plan through the Claude Code CLI
         from mint.agents import claude_plan
@@ -362,14 +368,16 @@ def _call(provider: str, model: str, system: str, messages: list[dict], tools: l
         from mint.agents import codex_plan
         return codex_plan.chat(model, system, messages, tools, effort)
     kind = catalog.all_providers()[provider]["kind"]
+    wait = {"timeout": timeout} if timeout else {}
     if kind == "responses":
-        return _responses(model, system, messages, tools, effort=effort)
+        return _responses(model, system, messages, tools, effort=effort, **wait)
     if kind == "gemini":
-        return _gemini(model, system, messages, tools, effort)
+        with time_limit(timeout) if timeout else contextlib.nullcontext():
+            return _gemini(model, system, messages, tools, effort)
     if kind == "anthropic":
         from mint.agents import anthropic_provider
         try:
-            return anthropic_provider.chat(model, system, messages, tools, effort)
+            return anthropic_provider.chat(model, system, messages, tools, effort, **wait)
         except anthropic_provider.AnthropicError as error:
             if error.kind == "key":
                 BAD_KEYS["anthropic"] = (catalog.key("anthropic"), str(error))
@@ -378,7 +386,7 @@ def _call(provider: str, model: str, system: str, messages: list[dict], tools: l
                 NO_CREDIT["anthropic"] = (catalog.key("anthropic"), str(error), time.monotonic())
                 raise KeyProblem(str(error)) from error
             raise
-    return _openai(model, system, messages, tools, provider=provider, effort=effort)
+    return _openai(model, system, messages, tools, provider=provider, effort=effort, **wait)
 
 
 # --- Gemini ------------------------------------------------------------------------
@@ -412,7 +420,9 @@ def _gemini(model: str, system: str, messages: list[dict], tools: list[dict], ef
     contents = []
     for m in messages:
         if m["role"] == "user":
-            contents.append(types.Content(role="user", parts=[types.Part(text=m["content"])]))
+            pictures = [types.Part.from_bytes(data=base64.b64decode(i["data"]), mime_type=i["mime"])
+                        for i in m.get("images") or []]
+            contents.append(types.Content(role="user", parts=pictures + [types.Part(text=m["content"])]))
         elif m["role"] == "assistant":
             if m.get("_gemini") is not None and m.get("_via", f"gemini/{model}") == f"gemini/{model}":
                 # Gemini 3 wants its own reply back verbatim: the function-call
@@ -476,14 +486,17 @@ def _gemini(model: str, system: str, messages: list[dict], tools: list[dict], ef
 # --- OpenAI --------------------------------------------------------------------------
 
 def _openai(model: str, system: str, messages: list[dict], tools: list[dict],
-            provider: str = "openai", effort: str | None = None) -> dict:
+            provider: str = "openai", effort: str | None = None, timeout: float = 180) -> dict:
     """OpenAI-compatible Chat Completions: OpenRouter, Groq, xAI, Ollama, custom endpoints."""
     from mint.agents import catalog
 
     out = [{"role": "system", "content": system}]
     for m in messages:
         if m["role"] == "user":
-            out.append({"role": "user", "content": m["content"]})
+            pictures = [{"type": "image_url", "image_url": {"url": f"data:{i['mime']};base64,{i['data']}"}}
+                        for i in m.get("images") or []]
+            out.append({"role": "user", "content": [{"type": "text", "text": m["content"]}] + pictures
+                        if pictures else m["content"]})
         elif m["role"] == "assistant":
             entry = {"role": "assistant", "content": m.get("content") or None}
             if m.get("tool_calls"):
@@ -512,7 +525,7 @@ def _openai(model: str, system: str, messages: list[dict], tools: list[dict],
     if provider == "openrouter":
         headers.update({"HTTP-Referer": "https://github.com/savka777/jev-use", "X-Title": "Mint"})
     try:
-        response = _client().post(f"{base}/chat/completions", json=body, timeout=180, headers=headers)
+        response = _client().post(f"{base}/chat/completions", json=body, timeout=timeout, headers=headers)
     except Exception as error:
         raise RuntimeError(f"unreachable: {type(error).__name__} {str(error)[:160]}") from error
     data = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
@@ -537,13 +550,14 @@ def _openai(model: str, system: str, messages: list[dict], tools: list[dict],
         calls.append({"id": call["id"], "name": call["function"]["name"], "args": args})
     usage = data.get("usage") or {}
     _count(f"{provider}/{body.get('model')}", usage.get("prompt_tokens"), usage.get("completion_tokens"))
-    return {"text": (message.get("content") or "").strip(), "tool_calls": calls,
+    return {"text": (message.get("content") or message.get("refusal") or "").strip(), "tool_calls": calls,
             "_reasoning_details": message.get("reasoning_details"),
             "usage": {"reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                       "cost": usage.get("cost")}}
 
 
-def _responses(model: str, system: str, messages: list[dict], tools: list[dict], effort: str | None = None) -> dict:
+def _responses(model: str, system: str, messages: list[dict], tools: list[dict], effort: str | None = None,
+               timeout: float = 240) -> dict:
     """OpenAI's Responses API. Chat Completions refuses function tools together
     with reasoning effort for gpt-6-luna ("use /v1/responses or set
     reasoning_effort to 'none'"), so agents use this. Each turn continues from
@@ -557,7 +571,10 @@ def _responses(model: str, system: str, messages: list[dict], tools: list[dict],
     items = []
     for m in (messages[last + 1:] if last is not None else messages):
         if m["role"] == "user":
-            items.append({"role": "user", "content": m["content"]})
+            pictures = [{"type": "input_image", "image_url": f"data:{i['mime']};base64,{i['data']}"}
+                        for i in m.get("images") or []]
+            items.append({"role": "user", "content": [{"type": "input_text", "text": m["content"]}] + pictures
+                          if pictures else m["content"]})
         elif m["role"] == "tool":
             items.append({"type": "function_call_output", "call_id": str(m["tool_call_id"]), "output": str(m["content"])})
         elif m["role"] == "assistant":
@@ -568,6 +585,8 @@ def _responses(model: str, system: str, messages: list[dict], tools: list[dict],
                 items.append({"type": "function_call", "call_id": str(call["id"]), "name": call["name"],
                               "arguments": json.dumps(call.get("args") or {})})
     body = {"model": model, "instructions": system, "input": items}
+    if any(m.get("images") for m in messages):
+        body["store"] = False               # pictures of the screen are not kept for later
     if last is not None:
         body["previous_response_id"] = messages[last]["_response_id"]
     if tools:
@@ -576,7 +595,7 @@ def _responses(model: str, system: str, messages: list[dict], tools: list[dict],
     if effort in EFFORTS:
         body["reasoning"] = {"effort": effort}
     base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    response = _client().post(f"{base}/responses", json=body, timeout=240,
+    response = _client().post(f"{base}/responses", json=body, timeout=timeout,
                           headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"})
     data = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
     if response.status_code in (401, 403):
@@ -598,7 +617,8 @@ def _responses(model: str, system: str, messages: list[dict], tools: list[dict],
                 args = {}
             calls.append({"id": item["call_id"], "name": item["name"], "args": args})
         elif item.get("type") == "message":
-            text += [c.get("text", "") for c in item.get("content", []) if c.get("type") == "output_text"]
+            text += [c.get("text") or c.get("refusal") or "" for c in item.get("content", [])
+                     if c.get("type") in ("output_text", "refusal")]
     usage = data.get("usage") or {}
     _count(body.get("model"), usage.get("input_tokens"), usage.get("output_tokens"),
            (usage.get("output_tokens_details") or {}).get("reasoning_tokens"))

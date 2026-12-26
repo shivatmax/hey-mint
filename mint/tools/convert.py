@@ -44,6 +44,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
+from mint.core import nudge
+
 log = logging.getLogger("mint.tools.convert")
 
 # Flash Lite first: in testing it read tables and translated a 6,000-character piece in 3-6 s, while the Flash
@@ -79,7 +81,7 @@ SCRIPTS = {
     "lao": ("lo", "Lao Sangam MN", False)}
 LATIN_FONT = "Helvetica Neue"
 
-_jobs: dict[str, dict] = {}   # what each running (or just finished) job is doing, for status and the island
+_jobs: dict[str, dict] = nudge.NudgeDict()   # what each running (or just finished) job is doing, for status and the island
 _jobs_lock = threading.Lock()
 
 
@@ -705,6 +707,10 @@ def _tables_from_image(image, what: str) -> list[dict]:
     return _extract_tables([types.Part.from_bytes(data=buffer.getvalue(), mime_type="image/jpeg")], what)
 
 
+# Commas that group thousands ("1,200", "12,00,000"); "2,5" and "1,2,3" are not one number.
+_GROUPED = re.compile(r"-?[$€£₹¥]?-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?%?")
+
+
 def _value(value):
     """A cell as the right type: numbers, percentages, amounts with a currency sign, dates."""
     from mint.tools.sheets import _cell
@@ -713,7 +719,9 @@ def _value(value):
     text = str(value).strip()
     if not text:
         return None, None
-    plain = re.sub(r"(?<=[$€£₹¥])\s+|\s+(?=%$)|[,\u00a0\u202f]", "", text)      # "₹ 1,200" -> "₹1200"; "98200 11111" stays
+    plain = re.sub(r"(?<=[$€£₹¥])\s+|\s+(?=%$)|[\u00a0\u202f]", "", text)       # "₹ 1,200" -> "₹1,200"; "98200 11111" stays
+    if _GROUPED.fullmatch(plain):
+        plain = plain.replace(",", "")
     match = re.fullmatch(r"(-?)([$€£₹¥])?(-?\d+(?:\.\d+)?)(%)?", plain)
     if match and not (re.fullmatch(r"0\d+", match.group(3))):        # 007 and phone-like ids stay text
         number = float(match.group(3)) * (-1 if match.group(1) else 1)
@@ -803,8 +811,8 @@ def _write_book(path: Path, tables: list[dict]) -> None:
 
 def data_to_sheet(source: str = "window", path: str = "", what: str = "", name: str = "",
                   open_after: bool = True, job: dict | None = None, save_to: str = "", data: str = "") -> str:
-    from mint.core import config
     from mint.app import live
+    from mint.core import config
     want_total = bool(re.search(r"\btotal\b", (live.request() or "").lower()))
     started = time.monotonic()
     label = note = ""
@@ -1346,7 +1354,8 @@ def _auth_error(error) -> bool:
 
 def _language(name: str) -> tuple[str, str, str, bool]:
     """(language name, code, font, right to left) for what the user said ("hindi", "hi", "Hindi")."""
-    from mint.tools.translate import LANGUAGES, _language as full_name
+    from mint.tools.translate import LANGUAGES
+    from mint.tools.translate import _language as full_name
     label = full_name(name) if name.strip().lower() in LANGUAGES else name.strip().title()
     code, font, rtl = SCRIPTS.get(label.lower(), (next((k for k, v in LANGUAGES.items() if v == label), ""),
                                                   "", False))
@@ -1449,7 +1458,7 @@ class _ToMarkdown(HTMLParser):
 
 
 def _pdf(page_path: Path, target: Path) -> None:
-    """HTML -> PDF: headless Chrome in a profile of its own (draws every script well), else the Mac's own text
+    """HTML -> PDF: headless Chrome in a profile of its own, without the Keychain (draws every script well), else the Mac's own text
     system in a separate process."""
     from mint.tools.documents import CHROME
     target.unlink(missing_ok=True)
@@ -1457,7 +1466,7 @@ def _pdf(page_path: Path, target: Path) -> None:
     try:
         if Path(CHROME).exists():
             process = subprocess.Popen(
-                [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--no-first-run",
+                [CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--no-first-run", "--use-mock-keychain",
                  f"--user-data-dir={work / 'profile'}", f"--print-to-pdf={target}", page_path.as_uri()],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # Headless Chrome writes the file and then often does not exit: wait for the file to settle.
@@ -1861,8 +1870,10 @@ def _run(kind: str, title: str, work, later: str) -> str:
             late = state.get("late")
         if late:
             try:
+                from mint.app.pending_work import report
                 from mint.tools.work import _notify_mint
-                _notify_mint(f"(Mint's {kind.replace('_', ' ')} job, not the user.) {result} Tell the user briefly.")
+                _notify_mint(report(f"(Mint's {kind.replace('_', ' ')} job, not the user.) {result} "
+                                    "Tell the user briefly.", result))
             except Exception:
                 pass
     worker = threading.Thread(target=run, daemon=True, name=kind)

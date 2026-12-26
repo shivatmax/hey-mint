@@ -3,9 +3,13 @@
 """The meeting pill of Mint Lite: a small dark capsule at the top of the screen, plain AppKit (no island, no notch).
 
     On a call:      "On a call?"  [● Record] [Not this call]
-    Recording:      ● title  12:34  [–] [×] [■]       – minimise to a dot and a clock, × hide (the recording goes on), ■ stop
-    Writing notes:  "Writing notes…"
+    Recording:      ● title  12:34  [Copilot] [–] [×] [■]       – minimise to a dot and a clock, × hide (the recording goes on), ■ stop
+    Writing notes:  "Writing notes…"  [×]                        × hides it (the notes are still written; "Notes ready" comes)
     Notes ready:    "Notes ready · title"  [Open] [×]
+    Not set up:     "Meetings need a Gemini key"  [Set up] [×]     a call that can't be recorded; once, not at every call
+
+Drag the pill anywhere (by its body, not a button): it stays there - for every state, and after a restart - until
+it is dragged again (a double-click on its body puts it back at the top centre).
 
 The pill only draws what `state()` says (lite_meetings.pill_state) and tells `actions` what was pressed; it holds no meeting
 logic. A one-second timer runs only while a clock is on screen; nothing runs while it is hidden. Every call to `update()`
@@ -15,11 +19,14 @@ is on the main thread (`request_update()` hops there).
 from __future__ import annotations
 
 import logging
+import math
 import time
 
 import AppKit
 import objc
 from PyObjCTools import AppHelper
+
+from mint.ui import spaces
 
 log = logging.getLogger("mint.ui.meeting_pill")
 
@@ -37,7 +44,20 @@ DONE_SHOW = 12.0                   # seconds "Notes ready" stays
 ORANGE = (1.0, 0.65, 0.3)
 WORDS = {"stop": "Stop and save notes", "hide": "Hide the recorder (keeps recording)", "minimise": "Make it small",
          "expand": "Show the recorder", "record": "Record this meeting", "dismiss": "Not a meeting",
-         "open": "Open the notes", "close": "Close"}          # tooltips and accessibility labels: real words
+         "copilot": "Copilot: suggests answers when someone asks you something (text only)",
+         "open": "Open the notes", "close": "Close", "retry": "Try recording again",
+         "hide_writing": "Hide (the notes are still written)", "set_up": "Open Settings at Mint Meetings",
+         "close_needs": "Not now"}          # tooltips and accessibility labels: real words
+
+NEEDS = {"key": "Meetings need a Gemini key", "model": "Meetings need the voice model",
+         "both": "Meetings need a Gemini key and the voice model",
+         "either": "Meetings need the voice model or a Gemini key", "signin": "Meetings need your AI plan: sign in"}          # (meeting_needs.missing)
+
+
+def text_width(text: str) -> float:
+    """What a label with `text` needs: a text field keeps 2 pt free on each side, else the last letters become "…"."""
+    font = AppKit.NSFont.systemFontOfSize_weight_(13, AppKit.NSFontWeightMedium)
+    return math.ceil(AppKit.NSString.stringWithString_(text).sizeWithAttributes_({AppKit.NSFontAttributeName: font}).width) + 5
 
 
 def stamp(seconds: float) -> str:
@@ -51,25 +71,31 @@ def layout(state: dict) -> list[tuple]:
     - pure, so it can be checked without a window."""
     mode = state.get("mode")
     title = str(state.get("title") or "")
+    pilot = [("button", "Copilot ●" if state.get("copilot") else "Copilot", "copilot")] if state.get("copilot_button") else []
     if mode == "recording" and state.get("view") == "mini":
         return [("dot", RED), ("clock",), ("button", "", "expand")]
     if mode == "recording":
-        return [("dot", RED), ("text", title or "Recording", TITLE_W, INK), ("clock",),
+        return [("dot", RED), ("text", title or "Recording", TITLE_W, INK), ("clock",), *pilot,
                 ("button", "–", "minimise"), ("button", "×", "hide"), ("button", "■", "stop")]
     if mode == "starting":
         return [("dot", DIM), ("text", "Starting…", None, INK)]
     if mode == "stopping":
         return [("dot", DIM), ("text", "Stopping…", None, INK)]
     if mode == "writing":
-        return [("dot", MINT), ("text", "Writing notes…", None, INK)]
+        return [("dot", MINT), ("text", "Writing notes…", None, INK), ("button", "×", "hide_writing")]
     if mode == "done":
         return [("dot", MINT), ("text", f"Notes ready · {title}" if title else "Notes ready", TITLE_W + 60, INK),
                 ("button", "Open", "open"), ("button", "×", "close")]
     if mode == "problem":
-        return [("dot", ORANGE), ("text", str(state.get("text") or "It did not start"), TITLE_W + 120, INK),
-                ("button", "×", "close")]
+        words = ("text", str(state.get("text") or "It did not start"), TITLE_W + 120, INK)
+        if state.get("sticky"):                 # a recording that did not start: stays until clicked or the call ends
+            return [("dot", ORANGE), words, ("button", "Try again", "retry"), ("button", "Dismiss", "close")]
+        return [("dot", ORANGE), words, ("button", "×", "close")]
+    if mode == "needs":
+        return [("dot", ORANGE), ("text", NEEDS.get(state.get("kind"), NEEDS["key"]), None, INK), ("button", "Set up", "set_up"),
+                ("button", "×", "close_needs")]
     if mode == "offer":
-        return [("dot", RED), ("text", "On a call?", None, INK), ("button", "● Record", "record"),
+        return [("dot", RED), ("text", "On a call?", None, INK), ("button", "● Record", "record"), *pilot,
                 ("button", "Not this call", "dismiss")]
     return []
 
@@ -109,6 +135,70 @@ class MintMeetingPillButton(AppKit.NSButton):
         return True                                    # the click that does it is the first one: the panel never activates
 
 
+DRAG_MIN = 3.0                     # points the pointer moves before a press on the body is a drag, not a click
+DOUBLE_GAP = 0.8                   # seconds after the small pill opened in which a double-click's second press is ignored
+
+
+def _pointer():
+    """The pointer on screen (global coordinates): drags are measured with it, not the moving window's own."""
+    return AppKit.NSEvent.mouseLocation()
+
+
+class MintMeetingPillRoot(AppKit.NSView):
+    """The pill's body: dragging it moves the pill (and it stays there); a click on the small pill opens it."""
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def mouseDownCanMoveWindow(self):
+        return False                                   # moved here, so the click on the small pill can still open it
+
+    def hitTest_(self, point):
+        """Everything but a button is the body: a press on the title, the clock or the dot drags too."""
+        hit = objc.super(MintMeetingPillRoot, self).hitTest_(point)
+        view = hit
+        while view is not None and view is not self:
+            if isinstance(view, AppKit.NSButton):
+                return hit
+            view = view.superview()
+        return self if hit is not None else None
+
+    def mouseDown_(self, event):
+        window = self.window()
+        if window is None:
+            return
+        self._start = _pointer()
+        self._origin = window.frame().origin
+        self._moved = False
+        self.pill.dragging = True
+        if event.clickCount() == 2 and not self.pill.whole_click and \
+                time.monotonic() - self.pill.opened_at > DOUBLE_GAP:
+            self.pill.reset_place()          # (not on the small pill: its first click opened it - this is its second)
+
+    def mouseDragged_(self, event):
+        start = getattr(self, "_start", None)
+        window = self.window()
+        if start is None or window is None:
+            return                           # (rebuilt meanwhile: this body is no longer in the window)
+        now = _pointer()
+        dx, dy = now.x - start.x, now.y - start.y
+        if not self._moved and abs(dx) < DRAG_MIN and abs(dy) < DRAG_MIN:
+            return
+        self._moved = True
+        window.setFrameOrigin_(AppKit.NSMakePoint(self._origin.x + dx, self._origin.y + dy))
+
+    def mouseUp_(self, event):
+        if getattr(self, "_start", None) is None:
+            return
+        self._start = None
+        self.pill.dragging = False
+        if self._moved:
+            self.pill.moved()
+        elif event.clickCount() == 1 and self.pill.whole_click and self.window() is not None:
+            self.pill.opened_at = time.monotonic()
+            self.pill.press(self.pill.whole_click)
+
+
 class Pill:
     def __init__(self, state, actions: dict) -> None:
         self.state_fn, self.actions = state, actions
@@ -122,6 +212,11 @@ class Pill:
         self.visible = False
         self.later_at = 0.0
         self.names: list[str] = []
+        self.whole_click = ""                              # the small pill: a click on its body opens it
+        self.place, self.place_screen = _load_place()      # where the user dragged it (None: top centre), on which display
+        self.dragging = False                              # the user is holding it: no snapping back meanwhile
+        self.opened_at = 0.0                               # when a click on the small pill opened it (DOUBLE_GAP)
+        self.watcher = spaces.SpaceWatcher(self.reshow)    # (registered only while the pill is on screen)
 
     # --- any thread ---------------------------------------------------------------------------------------------------
 
@@ -147,7 +242,8 @@ class Pill:
             self._hide()
             return
         items = layout(state)
-        signature = (state.get("mode"), state.get("view"), str(state.get("title") or ""))
+        signature = (state.get("mode"), state.get("view"), str(state.get("title") or ""), bool(state.get("copilot")),
+                     bool(state.get("copilot_button")), state.get("kind"))
         if signature != self.signature or self.panel is None:
             self._build(items)
             self.signature = signature
@@ -157,7 +253,9 @@ class Pill:
             self._place()
             self.panel.orderFrontRegardless()
             self.visible = True
-        self._ticking(state.get("mode") == "recording")           # (only a clock needs a timer)
+            self.watcher.start()
+        # Only a clock needs a timer - and "needs a key", which goes away by itself once Settings, another process, has it.
+        self._ticking(state.get("mode") in ("recording", "needs"))
         if state.get("mode") != "done":
             self.later_at = 0.0                                   # (a later "Notes ready" is folded away again)
         if state.get("mode") == "done" and not self.later_at:
@@ -174,7 +272,16 @@ class Pill:
             self.timer.invalidate()
             self.timer = None
 
+    def reshow(self) -> None:
+        """The user switched Space (or the displays changed): bring the pill to the display they are on and to the front."""
+        if self.panel is None or not self.visible:
+            return
+        self._place()
+        self.panel.orderFrontRegardless()
+
     def _hide(self) -> None:
+        self.dragging = False                              # (a press that never got its mouse-up must not pin it)
+        self.watcher.stop()
         self._ticking(False)
         self.later_at = 0.0
         if self.panel is not None and self.visible:
@@ -183,13 +290,39 @@ class Pill:
         self.signature = None
 
     def _place(self) -> None:
-        screen = AppKit.NSScreen.mainScreen() or (AppKit.NSScreen.screens() or [None])[0]
+        if self.dragging:
+            return                                         # held by the user: placed when they let go
+        screen = self._screen()
         if screen is None:
             return
         area = screen.visibleFrame()
         frame = self.panel.frame()
-        self.panel.setFrameOrigin_(AppKit.NSMakePoint(area.origin.x + (area.size.width - frame.size.width) / 2,
-                                                      area.origin.y + area.size.height - frame.size.height - 6))
+        self.panel.setFrameOrigin_(AppKit.NSMakePoint(*placed(area, frame.size, self.place)))
+
+    def _screen(self):
+        """The display it was dragged to (while it is connected), else the one with the call window (spaces)."""
+        if self.place and self.place_screen is not None:
+            for screen in AppKit.NSScreen.screens() or []:
+                if _screen_id(screen) == self.place_screen:
+                    return screen
+        return spaces.target_screen()
+
+    def moved(self) -> None:
+        """Dragged: remember where, as an offset from that display's top centre (so it holds for every width the pill
+        takes) and which display, and keep it on screen."""
+        screen = self.panel.screen() or self._screen()
+        if screen is None:
+            return
+        area, frame = screen.visibleFrame(), self.panel.frame()
+        self.place, self.place_screen = offset_of(area, frame), _screen_id(screen)
+        _save_place(self.place, self.place_screen)
+        self._place()                                      # (pulled back inside the screen if dropped half off it)
+
+    def reset_place(self) -> None:
+        self.place, self.place_screen = None, None
+        _save_place(None)
+        if self.panel is not None and self.visible:
+            self._place()
 
     def _measure(self, text: str, size: float, weight=AppKit.NSFontWeightMedium) -> float:
         font = AppKit.NSFont.systemFontOfSize_weight_(size, weight)
@@ -205,16 +338,13 @@ class Pill:
             panel.setOpaque_(False)
             panel.setBackgroundColor_(AppKit.NSColor.clearColor())
             panel.setHasShadow_(True)
-            panel.setLevel_(AppKit.NSStatusWindowLevel + 1)
-            panel.setHidesOnDeactivate_(False)
-            panel.setReleasedWhenClosed_(False)
-            panel.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-                                         | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
-                                         | AppKit.NSWindowCollectionBehaviorStationary)
+            spaces.configure(panel)                                     # every Space, over full-screen calls, never hidden
             panel.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
             panel.setSharingType_(AppKit.NSWindowSharingNone)           # out of screenshots and the shared screen
             self.panel = panel
-        root = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 200, H))
+        root = MintMeetingPillRoot.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 200, H))
+        root.pill = self
+        root.setToolTip_("Drag to move · double-click to put it back")
         root.setWantsLayer_(True)
         layer = root.layer()
         layer.setBackgroundColor_(_ns(SURFACE).CGColor())
@@ -235,7 +365,7 @@ class Pill:
                 x += 9 + GAP
             elif kind in ("text", "clock"):
                 text = item[1] if kind == "text" else "0:00:00"
-                width = (min(self._measure(text, 13), item[2] or 1e9) if kind == "text" else CLOCK_W) + 2
+                width = min(text_width(text), item[2] or 1e9) if kind == "text" else CLOCK_W + 2
                 label = AppKit.NSTextField.labelWithString_(text if kind == "text" else "0:00")
                 label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightMedium)
                                if kind == "clock" else AppKit.NSFont.systemFontOfSize_weight_(13, AppKit.NSFontWeightMedium))
@@ -270,22 +400,20 @@ class Pill:
                 root.addSubview_(button)
                 x += width + 6
         mini = any(i[0] == "button" and not i[1] for i in items)
+        # The small pill: its whole body opens it on a click, and still drags (MintMeetingPillRoot) - a button over it
+        # would swallow the drag.
+        self.whole_click = "expand" if mini else ""
         if mini:
-            whole = MintMeetingPillButton.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, x + PAD, H))
-            whole.setTransparent_(True)
-            whole.setTag_(len(self.names))
-            self.names.append("expand")
-            whole.setToolTip_(WORDS["expand"])
-            whole.setAccessibilityLabel_(WORDS["expand"])
-            whole.setTarget_(self.target)
-            whole.setAction_("act:")
-            root.addSubview_(whole)
+            root.setToolTip_(WORDS["expand"] + " · drag to move")
+            root.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
+            root.setAccessibilityLabel_(WORDS["expand"])
         width = x - (6 if items and items[-1][0] == "button" and items[-1][1] else GAP) + PAD
         root.setFrame_(AppKit.NSMakeRect(0, 0, width, H))
         self.panel.setContentView_(root)
         self.panel.setContentSize_(AppKit.NSMakeSize(width, H))
         if self.visible:
-            self._place()
+            self._place()                                  # (not while held: it stays under the pointer)
+        self.dragging = False                              # a new body: the old one's press is over, never stuck on
 
     def press_tag(self, tag: int) -> None:
         if 0 <= tag < len(self.names):
@@ -300,6 +428,73 @@ class Pill:
         except Exception:
             log.exception("meeting pill action %s", action)
         self.request_update()
+
+
+def placed(area, size, place) -> tuple[float, float]:
+    """Where the pill's origin goes on a screen's visible area: top centre, or the user's spot (`place` = [x offset of
+    the centre from the area's centre, gap below the area's top]) - always fully on that screen. Pure."""
+    width, height = float(size.width), float(size.height)
+    left, bottom = float(area.origin.x), float(area.origin.y)
+    right, top = left + float(area.size.width), bottom + float(area.size.height)
+    dx, gap = (0.0, 6.0) if not place else (float(place[0]), float(place[1]))
+    x = left + (right - left) / 2 + dx - width / 2
+    y = top - gap - height
+    return max(left, min(x, right - width)), max(bottom, min(y, top - height))
+
+
+def offset_of(area, frame) -> list[float]:
+    """The inverse of `placed`: a frame on a visible area as [centre x offset, gap from the top]. Pure."""
+    centre = float(frame.origin.x) + float(frame.size.width) / 2
+    mid = float(area.origin.x) + float(area.size.width) / 2
+    top = float(area.origin.y) + float(area.size.height)
+    gap = top - (float(frame.origin.y) + float(frame.size.height))
+    return [round(centre - mid, 1), round(max(0.0, gap), 1)]
+
+
+def _place_file():
+    """Its own small file, not settings.json: Mint Lite keeps a cached copy of the settings and saving one from here
+    could write an older copy over what the full Mint just changed."""
+    from mint.core import config
+    return config.PROJECT_ROOT / "meeting-pill.json"
+
+
+def _screen_id(screen):
+    """A display's number (NSScreenNumber, the CGDirectDisplayID): steady while it stays connected."""
+    try:
+        return int(screen.deviceDescription()["NSScreenNumber"])
+    except Exception:
+        return None
+
+
+def _load_place():
+    """-> (place, display number): (None, None) when never dragged or the file can't be read."""
+    try:
+        import json
+        data = json.loads(_place_file().read_text())
+        value = data.get("place")
+        if isinstance(value, (list, tuple)) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value):
+            screen = data.get("screen")
+            return [float(value[0]), float(value[1])], int(screen) if isinstance(screen, int) else None
+    except (OSError, ValueError, AttributeError):
+        pass
+    except Exception:
+        log.debug("meeting pill place", exc_info=True)
+    return None, None
+
+
+def _save_place(place, screen=None) -> None:
+    try:
+        import json
+        import os
+        path = _place_file()
+        if place is None:
+            path.unlink(missing_ok=True)
+            return
+        temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temp.write_text(json.dumps({"place": place, "screen": screen}))
+        os.replace(temp, path)
+    except Exception:
+        log.debug("meeting pill place not saved", exc_info=True)
 
 
 # --- the menu-bar recorder: a red dot and the minutes, only while a meeting records ----------------------------------------------

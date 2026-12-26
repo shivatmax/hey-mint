@@ -1,24 +1,24 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configuration · Hey Mint docs</title><meta name="description" content="Every setting with its default and what it does, the files Mint keeps them in, and the environment variables for keys and models.">
+<title>Configuration · Hey Mint docs</title><meta name="description" content="Every setting with its default and what it does, the files Hey Mint keeps them in, and the environment variables for keys and models.">
 <link rel="canonical" href="https://hey-mint.pages.dev/docs/configuration"><meta name="theme-color" content="#F3F6FB" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0D1219" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../assets/og.png">
 <meta property="og:type" content="website"><meta property="og:site_name" content="Hey Mint">
-<meta property="og:title" content="Configuration · Hey Mint docs"><meta property="og:description" content="Every setting with its default and what it does, the files Mint keeps them in, and the environment variables for keys and models.">
+<meta property="og:title" content="Configuration · Hey Mint docs"><meta property="og:description" content="Every setting with its default and what it does, the files Hey Mint keeps them in, and the environment variables for keys and models.">
 <meta property="og:url" content="https://hey-mint.pages.dev/docs/configuration"><meta property="og:image" content="https://hey-mint.pages.dev/assets/og.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Hey Mint: a Jarvis-style voice assistant for your Mac. A teal orb with eyes, a row of little critters, and the request “Hey Mint, do a trick”.">
+<meta property="og:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Configuration · Hey Mint docs">
-<meta name="twitter:description" content="Every setting with its default and what it does, the files Mint keeps them in, and the environment variables for keys and models."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/og.png">
-<meta name="twitter:image:alt" content="Hey Mint: a Jarvis-style voice assistant for your Mac. A teal orb with eyes, a row of little critters, and the request “Hey Mint, do a trick”.">
+<meta name="twitter:description" content="Every setting with its default and what it does, the files Hey Mint keeps them in, and the environment variables for keys and models."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/og.png">
+<meta name="twitter:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Hey Mint", "item": "https://hey-mint.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Docs", "item": "https://hey-mint.pages.dev/docs"}, {"@type": "ListItem", "position": 3, "name": "Configuration", "item": "https://hey-mint.pages.dev/docs/configuration"}]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../assets/guide.css"></head>
+<link rel="stylesheet" href="../assets/guide.css"><link rel="stylesheet" href="../assets/mint.css"></head>
 <body data-hello="Click a ▶ example and I&#x27;ll act it out." data-page="docs" data-doc="configuration" data-root="../">
 <header class="top"><div class="top-in"><a class="brand" href="../"><span class="dot"></span>Hey Mint</a>
-<nav aria-label="Site"><a href="../docs" class="on">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a class="btn primary small" href="https://github.com/shivatmax/hey-mint/releases/latest">Download</a></nav></div></header>
-<div class="docs"><aside class="side"><input type="search" id="find" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><div class="hits" id="hits"></div><nav class="pages" aria-label="Docs pages"><h4>Docs</h4><a href="../docs">Overview</a><a href="start">Get started</a><a href="using">Using Mint</a><a href="remote">From anywhere</a><a href="agents">Agents</a><a href="learning">Memory and learning</a><a href="personality">Personality and voices</a><a href="voice">Your voice</a><a href="safety">Safety and privacy</a><a href="settings">Settings and updates</a><a href="configuration" class="cur" aria-current="page">Configuration</a><a href="troubleshooting">Troubleshooting</a><a href="architecture">Architecture</a></nav><details class="onpage" open><summary>On this page</summary><nav aria-label="Sections on this page"><a href="#config-files">Where settings live</a><a href="#config-you">You and Mint</a><a href="#config-listening">Listening and the wake word</a><a href="#config-speaking">Speaking and audio</a><a href="#config-look">Look and feel</a><a href="#config-notch">Notch mode</a><a href="#config-keys">Shortcuts, dictation and screenshots</a><a href="#config-agents">Claude mode and agents</a><a href="#config-safety">The guard</a><a href="#config-storage">Storage, meetings and the timeline</a><a href="#config-remote">Google Meet, Telegram and email</a><a href="#config-models">Voice models and reliability</a><a href="#config-updates">Updates</a><a href="#config-env">Environment variables</a></nav></details></aside><article><div class="doc-head"><div class="eyebrow">Docs · 10 of 12</div><h1>Configuration</h1><p>Every setting with its default and what it does, the files Mint keeps them in, and the environment variables for keys and models.</p></div><section id="config-files" data-group="Configuration">
+<nav aria-label="Site"><a href="../docs" class="on">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a class="btn primary small" href="../docs/start">Install</a></nav></div></header>
+<div class="docs"><aside class="side"><input type="search" id="find" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><div class="hits" id="hits"></div><nav class="pages" aria-label="Docs pages"><h4>Docs</h4><a href="../docs">Overview</a><a href="start">Get started</a><a href="using">Using Hey Mint</a><a href="remote">From anywhere</a><a href="agents">Agents</a><a href="learning">Memory and learning</a><a href="personality">Personality and voices</a><a href="voice">Your voice</a><a href="safety">Safety and privacy</a><a href="settings">Settings and updates</a><a href="configuration" class="cur" aria-current="page">Configuration</a><a href="troubleshooting">Troubleshooting</a><a href="architecture">Architecture</a></nav><details class="onpage" open><summary>On this page</summary><nav aria-label="Sections on this page"><a href="#config-files">Where settings live</a><a href="#config-you">You and Mint</a><a href="#config-listening">Listening and the wake word</a><a href="#config-speaking">Speaking and audio</a><a href="#config-look">Look and feel</a><a href="#config-notch">Notch mode</a><a href="#config-keys">Shortcuts, dictation and screenshots</a><a href="#config-mint-apps">Mint apps you added</a><a href="#config-windows">Windows</a><a href="#config-agents">Claude mode and agents</a><a href="#config-safety">The guard</a><a href="#config-storage">Storage, meetings and the timeline</a><a href="#config-remote">Google Meet, Telegram and email</a><a href="#config-models">Voice models and reliability</a><a href="#config-updates">Updates</a><a href="#config-env">Environment variables</a></nav></details></aside><article><div class="doc-head"><div class="eyebrow">Docs · 10 of 12</div><h1>Configuration</h1><p>Every setting with its default and what it does, the files Hey Mint keeps them in, and the environment variables for keys and models.</p></div><section id="config-files" data-group="Configuration">
   <h2>Where settings live</h2>
   <p class="lead">You rarely need any of this: every setting below is a switch in Settings (<kbd>⌘,</kbd>), and you can just ask Mint (<q class="inline">make it pink</q>). This page is for people who like to see everything at once.</p>
   <div class="table"><table><tr><th>File</th><th>What's in it</th></tr>
@@ -26,7 +26,7 @@
     <tr><td><code>.env</code></td><td>Your API keys and the <a href="#config-env">environment variables</a>, one <code>NAME=value</code> per line, readable only by you. Settings ▸ AI models &amp; agents ▸ API keys writes it for you.</td></tr>
     <tr><td><code>custom.json</code></td><td>Your accounts, Slack workspaces, aliases and routines (copy <code>custom.example.json</code> to start). Open it from Settings ▸ Updates &amp; Help ▸ Advanced ▸ <em>Edit your own names and routines</em>.</td></tr>
     <tr><td><code>providers.json</code></td><td>The agents' model choices from Settings ▸ AI models &amp; agents: custom OpenAI-compatible endpoints, the Ollama address, backup models.</td></tr></table></div>
-  <figure class="clip"><div class="frame" style="--w:460px"><picture><source srcset="../media/fa/settings-sheet-keys-dark.webp" media="(prefers-color-scheme: dark)"><img src="../media/fa/settings-sheet-keys-light.webp" width="1300" height="933" loading="lazy" alt="Settings ▸ AI models &amp;amp; agents ▸ Add or remove keys… writes .env for you."></picture></div><figcaption>Settings ▸ AI models &amp; agents ▸ <em>Add or remove keys…</em> writes <code>.env</code> for you.</figcaption></figure>
+  <figure class="clip"><div class="frame" style="--w:460px"><picture><source srcset="../media/fa/settings-sheet-keys-dark.webp" media="(prefers-color-scheme: dark)"><img src="../media/fa/settings-sheet-keys-light.webp" width="1300" height="933" loading="lazy" alt="Settings ▸ AI models &amp;amp; agents ▸ Add or remove keys writes .env for you."></picture></div><figcaption>Settings ▸ AI models &amp; agents ▸ <em>Add or remove keys</em> writes <code>.env</code> for you.</figcaption></figure>
   <p>The downloaded app keeps these in <code>~/Library/Application Support/Hey Mint</code>; an app built from source with <code>./install.sh</code> keeps them in <code>~/Library/Application Support/Mint</code>. Updating or reinstalling keeps them.</p>
   <p class="note">Keys such as <code>shortcuts.toggle</code> live inside an object in the file: <code>"shortcuts": {"toggle": "cmd+j"}</code>. Values marked <i>empty</i> are <code>""</code> or <code>[]</code>, which means “use the built-in choice” as described.</p>
 </section>
@@ -47,19 +47,21 @@
   <h2>Listening and the wake word</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     <tr id="set-mic"><td><code>mic</code></td><td>on</td><td>Off = the microphone is off; type to Mint instead (<kbd>⌘J</kbd>).</td></tr>
-    <tr id="set-wake-phrase"><td><code>wake_phrase</code></td><td><i>empty</i></td><td>Your own wake phrase, trained on this Mac in Settings ▸ Microphone &amp; voice. Empty = “Hey” plus the assistant's name.</td></tr>
+    <tr id="set-wake-phrase"><td><code>wake_phrase</code></td><td><i>empty</i></td><td>Your own wake phrase, trained on this Mac in Settings ▸ Voice. Empty = “Hey” plus the assistant's name.</td></tr>
     <tr id="set-wake-models"><td><code>wake_models</code></td><td><i>empty</i></td><td>More phrases that also wake Mint, such as <code>["Hey Mint"]</code> next to your own phrase.</td></tr>
     <tr id="set-wake-sensitivity"><td><code>wake_sensitivity</code></td><td><code>normal</code></td><td>How readily the wake word fires: <code>normal</code>, <code>high</code> (catches more, a few more false starts) or <code>low</code>.</td></tr>
     <tr id="set-follow-up-seconds"><td><code>follow_up_seconds</code></td><td><code>6</code></td><td>After a reply, how many seconds Mint keeps listening for a follow-up before it needs the wake word again. <code>0</code> = the wake word every time.</td></tr>
     <tr id="set-listen-while-working"><td><code>listen_while_working</code></td><td>on</td><td>Keep hearing you while a task runs, so you can add to it or say “stop”.</td></tr>
-    <tr id="set-stop-words"><td><code>stop_words</code></td><td><code>stop</code>, <code>stop it</code>, <code>stop everything</code> and 8 more</td><td>Said on their own, any of these stops everything at once: “stop”, “cancel”, “never mind” and the like.</td></tr>
+    <tr id="set-stop-words"><td><code>stop_words</code></td><td><code>stop</code>, <code>stop it</code>, <code>stop everything</code> and 16 more</td><td>Said on their own, any of these stops everything at once: “stop”, “cancel”, “never mind” and the like.</td></tr>
     <tr id="set-instant-commands"><td><code>instant_commands</code></td><td>on</td><td>Simple commands (“volume 30”, “next song”) run the moment you stop talking.</td></tr>
+    <tr id="set-quick-commands"><td><code>quick_commands</code></td><td><i>empty</i></td><td>Read those commands on this Mac with the dictation speech model, about a second sooner. Empty = when that model is downloaded and the Mac has 16 GB of memory; <code>true</code> = with less memory too; <code>false</code> = never.</td></tr>
+    <tr id="set-see-while-talking"><td><code>see_while_talking</code></td><td>off</td><td>Send Gemini a picture of the window in front as you begin to speak, so questions about the screen are answered sooner. Never password managers or private windows, nor while you are in a password box.</td></tr>
     <tr id="set-voice-lock"><td><code>voice_lock</code></td><td>on</td><td>Only your voice reaches Gemini. Needs <b>Train my voice</b> first; see <a href="voice#voice">Wake word and voice lock</a>.</td></tr>
     <tr id="set-lock-strictness"><td><code>lock_strictness</code></td><td><code>balanced</code></td><td>How sure the voice lock must be that it is you: <code>relaxed</code>, <code>balanced</code> or <code>strict</code>.</td></tr>
     <tr id="set-addressee-check"><td><code>addressee_check</code></td><td>on</td><td>Ignore follow-ups that were said to someone else in the room.</td></tr>
     <tr id="set-vocabulary"><td><code>vocabulary</code></td><td><i>empty</i></td><td>Extra names and words for Mint to expect.</td></tr>
     <tr id="set-hearing-fixes"><td><code>hearing_fixes</code></td><td><i>empty</i></td><td>Words Mint misheard and what you meant, added when you correct it: “you heard X, I said Y”.</td></tr>
-    <tr id="set-unload-after-minutes"><td><code>unload_after_minutes</code></td><td><code>20</code></td><td>Minutes asleep and idle before Mint unloads to free memory while the small Mint Ear listens for the wake word. <code>0</code> = stay loaded.</td></tr>
+    <tr id="set-unload-after-minutes"><td><code>unload_after_minutes</code></td><td><code>0</code></td><td>Minutes asleep and idle before Mint unloads to free memory while the small Mint Ear listens for the wake word. <code>0</code> = stay loaded (the default: the notch answers a hover at once; about 250-330 MB of memory).</td></tr>
   </table></div>
 </section>
 
@@ -67,6 +69,7 @@
   <h2>Speaking and audio</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     <tr id="set-voice"><td><code>voice</code></td><td>on</td><td>Off = silent: replies are shown, not spoken.</td></tr>
+    <tr id="set-voice-loudness"><td><code>voice_loudness</code></td><td><code>1.0</code></td><td>How loud Mint speaks, from <code>0</code> to <code>1.5</code>. <code>1</code> is its usual.</td></tr>
     <tr id="set-voice-name"><td><code>voice_name</code></td><td><i>empty</i></td><td>One of the 30 <a href="personality#voices">Gemini voices</a>. Empty = Zephyr.</td></tr>
     <tr id="set-speaking-style"><td><code>speaking_style</code></td><td><i>empty</i></td><td>How Mint speaks, in your words: “warm and calm, a little faster”.</td></tr>
     <tr id="set-word-animation"><td><code>word_animation</code></td><td>on</td><td>Captions appear word by word.</td></tr>
@@ -119,11 +122,26 @@
     <tr id="set-notch-composer"><td><code>notch_composer</code></td><td>on</td><td>Type to Mint right in the notch.</td></tr>
     <tr id="set-notch-open-after"><td><code>notch_open_after</code></td><td><code>0.5</code></td><td>Resting on the small row of controls this long (seconds) opens the full notch.</td></tr>
     <tr id="set-notch-close-after"><td><code>notch_close_after</code></td><td><code>1.0</code></td><td>An opened notch folds this long (seconds) after the pointer leaves it; a thin line shows the time left.</td></tr>
-    <tr id="set-notch-open-to"><td><code>notch_open_to</code></td><td><code>auto</code></td><td>The tab the open notch shows first: <code>auto</code>, <code>home</code>, <code>search</code>, <code>shelf</code> or <code>agents</code>.</td></tr>
+    <tr id="set-notch-open-to"><td><code>notch_open_to</code></td><td><code>auto</code></td><td>The tab the open notch shows first: <code>auto</code>, <code>home</code>, <code>board</code>, <code>switches</code>, <code>windows</code>, <code>search</code>, <code>shelf</code> or <code>agents</code>.</td></tr>
     <tr id="set-notch-agents-bar"><td><code>notch_agents_bar</code></td><td>on</td><td>A slim bar under the notch with what your coding agents are doing.</td></tr>
+    <tr id="set-notch-boards-on"><td><code>notch_boards_on</code></td><td>on</td><td><b>Your boards</b>: the Board tab, with the widgets you arrange in Customize your notch.</td></tr>
+    <tr id="set-notch-boards"><td><code>notch_boards</code></td><td><i>empty</i></td><td>Your boards: their names, sizes and widgets. Customize your notch writes this. Empty = the ready board “Everyday”.</td></tr>
+    <tr id="set-notch-board"><td><code>notch_board</code></td><td><i>empty</i></td><td>Which board shows.</td></tr>
+    <tr id="set-notch-counts"><td><code>notch_counts</code></td><td><code>{}</code></td><td>What the Counter widgets counted today.</td></tr>
+    <tr id="set-notch-switches"><td><code>notch_switches</code></td><td>on</td><td>The Switches tab: dark mode, keep awake, hidden files, the Dock and more.</td></tr>
+    <tr id="set-switches"><td><code>switches</code></td><td><code>{}</code></td><td>Which switches that tab shows (Settings ▸ Mint apps ▸ Switches): only the ones you changed.</td></tr>
+    <tr id="set-notch-windows"><td><code>notch_windows</code></td><td>on</td><td>The Windows tab: halves, corners, thirds and all windows of an app.</td></tr>
     <tr id="set-notch-music"><td><code>notch_music</code></td><td>on</td><td>What's playing: artwork, bars, and the player on hover.</td></tr>
     <tr id="set-notch-shelf"><td><code>notch_shelf</code></td><td>on</td><td>A file shelf: drag files to the notch, then AirDrop or share them.</td></tr>
-    <tr id="set-notch-calendar"><td><code>notch_calendar</code></td><td>on</td><td>The week and today's events in the open notch.</td></tr>
+    <tr id="set-notch-drag-files"><td><code>notch_drag_files</code></td><td>on</td><td><b>Actions for a dragged file</b>: next to the shelf, AirDrop, make smaller, convert, zip and more.</td></tr>
+    <tr id="set-notch-drag-windows"><td><code>notch_drag_windows</code></td><td>on</td><td><b>Drag to the notch</b>: drag a window there and let go on a layout (needs Mint Windows).</td></tr>
+    <tr id="set-notch-home-side"><td><code>notch_home_side</code></td><td><code>calendar</code></td><td>What is beside Mint on Home: <code>calendar</code> (your week; the battery until Mint may see your calendar), <code>battery</code>, <code>widgets</code> or <code>none</code>.</td></tr>
+    <tr id="set-notch-home"><td><code>notch_home</code></td><td><code>{}</code></td><td>Home's own widgets and its width. Customize your notch writes this. Empty = the usual ones.</td></tr>
+    <tr id="set-notch-home-buttons"><td><code>notch_home_buttons</code></td><td><i>empty</i></td><td>The round buttons under Mint, in order: <code>mic</code>, <code>voice</code>, <code>chat</code>, <code>sleep</code>, <code>share</code>, <code>hide</code>, <code>settings</code>. Empty = all of them.</td></tr>
+    <tr id="set-notch-follow"><td><code>notch_follow</code></td><td>off</td><td><b>Follow the app I use</b>: Home shows what fits the app in front, and the closed notch stays plain during a film.</td></tr>
+    <tr id="set-notch-moments"><td><code>notch_moments</code></td><td><i>empty</i></td><td>Which apps go together and what Home shows with them. Customize your notch writes this. Empty = the ready groups.</td></tr>
+    <tr id="set-notch-versions"><td><code>notch_versions</code></td><td><i>empty</i></td><td>The versions of your notch that you saved. Customize your notch writes this.</td></tr>
+    <tr id="set-notch-version"><td><code>notch_version</code></td><td><i>empty</i></td><td>The one of them that <em>Save</em> goes on with. Customize your notch writes this.</td></tr>
     <tr id="set-notch-battery"><td><code>notch_battery</code></td><td>on</td><td>A battery badge, and a peek when you plug in or unplug.</td></tr>
     <tr id="set-notch-search"><td><code>notch_search</code></td><td>on</td><td>Spotlight in the notch: files and apps in a grid, drag them out.</td></tr>
   </table></div>
@@ -144,15 +162,16 @@
     <tr id="set-shortcuts-hide"><td><code>shortcuts.hide</code></td><td><code>ctrl+option+h</code></td><td>Hides or shows Mint.</td></tr>
     <tr id="set-dictation-words"><td><code>dictation_words</code></td><td><i>empty</i></td><td>Words dictation should spell exactly (names, jargon), separated by commas.</td></tr>
     <tr id="set-dictation-engine"><td><code>dictation_engine</code></td><td><code>auto</code></td><td>Who writes dictation down: <code>auto</code> (a speech model on this Mac once one is downloaded, else Gemini), <code>local</code> or <code>gemini</code>.</td></tr>
-    <tr id="set-speech-model"><td><code>speech_model</code></td><td><code>parakeet-unified-en-0.6b</code></td><td>The speech model on this Mac (Settings ▸ Dictation), e.g. <code>parakeet-unified-en-0.6b</code>.</td></tr>
+    <tr id="set-speech-model"><td><code>speech_model</code></td><td><code>parakeet-unified-en-0.6b</code></td><td>The speech model on this Mac (Settings ▸ Mint apps ▸ Dictation), e.g. <code>parakeet-unified-en-0.6b</code>.</td></tr>
     <tr id="set-speech-language"><td><code>speech_language</code></td><td><code>auto</code></td><td>The language you speak to the model on this Mac: <code>auto</code> or a code like <code>hi</code>.</td></tr>
     <tr id="set-speech-fillers"><td><code>speech_fillers</code></td><td>on</td><td>Drop “um”, “uh”… from what the model on this Mac heard.</td></tr>
     <tr id="set-dictation-ai-tidy"><td><code>dictation_ai_tidy</code></td><td>off</td><td>Dictation on this Mac: also Gemini's clean-up (the text is sent, not your voice).</td></tr>
     <tr id="set-dictation-keep-audio"><td><code>dictation_keep_audio</code></td><td>on</td><td>Keep each dictation's recording in the history (to transcribe it again).</td></tr>
     <tr id="set-dictation-history-keep"><td><code>dictation_history_keep</code></td><td><code>50</code></td><td>How many dictations the history keeps (0 = none).</td></tr>
     <tr id="set-meeting-transcriber"><td><code>meeting_transcriber</code></td><td><code>auto</code></td><td>Meeting transcripts: <code>auto</code>, <code>local</code> (on this Mac) or <code>gemini</code>.</td></tr>
+    <tr id="set-meeting-ask-embeddings"><td><code>meeting_ask_embeddings</code></td><td>on</td><td>Asking your meetings also searches by meaning, not only by the words (sends pieces of your transcripts and notes, about 700 characters each, and your questions to Google to be embedded, once each; off = words only, nothing sent).</td></tr>
     <tr id="set-meeting-auto-record"><td><code>meeting_auto_record</code></td><td>off</td><td>Start recording a detected call by itself, instead of asking first.</td></tr>
-    <tr id="set-meeting-end-grace"><td><code>meeting_end_grace</code></td><td><code>45</code></td><td>Seconds after a call ends before the recording stops and the notes are written.</td></tr>
+    <tr id="set-meeting-end-grace"><td><code>meeting_end_grace</code></td><td><code>45</code></td><td>Seconds after a call ends before the recording stops and the notes are written. A Zoom call whose meeting window closed ends sooner, and a recorder that stops by accident restarts by itself.</td></tr>
     <tr id="set-dictation-live-text"><td><code>dictation_live_text</code></td><td>on</td><td>Show the words in the notch while you dictate.</td></tr>
     <tr id="set-agent-alerts"><td><code>agent_alerts</code></td><td><code>important</code></td><td>Notch pop-ups for coding agents: <code>important</code> (finished or asking you something) or <code>all</code>.</td></tr>
     <tr id="set-claude-for"><td><code>claude_for</code></td><td><code>everything</code></td><td>What your chosen plan (Claude, ChatGPT or Google AI Pro) thinks for: <code>everything</code> (Gemini only as a fallback) or <code>long</code> (long jobs only).</td></tr>
@@ -160,16 +179,55 @@
     <tr id="set-file-actions-kinds"><td><code>file_actions_kinds</code></td><td><code>pdf</code>, <code>image</code>, <code>video</code> and 7 more</td><td>Which kinds of file File actions work on (empty: none; not set: all).</td></tr>
     <tr id="set-file-actions-ai"><td><code>file_actions_ai</code></td><td>on</td><td>Show the AI file actions (Summarise, Translate, Tables to Excel).</td></tr>
     <tr id="set-file-actions-finder"><td><code>file_actions_finder</code></td><td>on</td><td>The “Mint File Actions” item in Finder's right-click Quick Actions.</td></tr>
-    <tr id="set-file-wheel"><td><code>file_wheel</code></td><td><code>{}</code></td><td>The quick wheel's actions for each kind of selection (set in Settings ▸ File actions ▸ Customize wheel).</td></tr>
+    <tr id="set-file-wheel"><td><code>file_wheel</code></td><td><code>{}</code></td><td>The quick wheel's actions for each kind of selection (set in Settings ▸ Mint apps ▸ Files ▸ Customize wheel).</td></tr>
     <tr id="set-file-wheel-slots"><td><code>file_wheel_slots</code></td><td><code>6</code></td><td>How many actions the quick wheel shows (4-8).</td></tr>
     <tr id="set-home-tips-dismissed"><td><code>home_tips_dismissed</code></td><td><i>empty</i></td><td>Tips on the Home page you closed (kept by Mint).</td></tr>
     <tr id="set-settings-advanced"><td><code>settings_advanced</code></td><td>off</td><td>Show the advanced rows in Settings.</td></tr>
     <tr id="set-settings-goto"><td><code>settings_goto</code></td><td><i>empty</i></td><td>A Settings page another part of Mint asked to open (kept by Mint, read once).</td></tr>
     <tr id="set-stay-hidden"><td><code>stay_hidden</code></td><td>off</td><td>Hidden until needed: a plain notch until you point at it, hold the talk keys or Mint answers.</td></tr>
+    <tr id="set-voice-on"><td><code>voice_on</code></td><td>on</td><td><b>Voice</b>: off, nothing listens, answers come as text and the talk keys do nothing; the notch, the chat and dictation stay (Settings ▸ General).</td></tr>
+    <tr id="set-assistant-on"><td><code>assistant_on</code></td><td>on</td><td><b>Notch and chat</b>: off, the notch, the chat, the voice and the jobs are never loaded, and only dictation, the clipboard, meetings, files, windows and the Mint apps run (Settings ▸ General).</td></tr>
+    <tr id="set-dictation-on"><td><code>dictation_on</code></td><td>on</td><td><b>Dictation</b>, on or off (Settings ▸ General). Off, its keys do nothing.</td></tr>
+    <tr id="set-clipboard-on"><td><code>clipboard_on</code></td><td>on</td><td><b>Clipboard</b>, on or off. Off, nothing you copy is kept, and older copies go when their time is up.</td></tr>
+    <tr id="set-clipboard-days"><td><code>clipboard_days</code></td><td><code>7</code></td><td>Days a copy is kept: <code>1</code>, <code>7</code>, <code>14</code>, <code>30</code>, <code>90</code>, <code>365</code>, or <code>0</code> until you delete it.</td></tr>
+    <tr id="set-clipboard-most"><td><code>clipboard_most</code></td><td><code>500</code></td><td>How many copies are kept: <code>150</code>, <code>500</code>, <code>1000</code> or <code>3000</code>.</td></tr>
+    <tr id="set-clipboard-space"><td><code>clipboard_space</code></td><td><code>500</code></td><td>MB that copied pictures may use: <code>250</code>, <code>500</code>, <code>1000</code>, <code>3000</code> or <code>10000</code>. The oldest go first.</td></tr>
+    <tr id="set-clipboard-text"><td><code>clipboard_text</code></td><td>on</td><td>Keep the text you copy.</td></tr>
+    <tr id="set-clipboard-pictures"><td><code>clipboard_pictures</code></td><td>on</td><td>Keep the pictures you copy, and screenshots.</td></tr>
+    <tr id="set-clipboard-files"><td><code>clipboard_files</code></td><td>on</td><td>Keep the files you copy (where they are, not the files themselves).</td></tr>
+    <tr id="set-clipboard-formatting"><td><code>clipboard_formatting</code></td><td>off</td><td>Keep bold text, links and tables too, and paste them.</td></tr>
+    <tr id="set-clipboard-skip-apps"><td><code>clipboard_skip_apps</code></td><td><i>empty</i></td><td>Apps whose copies aren't kept, by bundle identifier: <code>["com.example.App"]</code>.</td></tr>
+    <tr id="set-clipboard-secret-minutes"><td><code>clipboard_secret_minutes</code></td><td><code>15</code></td><td>Minutes a copied key or token shows, masked and never on disk: <code>0</code> (never), <code>5</code>, <code>15</code> or <code>60</code>.</td></tr>
+    <tr id="set-clipboard-click"><td><code>clipboard_click</code></td><td><code>pick</code></td><td>What a click on a clip does: <code>pick</code>, <code>paste</code> or <code>copy</code>.</td></tr>
+    <tr id="set-clipboard-place"><td><code>clipboard_place</code></td><td><code>mint</code></td><td>Where the clipboard opens: <code>mint</code>, <code>pointer</code> or <code>center</code>.</td></tr>
+    <tr id="set-clipboard-size"><td><code>clipboard_size</code></td><td><code>normal</code></td><td>Its size: <code>normal</code> or <code>tall</code>.</td></tr>
+    <tr id="set-clipboard-paused-until"><td><code>clipboard_paused_until</code></td><td><code>0</code></td><td>Until when nothing is kept (set by “Pause for a while”).</td></tr>
+    <tr id="set-meetings-on"><td><code>meetings_on</code></td><td>on</td><td><b>Meetings</b>, on or off. Off, calls are left alone; your notes stay.</td></tr>
     <tr id="set-menubar-icon"><td><code>menubar_icon</code></td><td>on</td><td>Mint in the menu bar: a small icon that shows Mint is running, even while it rests; its menu opens Settings, the clipboard and File actions, and quits (Settings ▸ General ▸ Behaviour).</td></tr>
     <tr id="set-bluetooth-mic"><td><code>bluetooth_mic</code></td><td>off</td><td>Listen with a Bluetooth headset's own mic instead of the Mac's (for a closed lid).</td></tr>
     <tr id="set-screenshot-to"><td><code>screenshot_to</code></td><td><code>both</code></td><td>Where screenshots go: <code>both</code> (a file and the clipboard), <code>clipboard</code> or <code>file</code>.</td></tr>
     <tr id="set-shortcuts-blocked"><td><code>shortcuts_blocked</code></td><td><i>empty</i></td><td>Apple Shortcuts Mint may not run, by name. Empty = all allowed.</td></tr>
+  </table></div>
+</section>
+
+<section id="config-mint-apps" data-group="Configuration">
+  <h2>Mint apps you added</h2>
+  <p>Installed, switched and removed in Settings ▸ Mint apps. See <a href="using#more-apps">more Mint apps</a>.</p>
+  <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+    <tr id="set-mint-parts"><td><code>mint_parts</code></td><td><code>{}</code></td><td>Which of the apps that come with Mint you installed or removed: <code>{"windows": true, "meetings": false}</code>.</td></tr>
+    <tr id="set-mint-apps"><td><code>mint_apps</code></td><td><code>{}</code></td><td>The apps you added: whether each is on, its version, and the options you changed.</td></tr>
+  </table></div>
+</section>
+
+<section id="config-windows" data-group="Configuration">
+  <h2>Windows</h2>
+  <p>In Settings ▸ Mint apps ▸ Windows. Someone who had Rectangle starts with its choices. See <a href="using#mac">windows</a>.</p>
+  <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+    <tr id="set-window-keys-on"><td><code>window_keys_on</code></td><td>off</td><td>The window shortcuts, such as <kbd>⌃⌥←</kbd>. They wait while Rectangle runs.</td></tr>
+    <tr id="set-window-keys"><td><code>window_keys</code></td><td><code>{}</code></td><td>Your own shortcuts, by layout: <code>{"left_half": "ctrl+option+h"}</code>; <code>""</code> means none. Layouts left out keep Mint's.</td></tr>
+    <tr id="set-window-drag"><td><code>window_drag</code></td><td>off</td><td>Drag a window to a screen edge or corner to place it.</td></tr>
+    <tr id="set-window-repeat"><td><code>window_repeat</code></td><td><code>size</code></td><td>The same shortcut again: <code>size</code> (half, two thirds, a third), <code>display</code> (the next display) or <code>none</code>.</td></tr>
+    <tr id="set-window-gap"><td><code>window_gap</code></td><td><code>0</code></td><td>Space between windows, in points.</td></tr>
   </table></div>
 </section>
 
@@ -187,6 +245,10 @@
     <tr id="set-chatgpt-model"><td><code>chatgpt_model</code></td><td><code>gpt-6-luna</code></td><td>The ChatGPT model for those jobs: <code>gpt-6-luna</code> (fast, cheap), <code>gpt-6.1-sol</code> or <code>gpt-6-astra</code> (deeper, slower).</td></tr>
     <tr id="set-google-model"><td><code>google_model</code></td><td><code>gemini-4-hydrogen-low</code></td><td>The Google AI Pro model for those jobs: <code>gemini-4-hydrogen-low</code> (the recommended one), <code>gemini-4-hydrogen-medium</code> or <code>gemini-4-hydrogen-high</code> (deeper, slower).</td></tr>
     <tr id="set-claude-brain-model"><td><code>claude_brain_model</code></td><td><code>claude-haiku-5-5</code></td><td>The Claude model for those jobs: <code>claude-haiku-5-5</code> (fast), <code>claude-sonnet-5-5</code> or <code>claude-opus-5-5</code> (deeper, slower).</td></tr>
+    <tr id="set-screen-model"><td><code>screen_model</code></td><td><i>empty</i></td><td>The model that looks at the screen when Mint uses apps. Empty = the same as thinking; or a model of your own that can see pictures, on this Mac if you like.</td></tr>
+    <tr id="set-screen-model-fallback"><td><code>screen_model_fallback</code></td><td><i>empty</i></td><td>The usual models may look too when that one fails. Off = Mint says why it stopped, and your screen pictures go nowhere else.</td></tr>
+    <tr id="set-operator-repeat"><td><code>operator_repeat</code></td><td>off</td><td>Repeat a screen job Mint has done and checked when you say <q class="inline">do that again</q>, from its kept steps and without a model.</td></tr>
+    <tr id="set-agents-use-mint"><td><code>agents_use_mint</code></td><td>off</td><td>Let other AI apps on this Mac (Claude Code, Codex, Cursor, Claude Desktop) ask Mint to do things. Mint still asks you, on a card, before anything risky.</td></tr>
     <tr id="set-agent-fix-loop"><td><code>agent_fix_loop</code></td><td>off</td><td>With Mint's Claude Code hooks: send Claude back to work when it stops or pushes with failing or untested tests.</td></tr>
   </table></div>
 </section>
@@ -207,7 +269,7 @@
     <tr id="set-meeting-rules"><td><code>meeting_rules</code></td><td><code>{}</code></td><td>Per app or site: <code>"auto"</code>, <code>"ask"</code> or <code>"never"</code> (e.g. <code>{"slack": "auto"}</code>); apps left out follow the two switches above.</td></tr>
     <tr id="set-meeting-window-days"><td><code>meeting_window_days</code></td><td><code>30</code></td><td>Meetings stay listed and keep their audio this many days (15 or 30); notes, transcripts and action items stay after.</td></tr>
     <tr id="set-meeting-review-panel"><td><code>meeting_review_panel</code></td><td>on</td><td>After a call, show the action-items panel.</td></tr>
-    <tr id="set-meeting-live"><td><code>meeting_live</code></td><td>on</td><td>During a call, suggest actions (“create a ticket?”) you can approve with “OK, do it”.</td></tr>
+    <tr id="set-meeting-live"><td><code>meeting_live</code></td><td>on</td><td>During a call, suggest actions (“create a ticket?”) you can approve with “OK, do it”, and show a rough live transcript in Notes.</td></tr>
     <tr id="set-meeting-brief"><td><code>meeting_brief</code></td><td>off</td><td>A short brief one minute before each calendar meeting.</td></tr>
     <tr id="set-meeting-voice-profiles"><td><code>meeting_voice_profiles</code></td><td>off</td><td>Learn attendees' voices on this Mac to name speakers in later meetings.</td></tr>
     <tr id="set-timeline"><td><code>timeline</code></td><td>off</td><td>The activity timeline: the app, window title and page address over time, as text only. Off until you turn it on.</td></tr>
@@ -255,6 +317,8 @@
   <h2>Updates</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     <tr id="set-auto-update"><td><code>auto_update</code></td><td>on</td><td>Check at launch and every 12 hours, and install a new version while the Mac is idle. See <a href="settings#updates">Updates</a>.</td></tr>
+    <tr id="set-mint-apps-pinned"><td><code>mint_apps_pinned</code></td><td><i>empty</i></td><td>The Mint apps you pinned, in the order they show in the Settings sidebar. Use Pin on an app's page or tile.</td></tr>
+    <tr id="set-mint-apps-auto-update"><td><code>mint_apps_auto_update</code></td><td>on</td><td>The Mint apps you added get new versions by themselves too, while you're away. One app can be left out on its own page in Settings.</td></tr>
     <tr id="set-update-channel"><td><code>update_channel</code></td><td><code>stable</code></td><td><code>stable</code>, or <code>beta</code> to get pre-releases too.</td></tr>
   </table></div>
 </section>
@@ -265,7 +329,7 @@
   <h3>Keys</h3>
   <div class="table"><table><tr><th>Variable</th><th>Default</th><th>What it's for</th></tr>
     <tr id="env-gemini-api-key"><td><code>GEMINI_API_KEY</code></td><td><i>not set</i></td><td>Required: Mint's voice and most of its work. Free at <a href="https://aistudio.google.com/apikey">Google AI Studio</a>.</td></tr>
-    <tr id="env-gemini-api-key-2"><td><code>GEMINI_API_KEY_2</code></td><td><i>not set</i></td><td>Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ AI models &amp; agents ▸ API keys ▸ <em>Add or remove keys…</em>: Google's limits are per key, so each adds its own, and each key covers for the others.</td></tr>
+    <tr id="env-gemini-api-key-2"><td><code>GEMINI_API_KEY_2</code></td><td><i>not set</i></td><td>Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ AI models &amp; agents ▸ API keys ▸ <em>Add or remove keys</em>: Google's limits are per key, so each adds its own, and each key covers for the others.</td></tr>
     <tr id="env-openai-api-key"><td><code>OPENAI_API_KEY</code></td><td><i>not set</i></td><td>Agents on OpenAI models.</td></tr>
     <tr id="env-anthropic-api-key"><td><code>ANTHROPIC_API_KEY</code></td><td><i>not set</i></td><td>Agents on Claude models.</td></tr>
     <tr id="env-openrouter-api-key"><td><code>OPENROUTER_API_KEY</code></td><td><i>not set</i></td><td>Agents on any model OpenRouter offers.</td></tr>
@@ -300,8 +364,8 @@
   <h3>Models</h3>
   <p>Each of these puts one model first for one job; the built-in list stays behind it as a fallback. Leave them unset unless you are testing models.</p>
   <div class="table"><table><tr><th>Variable</th><th>Default</th><th>The job</th></tr>
-    <tr id="env-mint-model"><td><code>MINT_MODEL</code></td><td><code>models/gemini-3.8-live</code></td><td>The live voice model (also <code>voice_models</code> in settings).</td></tr>
-    <tr id="env-mint-fallback-model"><td><code>MINT_FALLBACK_MODEL</code></td><td><code>models/gemini-3.1-flash-live-preview</code></td><td>The live voice model used when the first one is out of quota.</td></tr>
+    <tr id="env-mint-model"><td><code>MINT_MODEL</code></td><td><code>models/gemini-3.1-flash-live-preview</code></td><td>The live voice model (also <code>voice_models</code> in settings).</td></tr>
+    <tr id="env-mint-fallback-model"><td><code>MINT_FALLBACK_MODEL</code></td><td><code>models/gemini-3.8-live</code></td><td>The live voice model used when the first one is out of quota.</td></tr>
     <tr id="env-mint-voice"><td><code>MINT_VOICE</code></td><td><code>Zephyr</code></td><td>The voice, when <code>voice_name</code> is empty.</td></tr>
     <tr id="env-mint-worker-models"><td><code>MINT_WORKER_MODELS</code></td><td><i>not set</i></td><td>Background jobs, comma-separated, best first.</td></tr>
     <tr id="env-mint-lite-model"><td><code>MINT_LITE_MODEL</code></td><td><i>not set</i></td><td>Quick background requests.</td></tr>
@@ -321,7 +385,7 @@
 </section><nav class="pager" aria-label="Previous and next page"><a class="prev" href="settings"><small>Previous</small><span>Settings and updates</span></a><a class="next" href="troubleshooting"><small>Next</small><span>Troubleshooting</span></a></nav></article></div><footer><span>Hey Mint · open-source voice assistant for macOS · GPL-3.0</span><span class="grow"></span>
 <a href="../docs">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a href="https://github.com/shivatmax/hey-mint/releases">Releases</a><a href="https://github.com/shivatmax/hey-mint/blob/main/docs/development.md">Contribute</a></footer>
 <div class="bubble" id="bubble" role="status" aria-live="polite"></div>
-<div class="buddy" aria-hidden="true"><div class="body"><button class="orb" tabindex="-1" aria-label="The page's Mint. Poke it."><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></button></div></div>
+<div class="buddy" aria-hidden="true"><div class="body"><button class="orb" tabindex="-1" aria-label="The page's Hey Mint. Poke it."><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></button></div></div>
 <script src="../assets/docs-index.js"></script>
 <script src="../assets/guide.js"></script><script src="../assets/critters.js"></script>
 </body></html>

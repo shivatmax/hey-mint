@@ -11,6 +11,7 @@ must not write to.
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 from pathlib import Path
@@ -27,11 +28,10 @@ def _clean(raw: str) -> Path:
 def _free(path: Path) -> Path:
     if not path.exists():
         return path
-    for n in range(2, 100):
+    for n in itertools.count(2):
         other = path.with_name(f"{path.stem} {n}{path.suffix}")
         if not other.exists():
             return other
-    return path
 
 
 def requested(suffix: str) -> str:

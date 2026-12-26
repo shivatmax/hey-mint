@@ -37,7 +37,15 @@ enum Bundled {
     static let arguments = info["MintArguments"] as? [String] ?? ["--hands-free"]
 }
 let unloadedCode: Int32 = 75
+let unloadedHoveredCode: Int32 = 77       // unloaded while the pointer moved on the notch: start Mint again at once
+
+/// What the Ear does when Mint exits with `status`: 75 = unloaded, listen; 77 = unloaded while the pointer moved on the
+/// notch (mint/app/ear.py unload_code): listen, and start Mint again once. Pure, for checking.
+func unloadOutcome(status: Int32) -> (unloaded: Bool, wakeAgain: Bool) {
+    (status == unloadedCode || status == unloadedHoveredCode, status == unloadedHoveredCode)
+}
 let restartCode: Int32 = 76
+let switchedCode: Int32 = 79              // "Notch and chat" was switched on or off: start again, onto Settings
 
 final class Controller: NSObject, NSApplicationDelegate {
     lazy var ui = EarUI(root: Bundled.root)
@@ -57,7 +65,9 @@ final class Controller: NSObject, NSApplicationDelegate {
     var automationTried: (due: Double, at: Date)?
     let watchdog = Watchdog()
     let lite = LiteSupervisor()       // Mint Lite (dictation, clipboard): always running, whether or not Mint is loaded
+    var unloadedBefore = false        // the Mint that ran last unloaded itself (idle): the next start is a reload, not news
     var restartAsked = false          // the user asked (menu, ⌃⌥⌘M): start Mint again whatever its exit
+    var onlySettings = false          // the child is Settings on its own ("Notch and chat" is off)
     var hangStopped = false           // the watchdog stopped a hung Mint: start it again (with the crash cap)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,7 +75,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         ui.onOpen = { [weak self] what in self?.launch(reason: what) }
         ui.onQuit = { [weak self] in self?.quitAll() }
         watchdog.onRestart = { [weak self] reason in self?.askRestart(reason: reason) }
-        watchdog.onQuit = { [weak self] in self?.quitAll() }
+        watchdog.onQuit = { [weak self] in self?.quitAll("the watchdog's menu") }
         watchdog.onHung = { [weak self] _ in self?.stopHung() }
         watchdog.registerHotKey()
         // `mint --say "…"` posts this. Unloaded (or still starting), Mint cannot
@@ -73,7 +83,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.say"), object: nil,
                                                             queue: .main) { [weak self] note in
             guard let self, let text = note.object as? String, !text.isEmpty else { return }
-            if self.child == nil {
+            if !Settings.talk() {
+                Log.write("[ear] a request came, but Notch and chat is off")
+            } else if self.child == nil {
                 self.pendingSay.append(text)
                 self.launch(reason: "say")
             } else if self.launching {
@@ -97,6 +109,11 @@ final class Controller: NSObject, NSApplicationDelegate {
             }
             // "files": Finder's Quick Action (mint/tools/file_ops.py) left a request - Mint opens File Actions, not the chat.
             // "talk": the menu bar icon's Talk to Mint - start Mint, then wake it (queued).
+            if !Settings.talk() {
+                // Mint Lite answers "files" itself then; a request to stop or answer something has nobody to go to.
+                if ["settings", "talk", "console", ""].contains(asked) { self.launch(reason: "settings") }
+                return
+            }
             if asked == "talk" { self.queueOpen("talk") }
             self.launch(reason: asked == "settings" ? "settings" : asked == "files" ? "files" : asked == "talk" ? "launch" : "console")
         }
@@ -196,7 +213,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     func scheduleAutomations() {
         automationTimer?.invalidate()
         automationTimer = nil
-        guard child == nil, !launching, !quitting, let due = automationDue() else { return }
+        guard child == nil, !launching, !quitting, Settings.talk(), let due = automationDue() else { return }
         let now = Date().timeIntervalSince1970
         var at = due - 45
         if let tried = automationTried, tried.due == due {
@@ -234,13 +251,17 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     func launch(reason: String) {
         guard child == nil else { return }
+        let start = Start.plan(talk: Settings.talk(), reason: reason)
+        if start == .nothing { rest(); return }
+        onlySettings = start == .settings
         launching = true
         opensUp = false
         ui.unregister()                   // Mint registers ⌘J itself
         if reason != "wake", reason != "launch" { tellListener("ARM \(reason)") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Bundled.root + "/.venv/bin/python")
-        process.arguments = ["-m", "mint"] + Bundled.arguments + CommandLine.arguments.dropFirst()
+        process.arguments = onlySettings ? ["-m", "mint.app.desk"]
+            : ["-m", "mint"] + Bundled.arguments + CommandLine.arguments.dropFirst()
         process.currentDirectoryURL = URL(fileURLWithPath: Bundled.root)
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONUNBUFFERED"] = "1"
@@ -248,6 +269,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         environment["MINT_EAR_REASON"] = reason
         environment["MINT_APP_PATH"] = Bundle.main.bundlePath      // for "start at login"
         environment["MINT_HEARTBEAT"] = Watchdog.path              // mint/app/ear.py beats here (Watchdog.swift)
+        if unloadedBefore { environment["MINT_EAR_RELOAD"] = "unload" }   // mint.log: a quiet "reloaded" line, not a "started" banner
+        unloadedBefore = false
         environment["MINT_EAR_NOTCH"] = "1"        // this Ear stands in for the notch too: Mint may unload in notch mode
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
@@ -259,6 +282,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         } catch {
             Log.write("[ear] could not start Mint: \(error)")
             launching = false
+            ui.clearSign()
             return
         }
         child = process
@@ -267,18 +291,26 @@ final class Controller: NSObject, NSApplicationDelegate {
         prefsWatcher = nil
         automationTimer?.invalidate()
         automationTimer = nil
-        if reason != "launch" { Log.write("[ear] starting Mint (\(reason))") }
+        if onlySettings {
+            Log.write("[ear] opening Settings (Notch and chat is off)")
+        } else if reason != "launch" {
+            Log.write("[ear] starting Mint (\(reason))")
+        }
     }
 
     func exited(_ status: Int32, _ reason: Process.TerminationReason) {
         child = nil
         launching = false
+        let hadOnlySettings = onlySettings
+        onlySettings = false
         watchdog.stop()
         if restartAsked && !quitting {
             restartAsked = false
             hangStopped = false
             Log.write("[ear] Mint stopped (\(reason == .uncaughtSignal ? "signal" : "code") \(status)); starting it again")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.launch(reason: "launch") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.launch(reason: hadOnlySettings ? "settings" : "launch")
+            }
             return
         }
         if hangStopped && !quitting {
@@ -301,6 +333,22 @@ final class Controller: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if status == switchedCode && reason == .exit {
+            Log.write("[ear] Notch and chat is \(Settings.talk() ? "on" : "off")")
+            stopListener()
+            // Settings says it was switched on, and it reads as off here: a file nobody understands. Never a loop.
+            if hadOnlySettings && !Settings.talk() { rest(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.launch(reason: "settings") }
+            return
+        }
+        if hadOnlySettings {
+            // Its window was closed, or it broke: nothing to bring back (unless Notch and chat was switched on meanwhile).
+            if !(status == unloadedCode && reason == .exit) {
+                Log.write("[ear] Settings stopped (\(reason == .uncaughtSignal ? "signal" : "code") \(status))")
+            }
+            launch(reason: status == restartCode && reason == .exit ? "settings" : "launch")
+            return
+        }
         if status == restartCode && reason == .exit {
             // Asked for: the display mode changed (orb <-> notch). Straight back, whatever the unload setting.
             Log.write("[ear] Mint restarting (it asked: display mode changed, or Restart)")
@@ -308,8 +356,19 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         let unloading = ((Settings.read()["unload_after_minutes"] as? NSNumber)?.doubleValue ?? 0) > 0
-        if status == unloadedCode {
+        let outcome = unloadOutcome(status: status)
+        if outcome.unloaded {
+            unloadedBefore = true
             Log.write("[ear] Mint unloaded; listening for the wake word (Mint Ear)")
+            if outcome.wakeAgain {
+                Log.write("[ear] the pointer moved on the notch while Mint unloaded; starting it again")
+                stopListener()
+                listen()
+                DispatchQueue.main.async { [weak self] in
+                    if self?.child == nil { self?.launch(reason: "notch") }
+                }
+                return
+            }
         } else if !unloading {
             // Staying loaded is the setting: bring Mint straight back, as the user
             // left it - a few times, then stop rather than loop.
@@ -329,7 +388,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         listen()
     }
 
-    func quitAll() {
+    /// `why` is written to mint.log first, so a stop on purpose (the menu, an install's SIGTERM, a logout) can be told from a crash.
+    func quitAll(_ why: String = "asked from the menu") {
+        if !quitting { Log.write("[ear] quitting: \(why)") }
         quitting = true
         lite.stop()
         stopListener()
@@ -402,14 +463,35 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     // --- Mint Ear -------------------------------------------------------------------
 
+    /// "Notch and chat" is off: nothing listens and nothing is drawn; Mint Lite does its jobs, and this waits for the setting
+    /// (a kernel event, no polling) or for somebody to open Settings.
+    func rest() {
+        launching = false
+        listening = false
+        pendingSay = []
+        stopListener()
+        ui.hide()
+        automationTimer?.invalidate()
+        automationTimer = nil
+        prefsWatcher?.stop()
+        prefsWatcher = FileWatcher(path: Bundled.root + "/settings.json") { [weak self] in
+            guard let self, self.child == nil, Settings.talk() else { return }
+            self.launch(reason: "launch")
+        }
+        // (not at once at a start: Mint Lite takes the icon within seconds, and its changes come through lite.onChange)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.syncItem() }
+    }
+
     func listen() {
+        if !Settings.talk() { rest(); return }
         let prefs = Settings.read()
         prefsStamp = Settings.stamp()
-        let micOn = prefs["mic"] as? Bool ?? true
+        let voice = Settings.voice(prefs)
+        let micOn = Settings.hears(prefs)
         let shortcut = (prefs["shortcuts"] as? [String: Any])?["toggle"] as? String ?? "cmd+j"
         listening = true
-        ui.show(name: Settings.name(prefs), paused: !micOn, shortcut: shortcut,
-                notchMode: prefs["notch_mode"] as? Bool ?? false)
+        ui.show(name: Settings.name(prefs), paused: voice && !micOn, shortcut: shortcut,
+                notchMode: prefs["notch_mode"] as? Bool ?? false, voice: voice)
         if micOn { startListener() }
         // Settings edited while only the Ear runs (mic off/on, device, shortcut, name).
         prefsWatcher?.stop()
@@ -449,7 +531,8 @@ final class Controller: NSObject, NSApplicationDelegate {
                     if self.listenerFailures <= 5 {
                         Log.write("[ear] listener stopped (\(done.terminationStatus)); restarting it")
                         DispatchQueue.main.asyncAfter(deadline: .now() + Double(2 * self.listenerFailures)) {
-                            if self.child == nil, self.listening { self.startListener() }
+                            // (Its voice or microphone may have been switched off meanwhile.)
+                            if self.child == nil, self.listening, Settings.hears(Settings.read()) { self.startListener() }
                         }
                     } else {
                         Log.write("[ear] listener keeps failing; the wake word is off until Mint next starts")
@@ -544,7 +627,8 @@ var sources: [DispatchSourceSignal] = []
 for number in [SIGTERM, SIGINT, SIGHUP] {
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-    source.setEventHandler { controller.quitAll() }
+    let label = number == SIGTERM ? "SIGTERM (an install or update restart, logout, or kill)" : number == SIGINT ? "SIGINT" : "SIGHUP"
+    source.setEventHandler { controller.quitAll(label) }
     source.resume()
     sources.append(source)
 }

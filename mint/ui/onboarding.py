@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Onboarding: the first thing a new user sees, and the "Welcome tour…" in the menu bar.
+"""Onboarding: the first thing a new user sees, and the "Welcome tour" in the menu bar.
 
-Eleven pages in one window, each fading and springing in:
+Thirteen pages in one window, each fading and springing in:
 
   welcome      Mint's face (it follows your pointer), what Mint is, Get started.
   about        your name, what to call Mint (a new name gets its own wake word), where Mint lives (in the notch
@@ -18,16 +18,23 @@ Eleven pages in one window, each fading and springing in:
   permissions  Microphone, Accessibility, Screen Recording, Input Monitoring, Calendars and
                Reminders: why each is needed, Allow (macOS's own prompt, or its Settings pane), and
                the status, checked every second.
+  apps         optional: "Let me use apps by myself?" (prefs "operator_enabled", off unless chosen). Once on:
+               three harmless things to say, or the missing permissions with their Allow buttons.
   hear         "Say Hey Mint": the microphone test (mictest.py) - a live level, the wake word caught or
                not, and what is in the way. No training is needed; optionally four takes of "Hey Mint"
                teach the wake word this user's voice (wake_train, about a minute and a half, in the
                background). The voice lock is not part of onboarding: Settings ▸ Voice, if wanted.
   shortcuts    the four keys, as keycaps; click one and press new keys (settings_window.record_keys).
+  extras       optional: the Mint apps - the ones to add, each with its picture from Settings ▸ Mint apps and an Add
+               button, and the ones every Mint has. The list is asked for when the page shows; offline it has the
+               two that come with Mint.
   tour         what Mint does, each as a little live demo drawn here (no clips), one after another.
   done         you're set; three first things to try (a click sends it to Mint).
 
-Esc, Skip or the close button ends it at any page; prefs "onboarded" then keeps it from showing
-again. The clips come from the runtime's media/tour (install.sh copies them) or the guide site.
+"Skip setup" and the last page end it: prefs "onboarded" then keeps it from showing again. Esc and the close
+button only pause it. The page shown is saved as it changes (prefs "onboarding_step"), because macOS's
+"Quit & Reopen" (Screen Recording) quits Mint without closing the window; "onboarding_open" says the window
+was still open then, so the next launch brings it back - also a tour run again from the menu. The clips come from the runtime's media/tour (install.sh copies them) or the guide site.
 """
 
 from __future__ import annotations
@@ -43,16 +50,15 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.core import config
-from mint.ui import gfx
-from mint.core import prefs
+from mint.core import config, parts, prefs
 from mint.core.permissions import PERMISSIONS
+from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.onboarding")
 
 W, H = 980, 660
-PAGES = ("welcome", "about", "connect", "jev", "subscribe", "voice", "permissions", "hear", "shortcuts", "tour",
-         "done")
+PAGES = ("welcome", "about", "connect", "jev", "subscribe", "voice", "permissions", "apps", "hear", "shortcuts",
+         "extras", "tour", "done")
 # The pages before "subscribe" existed: a saved onboarding_page index from then names the same page as now.
 LEGACY_PAGES = ("welcome", "about", "connect", "jev", "voice", "permissions", "hear", "shortcuts", "tour", "done")
 STUDIO = "https://aistudio.google.com/apikey"
@@ -102,8 +108,14 @@ TOUR = (
     ("envelope.fill", PINK, "Email, handled",
      "I read and sort the new mail and draft the replies. Nothing is sent until you say so.",
      ("anything important in my inbox?", "draft a reply to Nina"), "notch-mail"),
+    ("square.grid.2x2.fill", GREEN, "Small apps you add",
+     "Window previews, desktop widgets, zip files and more. Add only the ones you want, in Settings ▸ Mint apps.",
+     ("install Mint Peek", "which Mint apps can I add?"), "mint-apps"),
+    ("faceid", (0.23, 0.69, 0.56), "Unlock with your face",
+     "Add Mint Face ID, then look at your locked Mac and blink: it unlocks. Your face never leaves this Mac.",
+     ("install Mint Face ID",), "face-id"),
     ("arrow.down.circle.fill", (1.0, 0.36, 0.33), "Downloads from YouTube",
-     "Say “download this video” on any page: YouTube and about 1,800 other sites, saved to Downloads.",
+     "Ask for “download this video” on any page: YouTube and about 1,800 other sites, saved to Downloads.",
      ("download the video on this page", "save it in 4K"), "island-download"),
     ("square.stack.3d.down.right", VIOLET, "Several things at once",
      "Long jobs run in the background while we keep talking. Each one tells you when it's done.",
@@ -169,6 +181,15 @@ TRY = (
     ("video.fill", "Start a Google Meet", "Then join from your phone"),
     ("doc.text.magnifyingglass", "Summarise what's on my screen", "Reads whatever you're looking at"),
 )
+
+# What the "use apps by itself" page offers to try once it is on: nothing here sends, deletes or buys anything.
+APP_TRIES = (
+    ("plus.forwardslash.minus", "Open Calculator and add 125 and 380", "I press the buttons"),
+    ("note.text", "Make a new note in Notes that says milk, eggs, bread", "Just adds one new note"),
+    ("cursorarrow.rays", "Show me how to change my wallpaper", "I point, you do the clicking"),
+)
+# What using apps needs from macOS (see screen/operator.py): without both, the page says it can't yet.
+APP_NEEDS = ("accessibility", "screen")
 
 
 # --- small helpers --------------------------------------------------------------------------------
@@ -252,6 +273,7 @@ def _media(name: str, ext: str):
 def _verify_key(key: str) -> tuple[str, str]:
     """("ok" | "bad" | "offline", words for the user): Google's own answer to listing models with this key. The key
     goes in a header, never the URL."""
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -275,12 +297,14 @@ def _verify_key(key: str) -> tuple[str, str]:
         if error.code == 429:
             return "ok", ""                     # valid, just busy
         return "bad", f"Google answered {error.code}: {str(detail.get('message') or '')[:120]}"
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException):
+        # no network, a Wi-Fi sign-in page instead of an answer, or the reply cut off
         return "offline", "Couldn't reach Google to check it - saved anyway. I'll connect when you're online."
 
 
 def _verify_jev_key(key: str) -> tuple[str, str]:
     """("ok" | "bad" | "offline", words): one tiny Jev question with this key (in a header, never the URL)."""
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -300,14 +324,15 @@ def _verify_jev_key(key: str) -> tuple[str, str]:
         if error.code == 429:
             return "ok", ""                     # valid, just busy
         return "bad", f"TypeSafe answered {error.code}. Try the key again, or skip - Jev is optional."
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException):
+        # no network, a Wi-Fi sign-in page instead of an answer, or the reply cut off
         return "offline", "Couldn't reach TypeSafe to check it - saved anyway."
 
 
 def _save_jev_key(key: str) -> None:
     """Into .env (mode 600) and this process; Jev's cached key is dropped so it's used at once."""
-    from mint.core import jev
     from mint.agents import catalog
+    from mint.core import jev
     catalog.write_key(JEV_ENV, key)
     jev._key = None
 
@@ -393,9 +418,7 @@ SUBSCRIPTIONS = (
 
 def sub_plan(name: str):
     """The module that runs this plan (the same one Settings uses)."""
-    from mint.agents import agy_plan
-    from mint.agents import claude_plan
-    from mint.agents import codex_plan
+    from mint.agents import agy_plan, claude_plan, codex_plan
     return {"google": agy_plan, "claude": claude_plan, "chatgpt": codex_plan}[name]
 
 
@@ -554,6 +577,19 @@ class _OnbClick(AppKit.NSView):
             click()
 
 
+class _OnbPicture(_OnbClick):
+    """A card whose picture moves under the pointer; only its button is for clicking."""
+
+    def resetCursorRects(self):
+        pass
+
+    def mouseDown_(self, event):
+        pass
+
+    def mouseUp_(self, event):
+        pass
+
+
 class _OnbTarget(AppKit.NSObject):
     def initWithOwner_(self, owner):
         self = objc.super(_OnbTarget, self).init()
@@ -604,6 +640,9 @@ class Onboarding:
         self.tour_auto = True
         self.tour_only = False           # just "What I can do" (Settings, the menu): no setup around it
         self.recording = None
+        self.extras_adding: set[str] = set()     # Mint Windows or Switches, being switched on now
+        self.extras_failed: dict[str, str] = {}  # and why that didn't work
+        self.extras_looks = 0                    # how many times the list of apps is being asked for now
         self._ticks = 0
 
     # --- building -------------------------------------------------------------------------------
@@ -726,7 +765,8 @@ class Onboarding:
         name = PAGES[page]
         self.skip_button.setHidden_(name == "done" or self.tour_only)
         self.back_button.setHidden_(page <= 1 or self.tour_only)
-        self.next_button.setHidden_(name in ("welcome", "done"))
+        self.next_button.setHidden_(name in ("welcome", "done")
+                                    or (name == "apps" and not prefs.get("operator_enabled")))
         if self.tour_only:
             for segment in self.segments:
                 segment.setOpacity_(0.0)
@@ -827,9 +867,9 @@ class Onboarding:
         view.addSubview_(button)
         return button
 
-    def _card(self, view, x, y, w, h, radius=18, action=None, fill=0.0):
+    def _card(self, view, x, y, w, h, radius=18, action=None, fill=0.0, kind=None):
         """A Liquid Glass card; clickable ones brighten under the pointer."""
-        card = (_OnbClick if action else _OnbFlipped).alloc().initWithFrame_(AppKit.NSMakeRect(x, y, w, h))
+        card = (kind or (_OnbClick if action else _OnbFlipped)).alloc().initWithFrame_(AppKit.NSMakeRect(x, y, w, h))
         card.setWantsLayer_(True)
         layer = card.layer()
         layer.setCornerRadius_(radius)
@@ -936,14 +976,27 @@ class Onboarding:
         AppHelper.callLater(1.2, lambda: orb.burst(_accent(), stars=True, amount=0.8))
         title = self._label(page, f"Hi, I'm {name}.", 0, 318, W, size=50, weight=AppKit.NSFontWeightBold,
                             rounded=True, align=AppKit.NSTextAlignmentCenter)
-        sub = self._label(page, "Your Mac, by voice. I listen, see what's on your screen and get things done: "
+        sub = self._label(page, ("Your Mac, by voice. I listen, see" if prefs.voice() else "Your Mac, from a chat. I see") +
+                                " what's on your screen and get things done: "
                                 "email, calendar, documents, videos and meetings.", (W - 600) / 2, 390, 600,
                           size=17, rgb=DIM, lines=2, align=AppKit.NSTextAlignmentCenter)
         start = self._pill(page, "Get started", (W - 210) / 2, 476, 210, 50, self.next, symbol="arrow.right", size=16,
                            trailing=True)
-        hint = self._label(page, "About two minutes  ·  Esc to skip", 0, 542, W, size=12, rgb=DIM, alpha=0.8,
+        hint = self._label(page, "About two minutes  ·  Esc to finish later", 0, 542, W, size=12, rgb=DIM, alpha=0.8,
                            align=AppKit.NSTextAlignmentCenter)
-        return [(host, 0.0, 0.6), title, sub, start, hint]
+        if prefs.get("onboarded"):                # the tour, looked at again: not a place to switch Mint off with one click
+            return [(host, 0.0, 0.6), title, sub, start, hint]
+        words = "I only want the small apps"
+        only = self._text_button(page, words, (W - 178) / 2, 572, 178, self.apps_only)
+        only.setAccessibilityLabel_(words)
+        return [(host, 0.0, 0.6), title, sub, start, hint, only]
+
+    def apps_only(self) -> None:
+        """No voice and no tour: Notch and chat is switched off, and Settings opens on General, which asks for the permissions
+        and the voice model that dictation needs. Switched on later, this setup comes then."""
+        self.finish()
+        prefs.set("onboarded", False)
+        prefs.set("assistant_on", False)              # (main.setting_changed ends this process; the launcher opens Settings)
 
     def _heading(self, page, eyebrow, title, sub, x=80, w=560):
         mint = _accent()
@@ -1069,9 +1122,12 @@ class Onboarding:
             joined = roles[0].lower() if len(roles) == 1 else ", ".join(r.lower() for r in roles[:-1]) + \
                 f" and {roles[-1].lower()}"
             what = f" I'll keep in mind you're a {joined}." if len(roles) == 1 else f" A {joined}, nice."
-        self.greeting.setStringValue_(f"{hello} I'm {me}.{what} Say “Hey {me}” whenever you need me.")
+        voice = prefs.voice()
+        self.greeting.setStringValue_(f"{hello} I'm {me}.{what} " + (f"Say “Hey {me}” whenever you need me." if voice else
+                                                                     "I'm in the notch whenever you need me."))
         self.wake_note.setStringValue_(f"A new name gets its own wake word, “Hey {me}”." if me != prefs.name()
                                        else f"Wake me with “Hey {me}”.")
+        self.wake_note.setHidden_(not voice)
         if pop:
             _pop(self.bubble)
 
@@ -1327,8 +1383,7 @@ class Onboarding:
                 try:
                     from mint.agents import catalog
                     catalog.write_key(config.API_KEY_ENV, key)
-                    from mint.core import gemini_keys
-                    from mint.core import llm
+                    from mint.core import gemini_keys, llm
                     gemini_keys._bench.clear()
                     llm._client_cache = None
                 except Exception as error:
@@ -1474,7 +1529,7 @@ class Onboarding:
         field = self.fields.get("google_code")
         if field is not None:
             try:                                             # a code (or its page's address) already copied: prefilled,
-                from mint.agents import agy_plan                  # never sent until the user presses Done
+                from mint.agents import agy_plan  # never sent until the user presses Done
                 text = AppKit.NSPasteboard.generalPasteboard().stringForType_(AppKit.NSPasteboardTypeString) or ""
                 if agy_plan.looks_like_code(str(text)):
                     field.setStringValue_(str(text).strip())
@@ -1525,8 +1580,8 @@ class Onboarding:
     def _page_voice(self, page) -> list:
         items = self._heading(page, "Voice", "Pick my voice.",
                               "Tap a voice to hear it. You can change it any time in Settings ▸ Voice.")
-        from mint.voice.voices import GENDER
         from mint.tools.extra import VOICES as TONES
+        from mint.voice.voices import GENDER
         self.voice = str(prefs.get("voice_name") or config.VOICE)
         self.voice_cards = {}
         for i, name in enumerate(VOICES):
@@ -1615,13 +1670,16 @@ class Onboarding:
     def _page_hear(self, page) -> list:
         me = prefs.name()
         phrase = f"Hey {me}"
-        items = self._heading(page, "Microphone", f"Say “{phrase}”.",
+        voice = prefs.voice()
+        items = self._heading(page, "Microphone", f"Say “{phrase}”." if voice else "Voice is off.",
+                              "You type and I answer in the chat, so you can go on to the next page. Rather talk to me? Turn it on "
+                              "here, and I check that I can hear you." if not voice else
                               "Let's check I can hear you. Press Listen, then say it - no training needed. "
                               "If something is in the way, I'll tell you what.")
         box = self._card(page, 80, 204, W - 160, 236, radius=18, fill=0.2)
         items.append((box, 0.1, 0.97))
         self._tile(box, "mic.fill", _mint(), 24, 24, size=40)
-        self.hear_state = self._label(box, "Ready when you are.", 80, 30, W - 160 - 300, size=17,
+        self.hear_state = self._label(box, "Ready when you are." if voice else "Nothing is listening.", 80, 30, W - 160 - 300, size=17,
                                       weight=AppKit.NSFontWeightSemibold)
         track = Quartz.CALayer.layer()
         track.setFrame_(Quartz.CGRectMake(80, 64, W - 160 - 300, 10))
@@ -1635,12 +1693,13 @@ class Onboarding:
         box.top.layer().addSublayer_(track)
         self.hear_track, self.hear_fill = track, fill
         self.hear_result = self._label(box, "", 80, 90, W - 160 - 110, size=14, rgb=INK, lines=5, h=120)
-        listen = self._pill(box, "Listen", W - 160 - 200, 22, 176, 44, self._hear_listen, symbol="waveform")
+        listen = self._pill(box, "Listen" if voice else "Turn voice on", W - 160 - 200, 22, 176, 44, self._hear_listen, symbol="waveform")
         self.hear_button = listen
         items.append(listen)
         teach_y = 452
         self.hear_teach = self._pill(page, "Teach it my voice · 15 s", 80, teach_y, 250, 40, self._hear_teach,
                                      primary=False, symbol="person.wave.2", size=14)
+        self.hear_teach.setHidden_(not voice)
         items.append(self.hear_teach)
         custom = me.lower() != "mint"
         self.hear_teach_state = self._label(page, (f"Recommended for a new name: “{phrase}” was learned from the Mac's "
@@ -1648,9 +1707,12 @@ class Onboarding:
                                                    if custom else f"Optional: four takes of “{phrase}” so it is surer "
                                                    "of your voice and accent. ") + "Learns in the background.",
                                             346, teach_y + 2, W - 160 - 270, size=13, rgb=DIM, lines=2)
+        self.hear_teach_state.setHidden_(not voice)
         items.append(self.hear_teach_state)
-        items.append(self._label(page, "Only your voice (the voice lock) is optional too - Settings ▸ Voice & "
-                                       "wake word, any time.", 80, 512, W - 160, size=12, rgb=DIM, alpha=0.85))
+        lock = self._label(page, "Only your voice (the voice lock) is optional too - Settings ▸ Voice & "
+                                       "wake word, any time.", 80, 512, W - 160, size=12, rgb=DIM, alpha=0.85)
+        lock.setHidden_(not voice)
+        items.append(lock)
         self.mic_test = None
         return items
 
@@ -1666,16 +1728,20 @@ class Onboarding:
         AppHelper.callAfter(paint)
 
     def _hear_listen(self) -> None:
-        from mint.voice import mictest
         from mint.agents.runtime import hub
+        from mint.voice import mictest
         session = getattr(hub, "mint", None)
         if getattr(self, "mic_test", None) is not None:
+            return
+        if not prefs.voice():
+            prefs.hear_again()
+            self._go(self.page)                       # the page as it is with voice on: Listen, and the teaching
             return
         if session is None:
             self.hear_state.setStringValue_("I'm still starting - try again in a moment.")
             return
-        if not prefs.get("mic"):
-            prefs.set("mic", True)                    # the test is the user asking to be heard
+        if not prefs.hears():
+            prefs.hear_again()                        # the test is the user asking to be heard
         self.hear_state.setStringValue_(f"Listening… say “Hey {prefs.name()}”")
         self.hear_result.setStringValue_("")
 
@@ -1702,8 +1768,8 @@ class Onboarding:
             return
         self._teaching = True
         phrase = f"Hey {prefs.name()}"
-        if not prefs.get("mic"):
-            prefs.set("mic", True)
+        if not prefs.hears():
+            prefs.hear_again()
 
         def say(text):
             AppHelper.callAfter(lambda: self.hear_teach_state.setStringValue_(text))
@@ -1736,8 +1802,9 @@ class Onboarding:
 
     def _page_permissions(self, page) -> list:
         items = self._heading(page, "Permissions", "Let me help properly.",
-                              "macOS asks you to allow each of these. I can't work without the microphone; "
-                              "the rest unlock more of what I can do.")
+                              "macOS asks you to allow each of these. " + (
+                                  "I can't work without the microphone; the rest unlock more of what I can do." if prefs.voice() else
+                                  "Each one unlocks more of what I can do."))
         self.summary = self._pill(page, "", W - 80 - 150, 104, 150, 32, lambda: None, primary=False, size=13)
         self.summary.on_click = None
         items.append(self.summary)
@@ -1753,7 +1820,7 @@ class Onboarding:
                 box.top.layer().addSublayer_(line)
             self._tile(box, symbol, rgb, 20, y + 11)
             label = self._label(box, title, 70, y + 10, 300, size=15, weight=AppKit.NSFontWeightSemibold)
-            if required:
+            if required and (kind != "microphone" or prefs.voice()):
                 label.sizeToFit()
                 self._label(box, "REQUIRED", 70 + label.frame().size.width + 8, y + 13, 70, size=9,
                             weight=AppKit.NSFontWeightBold, rgb=(0.86, 0.18, 0.4))
@@ -1767,12 +1834,14 @@ class Onboarding:
                                weight=AppKit.NSFontWeightSemibold, rgb=OK, align=AppKit.NSTextAlignmentRight)
             self.perm_rows[kind] = (button, done, None)
         self._check_permissions(first=True)
+        items.append(self._label(page, "If macOS asks to quit and reopen, say yes. I'll come back to this page.",
+                                 80, 566, W - 160, size=12, rgb=DIM, align=AppKit.NSTextAlignmentCenter))
         return items
 
     def _status(self, kind: str) -> str:
         """'allowed', 'denied' (only System Settings can change it) or 'ask' (permissions.status)."""
         from mint.core import permissions
-        return permissions.status(kind, self.asked)
+        return permissions.status(kind, self.asked, wait=0.0)      # main thread, every second
 
     def _allow(self, kind: str) -> None:
         from mint.core import permissions
@@ -1804,13 +1873,97 @@ class Onboarding:
             if not first:
                 _pop(self.summary)
 
+    # use apps by itself (optional)
+
+    def _page_apps(self, page) -> list:
+        on = bool(prefs.get("operator_enabled"))
+        self.apps_yes = self.apps_no = self.apps_off = None
+        self.apps_state = self._apps_state()
+        items = self._heading(page, "Optional", "I can use apps by myself." if on else "Let me use apps by myself?",
+                              "Ask for something in an app and I click and type there myself, usually behind your "
+                              "windows, so you can carry on.")
+        if not on:
+            return items + self._apps_offer(page)
+        missing = self.apps_state
+        items += self._apps_missing(page, missing) if missing else self._apps_tries(page)
+        items.append(self._label(page, "I ask before sending, deleting or paying. Press Esc twice to stop me.",
+                                 80, 494, W - 160, size=13, rgb=DIM))
+        self.apps_off = self._text_button(page, "Turn it off", 80, 522, 90, lambda: self._use_apps(False))
+        items.append(self.apps_off)
+        return items
+
+    def _apps_offer(self, page) -> list:
+        facts = (("checkmark.shield", OK, "I ask before sending, deleting or paying",
+                  "I tell you what I'm about to do, and wait for your yes."),
+                 ("escape", ORANGE, "Press Esc twice to stop me", f"From any app. {'Saying' if prefs.voice() else 'Typing'} “stop” works too."),
+                 ("eye", VIOLET, "I look at the app while I work",
+                  "Pictures of its window go to the AI that does my thinking."))
+        box = self._card(page, 80, 204, W - 160, len(facts) * 66 + 16, radius=18, fill=0.2)
+        for i, (symbol, rgb, title, text) in enumerate(facts):
+            y = 8 + i * 66
+            self._tile(box, symbol, rgb, 20, y + 15)
+            self._label(box, title, 70, y + 13, W - 260, size=15, weight=AppKit.NSFontWeightSemibold)
+            self._label(box, text, 70, y + 35, W - 260, size=13, rgb=DIM)
+        # Yes and no: the same size, side by side.
+        self.apps_yes = self._pill(page, "Turn it on", W / 2 - 230, 446, 220, 48, lambda: self._use_apps(True))
+        self.apps_no = self._pill(page, "Not now", W / 2 + 10, 446, 220, 48, self.next, primary=False)
+        later = self._label(page, "You can change this any time in Settings ▸ General.", 0, 510, W, size=12, rgb=DIM,
+                            align=AppKit.NSTextAlignmentCenter)
+        return [(box, 0.1, 0.97), self.apps_yes, self.apps_no, later]
+
+    def _apps_tries(self, page) -> list:
+        words = f"✓  It's on. Try {'saying' if prefs.voice() else 'typing'} one of these to me:"
+        if not self._has_key():
+            words = "It's on. Add your Gemini key first (the Connect page), then " + prefs.ask_word() + " one of these:"
+        items = [self._label(page, words, 80, 214, W - 160, size=16, weight=AppKit.NSFontWeightSemibold, rgb=OK
+                             if self._has_key() else INK)]
+        for i, (symbol, say, hint) in enumerate(APP_TRIES):
+            card = self._card(page, 80 + i * 278, 256, 264, 190, radius=20)
+            self._tile(card, symbol, (BLUE, ORANGE, VIOLET)[i], 20, 20, size=38)
+            self._label(card, f"“{say}”", 20, 74, 228, size=15, weight=AppKit.NSFontWeightSemibold, lines=3, h=64)
+            self._label(card, hint, 20, 148, 228, size=12, rgb=DIM, lines=2)
+            items.append((card, 0.05 * i, 0.94))
+        return items
+
+    def _apps_missing(self, page, missing) -> list:
+        items = [self._label(page, "It's on, but I can't use apps yet. macOS still has to allow:", 80, 214, W - 160,
+                             size=16, weight=AppKit.NSFontWeightSemibold, rgb=(0.85, 0.22, 0.2))]
+        rows = [p for p in PERMISSIONS if p[0] in missing]
+        box = self._card(page, 80, 252, W - 160, len(rows) * 66 + 16, radius=18, fill=0.2)
+        for i, (kind, symbol, rgb, title, why, _required) in enumerate(rows):
+            y = 8 + i * 66
+            self._tile(box, symbol, rgb, 20, y + 15)
+            self._label(box, title, 70, y + 13, 400, size=15, weight=AppKit.NSFontWeightSemibold)
+            self._label(box, why, 70, y + 35, 520, size=13, rgb=DIM)
+            text = "Open Settings" if self._status(kind) == "denied" else "Allow"
+            button = self._pill(box, text, W - 160 - 20 - 132, y + 17, 132, 32, lambda k=kind: self._allow(k),
+                                primary=False, size=13)
+            button.label.setTextColor_(_ns(DEEP))
+        items.append((box, 0.1, 0.97))
+        items.append(self._label(page, "If macOS asks to quit and reopen, say yes. I'll come back to this page.",
+                                 80, 252 + len(rows) * 66 + 30, W - 160, size=12, rgb=DIM))
+        return items
+
+    def _apps_state(self) -> tuple:
+        """The permissions using apps still lacks (only looked at once it is on)."""
+        if not prefs.get("operator_enabled"):
+            return ()
+        return tuple(kind for kind in APP_NEEDS if self._status(kind) != "allowed")
+
+    def _use_apps(self, on: bool) -> None:
+        prefs.set("operator_enabled", on)       # the voice session reconnects for it (app/main.py)
+        self._go(PAGES.index("apps"))
+
     # shortcuts
 
     def _page_shortcuts(self, page) -> list:
         items = self._heading(page, "Shortcuts", "Your keys to me.",
                               "They work in any app. Click a shortcut to change it; Esc cancels.")
         self.key_cards = {}
-        for i, (key, symbol, title, text, modifier_ok) in enumerate(SHORTCUTS):
+        off = {key for key, part in (("dictate", "speech"), ("clipboard", "clipboard")) if not parts.on(part)}
+        if not prefs.voice():
+            off.add("talk_hold")
+        for i, (key, symbol, title, text, modifier_ok) in enumerate(s for s in SHORTCUTS if s[0] not in off):
             col, row = i % 2, i // 2
             card = self._card(page, 80 + col * 418, 204 + row * 168, 402, 152,
                               action=lambda k=key, m=modifier_ok: self._record(k, m))
@@ -1832,29 +1985,209 @@ class Onboarding:
         return items
 
     def _fn_offer(self, page) -> list:
-        """fn is the dictation key but macOS also opens Emoji & Symbols on it (a tap would open the picker and the text
-        would land in it): offer the one-click fix, below the cards. Never changed without the click."""
+        """fn is the dictation key but macOS gives it another job (emoji picker, input source, its own dictation): ask in
+        plain words, once, below the cards ("Not now" is remembered: fn_key.should_offer). Never changed without the click."""
         from mint.voice import fn_key
-        if (prefs.get("shortcuts") or {}).get("dictate") != "fn" or not fn_key.needs_fix("fn"):
+        if not parts.on("speech") or not fn_key.should_offer((prefs.get("shortcuts") or {}).get("dictate"), "auto"):
             return []
-        note = self._label(page, "Use fn only for dictation (macOS also opens emoji on fn)", 80, 548, 560, size=13, rgb=DIM)
-        button = self._pill(page, "Fix it", 660, 542, 120, 32, lambda: None, primary=False, size=13)
+        globe, shortcut = fn_key.problems("fn")
+        note = self._label(page, "Let Mint set the 🌐 key for dictation? (macOS also uses it for emoji)", 80, 548, 480, size=13, rgb=DIM)
+        yes = self._pill(page, "Yes, set it", 560, 542, 120, 32, lambda: None, primary=False, size=13)
+        later = self._pill(page, "Not now", 690, 542, 90, 32, lambda: None, primary=False, size=13)
 
-        def fix():
-            button.label.setStringValue_("Fixing…")
+        def answer(accepted):
+            if not accepted:
+                fn_key.record("declined")
+                note.setStringValue_("OK. You can set it any time in Settings ▸ Mint apps ▸ Dictation.")
+                yes.setHidden_(True)
+                later.setHidden_(True)
+                return
+            yes.label.setStringValue_("Setting…")
 
             def done(state):
                 def show():
                     ok = state in ("fixed", "relogin")
-                    note.setStringValue_("fn now only dictates." if state == "fixed" else
-                                         "Fixed - takes effect after you log out and in." if ok else
+                    fn_key.record("done" if ok else "declined", relogin=state == "relogin")
+                    note.setStringValue_("The 🌐 key now only dictates." if state == "fixed" else
+                                         "Done - takes effect after you log out and in." if ok else
                                          "Couldn't change it: System Settings ▸ Keyboard ▸ “Press 🌐 key to” ▸ Do Nothing.")
-                    button.setHidden_(ok)
-                    button.label.setStringValue_("Fix it")
+                    yes.setHidden_(True)
+                    later.setHidden_(True)
                 AppHelper.callAfter(show)
-            fn_key.fix(done)
-        button.on_click = fix
-        return [note, button]
+            fn_key.fix(done, globe=globe, shortcut=shortcut)
+        yes.on_click = lambda: answer(True)
+        later.on_click = lambda: answer(False)
+        return [note, yes, later]
+
+    # --- the Mint apps ------------------------------------------------------------------------------------------
+
+    def _page_extras(self, page) -> list:
+        self.extras_box = _OnbFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 196, W, 376))
+        page.addSubview_(self.extras_box)
+        items = self._heading(page, "Optional", "Pick your Mint apps.", "Small apps that each do one job, all free. "
+                              "Add what you like now, or any time in Settings ▸ Mint apps.")
+        self._extras_look()
+        return items + [(card, 0.04 * n, 0.95) for n, card in enumerate(self._extras_fill())]
+
+    def _extras_look(self) -> None:
+        """Ask for the list, behind the page."""
+        from mint.tools import mint_apps
+
+        def look() -> None:
+            try:
+                mint_apps.look()
+            finally:
+                AppHelper.callAfter(self._extras_again, True)
+        self.extras_looks += 1
+        threading.Thread(target=look, daemon=True, name="mint-apps-list").start()
+
+    def _extras_again(self, looked: bool = False) -> None:
+        """Main thread: the cards anew if the page still shows and they would say something else now."""
+        self.extras_looks -= looked
+        if self.view is not None and PAGES[self.page] == "extras" and self._extras_now() != self.extras_drawn:
+            self._extras_fill()
+
+    def _extras_now(self) -> tuple:
+        """All that the cards say: (every app with its state, the words of the empty card)."""
+        extras = self._extras()
+        room = 6 if len(extras) <= 6 else 5
+        words = f"{len(extras) - room} more in Settings ▸ Mint apps" if len(extras) > room else \
+            "" if any(extra[5] for extra in extras) else \
+            "Looking for more…" if self.extras_looks else "No more apps right now. Is the Mac online?"
+        return [(extra, self._extra_state(extra[0], extra[5])) for extra in extras[:room]], words
+
+    @staticmethod
+    def _extras() -> list:
+        """What can be added, here already or not: [(page key, name, symbol, colour, one line, the app of the list)]."""
+        from mint.core import parts
+        from mint.tools import mint_apps
+        from mint.ui import settings, settings_apps
+        every = {**mint_apps.catalogue(), **mint_apps.installed()}
+        titles = {key: (title, symbol) for key, title, symbol in settings.PAGES}
+        return [(settings.ADDED + a.id, a.name, a.symbol, a.tint, a.about, a)
+                for a in sorted(every.values(), key=lambda a: a.name)] + \
+            [(key, *titles[key], settings.PAGE_TINTS[key], words, None) for key, words in settings_apps.APPS
+             if key in parts.OPTIONAL or not parts.has(key)]
+
+    def _extras_fill(self) -> list:
+        """-> the cards: three beside each other, two rows at most, and what every Mint has below them."""
+        from mint.core import parts
+        from mint.ui import settings, settings_apps
+        for view in list(self.extras_box.subviews()):
+            view.removeFromSuperview()
+        self.extra_buttons = {}
+        self.extras_drawn = extras, words = self._extras_now()
+        cards = [self._extra_card(80 + n % 3 * 278, 8 + n // 3 * 164, *extra, *state)
+                 for n, (extra, state) in enumerate(extras)]
+        if words:
+            n = len(cards)
+            card = self._card(self.extras_box, 80 + n % 3 * 278, 8 + n // 3 * 164, 264, 150, radius=16)
+            self._label(card, words, 24, 56, 216, size=13, rgb=DIM, lines=2, align=AppKit.NSTextAlignmentCenter)
+            cards.append(card)
+        titles = {key: (title, symbol) for key, title, symbol in settings.PAGES}
+        own = [key for key, _ in settings_apps.APPS if key not in parts.OPTIONAL and parts.has(key)]
+        if not own:                                           # (someone removed them all)
+            return cards
+        if len(cards) > 3:                                    # two rows: a line of small ones
+            x = 80.0
+            for key in own:
+                self._tile(self.extras_box, titles[key][1], settings.PAGE_TINTS[key], x, 340, size=24)
+                name = self._label(self.extras_box, titles[key][0], x + 32, 343, 120, size=13)
+                name.sizeToFit()
+                x += 32 + name.frame().size.width + 22
+            self._label(self.extras_box, "come with Mint.", x - 8, 343, 160, size=13, rgb=DIM)
+            return cards
+        self._label(self.extras_box, "Comes with Mint", 80, 180, 400, size=13, weight=AppKit.NSFontWeightSemibold, rgb=DIM)
+        w = (W - 160 - 14 * (len(own) - 1)) / len(own)
+        for n, key in enumerate(own):
+            card = self._picture(80 + n * (w + 14), 206, w, 130, key, *titles[key], settings.PAGE_TINTS[key])
+            self._label(card, titles[key][0], 14, 100, w - 28, size=14, weight=AppKit.NSFontWeightSemibold, rounded=True)
+            cards.append(card)
+        return cards
+
+    def _picture(self, x, y, w, h, key, name, symbol, rgb):
+        """A card with the app's little scene from Settings ▸ Mint apps on top. -> the card."""
+        from mint.ui import settings_apps
+        card = self._card(self.extras_box, x, y, w, h, radius=16, fill=0.2, kind=_OnbPicture)
+        top = _OnbFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, h))        # (as big as the card: its corners cut)
+        top.setWantsLayer_(True)
+        top.layer().setCornerRadius_(16)
+        top.layer().setMasksToBounds_(True)
+        card.addSubview_(top)
+        scene = settings_apps._band(top, key, symbol, rgb, w)
+        card.on_hover = lambda over: scene is not None and scene.play(over)
+        return card
+
+    def _extra_card(self, x, y, key, name, symbol, rgb, words, app, button, note, tone):
+        card = self._picture(x, y, 264, 150, key, name, symbol, rgb)
+        self._label(card, name, 14, 97, 150, size=15, weight=AppKit.NSFontWeightSemibold, rounded=True)
+        line = self._label(card, note or words, 14, 122, 236, size=12, rgb=tone if note else DIM)
+        line.setToolTip_(note or words)
+        if button == "Added":
+            self._label(card, "✓ Added", 150, 98, 100, size=13, weight=AppKit.NSFontWeightSemibold, rgb=OK,
+                        align=AppKit.NSTextAlignmentRight)
+        elif button.endswith("…"):
+            self._label(card, button, 150, 98, 100, size=13, rgb=DIM, align=AppKit.NSTextAlignmentRight)
+        elif button:
+            w = 60 if button == "Add" else 84
+            pill = self._pill(card, button, 250 - w, 94, w, 26, lambda: self._extra_add(key, app), size=13)
+            pill.setAccessibilityElement_(True)
+            pill.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
+            pill.setAccessibilityLabel_(f"{button} {name}")
+            self.extra_buttons[key] = pill
+        return card
+
+    def _extra_state(self, key: str, app) -> tuple:
+        """-> (Add, Try again, Adding…, Removing…, Added or nothing; what to say instead of what it does; its colour)."""
+        from mint.core import parts, permissions
+        from mint.tools import mint_apps
+        red = (0.8, 0.2, 0.18)
+        if app is None:
+            failed = self.extras_failed.get(key, "")
+            return "Added" if parts.has(key) else "Adding…" if key in self.extras_adding else "Try again" if failed else "Add", \
+                "" if parts.has(key) or key in self.extras_adding else failed, red
+        if app.id in mint_apps.working:
+            return "Adding…", "", DIM
+        if mint_apps.going(app.id):
+            return "Removing…", "", DIM
+        if mint_apps.get(app.id) is not None:
+            # (what only a part of an app uses is asked for there, once it is used)
+            missing = [permissions.title(kind) for kind in app.needs if kind not in mint_apps.ONCE_USED + mint_apps.ITS_OWN and self._status(kind) != "allowed"]
+            return "Added", f"Still needs {' and '.join(missing)}" if missing else "", (0.72, 0.38, 0.02)
+        why, failed = mint_apps.why_not(app), mint_apps.errors.get(app.id)
+        if why:
+            return "", why, DIM
+        return ("Try again", f"{failed[:1].upper()}{failed[1:]}".split(". ")[0], red) if failed else ("Add", "", DIM)
+
+    def _extra_add(self, key: str, app) -> None:
+        from mint.core import parts
+        from mint.tools import mint_apps
+        if app is None:
+            if key in self.extras_adding:
+                return
+            self.extras_failed.pop(key, None)
+            self.extras_adding.add(key)
+        else:
+            if app.id in mint_apps.working:
+                return
+            mint_apps.errors.pop(app.id, None)
+            mint_apps.working[app.id] = "Installing…"
+
+        def work() -> None:
+            try:
+                parts.add(key) if app is None else mint_apps.install(app.id)
+            except mint_apps.Refused:
+                pass                                         # (kept in errors: the card says it)
+            except Exception:
+                log.warning("adding %s", key, exc_info=True)
+                (self.extras_failed if app is None else mint_apps.errors)[key if app is None else app.id] = "Something went wrong"
+            finally:
+                self.extras_adding.discard(key)
+                if app is not None:
+                    mint_apps.working.pop(app.id, None)
+                AppHelper.callAfter(self._extras_again)
+        threading.Thread(target=work, daemon=True, name="mint-app-add").start()
+        self._extras_fill()
 
     def _paint_keys(self, key: str, prompt: str = "") -> None:
         card = self.key_cards[key]
@@ -1910,9 +2243,6 @@ class Onboarding:
 
     def _record(self, key: str, modifier_ok: bool) -> None:
         from mint.ui.settings import record_keys
-        if self.recording and self.recording != key:
-            self._paint_keys(self.recording)
-        self.recording = key
 
         def done(value):
             self.recording = None
@@ -1922,7 +2252,8 @@ class Onboarding:
                 prefs.set("shortcuts", keys)
             self._paint_keys(key)
             _pop(self.key_cards[key].keys)
-        record_keys(modifier_ok, lambda text: self._paint_keys(key, text), done)
+        record_keys(modifier_ok, lambda text: self._paint_keys(key, text), done)     # (ends the one before: its done)
+        self.recording = key
 
     # tour
 
@@ -1986,7 +2317,8 @@ class Onboarding:
         self.player_end = None
         self.video_frame = frame
         self.counter = self._pill(frame, "", 624 - 78, 14, 64, 26, lambda: None, primary=False, size=11)
-        self.counter.glass.removeFromSuperview()
+        if getattr(self.counter, "glass", None) is not None:      # (before macOS 26 there is none)
+            self.counter.glass.removeFromSuperview()
         self.counter.glass = None
         self.counter.layer().setBackgroundColor_(_cg(INK, 0.62))
         self.counter.label.setTextColor_(_ns(WHITE))
@@ -2084,13 +2416,26 @@ class Onboarding:
         orb, host = self._orb(page, W / 2, 172, 112, halo=True)
         AppHelper.callLater(0.5, orb.celebrate)
         AppHelper.callLater(0.4, self._confetti)
-        title = self._label(page, f"You're all set{', ' + you[0] if you else ''}.", 0, 262, W, size=44,
+        off, blocked = self._still_off()
+        head = "Almost ready" if blocked else "You're all set"
+        title = self._label(page, f"{head}{', ' + you[0] if you else ''}.", 0, 262, W, size=44,
                             weight=AppKit.NSFontWeightBold, rounded=True, align=AppKit.NSTextAlignmentCenter)
         talk = " ".join(_caps(prefs.get("shortcuts").get("talk_hold", "")))
-        sub = self._label(page, f"Say “Hey {me}”" + (f" or hold {talk} and talk" if talk else "") + " whenever you need me. "
-                          "Try one of these:", (W - 700) / 2, 326, 700, size=16, rgb=DIM, lines=2,
+        words = (f"Say “Hey {me}”" + (f" or hold {talk} and talk" if talk else "") + " whenever you need me. "
+                 "Try one of these:")
+        if not prefs.voice():
+            words = "Point at the notch and press the chat button whenever you need me. Try one of these:"
+        if blocked:
+            words = "I can't do what you ask until this is on:"
+        sub = self._label(page, words, (W - 700) / 2, 326, 700, size=16, rgb=DIM, lines=2,
                           align=AppKit.NSTextAlignmentCenter)
         items = [(host, 0.0, 0.6), title, sub]
+        if blocked:
+            return items + self._done_missing(page, off, me)
+        if off:                                    # it works, but not all of it: say what is still off
+            items.append(self._pill(page, f"Still off: {', '.join(name for name, _why, _page in off)}",
+                                    (W - 620) / 2, 594, 620, 28,
+                                    lambda: self._go(PAGES.index("permissions")), primary=False, size=12))
         x = (W - (3 * 264 + 2 * 14)) / 2
         for i, (symbol, words, hint) in enumerate(TRY):
             card = self._card(page, x + i * 278, 384, 264, 118, action=lambda w=words: self._try(w))
@@ -2106,8 +2451,45 @@ class Onboarding:
                                 symbol="sparkles", size=16))
         return items
 
+    def _still_off(self) -> tuple[list, bool]:
+        """What is not ready: [(name, what that means, the page that fixes it)], and whether Mint can't work at all."""
+        off, blocked = [], False
+        if not self._has_key():
+            off.append(("Gemini key", "I can't think or speak without it.", "connect"))
+            blocked = True
+        from mint.core import permissions
+        for kind, _symbol, _rgb, title, why, required in PERMISSIONS:
+            if kind == "microphone" and not prefs.voice():
+                if not permissions.mic_needed():
+                    continue
+                why, required = permissions.loses(kind, prefs.name()), False
+            if self._status(kind) != "allowed":
+                off.append((title, why, "permissions"))
+                blocked = blocked or required
+        return off, blocked
+
+    def _done_missing(self, page, off, me) -> list:
+        items, shown = [], off[:3]
+        box = self._card(page, (W - 620) / 2, 364, 620, len(shown) * 46 + 12, radius=18, fill=0.2)
+        for i, (name, why, target) in enumerate(shown):
+            y = 8 + i * 46
+            self._label(box, name, 20, y + 4, 200, size=14, weight=AppKit.NSFontWeightSemibold)
+            self._label(box, why, 20, y + 23, 460, size=12, rgb=DIM)
+            button = self._pill(box, "Fix", 620 - 20 - 76, y + 7, 76, 30, lambda t=target: self._go(PAGES.index(t)),
+                                primary=False, size=13)
+            button.label.setTextColor_(_ns(DEEP))
+        items.append((box, 0.1, 0.97))
+        if len(off) > len(shown):
+            items.append(self._label(page, f"And {len(off) - len(shown)} more on the Permissions page.",
+                                     0, 364 + len(shown) * 46 + 18, W, size=12, rgb=DIM,
+                                     align=AppKit.NSTextAlignmentCenter))
+        items.append(self._pill(page, f"Start using {me} anyway", (W - 260) / 2, 548, 260, 40, self.finish,
+                                primary=False, size=14))
+        return items
+
     def _confetti(self) -> None:
-        if self.view is None:
+        from mint.ui import kinetics
+        if self.view is None or kinetics.reduce_motion() or self._still_off()[1]:     # nothing to celebrate yet
             return
         emitter = Quartz.CAEmitterLayer.layer()
         emitter.setEmitterPosition_(Quartz.CGPointMake(W / 2, H + 10))
@@ -2168,6 +2550,9 @@ class Onboarding:
             _enter(target, 0.12 + n * 0.045 + extra, scale=scale)
         self._paint_chrome()
         self._drift(page)
+        if not self.tour_only:                  # now, not on close: "Quit & Reopen" never closes the window
+            prefs.set("onboarding_step", PAGES[page])
+            prefs.set("onboarding_open", True)
         first = next((f for f in self.fields.values()), None)
         self.window.makeFirstResponder_(first if first is not None else self.window.contentView())
 
@@ -2218,9 +2603,9 @@ class Onboarding:
         elif name == "hear" and getattr(self, "mic_test", None) is not None:
             self.mic_test.stop()
             self.mic_test = None
-        elif name == "shortcuts" and self.recording:
+        elif name == "shortcuts":
             from mint.ui.settings import cancel_recording
-            cancel_recording()
+            cancel_recording(show=True)          # (also a button of Settings that waits: it shows its keys again)
             self.recording = None
         elif name == "tour" and self.player is not None:
             self.player.pause()
@@ -2263,6 +2648,8 @@ class Onboarding:
         self._leave()
         self.view = None
         prefs.set("onboarded", True)
+        prefs.set("onboarding_step", "")
+        prefs.set("onboarding_open", False)
         AppKit.NSAnimationContext.beginGrouping()
         AppKit.NSAnimationContext.currentContext().setDuration_(0.3)
         self.window.animator().setAlphaValue_(0.0)
@@ -2283,6 +2670,8 @@ class Onboarding:
             self._leave()
             if not self.tour_only:
                 prefs.set("onboarding_step", PAGES[self.page])
+                if prefs.get("onboarding_open"):
+                    prefs.set("onboarding_open", False)        # closed by the user: not brought back for them
             self.view = None
 
     # --- events -------------------------------------------------------------------------------------------
@@ -2303,8 +2692,11 @@ class Onboarding:
         if name == "tour" and code in (123, 124, 125, 126):      # arrows
             self._show_feature(self.tour_index + (1 if code in (124, 125) else -1), by_hand=True)
             return True
-        if code == 53:
-            self.skip()
+        if code == 53:                                            # Esc: later, not never (closed); Skip is a button
+            if self.tour_only or name == "done":
+                self.skip()
+            else:
+                self.window.close()
             return True
         return False
 
@@ -2338,8 +2730,15 @@ class Onboarding:
             cx, cy = frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2
             orb.tick(now, 0.0, (mouse.x - cx, mouse.y - cy), False, False)
         self._ticks += 1
-        if self._ticks % 30 == 0 and PAGES[self.page] == "permissions" and self.view is not None:
-            self._check_permissions()
+        if self._ticks % 30 == 0 and self.view is not None:
+            if PAGES[self.page] == "permissions":
+                self._check_permissions()
+            elif PAGES[self.page] == "apps" and self._apps_state() != self.apps_state:
+                self._go(self.page)                 # allowed meanwhile: the page says so
+            elif PAGES[self.page] == "extras":
+                self._extras_again()                # added in Settings, or a permission given: the card says so
+                if self._ticks % 900 == 0 and not self.extras_looks and "online" in self.extras_drawn[1]:
+                    self._extras_look()             # (every half minute until the list is there)
 
     # --- showing --------------------------------------------------------------------------------------------
 
@@ -2383,6 +2782,12 @@ def show_tour() -> None:
 
 def needed() -> bool:
     return not prefs.get("onboarded")
+
+
+def due() -> bool:
+    """At launch: setup isn't finished, or Mint quit with its window open (a tour run again from the menu, then
+    macOS's "Quit & Reopen")."""
+    return needed() or bool(prefs.get("onboarding_open"))
 
 
 def resume_if_unfinished() -> bool:

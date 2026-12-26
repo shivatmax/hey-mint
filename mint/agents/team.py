@@ -32,14 +32,14 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 import json
-import os
 import logging
+import os
 import re
 import threading
 import time
 from pathlib import Path
 
-from mint.core import config
+from mint.core import config, logs
 
 log = logging.getLogger("mint.agents")
 
@@ -186,8 +186,8 @@ def remember(run, status: str, result: str) -> None:
              "files": [str(Path(run.agent["workspace"]) / f) for f in run.files[-8:]],
              "lead": run.parent.name if run.parent else None}
     try:
-        with _lock, open(EXPERIENCE, "a") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with _lock, logs.open_capped(EXPERIENCE) as f:
+            f.write((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
     except OSError:
         log.debug("could not log experience", exc_info=True)
 
@@ -200,7 +200,11 @@ def recall(task: str, limit: int = 3) -> str:
     """The team's most relevant earlier results, and what Mint knows about the user."""
     parts = []
     try:
-        lines = EXPERIENCE.read_text().splitlines()[-400:]
+        lines = []
+        for path in (EXPERIENCE.with_name(EXPERIENCE.name + ".1"), EXPERIENCE):      # (the older part first)
+            if path.exists():
+                lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = lines[-400:]
         wanted = _words(task)
         scored = []
         for i, line in enumerate(lines):

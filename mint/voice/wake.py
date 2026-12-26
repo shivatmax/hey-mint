@@ -141,7 +141,7 @@ class MintWake:
                     break
         if not models:
             raise RuntimeError("no usable wake word model (models/hey_mint.json is missing or broken)")
-        # Settings ▸ Microphone & voice ▸ Sensitivity: "high" lowers every bar - for a voice or accent the
+        # Settings ▸ Voice ▸ Sensitivity: "high" lowers every bar - for a voice or accent the
         # models (built from the Mac's own voices, or the user's few takes) catch only now and then.
         from mint.core import prefs
         shift = {"high": -0.15, "low": 0.05}.get(str(prefs.get("wake_sensitivity") or "normal"), 0.0)
@@ -391,10 +391,9 @@ def train_name(name: str, progress=None) -> dict:
     import tempfile
     import wave
 
-    from mint.voice.features import Features
-
     from mint.core import config
     from mint.voice import voicelock
+    from mint.voice.features import Features
 
     word = slug(name)
     phrase = f"Hey {name.strip()}"

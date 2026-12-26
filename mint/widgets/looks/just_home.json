@@ -1,0 +1,13 @@
+{
+ "name": "Just Home",
+ "about": "As it came, without the tab for boards.",
+ "order": 1.5,
+ "side": "calendar",
+ "boards": [
+  "everyday"
+ ],
+ "show": {
+  "boards": false,
+  "apps": false
+ }
+}

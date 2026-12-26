@@ -25,8 +25,8 @@ import AppKit
 import objc
 from PyObjCTools import AppHelper
 
-from mint.knowledge import memory as membank
 from mint.core import prefs
+from mint.knowledge import memory as membank
 from mint.knowledge import skill_ledger
 from mint.knowledge import skills as skillbook
 

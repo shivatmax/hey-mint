@@ -275,7 +275,9 @@ def _do_reminder(item: dict, folder) -> tuple[bool, str, str]:
 def _do_calendar(item: dict, folder) -> tuple[bool, str, str]:
     from mint.tools import everyday as skills
     if not item.get("due"):
-        return False, "", "it needs a day - say 'change N to Friday' and do it again"
+        from mint.core import prefs
+        return False, "", ("it needs a day - say 'change N to Friday' and do it again" if prefs.assistant() else
+                           "it needs a day - give it one here and do it again")
     start = f"{item['due']}T10:00"
     end = (dt.datetime.fromisoformat(start) + dt.timedelta(minutes=30)).isoformat(timespec="minutes")
     result = skills.create_event(_title(item), start, end, notes=_description(item, folder))
@@ -454,6 +456,9 @@ def _do_agent(item: dict, folder) -> tuple[bool, str, str]:
         here = False
     if not here:
         # The small review process (beside Mint Lite) has no job runner: Mint itself starts agent tasks.
+        from mint.core import prefs
+        if not prefs.assistant():
+            return False, "", "agent tasks need the notch and chat (Settings, General)"
         return False, "", f"agent tasks start from Mint itself - say \"do {item.get('n', '')}\" to Mint"
     refusal = _guard(item, "start an agent")
     if refusal:
@@ -656,20 +661,39 @@ def write_receipts(folder, attempt: int = 0) -> bool:
         if not got:
             _retry_receipts(folder, attempt)
             return bool(text)
+        with _receipts_lock:
+            _receipts_waiting.discard(str(Path(folder)))
         return _write_receipts_locked(path, text)
+
+
+_receipts_waiting: set[str] = set()      # meetings whose receipts wait for the notes (the review process waits too)
+_receipts_lock = threading.Lock()
+
+
+def receipts_pending(folder) -> bool:
+    """Receipts for this meeting are still waiting to go into notes.md (a retry is scheduled)."""
+    with _receipts_lock:
+        return str(Path(folder)) in _receipts_waiting
 
 
 def _retry_receipts(folder, attempt: int) -> None:
     """The notes are being written by someone else: write the receipts later, off the calling thread."""
+    key = str(Path(folder))
     if attempt >= RECEIPT_TRIES:
         log.info("receipts of %s not written: the notes stayed busy", Path(folder).name)
+        with _receipts_lock:
+            _receipts_waiting.discard(key)
         return
+    with _receipts_lock:
+        _receipts_waiting.add(key)
 
     def later():
         try:
             write_receipts(folder, attempt + 1)
         except Exception:
             log.exception("writing receipts later")
+            with _receipts_lock:
+                _receipts_waiting.discard(key)
     timer = threading.Timer(RECEIPT_RETRY, later)
     timer.daemon = True
     timer.start()
@@ -700,6 +724,11 @@ def _write_receipts_locked(path: Path, text: str) -> bool:
 
 
 # --- editing ----------------------------------------------------------------------------------------------------
+
+def _today() -> dt.date:
+    """The day a spoken "Friday" is counted from (one place, so a test can fix the clock)."""
+    return dt.date.today()
+
 
 def edit(folder, ref, **fields) -> str:
     """Change an item before it is done: text, due ("Friday" or a date; "" clears), owner ("me" = You), target,
@@ -734,7 +763,7 @@ def _edit_locked(folder: Path, ref, fields: dict) -> str:
                 said.append("no due day")
             else:
                 got = items_store._iso_date(raw) or items_store.resolve_due(
-                    raw, max(items_store.meeting_date(folder), dt.date.today()))
+                    raw, max(items_store.meeting_date(folder), _today()))
                 if got is None:
                     return f"FAILED: I could not read '{raw}' as a day."
                 changes["due"] = got
@@ -796,6 +825,27 @@ def skip(folder, refs) -> str:
     if bad:
         out += (" " if out else "") + f"NOT DONE: {', '.join(bad)} - no such open item."
     return out or "NOT DONE: nothing to skip."
+
+
+def mark_done(folder, refs) -> str:
+    """The user did these themselves: done, with nothing run. A running or finished item is left as it is."""
+    folder = Path(folder)
+    done, bad = [], []
+    with items_store._locked(folder):
+        for ref in refs:
+            item = items_store.find(items_store.load(folder), ref)
+            if item is None:
+                bad.append(str(ref))
+            elif item["status"] in ("done", "running"):
+                bad.append(f"{item['n']} (already {item['status']})")
+            else:
+                items_store.update(folder, item["id"], status="done", receipt="Marked done by you", draft=None,
+                                   error=None, hold=None)
+                done.append(str(item["n"]))
+    out = (f"DONE: marked {', '.join(done)} as done." if done else "")
+    if bad:
+        out += (" " if out else "") + f"NOT DONE: {', '.join(bad)} - no such open item."
+    return out or "NOT DONE: nothing to mark."
 
 
 def unskip(folder, refs) -> str:
@@ -886,7 +936,7 @@ def _parse_clause(c: str) -> dict | None:
             return {"op": "edit", "n": int(m.group(1)), "fields": {"target": target}}
     m = _fm(r"(?:set|put|move|push|change|make)\s+(?:the\s+)?(?:due(?: date| day)?\s+(?:of|for|on)\s+)?"
             r"(?:number\s+|item\s+|#)?(\d+)\s+(?:due|to|for|by|on)\s+(.+)", c)
-    if m and items_store.resolve_due(m.group(2), dt.date.today()):
+    if m and items_store.resolve_due(m.group(2), _today()):
         return {"op": "edit", "n": int(m.group(1)), "fields": {"due": m.group(2)}}
     m = _fm(r"(?:change|set|edit|rename)\s+(?:number\s+|item\s+|#)?(\d+)\s+(?:to|into|as)\s+(.+)", c)
     if m:
@@ -898,7 +948,7 @@ def _parse_clause(c: str) -> dict | None:
             return {"op": "edit", "n": n, "fields": {"detail": x}}
         return {"op": "edit", "n": n, "fields": {"text": x}}
     m = _fm(r"due\s+(?:of\s+|for\s+)?(\d+)\s+(.+)", c)
-    if m and items_store.resolve_due(m.group(2), dt.date.today()):
+    if m and items_store.resolve_due(m.group(2), _today()):
         return {"op": "edit", "n": int(m.group(1)), "fields": {"due": m.group(2)}}
     return None
 
@@ -932,7 +982,7 @@ def _llm_commands(folder, words: str) -> list[dict]:
     rows = "\n".join(f"{i['n']}. {i['text']} (owner {i['owner'] or '?'}, due {i['due'] or '-'}, to {i['target']})"
                      for i in items_store.items(folder) if i["status"] not in ("skipped",))
     try:
-        data = llm.think(_VOICE_PROMPT.format(items=rows, today=dt.date.today().isoformat(), words=words,
+        data = llm.think(_VOICE_PROMPT.format(items=rows, today=_today().isoformat(), words=words,
                                               targets=", ".join(items_store.allowed_targets())),
                          json=True, kind="meeting review voice")
     except Exception:

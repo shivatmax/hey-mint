@@ -1,0 +1,14 @@
+{
+ "name": "Calm",
+ "about": "Mint alone with three buttons, and a board to focus.",
+ "order": 2,
+ "side": "none",
+ "buttons": [
+  "mic",
+  "chat",
+  "settings"
+ ],
+ "boards": [
+  "focus"
+ ]
+}

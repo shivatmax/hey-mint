@@ -183,16 +183,41 @@ def important_request(text: str) -> bool:
     return bool(_ACTION.search(text))
 
 
+OUTCOME_MAX = 170            # characters of how a request ended (it used to be cut at 110, mid-word)
+REQUEST_MAX = 300            # characters of the request itself (200 before)
+_STOPPED = re.compile(r"^\s*stopp?ed\b[.!\s]*$", re.I)
+
+
+def cut(text: str, limit: int) -> str:
+    """`text` on one line, at most `limit` characters, cut at a word boundary with "…" (never mid-word)."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    if text[limit - 1] != " ":                       # the cut falls inside a word: back to the last space
+        space = head.rfind(" ")
+        head = head[:space] if space > limit // 2 else head
+    return head.rstrip(" ,;:-.") + "…"
+
+
 def _outcome(replies: list[dict]) -> str:
-    """How a request ended: the first DONE / FAILED / NOT DONE line among Mint's answers and tool results, else the
-    last reply's start; "" when nothing came back."""
+    """How a request ended: the first DONE / FAILED / NOT DONE line among Mint's answers and tool results; a bare
+    "Stopped." is "stopped by you" (the user said stop) and a reply that is a question is "asked a question" (a
+    clarifying question is not an outcome); else the last reply's start; "" when nothing came back."""
     for row in replies:
         found = _OUTCOME.search(str(row.get("text") or ""))
         if found:
-            rest = " ".join(found.group(2).split())[:110]
+            rest = cut(found.group(2), OUTCOME_MAX)
             return f"{found.group(1).lower()}{': ' + rest if rest else ''}"
     texts = [str(r.get("text") or "") for r in replies if r.get("role") in ("mint", "jarvis")]
-    return " ".join(texts[-1].split())[:110] if texts else ""
+    if not texts:
+        return ""
+    last = " ".join(texts[-1].split())
+    if _STOPPED.match(last):
+        return "stopped by you"
+    if last.endswith("?"):
+        return "asked a question"
+    return cut(last, OUTCOME_MAX)
 
 
 def requests_of(day: dt.date) -> list[dict]:
@@ -221,7 +246,7 @@ def requests_of(day: dt.date) -> list[dict]:
             if nxt.get("role") == "user":
                 break
             after.append(nxt)
-        out.append({"time": str(row.get("t", ""))[11:16], "text": " ".join(str(row["text"]).split())[:200],
+        out.append({"time": str(row.get("t", ""))[11:16], "text": cut(row["text"], REQUEST_MAX),
                     "outcome": _outcome(after)})
     seen, unique = set(), []
     for item in out:                                       # said twice in a row (a retry): once

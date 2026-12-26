@@ -25,12 +25,13 @@ import time
 import AppKit
 from google.genai import types
 
-from mint.tools import appfinder
-from mint.screen import axkit
 from mint.app import live
+from mint.core import recent
 from mint.knowledge import memory as membank
 from mint.knowledge import notes
 from mint.knowledge import skills as skillbook
+from mint.screen import axkit
+from mint.tools import appfinder
 
 log = logging.getLogger("mint.tools.extra")
 
@@ -381,9 +382,50 @@ def _live_mint():
     return mint if mint is not None and mint.loop is not None else None
 
 
-def _set_voice(args: dict) -> str:
-    from mint.core import config
+# A way of speaking asked for by voice lasts for the conversation, not for good (11-15 Oct: a rude persona was still
+# swearing at unrelated typed requests days later). "Always", "from now on", "keep it" save it (Settings has it too).
+STYLE_QUIET = 3600.0          # seconds without a request that end the conversation
+_KEEP = re.compile(r"\b(always|from now on|keep|remember|permanent(?:ly)?|for good|every time|by default)\b", re.I)
+_style = ""                   # the style for this conversation only
+_style_used = 0.0             # time.monotonic() it was last in use
+_style_over = ""              # the saved style when it was asked for: a change in Settings since then wins
+
+
+def speaking_style() -> str:
+    """The way of speaking now: the conversation's, else the saved one."""
+    global _style
     from mint.core import prefs
+    saved = str(prefs.get("speaking_style") or "")
+    if _style and (saved != _style_over or time.monotonic() - _style_used > STYLE_QUIET):
+        _style = ""
+    return _style or saved
+
+
+def style_in_use() -> None:
+    """A request arrived: the conversation goes on."""
+    global _style_used
+    if speaking_style() and _style:
+        _style_used = time.monotonic()
+
+
+def end_session_style() -> None:
+    global _style
+    _style = ""
+
+
+def _set_style(style: str) -> None:
+    global _style, _style_used, _style_over
+    from mint.core import prefs
+    if not style or _KEEP.search(live.request() or ""):
+        prefs.set("speaking_style", style)
+        _style = ""
+    else:
+        _style, _style_used = style, time.monotonic()
+        _style_over = str(prefs.get("speaking_style") or "")
+
+
+def _set_voice(args: dict) -> str:
+    from mint.core import config, prefs
     wanted = str(args.get("voice", "") or "").strip()
     style = str(args.get("style", "") or "").strip()
     changed = []
@@ -395,18 +437,18 @@ def _set_voice(args: dict) -> str:
             prefs.set("voice_name", match)
             config.VOICE = match
             changed.append(f"voice {match} ({VOICES[match]})")
-    if style and (style if style.lower() not in {"default", "normal", "none", "reset"} else "") == (prefs.get("speaking_style") or ""):
+    plain = style.lower() in {"default", "normal", "none", "reset"}
+    if style and ("" if plain else style) == speaking_style():
         style = ""                       # already speaking that way
     if style:
-        prefs.set("speaking_style", "" if style.lower() in {"default", "normal", "none", "reset"} else style)
-        changed.append("style: " + (style if style.lower() not in {"default", "normal", "none", "reset"}
-                                     else "back to default"))
+        _set_style("" if plain else style)
+        changed.append("style: " + ("back to default" if plain else style))
     if not changed:
         # In live testing, "what voice are you using?" right after a switch made
         # the model call set_voice again, and every call reconnected. Nothing
         # changed, so nothing to do.
         return (f"No change needed: you are already using {config.VOICE} ({VOICES.get(config.VOICE, '')})"
-                + (f", style '{prefs.get('speaking_style')}'" if prefs.get("speaking_style") else "") + ".")
+                + (f", style '{speaking_style()}'" if speaking_style() else "") + ".")
     mint = _live_mint()
     if mint is not None:
         schedule_voice_reconnect(mint)
@@ -443,8 +485,11 @@ async def _reconnect_when_quiet(mint) -> None:
 async def _reconnect_quietly(mint) -> None:
     await asyncio.sleep(1.5)
     for _ in range(60):
-        playing = getattr(mint.audio, "playing", False)
-        if not playing and not getattr(mint, "_busy", False) and mint.audio_in.empty():
+        # (An answer in text plays nothing: its turn is looked at. 3 s after its end Mint has decided whether to carry on.)
+        last = max(getattr(mint, "_model_active_at", -9.0), getattr(mint, "_turn_ended_at", -9.0))
+        answering = getattr(mint, "_turn_open", False) or time.monotonic() - last < 3.0
+        if not answering and not getattr(mint.audio, "playing", False) and not getattr(mint, "_busy", False) \
+                and mint.audio_in.empty():
             break
         await asyncio.sleep(0.5)
     session = mint.session
@@ -642,60 +687,59 @@ def prompt_text() -> str:
 
     Runs at every (re)connect, before the voice config is built - which is
     where a saved voice choice takes effect."""
-    from mint.core import config
+    from mint.core import config, prefs
     from mint.ui import emotes
-    from mint.core import prefs
     saved = prefs.get("voice_name")
     if saved in VOICES:
         config.VOICE = saved
     emotes.ensure_attached()
-    from mint.tools import shortcuts as apple_shortcuts
-    from mint.tools import automations
-    from mint.tools import briefing
-    from mint.tools import cards
-    from mint.tools import convert
-    from mint.voice import dictation
-    from mint.tools import harness as harness_tools
-    from mint.knowledge import journal
-    from mint.tools import mac as macctl
-    from mint.tools import apple_apps
-    from mint.tools import app_map
-    from mint.tools import calc
-    from mint.tools import connector_agent
-    from mint.tools import connector_maker
-    from mint.tools import handoff
-    from mint.tools import hub
-    from mint.tools import imagegen
-    from mint.tools import merge
-    from mint.tools import music
-    from mint.tools import notifications
-    from mint.tools import shortcut_maker
-    from mint.tools import undo
-    from mint.tools import agentapps
-    from mint.ui import notch_agents
-    from mint.app import meet_call
-    from mint.tools import mailtriage
-    from mint.tools import meetings
-    from mint.tools import rewrite
-    from mint.tools import screenrec
-    from mint.tools import screenshots
-    from mint.tools import sheets
-    from mint.app import tasks
-    from mint.knowledge import teach
-    from mint.tools import tidy
-    from mint.tools import trackers
-    from mint.tools import translate
-    from mint.ui import tutor
-    from mint.tools import video
-    from mint.tools import video_download
-    from mint.tools import video_edit
+    from mint.app import meet_call, tasks
     from mint.core import guides
+    from mint.knowledge import journal, screen_memory, teach
+    from mint.tools import (
+        agentapps,
+        app_map,
+        apple_apps,
+        automations,
+        briefing,
+        calc,
+        cards,
+        connector_agent,
+        connector_maker,
+        convert,
+        drawn,
+        handoff,
+        hub,
+        imagegen,
+        mailtriage,
+        meetings,
+        merge,
+        music,
+        notifications,
+        rewrite,
+        screenrec,
+        screenshots,
+        sheets,
+        shortcut_maker,
+        tidy,
+        trackers,
+        translate,
+        undo,
+        video,
+        video_download,
+        video_edit,
+    )
+    from mint.tools import harness as harness_tools
+    from mint.tools import mac as macctl
+    from mint.tools import shortcuts as apple_shortcuts
+    from mint.ui import notch_agents, tutor
+    from mint.voice import dictation
     parts = [guides.CLICKING, guides.WEB, guides.DAY, guides.FILES, guides.TASKS, guides.JOBS, guides.MEMORY,
              guides.SETTINGS, guides.SKILLS, guides.CHAT_APPS,
-             PROMPT, harness_tools.PROMPT, tasks.PROMPT, video.PROMPT, automations.PROMPT, journal.PROMPT,
+             PROMPT, harness_tools.PROMPT, tasks.PROMPT, video.PROMPT, automations.PROMPT, journal.PROMPT, screen_memory.PROMPT,
              rewrite.PROMPT, sheets.PROMPT, tidy.PROMPT, teach.PROMPT, tutor.PROMPT,
              meetings.PROMPT, briefing.PROMPT, apple_shortcuts.PROMPT, screenshots.PROMPT,
-             translate.PROMPT, mailtriage.PROMPT, macctl.PROMPT, screenrec.PROMPT, trackers.PROMPT, notifications.PROMPT, undo.PROMPT, calc.PROMPT, merge.PROMPT, imagegen.PROMPT, shortcut_maker.PROMPT, apple_apps.PROMPT, connector_agent.PROMPT, hub.PROMPT, app_map.PROMPT, handoff.PROMPT, music.PROMPT, agentapps.PROMPT, notch_agents.PROMPT, meet_call.PROMPT, cards.PROMPT, dictation.PROMPT, video_edit.PROMPT, video_download.PROMPT, convert.PROMPT, FILE_CARE, EXPRESSIVE, SHOWING]
+             translate.PROMPT, mailtriage.PROMPT, macctl.PROMPT, screenrec.PROMPT, trackers.PROMPT, notifications.PROMPT, undo.PROMPT, calc.PROMPT, merge.PROMPT, imagegen.PROMPT, shortcut_maker.PROMPT, apple_apps.PROMPT, connector_agent.PROMPT, hub.PROMPT, app_map.PROMPT, handoff.PROMPT, music.PROMPT, agentapps.PROMPT, notch_agents.PROMPT, meet_call.PROMPT, cards.PROMPT, drawn.PROMPT, dictation.PROMPT, video_edit.PROMPT, video_download.PROMPT, convert.PROMPT, FILE_CARE, EXPRESSIVE, SHOWING]
     from mint.tools import setup_guide
     parts.append(setup_guide.PROMPT)          # "what can you do?", "connect Telegram": always, and short
     from mint.tools import diet as tool_diet
@@ -713,6 +757,10 @@ def prompt_text() -> str:
     unfinished = tasks.prompt_text()
     if unfinished:
         parts.append(unfinished)
+    from mint.app import job_store
+    cut_off = job_store.prompt_text()              # jobs a quit or an update ended half way
+    if cut_off:
+        parts.append(cut_off)
     try:
         habit = automations.habit_note()            # "want me to do this every day at 9?" (offered once)
         if habit:
@@ -721,7 +769,7 @@ def prompt_text() -> str:
         log.exception("habit note failed")
     parts.append(f"Your voice is {config.VOICE}" + (f" ({VOICES[config.VOICE]})" if config.VOICE in VOICES else "")
                  + "; if asked, just say so.")
-    style = prefs.get("speaking_style")
+    style = speaking_style()
     if style:
         parts.append(f"Speaking style the user asked for: {tool_diet.clip(str(style), 200)}. Keep to it.")
     language = prefs.get("reply_language") or "auto"
@@ -743,11 +791,19 @@ def prompt_text() -> str:
     parts.append(MEMORY + "\n\n" + (core or "(Nothing is remembered about the user yet.)"))
     recent = recent_conversation(max_chars=1200 if tool_diet.enabled() else 1800)
     if recent:
-        parts.append("The conversation so far (most recent last) - continue from it; a new "
-                     "request may refer back to it. Something that failed or could not be found "
-                     "there is not a fact about now: when the user asks again, try again with your "
-                     "tools (a different way) before saying it can't be done:\n" + recent)
+        parts.append("The conversation so far (most recent last); a new request may refer back to it. What "
+                     "failed or was read there may be out of date: check again before saying it can't be done, or "
+                     "repeating a figure:\n" + recent)
     return "\n\n".join(parts)
+
+
+# Replaying the conversation into a new session: what has gone out of date is left out.
+STALE_AFTER = 600.0          # seconds a weather reading, score, price or time stays worth repeating
+_CHATTER = re.compile(r"-> (?:STILL RUNNING|STARTED, not finished|ALREADY |STOPPED|NOT SENT AGAIN)")
+_LIVE_QUESTION = re.compile(r"\b(weather|temperature|rain|score|who(?:'s| is) winning|price|how much (?:is|does)|"
+                            r"exchange rate|stock|what(?:'s| is) the time|what time|battery)\b", re.I)
+_FIGURE = re.compile(r"\u00b0|\bdegrees\b|\d\s?%|\b(?:wickets|the score)\b|[\u20b9$\u20ac\u00a3]\s?\d|"
+                     r"\b\d[\d,.]*\s?(?:dollars|rupees|euros|pounds)\b|\bthe time is \d", re.I)
 
 
 def recent_conversation(max_turns: int = 14, max_chars: int = 1800, within_hours: float = 6.0) -> str:
@@ -778,15 +834,33 @@ def recent_conversation(max_turns: int = 14, max_chars: int = 1800, within_hours
     except (KeyError, ValueError):
         return ""
     from mint.core import untrusted
-    out = []
+    out, live_question = [], False
     for entry in turns[-max_turns:]:
-        who = {"user": "User", "mint": "You", "jarvis": "You", "tool": "Tool"}[entry["role"]]
-        said = " ".join(str(entry["text"][:220]).split())
-        said = untrusted.clean(said) if entry["role"] == "user" else untrusted.notes_for_prompt(said)  # web text
+        role, text = entry["role"], str(entry.get("text", ""))
+        if role == "tool" and _CHATTER.search(text):
+            continue                               # "still running" then is nothing about now
+        try:
+            old = time.time() - time.mktime(time.strptime(entry["t"], "%Y-%m-%d %H:%M")) > STALE_AFTER
+        except (KeyError, ValueError):
+            old = True
+        if role == "user":
+            live_question = bool(_LIVE_QUESTION.search(text))
+        elif old and role == "tool" and text.startswith(("weather(", "web_answer(", "get_status(")):
+            continue
+        elif old and role in ("mint", "jarvis") and (live_question or _FIGURE.search(text)):
+            text = "(gave a reading then; it is old now: look it up again if asked)"
+        if role in ("mint", "jarvis"):
+            live_question = False              # answered
+        who = {"user": "User", "mint": "You", "jarvis": "You", "tool": "Tool"}[role]
+        said = " ".join(text[:220].split())
+        said = untrusted.clean(said) if role == "user" else untrusted.notes_for_prompt(said)  # web text
+        if said.count("<untrusted_content") > said.count("</untrusted_content>"):
+            said += " … </untrusted_content>"       # cut here or when it was stored: the frame stays closed
         if said:
             out.append(f"[{entry['t'][11:]}] {who}: {said}")
-    text = "\n".join(out)
-    return text[-max_chars:]
+    while out and len("\n".join(out)) > max_chars:   # whole entries, oldest first: a cut one could lose its frame
+        del out[0]
+    return "\n".join(out)
 
 
 # --- hooks around every tool call -------------------------------------------------------
@@ -1022,8 +1096,8 @@ def _gather_context(request: str, want_skill: bool) -> tuple[str, dict | None]:
     -> (the pack, the skill in it)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from mint.tools import router
     from mint.tools import diet as tool_diet
+    from mint.tools import router
     with ThreadPoolExecutor(3) as pool:
         skill_job = pool.submit(skillbook.find, request) if want_skill and skillbook.all_skills() else None
         memory_job = pool.submit(membank.relevant, request)
@@ -1034,6 +1108,10 @@ def _gather_context(request: str, want_skill: bool) -> tuple[str, dict | None]:
         memories = memory_job.result()
         groups = route_job.result().groups if route_job else []
     parts = []
+    files = next((f for f, info in tool_diet.FAMILIES.items() if info.get("label") == "files"), None)
+    if (recent.is_followup(request) or files in groups) and (recent_note := recent.snapshot()):
+        print("  [context: what was just listed or opened]", flush=True)
+        parts.append(recent_note)
     if groups and (kit := tool_diet.pack(groups, request, budget=4000)):
         print(f"  [context: tools for {', '.join(groups)}]", flush=True)
         parts.append(kit)
@@ -1144,6 +1222,8 @@ async def _wrapped(core, name: str, args: dict):
     result, image = await core(name, args)
     if prior is not None:
         result = await asyncio.to_thread(_give_front_back, prior, result)
+    recent.note_result(name, result)
+    recent.note_urls(result, name, args)
 
     if name == "type_text" and result.startswith("FAILED") and "no text field" in result:
         # A menu, popover or dialog is in front (ChatGPT's project picker, in

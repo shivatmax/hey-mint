@@ -89,6 +89,21 @@ def _terminal_of(s) -> dict:
     return term
 
 
+_SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "login"}
+
+
+def _at_a_shell(tty: str) -> bool:
+    """Is a plain shell prompt in front of this terminal? (The agent has quit: typed words would run as commands.)"""
+    try:
+        rows = subprocess.run(["ps", "-t", os.path.basename(tty), "-o", "stat=,comm="], capture_output=True,
+                              text=True, timeout=2).stdout
+    except Exception:
+        return False
+    front = [os.path.basename(parts[1]).lstrip("-") for parts in (line.split(None, 1) for line in rows.splitlines())
+             if len(parts) == 2 and "+" in parts[0]]
+    return bool(front) and all(name in _SHELLS for name in front)
+
+
 def route(s) -> str:
     """How text would reach this session: terminal / iterm / claude-app / codex-app / '' (it can't)."""
     where = (s.where or "").lower()
@@ -154,9 +169,14 @@ def send(session_key: str, text: str) -> str:
     name = f"{s.app_name} in {s.project}"
     if how in ("terminal", "iterm"):
         tty = _terminal_of(s).get("tty", "")
+        if _at_a_shell(tty):
+            return f"Not sent: {name} has quit, and its terminal tab would run these words as a command."
         text = text.replace("\r", " ").replace("\n", " ")       # one line: Return sends it
         script = terminal_script(tty, text) if how == "terminal" else iterm_script(tty, text)
         ok, why = _osascript(script)
+        if not ok and "timed out" in why:
+            return (f"I don't know if that reached {name}: the {how} app didn't answer. Look at the tab before "
+                    "sending it again.")
         if ok:
             print(f"  [agents: typed into {name} ({how})]", flush=True)
             return f"Sent to {name} in {where_words(s)}."

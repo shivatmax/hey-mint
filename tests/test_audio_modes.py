@@ -103,6 +103,7 @@ def test_a_reply_waits_for_the_switch_instead_of_being_dropped():
     a._started, a.silent, a.muted = True, False, False
     a.engine = a.out_engine = object()                       # echo cancellation: one engine
     a._switching = True
+    a._stall_armed = True                                    # (no stuck-voice timer left behind by this fake)
     scheduled = []
 
     class Player:
@@ -149,11 +150,14 @@ def test_the_old_behaviour_is_one_setting_away():
     assert a._wants_echo_cancel()                            # echo cancellation even asleep, as before
 
 
-def test_the_voice_lock_allows_for_the_plain_mic():
+def test_the_voice_lock_allows_for_the_plain_mic(monkeypatch):
     try:
         from mint.voice import voicelock
     except ImportError:
         from mint import voicelock
+    # Start from no allowance: an earlier test in this process may have left the plain-mic shift on, and then
+    # "before" would already include it (CI: -0.05 == -0.05 + -0.05).
+    monkeypatch.setattr(voicelock, "capture_shift", 0.0)
     before = voicelock.strictness()
     plain = _audio()
     session.Mint._voice_allowance(plain)                     # asleep on speakers: the plain mic
@@ -317,3 +321,115 @@ def test_airpods_keep_their_full_sound_while_mint_listens(monkeypatch):
     d = _devices_world(monkeypatch, default_in=7)
     d.input_uid = "AA-BB-CC:input"                                      # the user chose the AirPods' mic
     assert d._devices() == (7, 7) and d.input_override is None
+
+
+# Dec 2026: "watching anime, the sound drops while Mint is loaded, even with the mic off". With the voice lock on and
+# only the voice-processing voiceprint, Mint (and the Ear) waited for "Hey Mint" through voice processing - which
+# ducks every other app - and built it even with the mic off.
+
+def test_mic_off_never_runs_echo_cancellation():
+    a = _audio()
+    a.quiet_asleep = False                                   # the voice lock wants the processed mic...
+    a.mic_off, a.media = True, False
+    assert not a._wants_echo_cancel()                        # ...but the mic is off: nothing to cancel, nothing ducked
+    a.mic_off = False
+    assert a._wants_echo_cancel()
+
+
+def test_another_app_playing_sound_keeps_the_wait_on_the_plain_mic():
+    a = _audio()
+    a.quiet_asleep = False
+    a.mic_off, a.media = False, True
+    assert not a._wants_echo_cancel()                        # a video plays: waiting must not turn it down
+    a.conversation = True
+    assert a._wants_echo_cancel()                            # talking to Mint: it may be talked over, as before
+
+
+def test_set_mode_switches_for_mic_off_and_media():
+    a = _audio(cancelled=True)
+    a.quiet_asleep = False
+    a.mic_off = a.media = False
+    a.set_mode(mic_off=True, reason="off")
+    assert a.mic_off and a.switches == ["off"]
+    b = _audio(cancelled=True)
+    b.quiet_asleep = False
+    b.mic_off = b.media = False
+    b.set_mode(media=True, reason="video")
+    assert b.media and b.switches == ["video"]
+
+
+def test_turning_the_mic_off_tells_the_audio(monkeypatch):
+    modes = []
+    m = _mint()
+    m.audio.set_mode = lambda **kw: modes.append(kw)
+    m.ui = type("U", (), {"set_paused": lambda self, p: None})()
+    m.loop = m.session = None
+    for name in ("_audio_rest_later", "_poke_idle", "_print", "stir", "_warm_voice_lock"):
+        monkeypatch.setattr(m, name, lambda *a, **k: None, raising=False)
+    m.set_paused(True)
+    m.set_paused(False)
+    assert [kw["mic_off"] for kw in modes] == [True, False]
+
+
+def test_media_follows_other_apps_with_a_quiet_gap(monkeypatch):
+    modes = []
+    m = _mint(paused=False)
+    m.audio.media, m.audio.quiet_asleep, m.audio.echo_mode = False, False, "auto"     # the voice lock wants processing
+    m.audio.private_output = m.audio.conversation = False
+
+    def set_mode(**kw):
+        modes.append(kw["media"])
+        m.audio.media = kw["media"]
+    m.audio.set_mode = set_mode
+    playing = [["com.example.player"]]
+    devices = type("D", (), {"others_playing": staticmethod(lambda: playing[0])})
+    clock = [100.0]
+    monkeypatch.setattr(session.time, "monotonic", lambda: clock[0])
+    asyncio.run(m._media_step(devices))
+    assert modes == [True]
+    playing[0] = []
+    clock[0] += 5                                             # a pause in the video: no rebuild yet
+    asyncio.run(m._media_step(devices))
+    assert modes == [True]
+    clock[0] += session.MEDIA_QUIET
+    asyncio.run(m._media_step(devices))
+    assert modes == [True, False]
+    m.paused = True                                           # mic off: nothing to watch (set_paused covers it)
+    playing[0] = ["com.example.player"]
+    asyncio.run(m._media_step(devices))
+    assert modes == [True, False]
+
+
+def test_others_playing_leaves_mint_out(monkeypatch):
+    try:
+        from mint.voice import devices
+    except ImportError:
+        from mint import audio_devices as devices
+    import os
+    monkeypatch.setattr(devices, "_pid_path", lambda pid: {7: "/Applications/IINA.app/Contents/MacOS/IINA",
+                                                           8: "/Applications/Hey Mint.app/Contents/MacOS/Mint"}.get(pid, ""))
+    assert devices._is_mint(os.getpid(), "")
+    assert devices._is_mint(8, "")
+    assert devices._is_mint(9, "io.github.shivatmax.heymint")
+    assert not devices._is_mint(7, "com.colliderli.iina")
+
+
+def test_media_is_not_polled_where_it_changes_nothing():
+    asked = []
+    devices = type("D", (), {"others_playing": staticmethod(lambda: asked.append(1) or ["com.example.player"])})
+    for setup in ({"quiet_asleep": True}, {"echo_mode": "off"}, {"private_output": True}, {"conversation": True}):
+        modes = []
+        m = _mint(paused=False)
+        m.audio.media, m.audio.quiet_asleep, m.audio.echo_mode = False, False, "auto"
+        m.audio.private_output = m.audio.conversation = False
+        m.audio.set_mode = lambda **kw: modes.append(kw)
+        m.audio.__dict__.update(setup)
+        asyncio.run(m._media_step(devices))
+        assert modes == [], setup
+    assert asked == [], "no CoreAudio questions every 1.5 s for nothing"
+    m = _mint(paused=False)
+    m.audio.media, m.audio.quiet_asleep = True, True          # a stale "media" where it no longer matters: cleared
+    cleared = []
+    m.audio.set_mode = lambda **kw: cleared.append(kw["media"])
+    asyncio.run(m._media_step(devices))
+    assert cleared == [False]

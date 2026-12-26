@@ -55,6 +55,8 @@ TOOL_WEIGHT = 0.25
 KEEP_SUMMARY_CHARS = 2500   # small on purpose: facts live in the memory bank
 CATCH_UP_HOURS = 24
 CATCH_UP_CHARS = 30_000
+RETRY_AFTER = 300           # s after a summary no model answered; doubled each time, at most RETRY_MOST
+RETRY_MOST = 3600
 ROTATE_AT = 4_000_000
 KEEP_BYTES = 1_000_000
 ROLES = ("user", "mint", "tool", "agent", "jarvis")
@@ -95,7 +97,10 @@ def archive_dir() -> Path:
 def forgotten_files() -> list[Path]:
     """Files besides history.jsonl that hold what was said or done (cleared by "Forget conversation history")."""
     logs = Path.home() / "Library" / "Logs" / "Mint"
-    return [HISTORY.parent / "agents-experience.jsonl", HISTORY.parent / "web-runs.jsonl", logs / "tools.log"]
+    return [HISTORY.parent / "agents-experience.jsonl", HISTORY.parent / "agents-experience.jsonl.1",
+            HISTORY.parent / "web-runs.jsonl", HISTORY.parent / "web-runs.jsonl.1", logs / "tools.log",
+            logs / "tools.log.1",
+            Path.home() / "Library" / "Application Support" / "Mint" / "operator-what-worked.json"]    # (its requests)
 
 
 def forgotten_folders() -> list[Path]:
@@ -139,6 +144,8 @@ class Memory:
         self._io = threading.RLock()
         self._working = False
         self._caught_up = False
+        self._failures = 0            # summaries in a row that no model answered
+        self._retry_at = 0.0          # no new try from add() before this (monotonic)
         self._generation = 0          # bumped by clear(): a summary that started before must not write anything
 
     # --- the cursor --------------------------------------------------------------------
@@ -236,7 +243,9 @@ class Memory:
         with self._lock:
             self._pending.append(entry)
             self._pending_chars += _weight(entry)
-            due = self._pending_chars >= SUMMARIZE_AFTER_CHARS
+            if self._failures:
+                self._cap()
+            due = self._pending_chars >= SUMMARIZE_AFTER_CHARS and time.monotonic() >= self._retry_at
         if due:
             self.summarize_in_background()
         # The same stream teaches skills: long or corrected tasks become how-tos.
@@ -277,6 +286,15 @@ class Memory:
             return True
 
     # --- summarising -------------------------------------------------------------
+
+    def _cap(self) -> None:
+        """While no model answers, only the newest CATCH_UP_CHARS wait (history.jsonl keeps every line).
+        The caller holds self._lock."""
+        total = sum(len(e["text"]) for e in self._pending)
+        while total > CATCH_UP_CHARS and len(self._pending) > 1:
+            oldest = self._pending.pop(0)
+            total -= len(oldest["text"])
+            self._pending_chars -= _weight(oldest)
 
     def summary(self) -> str:
         try:
@@ -345,6 +363,7 @@ class Memory:
                 raise RuntimeError("the summary came back empty")
             if self._forgotten_since(generation):
                 return                         # "Forget" came while the model was writing: drop it all
+            self._failures, self._retry_at = 0, 0.0
             SUMMARY.write_text(notes[: KEEP_SUMMARY_CHARS + 500] + "\n")
             os.chmod(SUMMARY, 0o600)
             ends = [e["_end"] for e in batch if isinstance(e.get("_end"), int)]
@@ -376,6 +395,9 @@ class Memory:
                 if not self._forgotten_since(generation):
                     self._pending = batch + self._pending
                     self._pending_chars += sum(_weight(e) for e in batch)
+                    self._failures += 1
+                    self._retry_at = time.monotonic() + min(RETRY_MOST, RETRY_AFTER * 2 ** (self._failures - 1))
+                    self._cap()
         finally:
             with self._lock:
                 self._working = False
@@ -397,6 +419,17 @@ class Memory:
             learner.forget()                   # turns it holds for its next skill review
         except Exception:
             log.debug("forget: learner", exc_info=True)
+        try:
+            from mint.screen import repeat
+            repeat.forget_all()                # screen requests kept to be repeated
+        except Exception:
+            log.warning("forget: kept screen steps", exc_info=True)
+        try:
+            from mint.app import outcomes
+            outcomes.clear()                   # "Recent", also in the menu bar's file
+            outcomes.publish()
+        except Exception:
+            log.warning("forget: recent work", exc_info=True)
         for path in (HISTORY, _state_path(), *forgotten_files()):
             try:
                 path.unlink()

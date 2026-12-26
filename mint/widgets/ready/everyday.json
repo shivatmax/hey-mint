@@ -1,0 +1,28 @@
+{
+ "name": "Everyday",
+ "about": "Music, what is next, and the things you reach for.",
+ "cols": 4,
+ "rows": 2,
+ "items": [
+  {
+   "w": "music",
+   "size": "2x1"
+  },
+  {
+   "w": "calendar",
+   "size": "2x1"
+  },
+  {
+   "w": "clock",
+   "size": "1x1"
+  },
+  {
+   "w": "timer",
+   "size": "1x1"
+  },
+  {
+   "w": "levels",
+   "size": "2x1"
+  }
+ ]
+}

@@ -7,15 +7,15 @@
     │ 2026   28  29 (30)  1   2   3   4   │     today's number in an accent circle, the selected
     │ ▌ Design review            9:30 AM │     day in a soft accent pill (click a day; scroll the
     │ ▌ Room 4                  10:00 AM │     strip sideways for other days)
-    │ ▌ Lunch with Sam          12:30 PM │     a click on an event opens it in Calendar
-    └───────────────────────────────────┘
+    │ ▌ Lunch with Sam          12:30 PM │     dots under a day: what is on then, in its calendar's colours
+    └───────────────────────────────────┘     a click on an event opens it in Calendar
 
 Modelled on boring.notch's CalendarView (GPL-3.0, like Mint): the same type sizes (title3 month,
 caption weekdays, body day numbers, callout titles, caption times), the white 0.65 greys, the 3 pt
 calendar-coloured bar, the calendar-with-check empty state. Re-implemented in AppKit.
 
 For today it lists what is still to come (in progress, upcoming, all-day); for another day, all of
-it. Three rows fit in 150 pt; more scroll.
+it. What doesn't fit scrolls.
 
 The API the notch uses (notch.py, another session's file):
 
@@ -46,13 +46,18 @@ from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.notch_calendar")
 
+NARROW = 200.0             # less than this: the month only over its first day, and an event's time is under its name
 HEADER = 50                # the month + week strip (boring.notch's wheel is 50 tall)
-ROW = 30                   # one event
+ROW = 32                   # one event, with the gap under it
+BETWEEN = 3                # that gap
+PILL = 34.0                # the selected day is no wider than this
+TODAY = 22.0               # today's circle
+DISC = 30.0                # behind the picture of a day without events
+DOTS = 3                   # the most dots under a day
 DAYS_BEFORE = 2            # days shown before the selected one (boring.notch's offset)
 STALE = 60.0               # seconds before a visible calendar re-reads
 INK = (1.0, 1.0, 1.0)
 DIM = (0.65, 0.65, 0.65)   # boring.notch's Color(white: 0.65)
-FAINT = (0.5, 0.5, 0.5)
 
 # Tests (and demos) may set this to fn(first: date, days: int) -> {date: [row, ...]} to skip EventKit.
 _source = None
@@ -184,6 +189,24 @@ def open_event(row: dict) -> None:
         AppKit.NSWorkspace.sharedWorkspace().openURL_(url)
 
 
+def _gradient(across: bool = False):
+    """A layer that goes from one colour to another, from the top down (or from the left to the right)."""
+    layer = Quartz.CAGradientLayer.layer()
+    layer.setStartPoint_(Quartz.CGPointMake(0, 0.5) if across else Quartz.CGPointMake(0.5, 1))
+    layer.setEndPoint_(Quartz.CGPointMake(1, 0.5) if across else Quartz.CGPointMake(0.5, 0))
+    return layer
+
+
+def _colors(rows: list) -> list:
+    """The calendars' colours of a day's events, each once."""
+    return list(dict.fromkeys(tuple(row["rgb"]) for row in rows))[:DOTS]
+
+
+def _live(row: dict, now: dt.datetime) -> bool:
+    """Is it on right now?"""
+    return not row["all_day"] and row["start"] <= now < row["end"]
+
+
 # --- small views ---------------------------------------------------------------------------------------
 
 class _NotchCalRoot(AppKit.NSView):
@@ -193,6 +216,10 @@ class _NotchCalRoot(AppKit.NSView):
 
 class _NotchCalDay(AppKit.NSView):
     """One day of the strip: a click selects it."""
+
+    def accessibilityPerformPress(self):
+        self.mouseUp_(None)
+        return True
 
     def acceptsFirstMouse_(self, event):
         return True
@@ -218,6 +245,15 @@ class _NotchCalStrip(AppKit.NSView):
             owner.wheel(event)
 
 
+class _NotchCalScroll(AppKit.NSScrollView):
+    """The day's events. On a board (notch_board.py) it leaves the swipes to it, and the scrolling when everything shows already."""
+
+    def scrollWheel_(self, event):
+        owner = getattr(self, "owner", None)
+        if owner is None or not owner.for_board(event, owner.overflows()):
+            objc.super(_NotchCalScroll, self).scrollWheel_(event)
+
+
 class _NotchCalList(AppKit.NSView):
     def isFlipped(self):
         return True
@@ -231,6 +267,12 @@ class _NotchCalRow(AppKit.NSView):
 
     def acceptsFirstMouse_(self, event):
         return True
+
+    def accessibilityPerformPress(self):
+        row = getattr(self, "row", None)
+        if row is not None:
+            open_event(row)
+        return row is not None
 
     def updateTrackingAreas(self):
         for area in list(self.trackingAreas()):
@@ -286,7 +328,9 @@ class CalendarView:
         self.shown = False                    # on screen at the last tick
         self.in_window = False
         self._wheel = 0.0
+        self._sideways = None                 # which way the fingers go in this swipe, once that is known
         self._sig = None
+        self._listed = None, []               # the day in the list, and its events
         view = _NotchCalRoot.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, self.w, self.h))
         view.setWantsLayer_(True)
         view.layer().setMasksToBounds_(True)
@@ -301,8 +345,11 @@ class CalendarView:
         self.year = _label(15, AppKit.NSFontWeightLight, DIM)
         self.view.addSubview_(self.month)
         self.view.addSubview_(self.year)
+        self.narrow = w < NARROW
+        self.month.setHidden_(self.narrow)
+        self.year.setHidden_(self.narrow)
         self.month_w = 40.0
-        strip_x = self.month_w + 6
+        strip_x = 0.0 if self.narrow else self.month_w + 6
         strip_w = w - strip_x
         self.count = max(5, min(7, int(strip_w // 26)))
         self.cell_w = strip_w / self.count
@@ -323,27 +370,46 @@ class CalendarView:
             cell = _NotchCalDay.alloc().initWithFrame_(
                 AppKit.NSMakeRect(i * self.cell_w + 1, 2, self.cell_w - 2, HEADER - 4))
             cell.owner = self
+            cell.setAccessibilityElement_(True)
+            cell.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
             cell.setWantsLayer_(True)
-            cell.layer().setCornerRadius_(8)
+            wide, tall, middle = self.cell_w - 2, HEADER - 4, (self.cell_w - 2) / 2
+            pill = _gradient()                                          # the selected day: light from above
+            pill.setFrame_(Quartz.CGRectMake(middle - min(PILL, wide) / 2, 0, min(PILL, wide), tall))
+            pill.setCornerRadius_(10)
+            pill.setBorderWidth_(0.5)
+            cell.layer().addSublayer_(pill)
             letter = _label(10, AppKit.NSFontWeightMedium, DIM)
             letter.setAlignment_(AppKit.NSTextAlignmentCenter)
-            letter.setFrame_(AppKit.NSMakeRect(0, HEADER - 4 - 17, self.cell_w - 2, 13))
+            letter.setFrame_(AppKit.NSMakeRect(middle - 15, tall - 15, 30, 13))
             cell.addSubview_(letter)
-            dot = Quartz.CALayer.layer()
-            dot.setBounds_(Quartz.CGRectMake(0, 0, 22, 22))
-            dot.setCornerRadius_(11)
-            dot.setPosition_(Quartz.CGPointMake((self.cell_w - 2) / 2, 14))
+            dot = _gradient()                                           # today: a lamp that is on
+            dot.setBounds_(Quartz.CGRectMake(0, 0, TODAY, TODAY))
+            dot.setCornerRadius_(TODAY / 2)
+            dot.setPosition_(Quartz.CGPointMake(middle, 19))
+            dot.setShadowPath_(Quartz.CGPathCreateWithEllipseInRect(Quartz.CGRectMake(0, 0, TODAY, TODAY), None))
+            dot.setShadowOffset_(Quartz.CGSizeMake(0, 0))
+            dot.setShadowRadius_(5)
             cell.layer().addSublayer_(dot)
             number = _label(13, AppKit.NSFontWeightMedium, DIM, digits=True)
             number.setAlignment_(AppKit.NSTextAlignmentCenter)
-            number.setFrame_(AppKit.NSMakeRect(0, 5, self.cell_w - 2, 17))
+            number.setFrame_(AppKit.NSMakeRect(middle - 15, 10, 30, 17))        # (wider than a narrow day: a label keeps a margin)
             cell.addSubview_(number)
+            marks = []
+            for _ in range(DOTS):
+                mark = Quartz.CALayer.layer()
+                mark.setBounds_(Quartz.CGRectMake(0, 0, 3.5, 3.5))
+                mark.setCornerRadius_(1.75)
+                cell.layer().addSublayer_(mark)
+                marks.append(mark)
+            cell.pill, cell.marks = pill, marks
             self.strip.addSubview_(cell)
             self.cells.append((cell, letter, dot, number))
 
         list_h = h - HEADER - 6
         self.list_h = list_h
-        scroll = AppKit.NSScrollView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, list_h))
+        scroll = _NotchCalScroll.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, list_h))
+        scroll.owner = self
         scroll.setDrawsBackground_(False)
         scroll.setHasVerticalScroller_(False)
         scroll.setHasHorizontalScroller_(False)
@@ -353,29 +419,35 @@ class CalendarView:
         self.document = _NotchCalList.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, list_h))
         scroll.setDocumentView_(self.document)
         scroll.setWantsLayer_(True)
-        self.list_fade = Quartz.CAGradientLayer.layer()        # more below: the last row fades out
+        self.list_fade = Quartz.CAGradientLayer.layer()        # more below: what shows of the next row fades out
         self.list_fade.setFrame_(Quartz.CGRectMake(0, 0, w, list_h))
         self.list_fade.setColors_([_cg((0, 0, 0), 0.0), _cg((0, 0, 0), 1.0), _cg((0, 0, 0), 1.0)])
-        self.list_fade.setLocations_([0.0, min(0.5, 16.0 / list_h), 1.0])
+        self.list_fade.setLocations_([0.0, min(0.5, max(6.0, min(16.0, list_h % ROW)) / list_h), 1.0])
         self.list_fade.setStartPoint_(Quartz.CGPointMake(0.5, 1.0))     # the scroll view's layer is flipped
         self.list_fade.setEndPoint_(Quartz.CGPointMake(0.5, 0.0))
         self.scroll = scroll
         self.view.addSubview_(scroll)
 
         self.empty = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, list_h))
-        icon = AppKit.NSImageView.imageViewWithImage_(gfx.symbol("calendar.badge.checkmark", 19, "regular"))
-        icon.setContentTintColor_(_ns(DIM))
-        icon.setFrame_(AppKit.NSMakeRect(0, 0, w, 26))
+        icon = AppKit.NSImageView.imageViewWithImage_(gfx.symbol("calendar.badge.checkmark", 14, "medium"))
+        icon.setFrame_(AppKit.NSMakeRect((w - DISC) / 2, 0, DISC, DISC))
+        icon.setWantsLayer_(True)
+        self.empty_icon, self.empty_disc = icon, _gradient()
+        self.empty_disc.setFrame_(Quartz.CGRectMake((w - DISC) / 2, 0, DISC, DISC))
+        self.empty_disc.setCornerRadius_(DISC / 2)
+        self.empty_disc.setBorderWidth_(0.5)
+        self.empty.setWantsLayer_(True)
+        self.empty.layer().addSublayer_(self.empty_disc)
         self.empty_title = _label(11, AppKit.NSFontWeightMedium)
         self.empty_title.setAlignment_(AppKit.NSTextAlignmentCenter)
         self.empty_sub = _label(10, AppKit.NSFontWeightRegular, DIM)
         self.empty_sub.setAlignment_(AppKit.NSTextAlignmentCenter)
         self.empty_sub.setStringValue_("Enjoy your free time!")
-        block = 26 + 3 + 15 + 14
-        top = list_h / 2 + block / 2 + 2
-        icon.setFrameOrigin_(AppKit.NSMakePoint(0, round(top - 26)))
-        self.empty_title.setFrame_(AppKit.NSMakeRect(0, round(top - 26 - 3 - 15), w, 15))
-        self.empty_sub.setFrame_(AppKit.NSMakeRect(0, round(top - 26 - 3 - 15 - 14), w, 14))
+        top = round(list_h / 2 + (DISC + 4 + 15 + 14) / 2)
+        icon.setFrameOrigin_(AppKit.NSMakePoint((w - DISC) / 2, top - DISC))
+        self.empty_disc.setPosition_(Quartz.CGPointMake(w / 2, top - DISC / 2))
+        self.empty_title.setFrame_(AppKit.NSMakeRect(0, top - DISC - 4 - 15, w, 15))
+        self.empty_sub.setFrame_(AppKit.NSMakeRect(0, top - DISC - 4 - 15 - 14, w, 14))
         for part in (icon, self.empty_title, self.empty_sub):
             self.empty.addSubview_(part)
         self.empty.setHidden_(True)
@@ -392,11 +464,15 @@ class CalendarView:
         accent, ink = _accent(), _on_accent()
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setDisableActions_(True)
+        self.empty_icon.setContentTintColor_(_ns(accent))
+        self.empty_disc.setColors_([_cg(accent, 0.30), _cg(accent, 0.08)])
+        self.empty_disc.setBorderColor_(_cg(accent, 0.30))
         for i, (cell, letter, dot, number) in enumerate(self.cells):
             day = self.first + dt.timedelta(days=i)
             cell.day = day
             is_today, is_selected = day == self.today, day == self.selected
-            letter.setStringValue_(day.strftime("%a")[:1])
+            begins = self.narrow and day.day == 1           # (no month beside the days: it says so where one begins)
+            letter.setStringValue_(day.strftime("%b")[:3] if begins else day.strftime("%a")[:1])
             number.setStringValue_(str(day.day))
             letter.setTextColor_(_ns(INK if is_selected else DIM))
             if is_today:                                   # boring.notch: white 0.9 on its blue
@@ -404,10 +480,23 @@ class CalendarView:
             else:
                 number.setTextColor_(_ns(INK if is_selected else DIM))
             number.setFont_(_font(13, AppKit.NSFontWeightSemibold if is_today else AppKit.NSFontWeightMedium, True))
-            dot.setBackgroundColor_(_cg(accent) if is_today else _cg(accent, 0.0))
-            cell.layer().setBackgroundColor_(_cg(accent, 0.25) if is_selected else _cg(accent, 0.0))
-            has = bool(self.cache.get(day))
+            dot.setHidden_(not is_today)
+            dot.setColors_([_cg(tuple(c + (1 - c) * 0.35 for c in accent)), _cg(accent)])
+            dot.setShadowColor_(_cg(accent))
+            dot.setShadowOpacity_(0.55)
+            cell.pill.setHidden_(not is_selected)
+            cell.pill.setColors_([_cg(accent, 0.36), _cg(accent, 0.12)])
+            cell.pill.setBorderColor_(_cg(accent, 0.38))
+            colors = _colors(self.cache.get(day) or [])
+            for n, mark in enumerate(cell.marks):
+                mark.setHidden_(n >= len(colors))
+                if n < len(colors):
+                    mark.setBackgroundColor_(_cg(colors[n]))
+                    mark.setPosition_(Quartz.CGPointMake((self.cell_w - 2) / 2 + (n - (len(colors) - 1) / 2) * 5.5, 4))
+            has = bool(colors)
             cell.setToolTip_(day.strftime("%A %-d %B") + (" · events" if has else ""))
+            cell.setAccessibilityLabel_(day.strftime("%A %-d %B") + (", has events" if has else ""))
+            cell.setAccessibilityValue_("selected" if is_selected else "")
         Quartz.CATransaction.commit()
 
     def _rows(self) -> list:
@@ -417,13 +506,26 @@ class CalendarView:
             rows = [r for r in rows if r["all_day"] or r["end"] > now]
         return rows
 
+    def _scrolled(self, rows: list) -> float:
+        """Where the list is to be with these events: where it was, by the event at the top of it. Another day begins at the top."""
+        (day, before), now = self._listed, [(r["id"], r["start"]) for r in rows]
+        self._listed = self.selected, now
+        at = self.scroll.contentView().bounds().origin.y
+        if day != self.selected or at <= 0:                 # (not scrolled: what is new at the top shows)
+            return 0.0
+        top = int(at // ROW)
+        stays = next((n for n in range(top, len(before)) if before[n] in now), None)
+        return at if stays is None else now.index(before[stays]) * ROW + (at % ROW if stays == top else 0.0)
+
     def _paint_list(self) -> None:
         rows = self._rows()
         had_any = bool(self.cache.get(self.selected))
-        sig = (self.selected, tuple((r["id"], r["title"], r["start"], r["end"], r["place"], r["rgb"]) for r in rows),
+        now = dt.datetime.now()
+        sig = (self.selected, tuple((r["id"], r["title"], r["start"], r["end"], r["place"], r["rgb"], _live(r, now)) for r in rows),
                had_any, self.selected in self.cache)
         if sig == self._sig:
             return
+        at = self._scrolled(rows)
         self._sig = sig
         for sub in list(self.document.subviews()):
             sub.removeFromSuperview()
@@ -435,62 +537,70 @@ class CalendarView:
                 self.empty_title.setStringValue_("No more events today" if had_any else "No events today")
             else:
                 self.empty_title.setStringValue_("No events")
+            self.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, 0))
             return
         w = self.w
-        total = max(self.list_h, len(rows) * ROW)
+        total = max(self.list_h, len(rows) * ROW - BETWEEN)
         self.document.setFrameSize_(AppKit.NSMakeSize(w, total))
-        now = dt.datetime.now()
         for i, row in enumerate(rows):
             self.document.addSubview_(self._row_view(row, i, w, now))
-        self.scroll.layer().setMask_(self.list_fade if len(rows) * ROW > self.list_h + 1 else None)
-        self.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, 0))
+        self.scroll.layer().setMask_(self.list_fade if self.overflows() else None)
+        self.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, max(0.0, min(at, total - self.list_h))))
         self.scroll.reflectScrolledClipView_(self.scroll.contentView())
 
     def _row_view(self, row: dict, i: int, w: float, now: dt.datetime):
-        view = _NotchCalRow.alloc().initWithFrame_(AppKit.NSMakeRect(0, i * ROW, w, ROW))
+        high = ROW - BETWEEN
+        view = _NotchCalRow.alloc().initWithFrame_(AppKit.NSMakeRect(0, i * ROW, w, high))
         view.row = row
+        view.setAccessibilityElement_(True)
+        view.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
+        view.setAccessibilityLabel_(", ".join(filter(None, (
+            row["title"], "all day" if row["all_day"] else f"{_time(row['start'])} to {_time(row['end'])}", row.get("place")))))
         view.setWantsLayer_(True)
-        view.layer().setCornerRadius_(6)
+        view.layer().setCornerRadius_(8)
+        live = _live(row, now)
+        glow = _gradient(across=True)                       # a card in the calendar's colour, stronger while it is on
+        glow.setFrame_(Quartz.CGRectMake(0, 0, w, high))
+        glow.setCornerRadius_(8)
+        glow.setColors_([_cg(row["rgb"], 0.40 if live else 0.22), _cg(row["rgb"], 0.14 if live else 0.05)])
+        view.layer().addSublayer_(glow)
         bar = Quartz.CALayer.layer()
-        bar.setFrame_(Quartz.CGRectMake(2, 4, 3, ROW - 8))
+        bar.setFrame_(Quartz.CGRectMake(5, 6, 3, high - 12))
         bar.setCornerRadius_(1.5)
         bar.setBackgroundColor_(_cg(row["rgb"]))
         view.layer().addSublayer_(bar)
-        times_w = 52
-        text_w = w - 11 - times_w - 4
+        times_w = 0 if self.narrow else 52
+        text_w = w - 13 - times_w - 8
         title = _label(12, AppKit.NSFontWeightMedium)
         title.setStringValue_(row["title"])
         place = row.get("place") or ""
-        if place:
-            title.setFrame_(AppKit.NSMakeRect(11, 2, text_w, 15))
+        under = place if not self.narrow else "All-day" if row["all_day"] else f"{_time(row['start'])} – {_time(row['end'])}"
+        if under:
+            title.setFrame_(AppKit.NSMakeRect(13, 2, text_w, 15))
             sub = _label(10, AppKit.NSFontWeightRegular, DIM)
-            sub.setStringValue_(place)
-            sub.setFrame_(AppKit.NSMakeRect(11, 16, text_w, 13))
+            sub.setStringValue_(under)
+            sub.setFrame_(AppKit.NSMakeRect(13, 16, text_w, 13))
             view.addSubview_(sub)
         else:
-            title.setFrame_(AppKit.NSMakeRect(11, (ROW - 15) / 2, text_w, 15))
+            title.setFrame_(AppKit.NSMakeRect(13, (high - 15) / 2, text_w, 15))
         view.addSubview_(title)
-        if row["all_day"]:
+        if self.narrow:
+            pass
+        elif row["all_day"]:
             when = _label(10, AppKit.NSFontWeightMedium)
             when.setStringValue_("All-day")
             when.setAlignment_(AppKit.NSTextAlignmentRight)
-            when.setFrame_(AppKit.NSMakeRect(w - times_w - 2, (ROW - 13) / 2, times_w, 13))
+            when.setFrame_(AppKit.NSMakeRect(w - times_w - 6, (high - 13) / 2, times_w, 13))
             view.addSubview_(when)
         else:
             for text, rgb, y in ((_time(row["start"]), INK, 3), (_time(row["end"]), DIM, 16)):
                 when = _label(10, AppKit.NSFontWeightRegular, rgb, digits=True)
                 when.setStringValue_(text)
                 when.setAlignment_(AppKit.NSTextAlignmentRight)
-                when.setFrame_(AppKit.NSMakeRect(w - times_w - 2, y, times_w, 13))
+                when.setFrame_(AppKit.NSMakeRect(w - times_w - 6, y, times_w, 13))
                 view.addSubview_(when)
-        live = not row["all_day"] and row["start"] <= now < row["end"]
         view.setToolTip_(f"{row['title']}" + (f" — {place}" if place else "") + (" (now)" if live else "")
                          + "\nClick to open in Calendar")
-        if i:
-            line = Quartz.CALayer.layer()
-            line.setFrame_(Quartz.CGRectMake(11, 0, w - 13, 0.5))
-            line.setBackgroundColor_(_cg(FAINT, 0.35))
-            view.layer().addSublayer_(line)
         return view
 
     def paint(self) -> None:
@@ -540,7 +650,32 @@ class CalendarView:
         if self._need():
             self.refresh()
 
+    def overflows(self) -> bool:
+        return self.document.frame().size.height > self.list_h + 1
+
+    def for_board(self, event, mine: bool, days: bool = False) -> bool:
+        """Does the board this calendar is on (if it is on one) scroll with this event? Then it got it.
+        mine: up and down is the calendar's own. days: sideways is, too."""
+        board = self.view.enclosingScrollView()
+        if board is None:
+            return False
+        dx, dy = event.scrollingDeltaX(), event.scrollingDeltaY()
+        if event.phase() in (AppKit.NSEventPhaseBegan, AppKit.NSEventPhaseMayBegin):
+            self._sideways = None
+            if not (dx or dy):
+                board.scrollWheel_(event)       # (whose it is isn't known yet, and the board has to know that a new swipe begins)
+        elif event.phase() == 0 and event.momentumPhase() == 0:         # a mouse wheel has no beginning
+            self._sideways = None
+        if self._sideways is None and (dx or dy):
+            self._sideways = abs(dx) > abs(dy)
+        if self._sideways is None or (days if self._sideways else mine or not getattr(board, "tall", False)):
+            return False
+        board.scrollWheel_(event)
+        return True
+
     def wheel(self, event) -> None:
+        if self.for_board(event, False, days=True):
+            return
         dx = event.scrollingDeltaX()
         dy = event.scrollingDeltaY()
         delta = dx if abs(dx) >= abs(dy) else dy
@@ -594,7 +729,7 @@ class CalendarView:
 _views: list = []
 _timer: list = []
 _pace = types.SimpleNamespace(timer=None)   # the ticker: 1 s while a view shows, IDLE_EVERY while none does
-IDLE_EVERY = 5.0
+IDLE_EVERY = 30.0                 # (gfx.STANDBY) - a kick brings it back to full pace when the notch opens
 
 
 def _tick() -> None:
@@ -633,9 +768,24 @@ def _attach() -> None:
 
 def view(width: float, height: float):
     """For the notch: (NSView, update). Main thread. See the module docstring for when it refreshes."""
+    return make(width, height)[:2]
+
+
+def make(width: float, height: float):
+    """(NSView, update, drop): for a widget, which can be taken away again. Main thread."""
     _attach()
     item = CalendarView(width, height)
     _views.append(item)
+    if _timer:                              # (it may be on its slow pace: nothing showed until now)
+        gfx.pace(_pace, "timer", _timer[0], "tick:", 1.0, common=True)
     item.paint()
     item.refresh()
-    return item.view, item.update
+    return item.view, item.update, lambda: _forget(item)
+
+
+def _forget(item: CalendarView) -> None:
+    """It isn't shown any more. (It and its views know each other: AppKit objects are only freed when that is cut.)"""
+    if item in _views:
+        _views.remove(item)
+    for view in (item.strip, item.scroll, *(cell for cell, *_ in item.cells)):
+        view.owner = None

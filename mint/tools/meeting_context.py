@@ -30,6 +30,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from mint.core import pools
+
 log = logging.getLogger("mint.tools.meeting_context")
 
 CACHE_SECONDS = 60
@@ -736,6 +738,16 @@ def remember(folder) -> int:
 # --- who spoke -------------------------------------------------------------------------------------------
 
 _UNNAMED = re.compile(r"^(Others(?: \(\d+\))?|Speaker\s*\d+)$", re.IGNORECASE)
+_UNNAMED_ROOM = re.compile(r"^(Others(?: \(\d+\))?|Person(?: \(\d+\))?|Speaker\s*\d+)$", re.IGNORECASE)
+
+
+def _unnamed(folder):
+    """The labels that stand for nobody yet: "Person (n)" only in an in-person meeting, where Mint made it."""
+    try:
+        from mint.tools import meeting_speakers
+        return _UNNAMED_ROOM if meeting_speakers.is_room(folder) else _UNNAMED
+    except Exception:
+        return _UNNAMED
 _TURN = re.compile(r"^\[(\d+:\d{2}(?::\d{2})?)\] \*\*(.+?):\*\* (.*)$")
 
 _NAME_PROMPT = """A meeting transcript. The people invited: {people}.
@@ -774,7 +786,8 @@ def name_speakers(folder) -> int:
     lines = text.split("\n")
     turns = {i: _TURN.match(ln) for i, ln in enumerate(lines)}
     turns = {i: m for i, m in turns.items() if m}
-    if not any(_UNNAMED.match(m.group(2)) for m in turns.values()):
+    unnamed = _unnamed(folder)
+    if not any(unnamed.match(m.group(2)) for m in turns.values()):
         return 0
     shown = "\n".join(f"{i}. [{m.group(1)}] {m.group(2)}: {m.group(3)[:400]}" for i, m in turns.items())[:150_000]
     try:
@@ -794,7 +807,7 @@ def name_speakers(folder) -> int:
         except ValueError:
             continue
         m = turns.get(i)
-        if not m or not _UNNAMED.match(m.group(2)) or not isinstance(name, str):
+        if not m or not unnamed.match(m.group(2)) or not isinstance(name, str):
             continue
         who = _canonical(name, attendees)
         if who:
@@ -983,7 +996,8 @@ def _fire(event: dict) -> None:
 
 def _watch_step(stop, briefed: set) -> bool:
     """One round of the watch. False when asked to stop."""
-    if not _pref("meeting_brief", True):
+    from mint.core import parts
+    if not _pref("meeting_brief", True) or not parts.on("meetings"):
         return not stop.wait(RECHECK_SECONDS)
     lead = _int_pref("meeting_brief_lead_sec", 60, 0, 3600)
     now = _now()
@@ -1016,7 +1030,9 @@ def _watch_step(stop, briefed: set) -> bool:
 def _watch_loop(stop: threading.Event, briefed: set) -> None:
     while not stop.is_set():
         try:
-            if not _watch_step(stop, briefed):
+            with pools.pool():
+                more = _watch_step(stop, briefed)
+            if not more:
                 return
         except Exception:
             log.info("meeting watch step failed", exc_info=True)
@@ -1118,6 +1134,17 @@ def tool(args: dict) -> str:
             else:
                 out.append("Nothing open that mentions them.")
             return "\n".join(out)
+        if action in ("ask", "open_source"):
+            from mint.tools import meeting_ask
+            if action == "open_source":
+                return meeting_ask.open_source(args.get("n") or 1)
+            question = str(args.get("query") or "").strip()
+            if not question:
+                return "NOT DONE: what should I ask your meetings?"
+            days = args.get("days")
+            return meeting_ask.tool_text(meeting_ask.ask(
+                question, person=str(args.get("person") or "").strip() or None,
+                days=int(days) if str(days or "").isdigit() else None))
         if action == "brief":
             which = str(args.get("which") or "next").lower()
             event = event_now(5) if which in ("current", "now") else (event_now(5) or next(iter(upcoming(24)), None))
@@ -1151,20 +1178,24 @@ def declarations():
         description=("Search everything said in the user's recorded meetings and their calendar: search (words, with "
                      "date words like 'last week' or 'Tuesday'), person (everything with / owed by one person), brief "
                      "(what to remember before the next or current calendar meeting), today (today's meetings and "
-                     "what is open). For one specific meeting's notes use `meetings` instead."),
+                     "what is open), ask (a question answered from what was said in past meetings, with sources), open_source \
+(open source n of the last ask in the Notes window). For one specific meeting's notes use `meetings` instead."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
-            "action": types.Schema(type=S, enum=["search", "person", "brief", "today"]),
+            "action": types.Schema(type=S, enum=["search", "person", "brief", "today", "ask", "open_source"]),
             "query": types.Schema(type=S, description="search: what to look for, e.g. 'pricing decision last week'"),
             "days": types.Schema(type=types.Type.INTEGER, description="search: only the last N days"),
             "person": types.Schema(type=S, description="search: only meetings with this person"),
             "name": types.Schema(type=S, description="person: the name"),
+            "n": types.Schema(type=types.Type.INTEGER, description="open_source: which source of the last answer (1, 2...)"),
             "which": types.Schema(type=S, description="brief: next (default) or current")},
             required=["action"]))]
 
 
 PROMPT = """Meeting memory: "what did Rahul promise last week" -> meeting_search action=person name=Rahul (and/or \
 action=search query=... person=Rahul); "what's still open with the design team", "what did we decide about pricing" -> \
-action=search query=...; "brief me for my next meeting", "what do I need to know before the 3 o'clock call" -> \
+action=search query=...; a question about what someone said or why something was decided ("what did Sam say about the \
+launch date last week?", "why did we drop the Acme offer?") -> action=ask query=<the question> (answer it in your own \
+words, never read source numbers; "open the first one" -> action=open_source n=1); "brief me for my next meeting", "what do I need to know before the 3 o'clock call" -> \
 action=brief; "what meetings do I have today / which were recorded" -> action=today. Answer only from what it returns; \
 if it finds nothing, say that no recorded meeting covers it. For the full notes of one meeting use the meetings tool."""
 

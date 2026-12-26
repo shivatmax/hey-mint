@@ -32,9 +32,7 @@ import re
 import time
 import urllib.parse
 
-from mint.tools import hub
-from mint.tools import hub_builder
-from mint.tools import mcp_client
+from mint.tools import hub, hub_builder, mcp_client
 
 log = logging.getLogger("mint.tools.connector_finder")
 
@@ -590,7 +588,7 @@ def connect(plan: dict, values: dict | None = None, say=None, opener=None) -> tu
         except vault.VaultError:
             return False, hub.KEYCHAIN_WORDS
     if kind in ("oauth", "own_client"):
-        say(f"Opening your browser - sign in to {plan['name']} there and press Allow…")
+        say(f"Opening your browser - sign in to {plan['name']} there and press Allow")
     else:
         say(f"Checking {plan['name']}…")
     words = hub.connect(cid, say=say, opener=opener, again=True)

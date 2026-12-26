@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function(d){try{var t=localStorage.getItem('mint-theme');if(t)d.dataset.theme=t}catch(e){}})(document.documentElement)</script>
+<title>Open-source Skydive alternative for Mac: Hey Mint</title><meta name="description" content="Hey Mint is a free, open-source alternative to OpenAI&#x27;s Skydive for the Mac. Talk to it, and it answers aloud and clicks and types in your apps. No ChatGPT plan.">
+<link rel="canonical" href="https://hey-mint.pages.dev/skydive-alternative"><meta name="theme-color" content="#000000">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="assets/og.png">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Hey Mint">
+<meta property="og:title" content="Open-source Skydive alternative for Mac: Hey Mint"><meta property="og:description" content="Hey Mint is a free, open-source alternative to OpenAI&#x27;s Skydive for the Mac. Talk to it, and it answers aloud and clicks and types in your apps. No ChatGPT plan.">
+<meta property="og:url" content="https://hey-mint.pages.dev/skydive-alternative"><meta property="og:image" content="https://hey-mint.pages.dev/assets/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Open-source Skydive alternative for Mac: Hey Mint">
+<meta name="twitter:description" content="Hey Mint is a free, open-source alternative to OpenAI&#x27;s Skydive for the Mac. Talk to it, and it answers aloud and clicks and types in your apps. No ChatGPT plan."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/og.png">
+<meta name="twitter:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Hey Mint", "item": "https://hey-mint.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Skydive alternative", "item": "https://hey-mint.pages.dev/skydive-alternative"}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is there a free alternative to Skydive?", "acceptedAnswer": {"@type": "Answer", "text": "Hey Mint is one, for Macs with Apple silicon. The app is free and runs on a free Gemini API key from Google, which has daily limits."}}, {"@type": "Question", "name": "Can I use it in Europe and the UK?", "acceptedAnswer": {"@type": "Answer", "text": "Hey Mint itself has no regional limits. It needs a Gemini API key, and Google keeps the list of countries where it gives those out. For Europe, Switzerland and the UK, its terms ask for the paid tier in apps offered to people there, so the free key may not be enough: read them first, and expect to turn on billing at Google."}}, {"@type": "Question", "name": "Can it use ChatGPT or Claude?", "acceptedAnswer": {"@type": "Answer", "text": "For thinking and longer jobs, yes: with the Claude or ChatGPT plan you already pay for, OpenRouter, Groq or your own Ollama. The talking always runs on Gemini Live."}}, {"@type": "Question", "name": "How reliable is it?", "acceptedAnswer": {"@type": "Answer", "text": "On our own test of 70 long tasks, the last full run passed 67. The test is in the repository, so you can run it. We haven't raced it against Skydive."}}, {"@type": "Question", "name": "What does it see?", "acceptedAnswer": {"@type": "Answer", "text": "Once you wake it, your voice goes to Google, with a picture of the screen when a request needs one. Password fields are never read. More about safety"}}]}</script>
+<link rel="preload" href="assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/mint.css"><link rel="stylesheet" href="assets/landing.css">
+<noscript><style>[data-copy]{display:none}</style></noscript><link rel="stylesheet" href="assets/pages.css"></head>
+<body class="pg">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="bezel"><div class="bezel-in"><a class="brand" href="./">Hey Mint</a>
+<nav aria-label="Site"><a href="mint-apps">Mint apps</a><a href="./#compare">Compare</a><a href="docs">Docs</a></nav>
+<span class="gap"></span>
+<a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
+<main id="main">
+<section class="pg-hero f-mint"><div class="hero-notch island"><h1>An open-source Skydive alternative.</h1><p class="lead">Hey Mint hears you, sees your screen, and clicks and types in your Mac apps. It answers out loud, the code is public, and it needs no ChatGPT plan.</p>
+<p class="pg-line">Install it: paste this into Terminal</p>
+<div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
+<div class="pg-get"><a class="btn dark" href="https://github.com/shivatmax/hey-mint/releases/latest" data-download>Or download it</a><a class="btn dark" href="https://github.com/shivatmax/hey-mint">See the code</a></div>
+<p class="pg-need">Free, with a free Gemini API key. macOS 14.2+, Apple silicon.</p>
+<div class="orb-slot"><span class="orb" aria-hidden="true"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span></div></div></section>
+
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>Say it, and it's done.</h2>
+      <p class="body">Say “Hey Mint” and ask. It reads the window, does the steps in the app's own window, and tells you what came out. Your mouse stays yours nearly all the time. “Use apps by itself” is off until you turn it on.</p>
+      <ul class="pg-say"><li>“Find one-way flights from Zurich to London on November 20.”</li><li>“Reply to Alex that Thursday works.”</li><li>“Where do I click to share this?”</li></ul></div>
+    <figure class="clip"><div class="frame" style="--w:960px"><video src="media/web-goal.mp4" poster="media/web-goal.jpg" width="1280" height="860" style="--ar:1280/860" preload="none" muted loop playsinline aria-label="The flight search, done step by step in its own browser tab."></video></div><figcaption>The flight search, done step by step in its own browser tab.</figcaption></figure>
+  </div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2>Hey Mint and Skydive.</h2>
+      <p class="body">The same idea, made differently: one is part of a ChatGPT plan, the other is an app whose code you can read and change.</p></div>
+    <div class="cmp"><table><caption class="vh">Hey Mint and Skydive compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">Hey Mint</th><th scope="col">Skydive</th></tr></thead><tbody>
+      <tr><th scope="row">Price</th><td data-of="Hey Mint" class="c1">Free, with a free Gemini API key (Europe: see the questions below)</td><td data-of="Skydive">In ChatGPT Pro and Business Premium. Business Standard can try it until 2 January 2027, and so can Plus outside the EEA, UK and Switzerland</td></tr>
+      <tr><th scope="row">How much you can use it</th><td data-of="Hey Mint" class="c1">Google's daily limits for your key</td><td data-of="Skydive">5 to 25 hours a week at default speed, by plan</td></tr>
+      <tr><th scope="row">Source code</th><td data-of="Hey Mint" class="c1">Open, <span class="nb">GPL-3.0</span></td><td data-of="Skydive" class="u">Not listed</td></tr>
+      <tr><th scope="row">Runs on</th><td data-of="Hey Mint" class="c1">Macs with Apple silicon, macOS 14.2+</td><td data-of="Skydive">Macs with macOS 26+, and Windows</td></tr>
+      <tr><th scope="row">Where you can get it</th><td data-of="Hey Mint" class="c1">Anywhere the Gemini API is offered</td><td data-of="Skydive">Pro: not yet in the EEA, the UK and Switzerland</td></tr>
+      <tr><th scope="row">You speak or type</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">How it answers</th><td data-of="Hey Mint" class="c1">Out loud, and in text</td><td data-of="Skydive">Text and drawings on screen</td></tr>
+      <tr><th scope="row">Clicks and types in your apps</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Shows you where to click</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Asks before risky steps</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Wakes when you say its name</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive" class="u">Not listed</td></tr>
+      <tr><th scope="row">Works from your phone, over Telegram</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive" class="u">Not listed</td></tr>
+      <tr><th scope="row">Meeting notes and dictation</th><td data-of="Hey Mint" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="Skydive" class="u">Not listed</td></tr>
+    </tbody></table></div>
+    <p class="src">Checked on 25 December 2026 against <a href="https://openai.com/index/meet-skydive/">OpenAI's Skydive page</a> and <a href="https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows">its help page</a>. “Not listed” means they don't mention it. Something out of date? <a href="https://github.com/shivatmax/hey-mint/issues">Tell us</a>.</p>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Pick Hey Mint if</h2><ul><li>you don't want to pay for a ChatGPT plan</li><li>you want to read, change or build the code</li><li>you want an assistant that talks back</li><li>you'd like notes, dictation and the notch in the same app</li></ul></div>
+    <div class="pg-b"><h2>Pick Skydive if</h2><ul><li>you use Windows</li><li>you already have ChatGPT Pro or Business Premium</li><li>speed matters most: OpenAI says it works over 10 times faster than ChatGPT's computer use did before</li></ul></div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>Is there a free alternative to Skydive?<i aria-hidden="true"></i></summary><p>Hey Mint is one, for Macs with Apple silicon. The app is free and runs on a free Gemini API key from Google, which has daily limits.</p></details>
+      <details><summary>Can I use it in Europe and the UK?<i aria-hidden="true"></i></summary><p>Hey Mint itself has no regional limits. It needs a Gemini API key, and Google keeps the <a href="https://ai.google.dev/gemini-api/docs/available-regions">list of countries</a> where it gives those out. For Europe, Switzerland and the UK, its <a href="https://ai.google.dev/gemini-api/terms">terms</a> ask for the paid tier in apps offered to people there, so the free key may not be enough: read them first, and expect to turn on billing at Google.</p></details>
+      <details><summary>Can it use ChatGPT or Claude?<i aria-hidden="true"></i></summary><p>For thinking and longer jobs, yes: with the Claude or ChatGPT plan you already pay for, OpenRouter, Groq or your own Ollama. The talking always runs on Gemini Live.</p></details>
+      <details><summary>How reliable is it?<i aria-hidden="true"></i></summary><p>On our own test of 70 long tasks, the last full run passed 67. The test is in the repository, so you can run it. We haven't raced it against Skydive.</p></details>
+      <details><summary>What does it see?<i aria-hidden="true"></i></summary><p>Once you wake it, your voice goes to Google, with a picture of the screen when a request needs one. Password fields are never read. <a href="docs/safety#safety">More about safety</a></p></details>
+    </div></div>
+</section>
+<section class="start" id="get"><div class="start-notch island"><div class="start-in">
+<div class="start-text"><h2>Say hey.</h2><p class="lead">Paste this line into Terminal, add your free Gemini API key, say “Hey Mint”.</p>
+<div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
+<p class="line">Rather download it? Drag it to Applications. The first time, macOS wants one extra yes: <b>Open Anyway</b> in Privacy &amp; Security.</p></div>
+<div class="pg-end"><a class="btn" href="#get" data-install>Install on your Mac</a><a class="btn dark" href="docs/start">Read how to install it</a></div></div></div></section>
+</main>
+<footer class="end"><div class="wrap">
+<div class="mark" aria-label="Hey Mint" role="img"><span style="--i:0" class="k0"><b>H</b></span><span style="--i:1" class="k1"><b>e</b></span><span style="--i:2" class="k2"><b>y</b></span><span style="--i:3" class="k3"><b>M</b></span><span style="--i:4" class="k4"><b>i</b></span><span style="--i:5" class="k5"><b>n</b></span><span style="--i:6" class="k6"><b>t</b></span></div>
+<div class="end-grid"><ul><li><a href="docs/start">Install</a></li><li><a href="docs">Docs</a></li><li><a href="https://github.com/shivatmax/hey-mint/releases">What's new</a></li></ul>
+<ul><li><a href="https://github.com/shivatmax/hey-mint">GitHub</a></li><li><a href="https://github.com/shivatmax/hey-mint/issues">Report a problem</a></li><li><a href="https://github.com/shivatmax/hey-mint/blob/main/CONTRIBUTING.md">Contribute</a></li></ul>
+<ul><li><a href="docs/safety">Safety and privacy</a></li><li><a href="https://github.com/shivatmax/hey-mint/blob/main/LICENSE">GPL-3.0 licence</a></li><li><a href="https://youtu.be/dmxK-wFhuow">Launch film</a></li></ul>
+<ul><li><a href="skydive-alternative">Skydive alternative</a></li><li><a href="wispr-flow-alternative">Wispr Flow alternative</a></li><li><a href="granola-alternative">Granola alternative</a></li><li><a href="notch-app">Notch app</a></li><li><a href="mint-apps">Mint apps</a></li></ul>
+<p>The notch in Hey Mint grew out of <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch</a>, also GPL-3.0. Thank you. Skydive, ChatGPT, Claude, Gemini and the other names belong to their owners, who have nothing to do with this page.</p></div>
+<p class="copy">© 2026 shivatmax and the Hey Mint contributors</p></div></footer>
+<script src="assets/install.js"></script><script src="assets/pages.js"></script>
+</body></html>

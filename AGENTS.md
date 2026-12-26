@@ -33,7 +33,7 @@ The preferred way to change Hey Mint is a pull request here:
 2. `make setup`, then make the change in the package that matches its job (see
    [docs/architecture.md](docs/architecture.md)).
 3. Add or update tests in `tests/`. Before pushing, `make ci` must pass (everything CI checks, on Python
-   3.11-3.13). Fix findings locally and fold them into one tidy commit; push once, not fix after fix.
+   3.12; GitHub adds 3.11 and 3.13). Fix findings locally and fold them into one tidy commit; push once, not fix after fix.
 4. Update the docs the change affects in the same pull request: [docs/architecture.md](docs/architecture.md),
    [docs/development.md](docs/development.md), [docs/usage.md](docs/usage.md), the README, the guide
    (`guide/src`), and the "Unreleased" section of [CHANGELOG.md](CHANGELOG.md).

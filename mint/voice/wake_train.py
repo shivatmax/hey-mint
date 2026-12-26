@@ -790,13 +790,13 @@ def record_samples(n: int = 4, seconds: float = 2.5, on_take=None, pause: float 
                 try:
                     import pyaudio
                     audio = pyaudio.PyAudio()
-                    stream = audio.open(format=pyaudio.paInt16, channels=1, rate=RATE, input=True,
-                                        frames_per_buffer=1600)
+                    from mint.voice import dictation       # (never earbuds' own mic: it turns their sound to call quality)
+                    stream, read, _ = dictation._open_plain(audio, pyaudio)
                 except Exception as error:
                     log.info("wake word takes: no microphone (%s)", error)
             while time.monotonic() - began < seconds:
                 if stream is not None:
-                    feed(stream.read(1600, exception_on_overflow=False))
+                    feed(read())
                 else:
                     time.sleep(0.05)
         finally:

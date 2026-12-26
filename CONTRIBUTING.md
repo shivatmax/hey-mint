@@ -34,10 +34,13 @@ protected; nothing lands there without one.
 2. Fork (or, with write access, branch) from `main`. Name the branch by its kind:
    `feat/…`, `fix/…`, `docs/…`, `perf/…`, `chore/…`.
 3. Put code in the package that matches its job ([architecture](docs/architecture.md#packages));
-   new tools go in `mint/tools/` ([how](docs/development.md#where-new-code-goes)). New source files get the
+   new tools go in `mint/tools/` ([how](docs/development.md#where-new-code-goes)). A small app of its own goes in
+   `mint-apps/` ([how](mint-apps/README.md)): people install it from Settings. A widget for the notch is one small Python file
+   in `mint/widgets/` ([how](mint/widgets/README.md)), and so is something to do with a file dragged to the notch, in `mint/drops/`
+   ([how](mint/drops/README.md)): both are good first changes. New source files get the
    licence header: `python3 scripts/spdx_headers.py` adds it.
-4. `make ci` must pass before you push: it runs everything GitHub's CI checks (licence headers, local-only
-   files, ruff, the Swift builds, the tests on Python 3.11-3.13) on your Mac. Keep a pull request to one or
+4. `make ci` must pass before you push: it runs the same checks as GitHub's CI (licence headers, local-only
+   files, ruff, the Swift builds, the tests on Python 3.12; GitHub adds 3.11 and 3.13) on your Mac. Keep a pull request to one or
    a few tidy commits: fix locally and amend instead of pushing fix after fix.
 5. Update the docs your change affects, in the same pull request (see the list below).
 6. Open a pull request and fill in the template: what changed and how you tried it. Screen recordings
@@ -51,7 +54,8 @@ protected; nothing lands there without one.
 - If you change how Mint is built (a new module, package, process or data file), update
   `docs/architecture.md`; new commands, setup or tooling go in `docs/development.md`.
 - If you change what users see, update `docs/usage.md` and the guide (`guide/src/*.html`, then
-  `make guide`). New videos: `guide/make_scenes.py` records them, `guide/encode_scenes.py` cuts them.
+  `make guide`). New videos: `guide/make_scenes.py` records them, `guide/encode_scenes.py` cuts them; `guide/make_settings_clips.py` draws
+  the ones of Settings.
 - If you touch packaging or the launcher, check `make app` still builds and the app opens.
 - Add a line under "Unreleased" in `CHANGELOG.md` for anything users will notice.
 - Never commit keys, `.env`, `custom.json`, `settings.json`, memory, voice recordings or logs.

@@ -423,3 +423,19 @@ def test_claude_usage_from_the_app_shows_until_its_window_could_reset(monkeypatc
                                                                     "5h": 2.0, "week": 18.0, "org": "o"})
     claude = agent_watch.limits(live=False)["claude"]
     assert "5h" not in claude and claude["week"] == 18.0  # past five hours the 5-hour window has started over
+
+
+def test_a_retried_api_error_is_not_a_failure_and_a_final_one_is(world):
+    _prompt(world, "add a test")
+    _line(world, {"type": "system", "subtype": "api_error", "level": "error", "retryAttempt": 1, "maxRetries": 10})
+    assert _s(world).state != "failed"
+    _done(world)
+    assert [k for k, _ in world["w"]._events if k in ("finished", "failed")] == ["finished"]
+    world["w"]._events.clear()
+    _s(world).told_turn = -1.0                     # (two turns written in the same millisecond)
+
+    _prompt(world, "and another")
+    _line(world, {"type": "assistant", "isApiErrorMessage": True,
+                  "message": {"stop_reason": "stop_sequence", "content": [{"type": "text", "text": "API Error: 529"}]}})
+    assert _s(world).state == "failed"
+    assert [k for k, _ in world["w"]._events if k in ("finished", "failed")] == ["failed"]

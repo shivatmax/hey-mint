@@ -1,0 +1,17 @@
+{
+ "name": "Work day",
+ "about": "Your week, and boards for work and for focus.",
+ "order": 3,
+ "side": "calendar",
+ "buttons": [
+  "mic",
+  "voice",
+  "chat",
+  "share",
+  "settings"
+ ],
+ "boards": [
+  "work",
+  "focus"
+ ]
+}

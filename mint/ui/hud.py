@@ -21,8 +21,8 @@ All public methods are safe from any thread.
 from __future__ import annotations
 
 import math
-import re
 import os
+import re
 import time
 
 import AppKit
@@ -30,11 +30,8 @@ import objc
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import activity
-from mint.ui import effects
-from mint.ui import gfx
-from mint.ui import look
 from mint.core import prefs
+from mint.ui import activity, effects, gfx, look
 from mint.ui.chat import ChatPanel
 from mint.ui.chat import H as CHAT_H
 from mint.ui.chat import W as CHAT_W
@@ -55,6 +52,18 @@ TITLES = {
     "thinking": "Thinking…", "working": "Working…", "speaking": "Speaking",
     "paused": "Mic off", "offline": "Disconnected",
 }
+READY = "Ready"             # voice off (Settings ▸ General): neither asleep nor listening, there for what is typed
+
+
+def title(state: str) -> str:
+    """What Mint is doing, in a word or two."""
+    if not prefs.voice() and state in ("sleeping", "awake", "paused"):
+        from mint.app import meet_call
+        call = meet_call.current()
+        return "In a call" if call is not None and call.live else READY
+    return TITLES.get(state, "")
+
+
 SCREEN_KINDS = {"click", "type", "scroll", "open", "web", "switch"}
 
 
@@ -284,7 +293,7 @@ class HUD:
         self.chat.build()
 
         self._built = True
-        self.orb.apply_state(self._state, bool(prefs.get("voice")))
+        self.orb.apply_state(self._state, prefs.speaks())
         self._ticker = _Ticker.alloc().initWithOwner_(self)
         gfx.pace(self, "_timer", self._ticker, "tick:", 1 / 30)       # 10 a second when calm (_tick)
         effects.fx.origin = self.orb_center
@@ -550,7 +559,7 @@ class HUD:
             self._state = state
             self._touch()
             if self._built:
-                self.orb.apply_state(state, bool(prefs.get("voice")))
+                self.orb.apply_state(state, prefs.speaks())
                 if state == "awake" and previous in ("sleeping", "starting"):
                     self.orb.boot()
                 self._update_chat_status()
@@ -576,7 +585,7 @@ class HUD:
             if new_turn:
                 self._said.clear()
             added = self._said.add(text, time.monotonic())
-            if added and not prefs.get("voice"):
+            if added and not prefs.speaks():
                 self._level_target = max(self._level_target, 0.3)   # silent: pulse with the words
             self._bubble_dirty = self._bubble_moving = True
             self._touch()
@@ -705,7 +714,7 @@ class HUD:
         def apply():
             if not self._built:
                 return
-            self.orb.apply_state(self._state, bool(prefs.get("voice")))
+            self.orb.apply_state(self._state, prefs.speaks())
             if prefs.get("position") != "custom":
                 cx, cy = self._home_center()
                 self._orb_window.setFrameOrigin_(AppKit.NSMakePoint(cx - S / 2, cy - S / 2))
@@ -772,12 +781,12 @@ class HUD:
     def _update_chat_status(self) -> None:
         if not self._built:
             return
-        text = TITLES.get(self._state, "")
-        if self._state == "speaking" and not prefs.get("voice"):
+        text = title(self._state)
+        if self._state == "speaking" and not prefs.speaks():
             text = "Replying (silent)"
         if self._activity:
             text = self._activity.get("note") or self._activity["text"]
-        if not prefs.get("mic") and self._state in ("paused", "sleeping"):
+        if prefs.muted() and self._state in ("paused", "sleeping"):
             text = "Mic off"
         busy = self._activity is not None or self._state in ("working", "thinking")
         self.chat.set_status(self._state, text, busy)
@@ -791,11 +800,11 @@ class HUD:
         if self._status:
             return self._status
         if self._state in ("thinking", "working"):
-            return TITLES[self._state]
+            return title(self._state)
         try:
             from mint.tools import automations
             if automations.halted():
-                return "Paused everything · say “resume everything”"
+                return f"Paused everything · {'say' if prefs.voice() else 'type'} “resume everything”"
         except Exception:
             pass
         return ""
@@ -938,7 +947,8 @@ class HUD:
         # A second at full speed first, so the eyes and the glow settle back before the face is left still.
         settled = calm and now - getattr(self, "_lively_at", 0.0) > SETTLE
         self.orb.calm = calm
-        gfx.pace(self, "_timer", self._ticker, "tick:", gfx.CALM if settled else gfx.FAST)
+        gfx.pace(self, "_timer", self._ticker, "tick:",
+                 gfx.rest_pace(getattr(self, "_hot", None)) if settled else gfx.FAST)
         if settled:
             return
         self.orb.tick(now, 0.0 if calm else self._level, look, over, busy)

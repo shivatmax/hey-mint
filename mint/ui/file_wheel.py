@@ -8,7 +8,7 @@
      To Word  All actions  Summarise
          └──── Zip ────┘
 
-    wheel.open(paths, point=None)       main thread: at the pointer; no paths: "Choose files…" and "All actions"
+    wheel.open(paths, point=None)       main thread: at the pointer; no paths: "Choose files" and "All actions"
 
 Wedges come from file_ops.wheel_ops (the table in plans/file-wheel.md, the user's own wheel from Settings). Click or
 press 1-6, move with the arrows and press Return, Esc or a click outside closes. An action that needs a value turns the
@@ -34,8 +34,7 @@ import Quartz
 from PyObjCTools import AppHelper
 
 from mint.tools import file_ops
-from mint.ui import file_style
-from mint.ui import look
+from mint.ui import file_style, look
 
 log = logging.getLogger("mint.ui.file_wheel")
 
@@ -938,10 +937,17 @@ class Wheel:
         if item.op == "merge":
             point, paths = self.point, list(self.paths)
             self.close()
-            from mint.ui import file_order
-            file_order.ask(paths, lambda ordered: self.run(item, ordered, point))
+            self.do(item, paths, point)
             return
         self.run(item, self.paths, self.point, collapse=True)
+
+    def do(self, item, paths, point) -> None:
+        """An action for these files, from the wheel or a tile of the notch they were dropped on. Merging asks for the order first."""
+        if item.op == "merge":
+            from mint.ui import file_order
+            file_order.ask(list(paths), lambda ordered: self.run(item, ordered, point))
+        else:
+            self.run(item, paths, point)
 
     def show_all(self) -> None:
         paths = list(self.paths)

@@ -13,6 +13,8 @@ It never nudges when waiting is right:
     arrives as its own message; acting early read half-written ChatGPT answers;
   - a message was just sent (typing with Return) - the next step is to wait, never to resend;
   - a sub-agent's question is waiting for the user, or the model asked the user a real question;
+  - a question was looked up and answered, or the request was an undo, a correction or a request for help;
+  - the model asked the user to do something only they can (click Allow, sign in);
   - after STOP, or when the model did nothing after the previous nudge (it thinks it is done).
 """
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 
 MAX_NUDGES = 8
 
@@ -47,8 +50,25 @@ _REPORTED = re.compile(r"\b(i have|i've|i had|i did|i've now|i just|done|finishe
 _WAITING = re.compile(r"(still working|you will get a message|you will be told|works in the background|"
                       r"do not read or act on|wait for the reply|wait_until_done|in the background)", re.I)
 
+# Requests that one more push only makes worse (7 Dec: "put it back" was pushed on into 16 more undo presses).
+_UNDOING = re.compile(r"^\W*(?:(?:no|ok|okay|please|actually)[,.!]?\s+)*(undo|revert|restore|"
+                      r"(?:put|change|move|switch) (?:it|that|them|everything|all of (?:it|them|those)) back)\b", re.I)
+_AFTERWARDS = re.compile(r"\b(then|after that|and also)\b", re.I)
+_CORRECTING = re.compile(r"^\W*(no\b|nope\b|not (?:that|this|those)\b|that'?s (?:not|wrong)\b|wrong\b|"
+                         r"i (?:meant|said)\b|i didn'?t (?:ask|say|mean)\b)", re.I)
+_HELP = re.compile(r"^\W*(?:(?:can|could|will) you (?:please )?)?(help\b|how (?:do|can|should) (?:i|you)\b|"
+                   r"show me how\b|walk me through\b|what (?:do|should) i do\b)", re.I)
+# Only the user can do what was asked of them.
+_YOUR_TURN = re.compile(
+    r"\b(?:please|(?:can|could|will) you(?: please)?|i need you to|you(?:'ll| will)? (?:need|have) to) "
+    r"(?:click|press|tap|sign ?in|log ?in|allow|approve|unlock|enter|scan|confirm)\b", re.I)
+# Something to be done, not only found out: at the start of a part of the request.
+_DOING = re.compile(r"(?:^|[,;]|\b(?:and|then|also|please|you)\b)\s*(?:send|add|save|put|make|create|set|delete|"
+                    r"remove|move|book|schedule|email|message|post|share|open|play|remind|write|draft|download|rename)\b",
+                    re.I)
+
 _lock = threading.Lock()
-_state = {"request": "", "latest": "", "nudges": 0, "tools_total": 0, "tools_since": 0,
+_state = {"request": "", "latest": "", "turn": 0, "heard": 0, "nudges": 0, "tools_total": 0, "tools_since": 0,
           "last_name": "", "waiting": False, "sent": False, "off": False, "finished": False}
 
 
@@ -59,23 +79,139 @@ def _reset(request: str) -> None:
 
 
 def _sync_request() -> str:
-    """The request being worked on. "next" / "continue" keep the original one."""
+    """The request being worked on. "next" / "continue" keep the original one, and so does more of the same
+    utterance's transcript (which comes in pieces, the last ones after the calls)."""
     try:
         from mint.app import live
-        latest = " ".join((live.request() or "").split())
+        latest, utterance = " ".join((live.request() or "").split()), live.turn()
     except Exception:
-        latest = _state["latest"]
-    if latest and latest != _state["latest"]:
-        if _state["request"] and _CONTINUE.match(latest) and len(latest.split()) <= 6:
-            _state["latest"] = latest
-            _state["off"] = False            # the user wants more: listen for it
-        else:
-            _reset(latest)
+        latest, utterance = _state["latest"], _state["heard"]
+    before = _state["latest"]
+    same = utterance == _state["heard"]
+    if not latest or (same and latest == before):
+        return _state["request"]
+    short = bool(_CONTINUE.match(latest)) and len(latest.split()) <= 6
+    if same and before and latest.startswith(before) and (_state["request"] == before or short):
+        if _state["request"] == before:
+            _state["request"] = latest
+        _state["latest"] = latest
+    elif _state["request"] and short and latest != _state["request"]:      # ("next" again, not the request again)
+        _state["latest"], _state["heard"] = latest, utterance
+        _state["off"] = False                # the user wants more: listen for it
+    else:
+        _reset(latest)
+        _state["turn"] = _state["heard"] = utterance
     return _state["request"]
 
 
 _READING = re.compile(r"^(read_|find_|get_|list_|look|calendar_events|ui_elements|frontmost_app|video_info|"
-                      r"search_|web_search|recall|find_skill|notifications$|clipboard$)")
+                      r"search_|web_search|web_answer|weather|ask_apps|agent_status|watch_video|screen_memory|"
+                      r"recall|find_skill|verify_state|wait_|notifications$|clipboard$)")
+# Calls that only bring something up: they back "I opened it", not "I sent / added / saved it".
+_NAVIGATION = frozenset({"open_app", "open_url", "open_folder", "open_chrome", "open_slack", "switch_to", "scroll",
+                         "scroll_to", "show_chat", "plan_task", "step_done", "task", "express", "open_and_do"})
+# These bring text in from outside (untrusted.OUTSIDE), and do something too.
+_ALSO_ACTS = {("mail", "draft_reply"), ("browser", "js"), ("apps", "run")}
+# ... but for an address that does the job by itself: a new document or call, a video or a song that plays.
+_DOES_IT = re.compile(r"\b(?:docs?|documents?|sheets?|slides?|decks?|forms?|sites?|meet|cal|notion|figma|canva)\.new\b|meet\.google\.com/new|"
+                      r"youtu\.be/|youtube\.com/(?:watch|shorts|playlist|live)|open\.spotify\.com/(?:track|album|playlist|episode|artist)|"
+                      r"music\.apple\.com/|docs\.google\.com/\w+/(?:u/\d+/)?create\b", re.I)
+# "add a meeting to my calendar" is not done by adding a step to Mint's own plan.
+_ADD_ELSEWHERE = re.compile(r"\b(?:to|in|into|on|as)\s+(?:(?:my|the|our|a|an|apple|google)\s+)*(?:[\w'-]+\s+)?(?:calendar|reminders?|"
+                            r"notes?|sheet|spreadsheet|doc|document|shopping list|playlist|cart|contacts|things|notion|linear)\b", re.I)
+EARLIER_KEPT = 600.0        # seconds a success can back talk about it ("thanks" - "you're welcome, I set it")
+# "NOT SENT AGAIN", "ALREADY DONE", "ALREADY TYPED": refused because it had already happened.
+_HAPPENED = re.compile(r"^(NOT SENT AGAIN|ALREADY |Nothing to do; it was already)")
+_NO_LUCK = re.compile(r"^(STOPPED|Unknown |Nothing |No such |There is no|PERMISSION)")
+# (when, tool, (utterance, its words so far)) for every call that did something, and for every one that looked
+_acts: list[tuple[float, str, tuple[int, str]]] = []
+_looks: list[tuple[float, str, tuple[int, str]]] = []
+
+
+def reads(name: str, args: dict | None) -> bool:
+    """Did this call only look?"""
+    from mint.core import untrusted
+    if name == "app_data":           # a connected app's tool: its saved record says whether it only reads
+        from mint.tools import hub
+        tool = hub.find_tool(str((args or {}).get("tool") or (args or {}).get("name") or ""))
+        return tool is None or bool(tool["read"])
+    actions = untrusted.OUTSIDE.get(name)
+    if actions:                      # a tool with several actions: the ones that bring text in only look
+        return str((args or {}).get("action") or "").lower() in actions
+    return bool(_READING.match(name))
+
+
+def _worked(result: str) -> bool:
+    from mint.app.background import _MISSED
+    text = str(result or "").strip()
+    return bool(_HAPPENED.match(text)) or not (_MISSED.match(text) or _NO_LUCK.match(text))
+
+
+def _asked() -> tuple[int, str]:
+    return _state["turn"], _state["request"]
+
+
+def _for_this(asked: tuple[int, str]) -> bool:
+    """Was a call made for the request in progress? The transcript may have grown since."""
+    return asked[0] == _state["turn"] and _state["request"].startswith(asked[1])
+
+
+def acted(name: str) -> None:
+    """Something was done for the request outside the model's own calls (an instant command, a job's report)."""
+    with _lock:
+        _sync_request()
+        _acts.append((time.monotonic(), name, _asked()))
+        del _acts[:-60]
+
+
+def backed(opening: bool, this_request_only: bool) -> bool:
+    """Is there a successful call behind "I did it"? `opening`: the claim is only that something was opened."""
+    with _lock:
+        _sync_request()
+        cutoff = time.monotonic() - EARLIER_KEPT
+        return any(at >= cutoff and (opening or name not in _NAVIGATION) and
+                   (not this_request_only or _for_this(asked)) for at, name, asked in _acts)
+
+
+def page_did_it() -> bool:
+    """Did this request open an address that does the job by itself (docs.new, a video)?"""
+    with _lock:
+        _sync_request()
+        return any(name == "open_and_do" and _for_this(asked) for _, name, asked in _acts)
+
+
+# What the update tool says once GitHub has answered (updater.py); not "Couldn't check ...", "... update it with git".
+_FROM_GITHUB = re.compile(r"^Hey Mint \S+ (?:is|needs)\b|^(?:Downloading|Installing) Hey Mint\b")
+
+
+def called(tool: str, within: float = 0.0) -> bool:
+    """Did a call of this tool work for this request, or in the last `within` seconds?"""
+    with _lock:
+        _sync_request()
+        since = time.monotonic() - within
+        return any(name == tool and (_for_this(asked) or at >= since) for at, name, asked in _acts + _looks)
+
+
+def waited() -> bool:
+    """Did a wait for something to finish, made for this request, see it finish?"""
+    with _lock:
+        _sync_request()
+        return any(name == "waited" and _for_this(asked) for _, name, asked in _looks)
+
+
+def looked() -> bool:
+    """Did a call for this request look something up and get it?"""
+    with _lock:
+        _sync_request()
+        return any(_for_this(asked) for _, _, asked in _looks)
+
+
+def reset() -> None:
+    """Forget the request and what was done for it (tests)."""
+    with _lock:
+        _reset("")
+        _acts.clear()
+        _looks.clear()
 
 
 def tools_done() -> int:
@@ -85,6 +221,21 @@ def tools_done() -> int:
         return _state["tools_total"]
 
 
+def _done_as(name: str, args: dict | None, looking: bool) -> str:
+    """What a call that worked did, as backed() counts it: its name, "open_url" for one that brought a page up,
+    "open_and_do" for an address that does the job, "" for one that only looked."""
+    args = args or {}
+    action = str(args.get("action") or "").lower()
+    page = name in ("open_url", "open_chrome") or (name, action) == ("browser", "go")
+    if page and _DOES_IT.search(str(args.get("url") or "")):
+        return "open_and_do"
+    if (name, action) == ("browser", "go") or (name == "find_screenshot" and args.get("open")):
+        return "open_url"
+    if (name, action) == ("task", "add_steps") and not _ADD_ELSEWHERE.search(_state["request"]):
+        return "add_steps"
+    return name if not looking or (name, action) in _ALSO_ACTS else ""
+
+
 def note(name: str, args: dict, result: str) -> None:
     """After every tool call."""
     with _lock:
@@ -92,9 +243,21 @@ def note(name: str, args: dict, result: str) -> None:
         _state["tools_total"] += 1
         _state["tools_since"] += 1
         _state["last_name"] = name
-        if not _READING.match(name):
-            _state["changed"] = True        # something was done, not only looked at
         text = str(result or "")
+        looking = reads(name, args)
+        if not looking:
+            _state["changed"] = True        # something was done, not only looked at
+        if name == "update" and (not _FROM_GITHUB.search(text) or str((args or {}).get("action") or "status").lower() == "status"):
+            # No word from GitHub: whether there is something newer is not known. An install goes on trying, though.
+            if "keep trying" in text:
+                _acts.append((time.monotonic(), "update_later", _asked()))
+        elif _worked(text):
+            did = _done_as(name, args, looking)
+            seen = "waited" if name == "wait_until_done" and " is done (" in text[:200] else name
+            for kept, what in ((_looks, seen if looking else ""), (_acts, did)):
+                if what:
+                    kept.append((time.monotonic(), what, _asked()))
+                    del kept[:-60]
         _state["waiting"] = bool(_WAITING.search(text[:600])) or name in {"delegate_task", "delegate_tasks",
                                                                          "wait_until_done"} and not \
             text.lower().startswith(("failed", "not delegated", "there is no agent"))
@@ -134,6 +297,9 @@ def decide(said: str, task_step: str = "", agent_asking: bool = False) -> str:
         if st["waiting"] or st["sent"] or agent_asking:
             return ""
         said = " ".join((said or "").split())
+        if (_UNDOING.match(request) and not _AFTERWARDS.search(request)) or _CORRECTING.match(request) \
+                or _HELP.match(request) or _YOUR_TURN.search(said):
+            return ""
         if _GAVE_UP.search(said) and st["tools_total"] and st.get("gave_up", 0) < GIVE_UP_NUDGES:
             st["gave_up"] = st.get("gave_up", 0) + 1
             st["nudges"] += 1
@@ -159,8 +325,10 @@ def decide(said: str, task_step: str = "", agent_asking: bool = False) -> str:
                 return ""
             if _DONE.search(said) and not offer:
                 return ""
-            if not st.get("changed") and len(said.split()) >= 8 and not offer:
-                return ""                    # it only looked things up and answered: a question, answered
+            if not st.get("changed") and not offer:
+                words = len(said.split())    # it only looked things up and answered: a question, answered
+                if (words >= 3 and not _DOING.search(request)) or (words >= 8 and parts(request) < 2):
+                    return ""
             # "I have opened X, Y and Z" is a report of finished work, not a pause mid-list.
             unbounded = bool(_UNBOUNDED.search(request)) and not _REPORTED.search(said)
             listed = parts(request)

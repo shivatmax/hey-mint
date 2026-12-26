@@ -15,17 +15,10 @@ import time
 
 from google.genai import types
 
-from mint.tools import apps
-from mint.core import config
-from mint.core import custom
-from mint.tools import documents
-from mint.tools import fastinput
-from mint.core import jev
-from mint.tools import macos
-from mint.screen import ocr
+from mint.core import config, custom, jev
+from mint.screen import ocr, vision
+from mint.tools import apps, documents, fastinput, macos, page_check, workspace
 from mint.tools import everyday as skills
-from mint.screen import vision
-from mint.tools import workspace
 from mint.tools.desktop import bridge
 
 log = logging.getLogger("mint.tools.registry")
@@ -103,10 +96,10 @@ def declarations() -> list[types.FunctionDeclaration]:
             "it in place) use edit_selection instead - it reads and replaces in one step.", {}),
         _fn("get_status", "Current local time and date, battery level, and volume.", {}),
         _fn("set_timer",
-            "Start a timer. When it ends, the user gets a notification and you announce it.",
+            "Start a timer, or stop one with cancel=true. When it ends, the user gets a notification and you announce it.",
             {"minutes": {"type": types.Type.NUMBER, "description": "Length in minutes; 0.5 is thirty seconds."},
-             "label": {**STRING, "description": "What the timer is for, e.g. 'tea'."}},
-            ["minutes"]),
+             "label": {**STRING, "description": "What the timer is for, e.g. 'tea'. To cancel: which one, or 'all'."},
+             "cancel": {"type": types.Type.BOOLEAN, "description": "Stop a running timer instead of starting one."}}),
         _fn("notify", "Show a macOS notification.",
             {"title": {**STRING}, "message": {**STRING}}, ["title"]),
         _fn("system_action", "Lock the screen, sleep the display, switch dark mode, or mute.",
@@ -251,24 +244,27 @@ def declarations() -> list[types.FunctionDeclaration]:
 
         # --- Tier 2 ----------------------------------------------------------
         _fn("set_preference",
-            "Change how you (Mint) behave or look, when the user asks: 'don't speak, just "
-            "chat' -> spoken_replies off; 'talk to me again' / 'speak' -> spoken_replies on; "
+            "Read or change Mint's OWN settings (the Mint Settings window, not macOS): any switch by the name on "
+            "screen ('is See my screen while I talk on?' -> setting='See my screen while I talk', value=status; "
+            "'turn off Little sounds' -> value=off). Also how you behave or look, when the user asks: 'don't speak, just "
+            "chat' / 'mute your voice' -> spoken_replies off; 'talk to me again' / 'speak' -> spoken_replies on; "
+            "only the words 'turn off voice' -> Voice off; "
             "'turn off the mic' -> microphone off (then they can only type); 'make it purple' "
             "-> theme; 'move to the bottom left' -> position; also the orb's face, the on-screen "
             "effects, word-by-word captions, whether you listen while you work, and the activity "
             "timeline ('remember what I work on' -> activity_timeline on; 'delete my timeline' -> "
-            "activity_timeline clear), where Mint saves what it makes ('save everything in my Dropbox' -> "
+            "activity_timeline clear; 'remember what I see on screen' -> screen_memory on), where Mint saves what it makes ('save everything in my Dropbox' -> "
             "storage_folder = that folder's path, e.g. ~/Dropbox/Mint; 'default' resets it), instant "
             "simple commands, and where screenshots go ('whenever I say screenshot, just put it on the clipboard' -> "
             "screenshot_to = clipboard; file; both), and the language you answer in ('always answer in Hindi' -> "
             "reply_language = Hindi; 'answer in whatever language I speak' -> reply_language = auto). Confirm "
             "briefly what you changed.",
-            {"setting": {**STRING, "enum": ["spoken_replies", "microphone", "theme", "position",
-                                            "face", "effects", "word_animation", "listen_while_working",
-                                            "activity_timeline", "storage_folder", "instant_commands",
-                                            "screenshot_to", "reply_language"]},
+            {"setting": {**STRING, "description":
+                         "spoken_replies, microphone, theme, position, face, effects, word_animation, "
+                         "listen_while_working, activity_timeline, screen_memory, storage_folder, instant_commands, "
+                         "screenshot_to, reply_language, or a setting's name as written in Mint's Settings."},
              "value": {**STRING, "description":
-                       "on/off for switches (activity_timeline also: clear); theme: mint (green), blue, aurora (teal/violet), sunset "
+                       "status (only read it); on/off for switches (activity_timeline, screen_memory also: clear); theme: mint (green), blue, aurora (teal/violet), sunset "
                        "(orange), rose (pink), mono (white); position: top-right, "
                        "top-left, top-center, bottom-right, bottom-left."}},
             ["setting", "value"]),
@@ -304,9 +300,12 @@ def declarations() -> list[types.FunctionDeclaration]:
             "describe (an open dialog always wins), moves the pointer there and clicks like a "
             "person, then checks what changed. For typing it clicks the field, pastes the text "
             "and checks the field holds it. One control per call; call again for the next step.",
-            {"action": {**STRING, "enum": ["click", "type", "double_click", "right_click", "dismiss"],
+            {"action": {**STRING, "enum": ["click", "type", "double_click", "right_click", "dismiss", "show"],
                         "description": "dismiss closes the open dialog, menu or popup (Escape, its close "
-                                       "button, or a click beside it); target can be empty."},
+                                       "button, or a click beside it); target can be empty. show only points at "
+                                       "a control and never presses it ('where is the Export button', 'which "
+                                       "button do I press'; not for files or people); target 'numbers' tags "
+                                       "everything clickable with numbers."},
              "target": {**STRING, "description":
                         "The control in plain words, as specific as you can: 'Create project button "
                         "in the dialog', 'Project name field', 'New project in the menu', 'the chat "
@@ -390,6 +389,7 @@ def _calendar_tool(args: dict) -> str:
     try:
         if int(days or 1) <= 1:
             import datetime as _dt
+
             from mint.ui.island import island
             island.show_schedule({"day": f"{_dt.datetime.now():%A}", "date": f"{_dt.datetime.now():%-d %B}",
                                   "events": skills.calendar_rows(), "reminders": [], "news": [], "weather": None})
@@ -408,7 +408,7 @@ def _number(value) -> float | None:
 
 _SYNC = {
     "open_app": lambda a: macos.open_app(a["name"]),
-    "open_url": lambda a: macos.open_url(a["url"], a.get("browser", "")),
+    "open_url": lambda a: page_check.doubt(a["url"]) or macos.open_url(a["url"], a.get("browser", "")),
     "open_folder": lambda a: macos.open_folder(a["name"]),
     "scroll": lambda a: fastinput.scroll(a.get("direction", "down"), a.get("amount", 3)),
     "press_key": lambda a: fastinput.press_key(a["key"], a.get("modifiers"), a.get("times", 1)),
@@ -504,6 +504,10 @@ async def _open_slack(args: dict) -> str:
 
 
 async def _open_chrome(args: dict) -> str:
+    if args.get("url"):
+        doubt = await asyncio.to_thread(page_check.doubt, args["url"])
+        if doubt:
+            return doubt
     fallback = _fallback_in(asyncio.get_running_loop())
     return await asyncio.to_thread(
         apps.open_chrome, args.get("account", ""), args.get("url", ""), fallback)
@@ -511,6 +515,9 @@ async def _open_chrome(args: dict) -> str:
 
 async def _run_routine(name: str) -> str:
     found = custom.routines()
+    from mint.screen import operator, repeat          # screen work the user named (operate action=name)
+    if not any(n.lower() == name.strip().lower() for n in found) and repeat.named(name) and operator.enabled():
+        return operator.start(name)
     if not found:
         return "There are no routines. They are defined in custom.json under 'routines'."
     options = {n: f"routine '{n}'" + (f": {s.get('description')}" if s.get("description") else "")
@@ -527,10 +534,25 @@ async def _run_routine(name: str) -> str:
     return f"Ran '{chosen}':\n" + "\n".join(results)
 
 
+def ui_act_which(args: dict) -> str:
+    """When this click names several controls alike: tag them, nothing pressed, and the question to ask. Else ''."""
+    from mint.screen import ground
+    app = ground.running_app(str(args["app"])) if args.get("app") else None
+    if args.get("_number") or (args.get("app") and app is None) or (not args.get("app") and ground.OWN_CHAT_OPEN):
+        return ""
+    try:
+        return ground.which_one(str(args.get("action", "click")), str(args.get("target", "")), str(args.get("text", "")),
+                                bool(args.get("press_return", False)), app)
+    except Exception:
+        log.debug("which one?", exc_info=True)
+        return ""
+
+
 def _ui_act(args: dict) -> str:
     from mint.screen import ground
     if args.get("app"):
         import AppKit
+
         from mint.screen import axkit
         wanted = str(args["app"]).lower()
         app = ground.running_app(str(args["app"]))      # "Visual Studio Code" runs as "Code"
@@ -544,8 +566,10 @@ def _ui_act(args: dict) -> str:
         # Not brought forward here: ground.act presses through Accessibility in the background when
         # it can, and brings the app forward itself only for the pointer or keyboard.
         return ground.act(str(args.get("action", "click")), str(args.get("target", "")),
-                          str(args.get("text", "")), bool(args.get("press_return", False)), app=app)
-    if ground.OWN_CHAT_OPEN and not args.get("app") and str(args.get("action", "click")) == "click":
+                          str(args.get("text", "")), bool(args.get("press_return", False)), app=app,
+                          number=args.get("_number"))
+    if ground.OWN_CHAT_OPEN and not args.get("app") and not args.get("_number") \
+            and str(args.get("action", "click")) == "click":
         # Mint's chat is open: "the Sleep button" means Mint's own, if it has one.
         target = set(ground._words(str(args.get("target", ""))))
         if any(set(ground._words(c["label"])) & target - {"button", "the", "in", "chat"} for c in ground.own_controls()):
@@ -553,7 +577,7 @@ def _ui_act(args: dict) -> str:
             if not result.startswith("FAILED"):
                 return result
     return ground.act(str(args.get("action", "click")), str(args.get("target", "")),
-                      str(args.get("text", "")), bool(args.get("press_return", False)))
+                      str(args.get("text", "")), bool(args.get("press_return", False)), number=args.get("_number"))
 
 
 _KEY_WORDS = {
@@ -744,55 +768,57 @@ _tools_before_power = tools
 
 
 def _power_modules():
-    from mint.tools import app_map
-    from mint.tools import apple_apps
-    from mint.tools import shortcuts as apple_shortcuts
-    from mint.tools import briefing
-    from mint.tools import web_answer
-    from mint.tools import calc
-    from mint.tools import cards
-    from mint.tools import connector_agent
-    from mint.tools import connector_maker
-    from mint.tools import hub
-    from mint.tools import imagegen
-    from mint.tools import merge
-    from mint.tools import music
-    from mint.tools import shortcut_maker
-    from mint.tools import convert
-    from mint.voice import dictation
-    from mint.tools import mac as macctl
-    from mint.tools import mailtriage
-    from mint.tools import meetings
-    from mint.tools import rewrite
-    from mint.tools import notifications
-    from mint.tools import screenrec
-    from mint.tools import screenshots
-    from mint.tools import sheets
+    from mint.app import meet_call, updater
     from mint.knowledge import teach
-    from mint.tools import tidy
-    from mint.tools import trackers
-    from mint.tools import translate
-    from mint.ui import tutor
-    from mint.tools import undo
-    from mint.app import updater
-    from mint.tools import video_edit
-    from mint.tools import video_download
-    from mint.tools import agentapps
-    from mint.tools import handoff
-    from mint.ui import notch_agents
-    from mint.app import meet_call
-    from mint.tools import file_ops
     from mint.screen import operator as screen_operator
-    from mint.tools import meeting_rules
-    from mint.tools import meeting_review
-    from mint.tools import meeting_context
-    from mint.tools import meeting_live
-    from mint.tools import meeting_templates
-    from mint.tools import meeting_window
-    from mint.tools import meeting_voices
+    from mint.tools import (
+        agentapps,
+        app_map,
+        apple_apps,
+        briefing,
+        calc,
+        cards,
+        connector_agent,
+        connector_maker,
+        convert,
+        copilot,
+        drawn,
+        file_ops,
+        handoff,
+        hub,
+        imagegen,
+        mailtriage,
+        meeting_context,
+        meeting_live,
+        meeting_review,
+        meeting_rules,
+        meeting_templates,
+        meeting_voices,
+        meeting_window,
+        meetings,
+        merge,
+        music,
+        notifications,
+        rewrite,
+        screenrec,
+        screenshots,
+        sheets,
+        shortcut_maker,
+        tidy,
+        trackers,
+        translate,
+        undo,
+        video_download,
+        video_edit,
+        web_answer,
+    )
+    from mint.tools import mac as macctl
+    from mint.tools import shortcuts as apple_shortcuts
+    from mint.ui import notch_agents, tutor
+    from mint.voice import dictation
     return (rewrite, sheets, tidy, teach, tutor, meetings, briefing, apple_shortcuts, screenshots, translate,
             mailtriage, macctl, screenrec, trackers, cards, dictation, video_edit, video_download, convert, notifications, undo, updater, agentapps, calc, merge, imagegen, shortcut_maker, apple_apps, connector_maker, hub, connector_agent, app_map, music, handoff, notch_agents, meet_call, file_ops, screen_operator,
-            meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer)
+            meeting_rules, meeting_review, meeting_context, meeting_live, meeting_templates, meeting_window, meeting_voices, web_answer, copilot, drawn)
 
 
 def tools() -> list[types.Tool]:  # noqa: F811
@@ -812,11 +838,11 @@ def _power(name: str):
 _SYNC.update({name: _power(name) for name in ("edit_selection", "make_spreadsheet", "edit_spreadsheet", "tidy", "teach",
                                                   "tutor", "meeting", "briefing", "weather", "web_answer", "shortcut",
                                                   "find_screenshot", "translate_screen", "mail", "mac",
-                                                  "screen_record", "track", "show_card", "notifications", "undo", "update", "calculate", "merge_folders", "make_image", "make_shortcut", "connector", "apps", "app_data", "ask_apps", "music", "notes", "reminders_manage", "contacts", "calendar_manage", "maps", "safari", "photos", "iwork", "agent_app", "hand_to_app", "claude_mode", "google_meet",
+                                                  "screen_record", "track", "show_card", "draw_card", "notifications", "undo", "update", "calculate", "merge_folders", "make_image", "make_shortcut", "connector", "apps", "app_data", "ask_apps", "music", "notes", "reminders_manage", "contacts", "calendar_manage", "maps", "safari", "photos", "iwork", "agent_app", "hand_to_app", "claude_mode", "google_meet",
                                                   "dictation", "edit_video", "video_info", "download_video", "ocr_copy",
                                                   "data_to_sheet", "convert_document", "transform_file", "operate",
                                                   "meeting_rules", "meeting_review", "meeting_search", "meeting_live",
-                                                  "note_templates", "meeting_notes", "meeting_voices")})
+                                                  "note_templates", "meeting_notes", "meeting_voices", "copilot")})
 
 
 # --- Tasks that last: sub-steps, replanning, resuming (tasks.py; run by the session) --
@@ -840,6 +866,19 @@ def tools() -> list[types.Tool]:  # noqa: F811
 
 
 _SYNC["recall_history"] = lambda a: __import__("mint.knowledge.journal", fromlist=["HANDLERS"]).HANDLERS["recall_history"](a)
+
+
+# --- Screen memory: what was on screen earlier (screen_memory.py; off unless the user turned it on) ---------------
+
+_tools_before_screen_memory = tools
+
+
+def tools() -> list[types.Tool]:  # noqa: F811
+    from mint.knowledge import screen_memory
+    return _tools_before_screen_memory() + [types.Tool(function_declarations=screen_memory.declarations())]
+
+
+_SYNC["screen_memory"] = lambda a: __import__("mint.knowledge.screen_memory", fromlist=["tool"]).tool(a)
 
 
 # --- Automations: schedules and triggers (automations.py) ---------------------------
@@ -1002,6 +1041,8 @@ _dispatch_before_diet = dispatch
 
 async def dispatch(name: str, args: dict) -> tuple[str, dict | None]:  # noqa: F811
     from mint.tools import diet as tool_diet
+    from mint.tools.harness import normalize_args
+    args = normalize_args(args)
     if name == "find_tools":
         return await asyncio.to_thread(tool_diet.find_for_request, str((args or {}).get("query", ""))), None
     if name == "use_tool":

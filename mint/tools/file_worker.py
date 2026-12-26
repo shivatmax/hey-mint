@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -1105,6 +1106,21 @@ def _convert_doc(src: Path, fmt: str, language: str = "") -> Path:
     return publish(saved, target(src, label, saved.suffix))
 
 
+def _worked_out(book: Path) -> bool:
+    """Has a spreadsheet app saved results next to this .xlsx's formulas? (An empty result, ="", is one too.)"""
+    result = re.compile(rb'<c [^>]*t="str"[^>]*><f|</f><v>[^<]|<f[^>]*/><v>[^<]')
+    with zipfile.ZipFile(book) as z:
+        for name in z.namelist():
+            if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                with z.open(name) as f:
+                    tail = b""
+                    while block := f.read(1 << 20):
+                        if result.search(tail + block):
+                            return True
+                        tail = block[-300:]
+    return False
+
+
 def _sheet_to(src: Path, fmt: str) -> list[Path]:
     ext = src.suffix.lower()
     if fmt == "pdf" or (ext in (".xls", ".ods") and fmt in ("csv", "xlsx")):
@@ -1115,17 +1131,27 @@ def _sheet_to(src: Path, fmt: str) -> list[Path]:
 
         import openpyxl
         book = openpyxl.load_workbook(src, read_only=True, data_only=True)
+        written = openpyxl.load_workbook(src, read_only=True)      # the formulas themselves
+        worked_out = _worked_out(src)
+
+        def cell(value, typed):
+            """A formula no spreadsheet app has worked out yet has no value: the formula, not a blank."""
+            if value is not None or typed is None or worked_out:
+                return "" if value is None else value
+            return getattr(typed, "text", typed)                   # (an array formula is an object)
         outs = []
         sheets = book.worksheets
         for sheet in sheets:
             tmp = scratch("sheet.csv")
             with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
-                for row in sheet.iter_rows(values_only=True):
-                    writer.writerow(["" if v is None else v for v in row])
+                for row, typed in zip(sheet.iter_rows(values_only=True),
+                                      written[sheet.title].iter_rows(values_only=True)):
+                    writer.writerow([cell(v, t) for v, t in zip(row, typed)])
             label = sheet.title if len(sheets) > 1 else ""
             outs.append(publish(tmp, target(src, label, "csv")))
         book.close()
+        written.close()
         return outs
     if fmt == "xlsx" and ext in (".csv", ".tsv"):
         import csv

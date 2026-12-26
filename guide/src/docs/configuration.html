@@ -8,7 +8,7 @@
     <tr><td><code>.env</code></td><td>Your API keys and the <a href="#config-env">environment variables</a>, one <code>NAME=value</code> per line, readable only by you. Settings ▸ AI models &amp; agents ▸ API keys writes it for you.</td></tr>
     <tr><td><code>custom.json</code></td><td>Your accounts, Slack workspaces, aliases and routines (copy <code>custom.example.json</code> to start). Open it from Settings ▸ Updates &amp; Help ▸ Advanced ▸ <em>Edit your own names and routines</em>.</td></tr>
     <tr><td><code>providers.json</code></td><td>The agents' model choices from Settings ▸ AI models &amp; agents: custom OpenAI-compatible endpoints, the Ollama address, backup models.</td></tr></table></div>
-  {{shot settings-sheet-keys 460 | Settings ▸ AI models &amp; agents ▸ <em>Add or remove keys…</em> writes <code>.env</code> for you.}}
+  {{shot settings-sheet-keys 460 | Settings ▸ AI models &amp; agents ▸ <em>Add or remove keys</em> writes <code>.env</code> for you.}}
   <p>The downloaded app keeps these in <code>~/Library/Application Support/Hey Mint</code>; an app built from source with <code>./install.sh</code> keeps them in <code>~/Library/Application Support/Mint</code>. Updating or reinstalling keeps them.</p>
   <p class="note">Keys such as <code>shortcuts.toggle</code> live inside an object in the file: <code>"shortcuts": {"toggle": "cmd+j"}</code>. Values marked <i>empty</i> are <code>""</code> or <code>[]</code>, which means “use the built-in choice” as described.</p>
 </section>
@@ -29,19 +29,21 @@
   <h2>Listening and the wake word</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     {{setting mic | Off = the microphone is off; type to Mint instead (<kbd>⌘J</kbd>).}}
-    {{setting wake_phrase | Your own wake phrase, trained on this Mac in Settings ▸ Microphone &amp; voice. Empty = “Hey” plus the assistant's name.}}
+    {{setting wake_phrase | Your own wake phrase, trained on this Mac in Settings ▸ Voice. Empty = “Hey” plus the assistant's name.}}
     {{setting wake_models | More phrases that also wake Mint, such as <code>["Hey Mint"]</code> next to your own phrase.}}
     {{setting wake_sensitivity | How readily the wake word fires: <code>normal</code>, <code>high</code> (catches more, a few more false starts) or <code>low</code>.}}
     {{setting follow_up_seconds | After a reply, how many seconds Mint keeps listening for a follow-up before it needs the wake word again. <code>0</code> = the wake word every time.}}
     {{setting listen_while_working | Keep hearing you while a task runs, so you can add to it or say “stop”.}}
     {{setting stop_words | Said on their own, any of these stops everything at once: “stop”, “cancel”, “never mind” and the like.}}
     {{setting instant_commands | Simple commands (“volume 30”, “next song”) run the moment you stop talking.}}
+    {{setting quick_commands | Read those commands on this Mac with the dictation speech model, about a second sooner. Empty = when that model is downloaded and the Mac has 16 GB of memory; <code>true</code> = with less memory too; <code>false</code> = never.}}
+    {{setting see_while_talking | Send Gemini a picture of the window in front as you begin to speak, so questions about the screen are answered sooner. Never password managers or private windows, nor while you are in a password box.}}
     {{setting voice_lock | Only your voice reaches Gemini. Needs <b>Train my voice</b> first; see <a href="#voice">Wake word and voice lock</a>.}}
     {{setting lock_strictness | How sure the voice lock must be that it is you: <code>relaxed</code>, <code>balanced</code> or <code>strict</code>.}}
     {{setting addressee_check | Ignore follow-ups that were said to someone else in the room.}}
     {{setting vocabulary | Extra names and words for Mint to expect.}}
     {{setting hearing_fixes | Words Mint misheard and what you meant, added when you correct it: “you heard X, I said Y”.}}
-    {{setting unload_after_minutes | Minutes asleep and idle before Mint unloads to free memory while the small Mint Ear listens for the wake word. <code>0</code> = stay loaded.}}
+    {{setting unload_after_minutes | Minutes asleep and idle before Mint unloads to free memory while the small Mint Ear listens for the wake word. <code>0</code> = stay loaded (the default: the notch answers a hover at once; about 250-330 MB of memory).}}
   </table></div>
 </section>
 
@@ -49,6 +51,7 @@
   <h2>Speaking and audio</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     {{setting voice | Off = silent: replies are shown, not spoken.}}
+    {{setting voice_loudness | How loud Mint speaks, from <code>0</code> to <code>1.5</code>. <code>1</code> is its usual.}}
     {{setting voice_name | One of the 30 <a href="#voices">Gemini voices</a>. Empty = Zephyr.}}
     {{setting speaking_style | How Mint speaks, in your words: “warm and calm, a little faster”.}}
     {{setting word_animation | Captions appear word by word.}}
@@ -101,11 +104,26 @@
     {{setting notch_composer | Type to Mint right in the notch.}}
     {{setting notch_open_after | Resting on the small row of controls this long (seconds) opens the full notch.}}
     {{setting notch_close_after | An opened notch folds this long (seconds) after the pointer leaves it; a thin line shows the time left.}}
-    {{setting notch_open_to | The tab the open notch shows first: <code>auto</code>, <code>home</code>, <code>search</code>, <code>shelf</code> or <code>agents</code>.}}
+    {{setting notch_open_to | The tab the open notch shows first: <code>auto</code>, <code>home</code>, <code>board</code>, <code>switches</code>, <code>windows</code>, <code>search</code>, <code>shelf</code> or <code>agents</code>.}}
     {{setting notch_agents_bar | A slim bar under the notch with what your coding agents are doing.}}
+    {{setting notch_boards_on | <b>Your boards</b>: the Board tab, with the widgets you arrange in Customize your notch.}}
+    {{setting notch_boards | Your boards: their names, sizes and widgets. Customize your notch writes this. Empty = the ready board “Everyday”.}}
+    {{setting notch_board | Which board shows.}}
+    {{setting notch_counts | What the Counter widgets counted today.}}
+    {{setting notch_switches | The Switches tab: dark mode, keep awake, hidden files, the Dock and more.}}
+    {{setting switches | Which switches that tab shows (Settings ▸ Mint apps ▸ Switches): only the ones you changed.}}
+    {{setting notch_windows | The Windows tab: halves, corners, thirds and all windows of an app.}}
     {{setting notch_music | What's playing: artwork, bars, and the player on hover.}}
     {{setting notch_shelf | A file shelf: drag files to the notch, then AirDrop or share them.}}
-    {{setting notch_calendar | The week and today's events in the open notch.}}
+    {{setting notch_drag_files | <b>Actions for a dragged file</b>: next to the shelf, AirDrop, make smaller, convert, zip and more.}}
+    {{setting notch_drag_windows | <b>Drag to the notch</b>: drag a window there and let go on a layout (needs Mint Windows).}}
+    {{setting notch_home_side | What is beside Mint on Home: <code>calendar</code> (your week; the battery until Mint may see your calendar), <code>battery</code>, <code>widgets</code> or <code>none</code>.}}
+    {{setting notch_home | Home's own widgets and its width. Customize your notch writes this. Empty = the usual ones.}}
+    {{setting notch_home_buttons | The round buttons under Mint, in order: <code>mic</code>, <code>voice</code>, <code>chat</code>, <code>sleep</code>, <code>share</code>, <code>hide</code>, <code>settings</code>. Empty = all of them.}}
+    {{setting notch_follow | <b>Follow the app I use</b>: Home shows what fits the app in front, and the closed notch stays plain during a film.}}
+    {{setting notch_moments | Which apps go together and what Home shows with them. Customize your notch writes this. Empty = the ready groups.}}
+    {{setting notch_versions | The versions of your notch that you saved. Customize your notch writes this.}}
+    {{setting notch_version | The one of them that <em>Save</em> goes on with. Customize your notch writes this.}}
     {{setting notch_battery | A battery badge, and a peek when you plug in or unplug.}}
     {{setting notch_search | Spotlight in the notch: files and apps in a grid, drag them out.}}
   </table></div>
@@ -126,15 +144,16 @@
     {{setting shortcuts.hide | Hides or shows Mint.}}
     {{setting dictation_words | Words dictation should spell exactly (names, jargon), separated by commas.}}
     {{setting dictation_engine | Who writes dictation down: <code>auto</code> (a speech model on this Mac once one is downloaded, else Gemini), <code>local</code> or <code>gemini</code>.}}
-    {{setting speech_model | The speech model on this Mac (Settings ▸ Dictation), e.g. <code>parakeet-unified-en-0.6b</code>.}}
+    {{setting speech_model | The speech model on this Mac (Settings ▸ Mint apps ▸ Dictation), e.g. <code>parakeet-unified-en-0.6b</code>.}}
     {{setting speech_language | The language you speak to the model on this Mac: <code>auto</code> or a code like <code>hi</code>.}}
     {{setting speech_fillers | Drop “um”, “uh”… from what the model on this Mac heard.}}
     {{setting dictation_ai_tidy | Dictation on this Mac: also Gemini's clean-up (the text is sent, not your voice).}}
     {{setting dictation_keep_audio | Keep each dictation's recording in the history (to transcribe it again).}}
     {{setting dictation_history_keep | How many dictations the history keeps (0 = none).}}
     {{setting meeting_transcriber | Meeting transcripts: <code>auto</code>, <code>local</code> (on this Mac) or <code>gemini</code>.}}
+    {{setting meeting_ask_embeddings | Asking your meetings also searches by meaning, not only by the words (sends pieces of your transcripts and notes, about 700 characters each, and your questions to Google to be embedded, once each; off = words only, nothing sent).}}
     {{setting meeting_auto_record | Start recording a detected call by itself, instead of asking first.}}
-    {{setting meeting_end_grace | Seconds after a call ends before the recording stops and the notes are written.}}
+    {{setting meeting_end_grace | Seconds after a call ends before the recording stops and the notes are written. A Zoom call whose meeting window closed ends sooner, and a recorder that stops by accident restarts by itself.}}
     {{setting dictation_live_text | Show the words in the notch while you dictate.}}
     {{setting agent_alerts | Notch pop-ups for coding agents: <code>important</code> (finished or asking you something) or <code>all</code>.}}
     {{setting claude_for | What your chosen plan (Claude, ChatGPT or Google AI Pro) thinks for: <code>everything</code> (Gemini only as a fallback) or <code>long</code> (long jobs only).}}
@@ -142,16 +161,55 @@
     {{setting file_actions_kinds | Which kinds of file File actions work on (empty: none; not set: all).}}
     {{setting file_actions_ai | Show the AI file actions (Summarise, Translate, Tables to Excel).}}
     {{setting file_actions_finder | The “Mint File Actions” item in Finder's right-click Quick Actions.}}
-    {{setting file_wheel | The quick wheel's actions for each kind of selection (set in Settings ▸ File actions ▸ Customize wheel).}}
+    {{setting file_wheel | The quick wheel's actions for each kind of selection (set in Settings ▸ Mint apps ▸ Files ▸ Customize wheel).}}
     {{setting file_wheel_slots | How many actions the quick wheel shows (4-8).}}
     {{setting home_tips_dismissed | Tips on the Home page you closed (kept by Mint).}}
     {{setting settings_advanced | Show the advanced rows in Settings.}}
     {{setting settings_goto | A Settings page another part of Mint asked to open (kept by Mint, read once).}}
     {{setting stay_hidden | Hidden until needed: a plain notch until you point at it, hold the talk keys or Mint answers.}}
+    {{setting voice_on | <b>Voice</b>: off, nothing listens, answers come as text and the talk keys do nothing; the notch, the chat and dictation stay (Settings ▸ General).}}
+    {{setting assistant_on | <b>Notch and chat</b>: off, the notch, the chat, the voice and the jobs are never loaded, and only dictation, the clipboard, meetings, files, windows and the Mint apps run (Settings ▸ General).}}
+    {{setting dictation_on | <b>Dictation</b>, on or off (Settings ▸ General). Off, its keys do nothing.}}
+    {{setting clipboard_on | <b>Clipboard</b>, on or off. Off, nothing you copy is kept, and older copies go when their time is up.}}
+    {{setting clipboard_days | Days a copy is kept: <code>1</code>, <code>7</code>, <code>14</code>, <code>30</code>, <code>90</code>, <code>365</code>, or <code>0</code> until you delete it.}}
+    {{setting clipboard_most | How many copies are kept: <code>150</code>, <code>500</code>, <code>1000</code> or <code>3000</code>.}}
+    {{setting clipboard_space | MB that copied pictures may use: <code>250</code>, <code>500</code>, <code>1000</code>, <code>3000</code> or <code>10000</code>. The oldest go first.}}
+    {{setting clipboard_text | Keep the text you copy.}}
+    {{setting clipboard_pictures | Keep the pictures you copy, and screenshots.}}
+    {{setting clipboard_files | Keep the files you copy (where they are, not the files themselves).}}
+    {{setting clipboard_formatting | Keep bold text, links and tables too, and paste them.}}
+    {{setting clipboard_skip_apps | Apps whose copies aren't kept, by bundle identifier: <code>["com.example.App"]</code>.}}
+    {{setting clipboard_secret_minutes | Minutes a copied key or token shows, masked and never on disk: <code>0</code> (never), <code>5</code>, <code>15</code> or <code>60</code>.}}
+    {{setting clipboard_click | What a click on a clip does: <code>pick</code>, <code>paste</code> or <code>copy</code>.}}
+    {{setting clipboard_place | Where the clipboard opens: <code>mint</code>, <code>pointer</code> or <code>center</code>.}}
+    {{setting clipboard_size | Its size: <code>normal</code> or <code>tall</code>.}}
+    {{setting clipboard_paused_until | Until when nothing is kept (set by “Pause for a while”).}}
+    {{setting meetings_on | <b>Meetings</b>, on or off. Off, calls are left alone; your notes stay.}}
     {{setting menubar_icon | Mint in the menu bar: a small icon that shows Mint is running, even while it rests; its menu opens Settings, the clipboard and File actions, and quits (Settings ▸ General ▸ Behaviour).}}
     {{setting bluetooth_mic | Listen with a Bluetooth headset's own mic instead of the Mac's (for a closed lid).}}
     {{setting screenshot_to | Where screenshots go: <code>both</code> (a file and the clipboard), <code>clipboard</code> or <code>file</code>.}}
     {{setting shortcuts_blocked | Apple Shortcuts Mint may not run, by name. Empty = all allowed.}}
+  </table></div>
+</section>
+
+<section id="config-mint-apps" data-group="Configuration">
+  <h2>Mint apps you added</h2>
+  <p>Installed, switched and removed in Settings ▸ Mint apps. See <a href="#more-apps">more Mint apps</a>.</p>
+  <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+    {{setting mint_parts | Which of the apps that come with Mint you installed or removed: <code>{"windows": true, "meetings": false}</code>.}}
+    {{setting mint_apps | The apps you added: whether each is on, its version, and the options you changed.}}
+  </table></div>
+</section>
+
+<section id="config-windows" data-group="Configuration">
+  <h2>Windows</h2>
+  <p>In Settings ▸ Mint apps ▸ Windows. Someone who had Rectangle starts with its choices. See <a href="#mac">windows</a>.</p>
+  <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
+    {{setting window_keys_on | The window shortcuts, such as <kbd>⌃⌥←</kbd>. They wait while Rectangle runs.}}
+    {{setting window_keys | Your own shortcuts, by layout: <code>{"left_half": "ctrl+option+h"}</code>; <code>""</code> means none. Layouts left out keep Mint's.}}
+    {{setting window_drag | Drag a window to a screen edge or corner to place it.}}
+    {{setting window_repeat | The same shortcut again: <code>size</code> (half, two thirds, a third), <code>display</code> (the next display) or <code>none</code>.}}
+    {{setting window_gap | Space between windows, in points.}}
   </table></div>
 </section>
 
@@ -169,6 +227,10 @@
     {{setting chatgpt_model | The ChatGPT model for those jobs: <code>gpt-6-luna</code> (fast, cheap), <code>gpt-6.1-sol</code> or <code>gpt-6-astra</code> (deeper, slower).}}
     {{setting google_model | The Google AI Pro model for those jobs: <code>gemini-4-hydrogen-low</code> (the recommended one), <code>gemini-4-hydrogen-medium</code> or <code>gemini-4-hydrogen-high</code> (deeper, slower).}}
     {{setting claude_brain_model | The Claude model for those jobs: <code>claude-haiku-5-5</code> (fast), <code>claude-sonnet-5-5</code> or <code>claude-opus-5-5</code> (deeper, slower).}}
+    {{setting screen_model | The model that looks at the screen when Mint uses apps. Empty = the same as thinking; or a model of your own that can see pictures, on this Mac if you like.}}
+    {{setting screen_model_fallback | The usual models may look too when that one fails. Off = Mint says why it stopped, and your screen pictures go nowhere else.}}
+    {{setting operator_repeat | Repeat a screen job Mint has done and checked when you say <q class="inline">do that again</q>, from its kept steps and without a model.}}
+    {{setting agents_use_mint | Let other AI apps on this Mac (Claude Code, Codex, Cursor, Claude Desktop) ask Mint to do things. Mint still asks you, on a card, before anything risky.}}
     {{setting agent_fix_loop | With Mint's Claude Code hooks: send Claude back to work when it stops or pushes with failing or untested tests.}}
   </table></div>
 </section>
@@ -189,7 +251,7 @@
     {{setting meeting_rules | Per app or site: <code>"auto"</code>, <code>"ask"</code> or <code>"never"</code> (e.g. <code>{"slack": "auto"}</code>); apps left out follow the two switches above.}}
     {{setting meeting_window_days | Meetings stay listed and keep their audio this many days (15 or 30); notes, transcripts and action items stay after.}}
     {{setting meeting_review_panel | After a call, show the action-items panel.}}
-    {{setting meeting_live | During a call, suggest actions (“create a ticket?”) you can approve with “OK, do it”.}}
+    {{setting meeting_live | During a call, suggest actions (“create a ticket?”) you can approve with “OK, do it”, and show a rough live transcript in Notes.}}
     {{setting meeting_brief | A short brief one minute before each calendar meeting.}}
     {{setting meeting_voice_profiles | Learn attendees' voices on this Mac to name speakers in later meetings.}}
     {{setting timeline | The activity timeline: the app, window title and page address over time, as text only. Off until you turn it on.}}
@@ -237,6 +299,8 @@
   <h2>Updates</h2>
   <div class="table"><table><tr><th>Setting</th><th>Default</th><th>What it does</th></tr>
     {{setting auto_update | Check at launch and every 12 hours, and install a new version while the Mac is idle. See <a href="#updates">Updates</a>.}}
+    {{setting mint_apps_pinned | The Mint apps you pinned, in the order they show in the Settings sidebar. Use Pin on an app's page or tile.}}
+    {{setting mint_apps_auto_update | The Mint apps you added get new versions by themselves too, while you're away. One app can be left out on its own page in Settings.}}
     {{setting update_channel | <code>stable</code>, or <code>beta</code> to get pre-releases too.}}
   </table></div>
 </section>
@@ -247,7 +311,7 @@
   <h3>Keys</h3>
   <div class="table"><table><tr><th>Variable</th><th>Default</th><th>What it's for</th></tr>
     {{env GEMINI_API_KEY | Required: Mint's voice and most of its work. Free at <a href="https://aistudio.google.com/apikey">Google AI Studio</a>.}}
-    {{env GEMINI_API_KEY_2 | Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ AI models &amp; agents ▸ API keys ▸ <em>Add or remove keys…</em>: Google's limits are per key, so each adds its own, and each key covers for the others.}}
+    {{env GEMINI_API_KEY_2 | Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ AI models &amp; agents ▸ API keys ▸ <em>Add or remove keys</em>: Google's limits are per key, so each adds its own, and each key covers for the others.}}
     {{env OPENAI_API_KEY | Agents on OpenAI models.}}
     {{env ANTHROPIC_API_KEY | Agents on Claude models.}}
     {{env OPENROUTER_API_KEY | Agents on any model OpenRouter offers.}}

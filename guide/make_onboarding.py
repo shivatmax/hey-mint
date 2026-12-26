@@ -2,19 +2,18 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """The welcome window clip for the guide (guide/media/onboarding.mp4 + .jpg; the tour inside it plays
 guide/media clips, so re-record those first). The real onboarding window in this process, its pages
-stepped through by script, each state saved as a window-only still (no desktop, no pointer) and the
-stills joined with crossfades.
+stepped through by script and drawn without ever being shown; the stills are joined with crossfades.
 
 Nothing is saved: settings stay in memory (a made-up name, no real "about me"), the Gemini and
 TypeSafe keys are never written to .env, voice previews are silent, Allow is never clicked.
 
-Run: <runtime python> guide/make_onboarding.py      (about 45 s; the window shows on screen)
+Run: <runtime python> guide/make_onboarding.py      (about 40 s; nothing shows on screen)
 """
-import os, subprocess, sys, threading, time
+import json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-os.environ["MINT_CAPTURE"] = "1"                  # the window can be captured (effects.SHARING)
+os.environ["MINT_APPS_DIR"] = tempfile.mkdtemp(prefix="mint-onboarding-")      # no apps yet, all of them in the list
 
 import AppKit
 from PyObjCTools import AppHelper
@@ -23,13 +22,18 @@ from mint.core import prefs
 from mint.voice import voices
 from mint.ui import onboarding as onb
 from mint.agents import catalog
+from mint.tools import mint_apps
 
 OUT = ROOT / "guide" / "media"
 RAW = Path("/tmp/mint-guide-onboarding")
 RAW.mkdir(parents=True, exist_ok=True)
-FAKE = {"user_name": "Alex", "assistant_name": "Mint", "about_me": "", "voice_name": "Zephyr", "notch_mode": False}
+FAKE = {"user_name": "Alex", "assistant_name": "Mint", "about_me": "", "voice_name": "Zephyr", "notch_mode": True,
+        "mint_parts": {}}
 
 # --- never touch the real settings, keys or speakers ------------------------------------------------
+prefs.PATH = Path(os.environ["MINT_APPS_DIR"]) / "settings.json"      # an empty one: nothing of your own settings is drawn
+prefs._values.clear()
+prefs._mtime = None
 prefs._ensure_loaded()
 prefs._save = lambda: None
 prefs._notify = lambda changes: None
@@ -39,6 +43,13 @@ onb._save_jev_key = lambda key: None
 voices.preview = lambda *a, **k: None
 for key in (config.API_KEY_ENV, onb.JEV_ENV):        # every page in its first-run state
     os.environ.pop(key, None)
+
+AppKit.NSGlassEffectView = None                       # glass isn't drawn by a window that isn't shown: the plain white of older Macs
+ALLOWED = {"microphone", "screen", "input", "reminders"}
+onb.Onboarding._status = lambda self, kind: "allowed" if kind in ALLOWED else "ask"
+mint_apps.look = lambda *a, **k: False
+(mint_apps.folder() / "index.json").write_text(json.dumps({"apps": [
+    {**json.loads(p.read_text()), "file": "a.zip", "size": 1000, "sha256": "0" * 64} for p in sorted(ROOT.glob("mint-apps/*/app.json"))]}))
 
 o = onb.onboarding
 stills: list[tuple[Path, float]] = []             # (png, seconds on screen)
@@ -51,10 +62,17 @@ def main(fn, *args):
     done.wait(5)
 
 
+def draw(path: Path) -> None:
+    view = o.window.contentView()
+    rep = view.bitmapImageRepForCachingDisplayInRect_(view.bounds())
+    view.cacheDisplayInRect_toBitmapImageRep_(view.bounds(), rep)
+    rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, None).writeToFile_atomically_(str(path), True)
+
+
 def still(name: str, seconds: float, settle: float = 1.4) -> None:
     time.sleep(settle)
     path = RAW / f"{len(stills):02d}-{name}.png"
-    subprocess.run(["screencapture", "-x", "-o", "-l", str(o.window.windowNumber()), str(path)], check=True)
+    main(draw, path)
     stills.append((path, seconds))
     print(f"  {path.name}", flush=True)
 
@@ -68,7 +86,7 @@ def connected() -> None:
 
 def script() -> None:
     try:
-        main(o.show, 0)
+        main(lambda: (o._build(), o._go(0)))
         still("welcome", 3.6, settle=2.2)
         main(o._go, onb.PAGES.index("about"))
         main(o._role, "Developer")
@@ -85,13 +103,15 @@ def script() -> None:
         still("permissions", 3.0)
         main(o._go, onb.PAGES.index("shortcuts"))
         still("shortcuts", 2.8)
+        main(o._go, onb.PAGES.index("extras"))
+        still("extras", 3.6)
         main(o._go, onb.PAGES.index("tour"))
-        still("tour-1", 3.6, settle=3.0)                    # the first clip under way
-        main(o._show_feature, 1, True)
-        still("tour-2", 3.0, settle=3.0)
+        still("tour-1", 3.0)
+        main(o._show_feature, [item[-1] for item in onb.TOUR].index("mint-apps"), True)
+        still("tour-2", 3.0)
         main(o._go, onb.PAGES.index("done"))
         still("done", 3.2, settle=1.0)
-        main(lambda: (o._leave(), o.window.orderOut_(None)))
+        main(o._leave)
         encode()
     finally:
         AppHelper.callAfter(AppKit.NSApp().terminate_, None)

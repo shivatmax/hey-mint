@@ -327,8 +327,9 @@ class LibraryWindow:
     def _sections(self, rows: list[dict]) -> list[tuple[str, str, list[dict]]]:
         if self.query:
             found = app_library.search(self.query, rows)
+            from mint.core import prefs
             return [(f"Results for “{self.query}”", "" if found else
-                     "No app by that name here. Mint can still try: say “connect” and the app's name.", found)]
+                     f"No app by that name here. Mint can still try: {prefs.ask_word()} “connect” and the app's name.", found)]
         if self.category == MAC:
             rows = [r for r in rows if r["installed"]]
         elif self.category != ALL:

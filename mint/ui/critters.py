@@ -38,8 +38,8 @@ import AppKit
 import Quartz
 from PyObjCTools import AppHelper
 
-from mint.ui import gfx
 from mint.core import prefs
+from mint.ui import gfx
 
 log = logging.getLogger("mint.ui.critters")
 
@@ -1081,13 +1081,20 @@ class Stage:
         self.root.addSublayer_(self.toy.root)
         self._actions = MintCritterActions.alloc().init()
         self._actions.owner = self
-        self._timer = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            1 / 30, self._actions, "tick:", None, True)
         try:
             from mint.ui import sharing
             sharing.apply(force=True)
         except Exception:
             pass
+
+    def _ticking(self, on: bool) -> None:
+        """30 looks a second only while the stage is up: hidden, it keeps no timer."""
+        if on and self._timer is None:
+            self._timer = AppKit.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                1 / 30, self._actions, "tick:", None, True)
+        elif not on and self._timer is not None:
+            self._timer.invalidate()
+            self._timer = None
 
     def _hud(self):
         try:
@@ -1209,6 +1216,8 @@ class Stage:
             # creatures on the desktop that cover what's under them and can't be moved.
             if self.window is not None and self.window.isVisible():
                 self.window.orderOut_(None)
+                self._showing = False           # (shown again from scratch if the notch design is switched off)
+                self._ticking(False)
             return
         self._build()
         run, kind = event["run"], event["kind"]
@@ -1294,6 +1303,7 @@ class Stage:
             self._anchor = None
             self._place(animate=False)
             self.window.orderFrontRegardless()
+            self._ticking(True)
             _no_actions(lambda: self.toy.root.setPosition_(Quartz.CGPointMake(self.box_x, FLOOR)))
             self.toy.appear()
 
@@ -1584,6 +1594,7 @@ class Stage:
                 self._showing = False
                 self.window.orderOut_(None)
                 self._set_interactive(False)
+                self._ticking(False)
         AppHelper.callLater(0.45, hide)
 
     # --- the mouse (main thread) -----------------------------------------------------------

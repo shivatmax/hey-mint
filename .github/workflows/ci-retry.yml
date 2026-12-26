@@ -1,0 +1,23 @@
+name: CI retry
+# GitHub is often short of macOS runners: a job that waits about 15 minutes for one is cancelled and the CI run turns
+# red without a single test having run. This starts those jobs again. A job that ran and failed stays red.
+# It runs from main with this repository's own script, never with code or files from the pull request.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions: {contents: read, actions: write}
+concurrency: {group: "ci-retry-${{ github.event.workflow_run.id }}", cancel-in-progress: false}
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {ref: main, persist-credentials: false}
+      - name: Start the jobs that never got a Mac again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ci_retry_runners.py "$RUN_ID"

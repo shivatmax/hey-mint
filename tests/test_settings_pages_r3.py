@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Settings round 2, part 3 (6 Dec): Microphone & voice, Speaking, Shortcuts, File actions, Skills & Memory and Usage
+"""Settings round 2, part 3 (6 Dec): Voice, Speaking, Shortcuts, File actions, Skills & Memory and Usage
 are colourful and short - a hero card, tiles, the rare rows behind More. Nothing here plays a sound, records audio or
 reads the real Mac."""
 import pytest
@@ -145,11 +145,11 @@ def test_shortcuts_are_a_compact_list_with_tiles_for_the_related_pages(monkeypat
     assert {"Open or close the chat", "Hold to talk to Mint", "Dictate at the cursor (hold)", "More shortcuts"} <= set(words)
     assert "Open the clipboard" not in words
     tiles = {t.item["title"]: t for t in _tiles(page.doc)}
-    assert {"File actions", "Dictation"} <= set(tiles)
+    assert {"Mint Files", "Mint Dictation"} <= set(tiles)
     shown = []
     win.show = lambda key: shown.append(key)
-    tiles["File actions"].on_click(tiles["File actions"])
-    tiles["Dictation"].on_click(tiles["Dictation"])
+    tiles["Mint Files"].on_click(tiles["Mint Files"])
+    tiles["Mint Dictation"].on_click(tiles["Mint Dictation"])
     assert shown == ["files", "speech"]
     assert "shortcuts" in win._anchors
 
@@ -177,7 +177,7 @@ def test_files_hero_has_the_switches_and_the_kinds_are_behind_more(monkeypatch):
     win = _window()
     page = _built(win, "files")
     words = _texts(page.doc)
-    assert words[0] == "File actions"
+    assert words[0] == "Mint Files"
     assert {"AI actions", "Right-click menu in Finder", "Wheel", "Quick wheel", "Wheel shortcut",
             "Full card shortcut", "Which files, and Finder"} <= set(words)
     assert "Kinds of file" not in words and "PDFs" not in [b.title() for b in _buttons(page.doc)]

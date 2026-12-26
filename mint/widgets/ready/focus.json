@@ -1,0 +1,16 @@
+{
+ "name": "Focus",
+ "about": "A timer, some music, and quiet.",
+ "cols": 4,
+ "rows": 1,
+ "items": [
+  {
+   "w": "timer",
+   "size": "2x1"
+  },
+  {
+   "w": "music",
+   "size": "2x1"
+  }
+ ]
+}

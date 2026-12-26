@@ -6,7 +6,7 @@ The open notch's gear (and the small row's settings button) used to pop up a sys
 screen. This one hangs right under the button, unrolls (the list grows downward, its rows slide in one after
 another) and rolls back up when you pick something, click elsewhere, press Esc or the notch folds. It shows the
 same items as the menu it is given (an NSMenu from the HUD's menu factory: titles, check marks, shortcuts,
-separators, disabled rows) and runs the same actions. "Settings…" also folds the open notch: it was opened only
+separators, disabled rows) and runs the same actions. "Settings" also folds the open notch: it was opened only
 to get there.
 """
 
@@ -123,7 +123,7 @@ class NotchMenu:
 
     def show(self, menu, anchor, level: int, on_close=None, on_settings=None) -> None:
         """`anchor`: the button's rect in screen points (the list hangs under it, right edges lined up).
-        `on_settings`: called after "Settings…" runs (the notch folds). `on_close`: when the list is gone."""
+        `on_settings`: called after "Settings" runs (the notch folds). `on_close`: when the list is gone."""
         self.close(animated=False)
         self.rows = entries(menu)
         if not self.rows:
@@ -284,10 +284,13 @@ class NotchMenu:
 
     def _watch(self) -> None:
         """A click anywhere else, or Esc, rolls it back up."""
-        def outside(event):
+        def outside(event):                 # the global monitor's: must return nothing (a void block)
             if self.is_open() and time.monotonic() - self.opened_at > 0.15:
                 if not AppKit.NSPointInRect(AppKit.NSEvent.mouseLocation(), self.panel.frame()):
                     self.close()
+
+        def inside(event):
+            outside(event)
             return event
 
         def key(event):
@@ -298,7 +301,7 @@ class NotchMenu:
         mask = AppKit.NSEventMaskLeftMouseDown | AppKit.NSEventMaskRightMouseDown
         self.monitors = [
             AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(mask, outside),
-            AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(mask, outside),
+            AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(mask, inside),
             AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskKeyDown, key)]
 
     def close(self, animated: bool = True) -> None:

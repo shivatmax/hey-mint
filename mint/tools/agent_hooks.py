@@ -58,6 +58,7 @@ EVENTS = (("PermissionRequest", WAIT + 10), ("Notification", 5), ("UserPromptSub
 # PreToolUse: the guard looks at shell commands; edits are checked for another agent on the same file (agent_checks).
 MATCHERS = {"PreToolUse": "Bash|Edit|Write|MultiEdit|NotebookEdit"}
 
+_pending_event = threading.Event()   # an approval is being held: _watch_pending looks (it sleeps for good otherwise)
 _pending: dict = {}           # approval id -> {"conn", "session", "suggestions", "created", "tool", "input"}
 _lock = threading.Lock()
 _started = False
@@ -364,6 +365,7 @@ def _client(conn) -> None:
             _pending[ident] = {"conn": conn, "session": "claude:" + str(payload.get("session_id") or ""),
                                "suggestions": suggestions, "created": time.time(),
                                "tool": payload.get("tool_name"), "input": payload.get("tool_input") or {}}
+            _pending_event.set()                 # (the watcher below sleeps until there is one to watch)
         print(f"  [agents: Claude Code asks to use {payload.get('tool_name')}]", flush=True)
         agent_watch.ingest_hook(payload)
         return                                   # held open until a click, Claude Code's own answer, or WAIT
@@ -377,7 +379,12 @@ def _watch_pending() -> None:
     while True:
         with _lock:
             waiting = bool(_pending)
-        time.sleep(0.5 if waiting else 3.0)        # no approval held: look rarely (battery)
+            if not waiting:
+                _pending_event.clear()
+        if waiting:
+            time.sleep(0.5)
+        else:
+            _pending_event.wait()                   # no approval held: no wake-up at all (it looked every 3 s)
         with _lock:
             items = list(_pending.items())
         for ident, item in items:

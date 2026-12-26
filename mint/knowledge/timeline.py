@@ -190,7 +190,10 @@ def _loop() -> None:
     pruned = 0.0
     while True:
         if time.time() - pruned > 6 * 3600:      # Mint can stay loaded for days
-            prune()
+            try:
+                prune()
+            except OSError:
+                log.debug("timeline prune failed", exc_info=True)
             pruned = time.time()
         _pause()
         if not enabled():
@@ -198,17 +201,16 @@ def _loop() -> None:
             continue
         try:
             entry = sample()
+            if entry is None:
+                continue
+            key = "idle" if entry.get("idle") else f"{entry['app']}|{entry['title']}"
+            now = time.time()
+            if key == _last["key"] and (key == "idle" or now - _last["at"] < HEARTBEAT):
+                continue
+            _write(entry)                        # (a full disk must not end the thread)
+            _last.update(key=key, at=now, url=entry.get("url", ""), title=entry.get("title", ""))
         except Exception:
             log.debug("timeline sample failed", exc_info=True)
-            continue
-        if entry is None:
-            continue
-        key = "idle" if entry.get("idle") else f"{entry['app']}|{entry['title']}"
-        now = time.time()
-        if key == _last["key"] and (key == "idle" or now - _last["at"] < HEARTBEAT):
-            continue
-        _write(entry)
-        _last.update(key=key, at=now, url=entry.get("url", ""), title=entry.get("title", ""))
 
 
 def _on_pref(key, value=None) -> None:
@@ -229,7 +231,7 @@ def prune() -> None:
     """Forget everything older than KEEP_DAYS."""
     cutoff = time.time() - KEEP_DAYS * 86400
     try:
-        lines = PATH.read_text().splitlines()
+        lines = PATH.read_text(errors="replace").splitlines()     # (a line cut inside a letter)
     except OSError:
         return
     keep = [line for line in lines if _time(line) >= cutoff]
@@ -243,7 +245,7 @@ def prune() -> None:
 def _time(line: str) -> float:
     try:
         return float(json.loads(line).get("t", 0))
-    except ValueError:
+    except (ValueError, TypeError, AttributeError):
         return 0.0
 
 
@@ -258,12 +260,10 @@ def sessions(start: float, end: float) -> list[dict]:
     """Consecutive samples of the same window joined: [{from, to, app, title, url}]."""
     rows = []
     try:
-        with PATH.open() as f:
+        with PATH.open(errors="replace") as f:
             for line in f:
-                try:
+                if _time(line):
                     rows.append(json.loads(line))
-                except ValueError:
-                    continue
     except OSError:
         return []
     out: list[dict] = []

@@ -12,6 +12,7 @@ import textwrap
 import time
 
 import pytest
+import subprocess
 
 from mint.agents import agy_plan
 
@@ -831,8 +832,9 @@ def test_a_timed_out_cli_call_leaves_nothing_of_its_group_running(monkeypatch, t
     """subprocess.run kills only the direct child on a timeout: what `agy` started stayed behind (6 Dec perf sweep)."""
     exe = tmp_path / "agy"
     pidfile = tmp_path / "grandchild.pid"
-    exe.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\nwait\n")
+    exe.write_text(f"#!/bin/sh\n[ \"$1\" = first ] && exit 0\nsleep 30 &\necho $! > {pidfile}\nwait\n")
     exe.chmod(0o755)
+    subprocess.run([str(exe), "first"], check=True)       # macOS checks a new script once, which can take over a second
     monkeypatch.setattr(agy_plan, "binary", lambda: str(exe))
     monkeypatch.setattr(agy_plan, "SUPPORT", tmp_path / "support")
     code, _ = agy_plan._cli(["usage"], timeout=1.0)

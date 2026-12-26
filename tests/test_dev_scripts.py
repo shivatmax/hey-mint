@@ -16,7 +16,7 @@ def _stubs(tmp: Path) -> dict:
     for name in ("pgrep", "open", "gh", "sleep"):
         (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
         (bin_dir / name).chmod(0o755)
-    return {**os.environ, "HOME": str(tmp / "home"), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    return {**os.environ, "HOME": str(tmp / "home"), "MINT_APP": str(tmp / "Hey Mint.app"), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
 def test_dev_install_twice_then_undo_gives_back_the_apps_own_code(tmp_path):
@@ -28,10 +28,43 @@ def test_dev_install_twice_then_undo_gives_back_the_apps_own_code(tmp_path):
     script = ROOT / "scripts/dev_install.sh"
     for _ in range(2):
         subprocess.run([str(script)], env=env, check=True, capture_output=True)
-    assert (runtime / "__init__.py").exists()                     # the checkout's code is in
+        assert (runtime / "__init__.py").exists() and (runtime / ".dev-install").exists()                     # the checkout's code is in
+        assert not (runtime / "shipped.py").exists() and not (runtime / "widgets/other").exists()             # and nothing else
+        (runtime / "widgets/other").mkdir()                       # (what another checkout has and this one doesn't)
+        (runtime / "widgets/other/__init__.py").write_text("half a feature")
     subprocess.run([str(script), "--undo"], env=env, check=True, capture_output=True)
     assert (runtime / "shipped.py").read_text() == "the app's own code"
     assert not (runtime / "__init__.py").exists()
+
+
+def test_dev_install_opens_the_app_without_the_shells_keys(tmp_path):
+    """Live (24 Dec): run by an agent, its session token and PYTHONDONTWRITEBYTECODE (10 MB more) ended up in Mint."""
+    env = {**_stubs(tmp_path), "SOME_AGENT_TOKEN": "secret", "PYTHONDONTWRITEBYTECODE": "1"}
+    (tmp_path / "bin/open").write_text(f"#!/bin/sh\nenv > '{tmp_path}/env.txt'\n")
+    (tmp_path / "home/Library/Application Support/Hey Mint/mint").mkdir(parents=True)
+    subprocess.run([str(ROOT / "scripts/dev_install.sh")], env=env, check=True, capture_output=True)
+    given = dict(line.split("=", 1) for line in (tmp_path / "env.txt").read_text().splitlines() if "=" in line)
+    assert given["HOME"] == env["HOME"] and given["USER"] and given["TMPDIR"]
+    assert "SOME_AGENT_TOKEN" not in given and "PYTHONDONTWRITEBYTECODE" not in given
+
+
+def test_dev_install_refuses_an_app_older_than_the_checkout(tmp_path):
+    """Live (22 Dec): 1.2.2 code copied into the 1.2.1 app, which then refused to start."""
+    from mint import __version__
+    env = _stubs(tmp_path)
+    runtime = tmp_path / "home/Library/Application Support/Hey Mint/mint"
+    runtime.mkdir(parents=True)
+    build = tmp_path / "Hey Mint.app/Contents/Resources/app/BUILD_ID"
+    build.parent.mkdir(parents=True)
+    script = str(ROOT / "scripts/dev_install.sh")
+    major, minor, patch = (int(n) for n in __version__.split("."))
+    build.write_text("0.9.10-abc1234\n")
+    run = subprocess.run([script], env=env, capture_output=True, text=True)
+    assert run.returncode == 1 and "refuse to start" in run.stderr and not any(runtime.iterdir())
+    for fine in (__version__, f"{major}.{minor}.{patch + 10}", f"{major + 1}.0.0"):
+        build.write_text(f"{fine}-abc1234\n")
+        subprocess.run([script], env=env, check=True, capture_output=True)
+    assert (runtime / "__init__.py").exists()
 
 
 def _release_repo(tmp_path, local="0.9.5", remote="0.9.5") -> Path:
@@ -343,3 +376,36 @@ def test_ci_annotations_a_run_that_fails_without_results_still_says_so():
     out = module.annotations("ImportError while loading conftest\nE   ImportError: boom\n", status=4)
     assert out == ["::error title=pytest::pytest exited 4 with no failed test listed; last line: E   ImportError: boom"]
     assert module.annotations("all good\n", status=0) == []
+
+
+def test_dev_install_opens_the_app_only_after_the_old_one_has_quit(tmp_path):
+    """Live (11 Dec): `open` while the old app was still quitting went to the dying app, and Mint never came back."""
+    env = _stubs(tmp_path)
+    runtime = tmp_path / "home/Library/Application Support/Hey Mint/mint"
+    runtime.mkdir(parents=True)
+    log = tmp_path / "calls.log"
+    # The old app answers pgrep for its first 5 checks (still quitting), then is gone; after `open`, the new one runs.
+    (tmp_path / "bin/pgrep").write_text(f"""#!/bin/sh
+echo pgrep >> "{log}"
+if grep -q open "{log}"; then echo 999; exit 0; fi
+n=$(grep -c pgrep "{log}")
+if [ "$n" -le 5 ]; then echo 111; exit 0; fi
+exit 1
+""")
+    (tmp_path / "bin/open").write_text(f'#!/bin/sh\necho open >> "{log}"\n')
+    (tmp_path / "bin/kill").write_text("#!/bin/sh\nexit 0\n")
+    for name in ("pgrep", "open", "kill"):
+        (tmp_path / "bin" / name).chmod(0o755)
+    done = subprocess.run([str(ROOT / "scripts/dev_install.sh")], env=env, capture_output=True, text=True)
+    calls = log.read_text().split()
+    assert done.returncode == 0 and "Restarted Hey Mint." in done.stdout
+    first_open = calls.index("open")
+    assert calls[:first_open].count("pgrep") > 5            # it waited for the old app to be gone first
+
+
+def test_dev_install_says_so_when_the_app_does_not_come_back(tmp_path):
+    env = _stubs(tmp_path)
+    (tmp_path / "home/Library/Application Support/Hey Mint/mint").mkdir(parents=True)
+    (tmp_path / "bin/pgrep").write_text("#!/bin/sh\nexit 1\n")       # nothing running, and nothing ever starts
+    done = subprocess.run([str(ROOT / "scripts/dev_install.sh")], env=env, capture_output=True, text=True)
+    assert done.returncode != 0 and "did not start" in done.stderr

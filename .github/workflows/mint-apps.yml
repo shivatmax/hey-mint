@@ -1,0 +1,62 @@
+name: Mint apps
+# Builds the apps in mint-apps/ when a reviewed change lands on main, signs them with the certificate Mint's releases have, and
+# publishes them on the release named "mint-apps" with the list Mint reads (Settings > Mint apps > Get more).
+# Only an app with a new version is built; the others keep the file they have. Without the certificate nothing is published:
+# Mint installs only what its own maker signed (mint/tools/mint_apps.py).
+on:
+  push:
+    branches: [main]
+    paths: ["mint-apps/**"]
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: mint-apps, cancel-in-progress: false}
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26            # as in ci.yml, with the same Xcode: an older Swift refuses code that passed there
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Import the signing certificate
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          [[ -n "$CERT" ]] || { echo "::error::No signing certificate: nothing to publish."; exit 1; }
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          password="$(openssl rand -hex 16)"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - name: Build what is new
+        env:
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          # The list that is out names the files people's Macs may still ask for: go on without it only when there is none.
+          old=()
+          if gh api "repos/$GH_REPO/releases/tags/mint-apps" --jq '.assets[].name' > assets.txt 2> error.txt; then
+            if grep -qx index.json assets.txt; then
+              gh release download mint-apps --pattern index.json --dir old
+              old=(--old old/index.json)
+            fi
+          elif ! grep -q "HTTP 404" error.txt; then
+            cat error.txt; echo "::error::Can't tell what is published."; exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q "$(grep '^pyobjc-framework-ApplicationServices' requirements.txt)"
+          "$RUNNER_TEMP/venv/bin/python" scripts/mint_apps.py publish "${old[@]}"
+      - name: Publish (the files first, then the list that names them)
+        run: |
+          gh release view mint-apps >/dev/null 2>&1 || gh release create mint-apps --prerelease --latest=false --title "Mint apps" \
+            --notes "The add-on apps of Hey Mint. Don't download these by hand: open Settings > Mint apps in Hey Mint and click Install."
+          if compgen -G "dist/mint-apps/*.zip" >/dev/null; then gh release upload mint-apps dist/mint-apps/*.zip --clobber; fi
+          gh release upload mint-apps dist/mint-apps/index.json --clobber

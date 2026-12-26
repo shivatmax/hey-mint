@@ -74,7 +74,7 @@ Mint, and voice recordings. Keep them out of commits.
 
 `make dev-install` copies this checkout's `mint/` over the downloaded app's runtime copy
 (`~/Library/Application Support/Hey Mint/mint`, keeping `mint.backup`) and restarts Hey Mint;
-`scripts/dev_install.sh --undo` puts the app's own code back (a second install keeps that backup). The next app update replaces it again.
+`scripts/dev_install.sh --undo` puts the app's own code back (a second install keeps that backup). It refuses when the installed app is older than the checkout, because the app would not start: update the app first. The next app update replaces it again.
 
 ### Branches and pull requests
 
@@ -93,6 +93,26 @@ Import with absolute names (`from mint.ui import motion`), like the rest of the 
 arguments dict and returns a short string: that string is what Gemini reads back, so say
 plainly what happened. Bigger families of tools get their own module in `mint/tools/` and
 are registered in `mint/tools/registry.py`. Then try it with `--tool NAME '{...}'`.
+
+**A widget for the notch.** `python scripts/widget.py new coffee "Coffee"` makes `mint/widgets/coffee` with a small one that works;
+[mint/widgets/README.md](../mint/widgets/README.md) explains the blocks and options. A widget says what is on it and Mint draws it, so
+it needs no AppKit. `widget.py show` makes a picture of every size and `widget.py check` tries them, also in `make test`. A ready board
+is a JSON file in `mint/widgets/ready/`.
+
+**Something to do with a dragged file.** A folder in `mint/drops/` with one small class: which tiles it has for these files, and what each
+does ([mint/drops/README.md](../mint/drops/README.md)). `tests/test_notch_drop.py` tries every folder there by itself.
+
+**One of Mint's own apps** (Clipboard, Dictation, Files, Meetings, Windows, Switches) has a version in `mint/core/own_apps.py`. When you
+change what people see of it, raise that version and say what is new in `news`, in plain words: Settings shows both.
+
+**A Mint app people add.** A small app that not everyone needs (or that needs much of its own) goes in `mint-apps/<id>`, not in
+`mint/`: an `app.json` and Swift sources, following [mint-apps/README.md](../mint-apps/README.md). `make try-app APP=<id>`
+builds it and puts it in the installed Mint (which has to be new enough to know added apps); `scripts/mint_apps.py check`
+says what is missing. Merging to `main` publishes it: `.github/workflows/mint-apps.yml` builds and signs the apps whose
+`version` went up and puts them on the release named `mint-apps`. Nothing else is needed, no new Mint. Checks of
+an app's own (`mint-apps/<id>/Tests`) run with `python scripts/mint_apps.py test`, also in `make test`.
+Two apps have a second, slower check with real videos, by hand:
+`tests/video_app.sh` and `tests/studio_app.sh` (both need ffmpeg).
 
 **Something on screen.** `mint/ui/`: `hud.py` and `orb.py` for the orb, `effects.py` and
 `flourishes.py` for small reactions to tool calls, `emotes.py` for expressions, `motion.py`
@@ -128,25 +148,37 @@ make test        # offline checks, in parallel (pytest-xdist), then the timing t
                  # workers = min(cores, RAM in GB / 2), at least 2 (an 8 GB Mac gets 4); `make test WORKERS=6` overrides
 make test-serial # the same, one at a time: for a failure that only shows up in parallel
 make test-all    # also the checks that use the network, AppleScript and ~/Documents/Mint (and real Vision text recognition)
-make ci          # everything CI checks, on Python 3.11, 3.12 and 3.13 (PYTHONS=3.13 for one)
+make ci          # everything CI checks, on Python 3.12, which the app ships with (PYTHONS="3.11 3.12 3.13" for all)
 ```
 
 **Before you push, run `make ci`.** It runs the same steps as GitHub's CI (licence headers, no personal or
-local-only files, ruff, the Swift builds, the tests in UTC on each Python) with no retries, so a pull request
+local-only files, ruff, the Swift builds, the tests in UTC on Python 3.12) with no retries, so a pull request
 goes up once and green. The tests run with an empty temporary home folder, like a fresh runner, so your own
 Mint files and a running Hey Mint neither change the result nor get changed (the guard against tests
-writing real files then watches that home, as on CI; `make test` watches your real folders). It lists files you have not
+writing real files watches that home). `make test` gets an empty home too (`own_home` in `tests/conftest.py`);
+its guard watches both that one and your real folders. `make test-all` keeps the real home. It lists files you have not
 added to git yet (CI won't see them). Fix what it finds, fold the fixes into your commit, then push once; please don't push
 fix after fix to an open pull request.
 
 Tests that measure time, memory or wakeups are listed in `SERIAL_FILES` in `tests/conftest.py`; they
 never run next to other workers. Tests must not depend on this Mac: its time zone, installed apps,
 tools such as ffmpeg, fonts, or your accounts and settings (CI runs on a clean macOS runner in UTC).
-Fake them in the test instead.
+Fake them in the test instead. In every test `agent_watch.installed` (Settings ▸ Your coding apps, the notch) finds
+no Claude Code or Codex, and the fn key was never set in System Settings, as on a Mac just set up (`_a_mac_just_set_up` in
+`tests/conftest.py`); a test that needs one says so. Not covered, fake these yourself: looking up a `claude` or `codex`
+command (`claude_plan.binary`, `codex.binary`, `agent_mcp.available`), and Mint started as a process of its own. For the whole run the tests' system guard (`tests/system_guard.py`, `tests/conftest.py`)
+blocks real apps and processes (osascript, `open`, the installed Hey Mint's MintRecorder...) and the meeting
+detection's readings of this Mac (who holds the microphone, browser tabs, the calendar), so a thread that outlives
+its test cannot reach them either; a hit names the thread that made it. A test that starts Google Chrome (headless,
+local pages) gives it its own profile and `--use-mock-keychain` (`system_guard.CHROME_TEST_FLAGS`), or macOS shows
+Keychain dialogs under `make ci`'s empty home. A test that starts a thread waits for it before it ends.
 
 CI runs the lint and both test passes on macOS with Python 3.11-3.13 for every pull request and every
 push to `main`, plus a quick Linux job that checks licence headers and local-only files. On CI a failed test is retried up to twice (shared runners are slow); each retry shows as a
 "flaky test" warning on the run. Fix those tests: locally `make test` never retries.
+GitHub is often short of Macs: a job that waits about 15 minutes for one is cancelled ("not acquired by Runner") and the
+run turns red without a test having run. `.github/workflows/ci-retry.yml` starts those jobs again, up to five times
+(`scripts/ci_retry_runners.py`). It leaves a run alone when a job really ran and failed, so red then means a real failure.
 Keep tests fast: wait on an event or poll instead of sleeping a fixed time, shrink a timeout with `monkeypatch` instead of waiting it out, and stop test servers with `serve_forever(0.02)` (its default poll makes `shutdown()` take 0.5 s). `pytest -m serial` imports only the serial files (`SERIAL_FILES` in `tests/conftest.py`). The checks
 are scripts in `tests/checks/` that print PASS/FAIL lines; `tests/test_checks.py` runs them
 under pytest. Add a check next to the code you changed when you can.
@@ -154,16 +186,25 @@ under pytest. Add a check next to the code you changed when you can.
 ## The guide website
 
 The illustrated guide at [hey-mint.pages.dev](https://hey-mint.pages.dev/) is plain HTML in
-`guide/`. Edit the page sources in `guide/src/*.html`, then:
+`guide/`. Edit the page sources in `guide/src/*.html` (the landing page is `guide/src/index.html`; its design rules are in
+[landing-design.md](landing-design.md)), then:
 
 ```sh
 make guide                                  # rebuilds guide/*.html, the sitemap and the search index
 python3 guide/serve.py                      # preview at http://localhost:8765
 ```
 
+The pages for people who arrive from a search (`/skydive-alternative`, `/wispr-flow-alternative`, `/granola-alternative`,
+`/notch-app`, `/mint-apps`) are in `guide/src/pages/`, in the order of `SEARCH_PAGES` in `guide/build.py`. A new file needs its
+name there; the build adds it to the sitemap and the footer. What they say about other apps comes from those apps' own
+pages, with the date it was checked: look again when you edit one.
+
 The videos are recorded from the real app: `guide/make_scenes.py` plays each scene on a blank
 desktop and records the whole screen at full resolution (the agent scene is a real agent run), and
 `guide/encode_scenes.py` cuts sharp crops out of those recordings into `guide/media/` (needs `ffmpeg`).
+Settings and the welcome window need no recording: `guide/make_settings_clips.py` and `guide/make_onboarding.py` draw the real
+windows with made-up data and never show them (under a minute each). Run them after a change to either window. The two
+clips `mint-apps` and `face-id` also play in the welcome tour (`TOUR` in `mint/ui/onboarding.py`), from the site.
 `python3 guide/serve.py` previews the site with the same clean URLs as Cloudflare.
 
 Changes to `guide/` on `main` are deployed to Cloudflare Pages by
@@ -189,12 +230,20 @@ What `packaging/build_app.sh` does:
 
 1. Downloads a standalone Python 3.12 (checksum verified) and installs `requirements.txt` into it.
 2. Copies `portaudio` into the app and relinks PyAudio to it (with `delocate`).
-3. Fetches the wake word feature models and the voice lock model (checksum verified).
-4. Trims the runtime (tests, headers, pip, unused standard library).
-5. Copies `mint/`, the models and the example configs into `Contents/Resources/app`.
+3. Fetches the wake word feature models (checksum verified), and checks that the voice lock model, which is not
+   in the app, can still be downloaded with the checksum Mint expects.
+4. Trims the runtime (tests, headers, pip, unused standard library, the `anthropic` library), strips local symbols
+   and the Intel half of universal libraries, and imports every requirement with the app's Python.
+5. Copies `mint/`, the wake word models and the example configs into `Contents/Resources/app`, then fetches the
+   Claude add-on with the app's own Python and imports it.
 6. Compiles the Swift launcher and the screen-control engine, draws the icon and writes
    `Info.plist` (with the permission prompts' wording).
-7. Signs every binary, then the engine, then the app, then makes the DMG.
+7. Signs every binary, then the engine, then the app, then makes the DMG (LZMA).
+
+**Size budget.** The build stops if the app or the DMG is over `MAX_APP_MB` / `MAX_DMG_MB` (at the top of the
+script), if `campplus.onnx` or `anthropic` is back in the app, or if compiled `.pyc` files land among the
+libraries. Something most people never use belongs in `mint/core/extras.py`, fetched when needed. To move the
+Claude add-on to a new version, change the wheel's address and sha256 there together.
 
 Build requirements: an Apple silicon Mac, `python3` 3.11+, the Xcode command line tools,
 `brew install portaudio`, and `git` (the build id comes from the current commit). The version
@@ -275,3 +324,57 @@ summary page.
 | The wake word check is skipped in `make test` | Its models are downloaded by `./install.sh`; run it once. |
 | The downloaded app won't open | Not notarized: System Settings ▸ Privacy & Security ▸ Open Anyway. |
 | Start over with a clean app | `./install.sh --remove` removes the dev app, its data and the login item. For the downloaded app, delete it and `~/Library/Application Support/Hey Mint`. |
+
+## Memory rules for code that runs in Mint Lite
+
+- A loop on your own thread that calls AppKit, Foundation or Quartz runs each pass inside `with pools.pool():`
+  (`mint.core.pools`). The main thread's run loop drains autoreleased objects; a thread has no pool and leaks them.
+  Full Mint has the same rule: `NSApp.windows()` on such a thread keeps every window it listed alive.
+- Read a pasteboard picture from its bytes (`dataForType_("public.tiff")` into `NSBitmapImageRep`), never through
+  `NSImage` + `TIFFRepresentation`: that kept ~50 MB per retina picture.
+- A window or panel you build once is released after it has been hidden for a while (see `clipboard_window.release`
+  and `dictation_live._View._release`); the next use builds it again.
+- A file a child process appends to is opened with `mint.core.logs.open_capped`.
+- No numpy: a dictation's loudness and formats go through `mint.voice.loud` (Accelerate, by ctypes). With ctypes, hand C a
+  `bytes` or a `bytearray`, not a `c_float * n`: ctypes makes a class for every new `n`, which cost 4 MB.
+- Lite replaces itself once as it starts (`lite.spare_memory`), to run with `MallocSpaceEfficient=1`: macOS's allocator then gives
+  freed pages back. It reads that only before `main()`. To see a memory problem without it, start Lite with `MINT_LITE_AGAIN=1`.
+
+
+## Setup and settings that need a reconnect
+
+- `onboarding_step` holds the page shown, saved as it changes, and `onboarding_open` whether the window was open: macOS's
+  "Quit & Reopen" never closes it. `onboarding.due()` decides at launch whether setup comes back.
+- The voice session reads its voice, words and tool list only when it connects. A setting that changes one of them
+  belongs in `RECONNECT_KEYS` (`mint/app/main.py`).
+
+## Probing the Live models
+
+`bench/live_image_probe.py` opens real Live sessions with drawn pictures (needs a Gemini key and uses its quota;
+nothing is played or recorded). `pictures` compares the ways of handing a `look` picture to the model, by text or
+with `--spoken`; `nonblocking` shows what a model does with a `NON_BLOCKING` tool. Run it again before changing how
+tool results carry pictures, or for a new voice model.
+
+Three more, run the same way (`--env-file`, `--trials`; requests are synthesised with `say` into files):
+
+- `bench/turn_end_probe.py`: time from the last word to the first sound for different end-of-speech settings, and
+  whether a pause cuts a request in two.
+- `bench/talkover_probe.py`: talks over a running tool with Mint's real prompt and tools. Is the call lost, are both
+  answered? Run it before changing `session.TALK_OVER`.
+- `bench/seeing_probe.py`: a picture sent as the user begins to speak, against the `look` tool: speed, stale pictures,
+  and what it costs questions that are not about the screen.
+
+## Measuring the screen operator
+
+`bench/operator_speed.py` measures the operator's loop offline: the real `_loop` against a pretend app, hands and
+Claude session on virtual time, so it takes seconds and repeats exactly. It prints p50/p95 per stage, time to the first
+action and to the finished job, and model calls and pictures per job. `--json out.json` saves a run, `--compare
+old.json` sets one against another, `--no-stream` turns early steps off, and `--from-log` summarises the step times in
+your own `~/Library/Logs/Mint/tools.log`. The model and app delays are settings in the file (`DELAYS`): use it to
+compare two versions of the loop, not to quote real speeds. Run it before and after changing the loop.
+
+`scripts/operator_bench.py` runs the real operator on real apps on your Mac (TextEdit, Notes, Calculator, Reminders):
+each task sets itself up, checks its own result and cleans up (everything it makes is tagged `MintBench`). Besides
+pass/fail it reports time, model turns, and whether Mint kept your front app and your pointer. `--only notes` runs a
+subset, `--only complex` the hard ones (two requests at once, a change halfway, one request across two apps), `--brain claude|gemini` forces a brain. Results also go to `~/Library/Application Support/Mint/operator-bench.jsonl`.
+It is not part of `make test` (it needs this Mac's apps and permissions).

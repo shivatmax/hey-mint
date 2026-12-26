@@ -30,13 +30,12 @@ PY_RELEASE=20260924
 PY_VERSION=3.12.14
 PY_FILE="cpython-${PY_VERSION}+${PY_RELEASE}-aarch64-apple-darwin-install_only_stripped.tar.gz"
 PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PY_RELEASE}/${PY_FILE/+/%2B}"
-# The voice lock's speaker model, pinned: our own copy first (the upstream file was replaced in Dec 2026 with a
-# different one, which broke every build here), then upstream in case it is ever put back. Same checksum either way.
-CAMPP_URLS=("https://github.com/shivatmax/hey-mint/releases/download/models-v1/campplus.onnx"
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx")
-CAMPP_SHA=aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2
 IDENTIFIER="io.github.shivatmax.heymint"
 MIN_MACOS=14.2
+# Size budget (MB of disk for the app, millions of bytes for the DMG): the build stops above it. Raise it only for
+# something users need in the app itself; rarely used things belong in mint/core/extras.py.
+MAX_APP_MB=200
+MAX_DMG_MB=62
 
 CACHE="$ROOT/build/cache"
 DIST="$ROOT/dist"
@@ -71,8 +70,12 @@ echo "Installing Mint's libraries…"
 # openWakeWord only for its two feature models (mint/voice/features.py): without its dependencies, which are
 # scipy and scikit-learn (~105 MB) for training code the app never runs. Video downloads (yt-dlp, Deno, ffmpeg,
 # ~75 MB download) aren't in requirements.txt at all: Mint fetches them the first time (mint/core/extras.py).
+# anthropic (37 MB) is an add-on too. It is installed here from the add-on's own pin, so the libraries it needs are in
+# the app at versions that fit it, and removed again below; the add-on is then fetched and tried for real.
 mkdir -p "$ROOT/build"
-grep -v -E '^[[:space:]]*openwakeword' requirements.txt > "$ROOT/build/requirements-app.txt"
+grep -v -E '^[[:space:]]*(openwakeword|anthropic)' requirements.txt > "$ROOT/build/requirements-app.txt"
+CLAUDE_SPEC=$(PYTHONPATH="$ROOT" python3 -B -c 'from mint.core import extras; print(extras.CLAUDE_SDK.specs[0])')
+echo "$CLAUDE_SPEC" >> "$ROOT/build/requirements-app.txt"
 OWW_SPEC=$(grep -E '^[[:space:]]*openwakeword' requirements.txt | sed 's/#.*//' | tr -d '[:space:]')
 "$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r "$ROOT/build/requirements-app.txt"
 "$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check --no-deps "${OWW_SPEC:-openwakeword}"
@@ -105,13 +108,18 @@ for name, sha in MODELS.items():
         os.remove(path)
         raise SystemExit(f"wake word model {name}: checksum mismatch")
 PY
-for url in "${CAMPP_URLS[@]}"; do
-  [[ -f "$CACHE/campplus.onnx" && "$(shasum -a 256 "$CACHE/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] && break
-  rm -f "$CACHE/campplus.onnx"
-  curl -fsSL -o "$CACHE/campplus.onnx" "$url" || rm -f "$CACHE/campplus.onnx"
-done
-[[ -f "$CACHE/campplus.onnx" && "$(shasum -a 256 "$CACHE/campplus.onnx" | cut -d' ' -f1)" == "$CAMPP_SHA" ]] || { echo "voice lock model checksum mismatch (every source)" >&2; exit 1; }
-cp "$CACHE/campplus.onnx" models/hey_mint.json models/hey_mint_data.npz "$RES/app/models/"
+cp models/hey_mint.json models/hey_mint_data.npz "$RES/app/models/"
+# Not the voice lock's model (campplus.onnx, 28 MB): Mint fetches it for people who use it. That it can still be had,
+# with the checksum Mint expects, is checked here with Mint's own downloader (kept in build/cache between builds).
+PYTHONPATH="$ROOT" CACHE="$CACHE" "$PY" -B - <<'PY'
+import dataclasses, os
+from mint.core import extras
+extras.fetch(dataclasses.replace(extras.VOICE_MODEL, where=os.path.join(os.environ["CACHE"], "campplus.onnx")))
+kept = os.path.join(os.environ["CACHE"], "campplus.onnx")
+if extras._sha256(__import__("pathlib").Path(kept)) != extras.VOICE_MODEL.sha256:
+    os.remove(kept)
+    raise SystemExit("the cached voice lock model has the wrong checksum (removed: build again)")
+PY
 
 # What must never come back into the app by way of a dependency (with them the app was 632 MB).
 for heavy in scipy sklearn yt_dlp imageio_ffmpeg Cryptodome curl_cffi; do
@@ -136,9 +144,29 @@ find "$SITE" -type f \( -name '*.pyi' -o -name '*.pyx' -o -name '*.pxd' -o -name
 "$PY" -m pip uninstall --quiet --yes pip >/dev/null 2>&1 || true
 find "$PYHOME" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
+rm -rf "$SITE/anthropic" "$SITE"/anthropic-*.dist-info       # the add-on: see CLAUDE_SPEC above
+
+# Smaller libraries: local symbols (only a debugger reads them; about 32 MB, a third of onnxruntime) and the Intel half
+# of pyobjc's universal libraries (this app is Apple silicon only). Exported symbols stay. Either change voids a
+# file's signature, and arm64 won't load it unsigned: signed ad hoc here, with the real identity at the end.
+echo "Stripping libraries…"
+while IFS= read -r -d '' file; do
+  kind=$(file -b "$file")
+  [[ "$kind" == *Mach-O* ]] || continue
+  if [[ "$kind" == *"universal binary"* ]]; then
+    lipo "$file" -thin arm64 -output "$file.thin"
+    chmod 755 "$file.thin"
+    mv -f "$file.thin" "$file"
+  fi
+  strip -x "$file" 2>/dev/null
+  codesign --force --sign - "$file" 2>/dev/null
+done < <(find "$PYHOME" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0)
+
 # Every library in requirements.txt must import with the app's own Python (a build once shipped without httpx and
 # web_search failed for that user). After the slimming above, so what it removed is tested too.
-PYTHONDONTWRITEBYTECODE=1 "$PY" -I "$ROOT/packaging/check_runtime.py" requirements.txt \
+# -B, not PYTHONDONTWRITEBYTECODE: -I ignores every PYTHON* variable, and the .pyc it wrote for every library
+# (32 MB, never read: sitecustomize below moves the cache) was shipped inside the app.
+"$PY" -I -B "$ROOT/packaging/check_runtime.py" requirements.txt \
   || { echo "the app's Python is missing libraries Mint needs (see above): not building the DMG" >&2; exit 1; }
 # The standard library is compiled here; the libraries (~95 MB of .pyc) are compiled on first use instead, into
 # ~/Library/Caches/Hey Mint/pycache (sitecustomize.py below) - never inside the app, whose signature covers it.
@@ -172,13 +200,13 @@ echo "Building the screen-control engine…"
 cp "$(cd launcher/engine && xcrun swift build -c release --show-bin-path)/JevDesktop" "$APP/Contents/MacOS/MintEngine"
 # Meeting notes: the call's audio and the mic as two tracks (launcher/recorder).
 echo "Building the meeting recorder…"
-xcrun swiftc -O -target "arm64-apple-macos$MIN_MACOS" launcher/recorder/*.swift -o "$APP/Contents/MacOS/MintRecorder" \
+xcrun swiftc -O -target "arm64-apple-macos$MIN_MACOS" launcher/recorder/*.swift launcher/ear/PlainMic.swift -o "$APP/Contents/MacOS/MintRecorder" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/recorder/Info.plist
 # Screen recordings: ScreenCaptureKit into an .mp4 (launcher/screenrec).
 echo "Building the screen recorder…"
 xcrun swiftc -O -target "arm64-apple-macos$MIN_MACOS" launcher/screenrec/*.swift -o "$APP/Contents/MacOS/MintScreen" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/screenrec/Info.plist
-"$PY" launcher/make_icon.py "$RES/Mint.icns" >/dev/null
+PYTHONPYCACHEPREFIX="$ROOT/build/pycache" "$PY" launcher/make_icon.py "$RES/Mint.icns" >/dev/null
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -203,7 +231,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key>
   <string>Mint listens for its wake word on this Mac, and streams your voice to Gemini only after you say it.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Mint records a call's audio only when you click Record meeting, to write its transcript and notes.</string>
+  <string>Mint records a call's audio only when you click Record meeting. With Mint Sound it changes the volume of the apps you choose; that is not recorded.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Mint controls apps such as Notes, Mail and System Events when you ask it to.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>
@@ -223,6 +251,24 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# --- what must stay out, and the add-on that replaces it ------------------------------------
+[[ ! -e "$RES/app/models/campplus.onnx" && ! -e "$SITE/anthropic" ]] \
+  || { echo "campplus.onnx or anthropic is in the app again (they are add-ons: mint/core/extras.py)" >&2; exit 1; }
+# The Claude add-on as a user gets it: fetched with this app's Python (its bundled pip), then imported.
+rm -rf "$ROOT/build/addon-check"
+PYTHONPATH="$RES/app" PYTHONDONTWRITEBYTECODE=1 MINT_EXTRAS_DIR="$ROOT/build/addon-check" \
+  "$PY" -B -c 'from mint.core import extras; extras.ensure(extras.CLAUDE_SDK); import anthropic; anthropic.Anthropic(api_key="check")' \
+  || { echo "the Claude add-on doesn't install or import with the app's Python" >&2; exit 1; }
+rm -rf "$ROOT/build/addon-check"
+find "$RES/app" -name '__pycache__' -type d -prune -exec rm -rf {} +
+# .pyc only where Python reads them from inside the app: the standard library's own folders and the few modules
+# imported before sitecustomize.
+stray=$(find "$SITE" -mindepth 2 -name '*.pyc' ! -path "$SITE/__pycache__/*" | head -3)
+[[ -z "$stray" ]] || { echo "compiled files in the libraries again (32 MB of them once): $stray" >&2; exit 1; }
+app_mb=$(( $(du -sk "$APP" | cut -f1) / 1024 ))
+echo "App: ${app_mb} MB (budget ${MAX_APP_MB})"
+(( app_mb <= MAX_APP_MB )) || { echo "the app is over its size budget: what got bigger? (du -sh \"$PYHOME\"/lib/python3.12/site-packages/*)" >&2; exit 1; }
 
 # --- signing ------------------------------------------------------------------------------
 # Every executable and library inside is signed first, then the app. With a certificate (a
@@ -272,7 +318,7 @@ else
   echo "dmgbuild failed or is missing: making a plain DMG." >&2
   rm -f "$DMG"
   ln -s /Applications "$STAGE/Applications"
-  hdiutil create -quiet -volname "Hey Mint" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+  hdiutil create -quiet -volname "Hey Mint" -srcfolder "$STAGE" -ov -format ULMO "$DMG"
 fi
 # The disk image itself is signed only when it will be notarized (Developer ID). A DMG signed by anyone else -
 # the free self-signed release certificate included - is what macOS Sequoia and later refuse to open ("Apple could
@@ -291,6 +337,9 @@ if [[ -n "${NOTARY_PROFILE:-}" && "$IDENTITY" == "Developer ID Application:"* ]]
   xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$DMG"
 fi
+dmg_mb=$(( $(stat -f %z "$DMG") / 1000000 ))
+echo "DMG: ${dmg_mb} MB (budget ${MAX_DMG_MB})"
+(( dmg_mb <= MAX_DMG_MB )) || { echo "the DMG is over its size budget" >&2; rm -f "$DMG"; exit 1; }
 (cd "$DIST" && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
 # The app in dist/ and the DMG staging copy are build outputs, not apps to open: keep them out of Launchpad and
 # Spotlight (they showed up as extra "Hey Mint"s beside the installed one, 8 Oct).

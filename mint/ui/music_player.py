@@ -438,18 +438,19 @@ class PlayerView:
 
     def update(self, info: dict | None = None) -> None:
         """Repaint from a music.now_playing()/cached() dict (None: the cached one)."""
+        from mint.core import prefs
         if info is None:
             info = _music().cached()
         self.info = dict(info or {})
         info = self.info
         playing = info.get("state") == "playing"
         sig = (info.get("app"), info.get("title"), info.get("artist"), info.get("artwork"), info.get("state"),
-               bool(info.get("running", info.get("app"))))
+               bool(info.get("running", info.get("app"))), ask := prefs.ask_word())
         if sig != self._sig:
             self._sig = sig
             title = info.get("title") or ""
             if not info.get("app"):
-                title, artist = "Nothing playing", "Say “play some music”"
+                title, artist = "Nothing playing", f"{ask.capitalize()} “play some music”"
             elif not title:
                 title, artist = f"{info.get('app')}", "Nothing playing"
             else:
@@ -741,6 +742,9 @@ class MusicPlayer:
     # every tenth of a second
     def tick(self) -> None:
         if not self.opened or self.panel is None:
+            if self.timer is not None:                      # put away: no timer until it is shown again
+                self.timer.invalidate()
+                self.timer = None
             return
         if _notch_active():
             self.hide()
@@ -834,7 +838,7 @@ class _Driver:
             _paint_compact(info)
         # No player on screen: a look every 5 s (it was twice a second all day; Dec 2026, battery). A song
         # changing kicks it at once (notch: music.on_change -> gfx.kick_soon), as does the notch opening.
-        gfx.pace(self, "timer", self.target, "tick:", 0.5 if shown or gfx.lively() else 5.0)
+        gfx.pace(self, "timer", self.target, "tick:", 0.5 if shown or gfx.lively() else gfx.STANDBY)
 
 
 _driver_instance: list = []

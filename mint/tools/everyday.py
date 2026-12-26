@@ -18,9 +18,9 @@ import time
 import urllib.parse
 
 import AppKit
+import objc
 
 from mint.tools import fastinput
-
 
 # --- helpers -----------------------------------------------------------------
 
@@ -45,6 +45,15 @@ def _automation_hint(output: str, app: str) -> str:
     return output[:200]
 
 
+def _not_changed(output: str, app: str, failed: str = "FAILED: ") -> str:
+    """What to say when a script that CHANGES something in `app` came back with an error. An app that did not
+    answer in time may have done it all the same: called a failure, it was simply done twice."""
+    if output.startswith("timed out") or "(-1712)" in output:
+        return (f"UNVERIFIED: {app} did not answer in time, so it may or may not have been done. Do NOT do it "
+                "again: look first, and tell the user.")
+    return failed + _automation_hint(output, app)
+
+
 # NSPasteboard is not thread-safe: the clipboard-history watcher reading it while a tool wrote to it
 # crashed Python (NSRangeException / segfault in _updateTypeCacheIfNeeded). Everyone who touches the
 # pasteboard holds this lock; the watcher skips a beat when it is busy.
@@ -63,6 +72,49 @@ def _not_a_copy(board) -> None:
         pass
 
 
+_borrowed: dict = {"count": None, "items": []}      # a restore still to come: the change count Mint left, what was there
+
+
+BOARD_BUDGET = 0.25        # s: an app may only now draw what it promised (Excel: pictures of the cells); words can't wait
+
+
+def _board_items(board) -> list[dict]:
+    """Every item on the clipboard with its kinds, so a picture or copied files come back too: the plain text first,
+    then the others in the app's own order (the best first) for BOARD_BUDGET seconds."""
+    text = str(AppKit.NSPasteboardTypeString)
+    began = time.monotonic()
+    with objc.autorelease_pool():
+        out = []
+        for item in board.pasteboardItems() or []:
+            kinds = {}
+            for kind in sorted((str(k) for k in item.types() or []), key=lambda k: k != text):
+                if kinds and time.monotonic() - began > BOARD_BUDGET:
+                    break
+                data = item.dataForType_(kind)
+                if data is not None:
+                    kinds[kind] = data
+            if kinds:
+                out.append(kinds)
+        return out
+
+
+PUT_BACK = "app.heymint.put-back"      # on what Mint puts back: not a new copy (Mint Drops looks for it, mint-apps/drops)
+
+
+def _put_items(board, items: list[dict]) -> None:
+    """What was on the clipboard before Mint borrowed it."""
+    board.clearContents()
+    made = []
+    for kinds in items:
+        item = AppKit.NSPasteboardItem.alloc().init()
+        for kind, data in kinds.items():
+            item.setData_forType_(data, kind)
+        made.append(item)
+    if made:
+        made[0].setData_forType_(AppKit.NSData.dataWithBytes_length_(b"1", 1), PUT_BACK)
+        board.writeObjects_(made)
+
+
 class _Clipboard:
     """Save and restore the user's clipboard around an operation that borrows it."""
 
@@ -71,15 +123,25 @@ class _Clipboard:
 
     def __enter__(self):
         BOARD_LOCK.acquire()
-        self.saved = self.board.stringForType_(AppKit.NSPasteboardTypeString)
+        # Borrowed again before the last restore: what is there now is Mint's own paste, not the user's.
+        mine = _borrowed["count"] is not None and self.board.changeCount() == _borrowed["count"]
+        self.saved = _borrowed["items"] if mine else _board_items(self.board)
+        self.found = self.board.changeCount()
         return self
 
     def __exit__(self, *exc) -> None:
+        ours, saved = self.board.changeCount(), self.saved
+        if ours == self.found:             # nothing was written: what is there may be a copy the user made just now
+            BOARD_LOCK.release()
+            return
+        _borrowed.update(count=ours, items=saved)
+
         def restore():
             with BOARD_LOCK:
-                self.board.clearContents()
-                if self.saved is not None:
-                    self.board.setString_forType_(self.saved, AppKit.NSPasteboardTypeString)
+                if self.board.changeCount() != ours:
+                    return                          # copied since (or borrowed again): leave what is there
+                _put_items(self.board, saved)
+                _borrowed.update(count=None, items=[])
                 _not_a_copy(self.board)
         _not_a_copy(self.board)            # what Mint pasted, and then the user's clip put back, are not copies
         BOARD_LOCK.release()
@@ -129,9 +191,7 @@ def type_text(text: str, press_return: bool = False, pid: int | None = None) -> 
             # testing, text meant for a Google Doc was sent to a Gmail tab that
             # had come to the front, where Return would open an email.
             return problem
-    from mint.screen import axkit
-    from mint.screen import effect
-    from mint.screen import ocr
+    from mint.screen import axkit, effect, ocr
     front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     app_pid = pid or (int(front.processIdentifier()) if front is not None else 0)
     focused = None if editor else axkit.focused_element(app_pid)
@@ -158,7 +218,11 @@ def type_text(text: str, press_return: bool = False, pid: int | None = None) -> 
         if progress in ("complete", "partial", "unverifiable"):
             route, delivery = "accessibility", "background"
         elif progress in ("unchanged", "rejected") and len(text) <= fastinput.UNICODE_MAX:
-            fastinput.type_unicode(text, pid=app_pid or None)
+            sent = fastinput.type_unicode(text, pid=app_pid or None)
+            if fastinput.why_stopped():     # the user moved on: no paste of the rest, no Return
+                return effect.Effect(effect.PARTIAL if sent else effect.REFUSED,
+                                     fastinput.stopped_words(sent, len(text), fastinput.why_stopped()),
+                                     "synthetic_events", "foreground", delivered=sent).render()
             time.sleep(0.15)
             raw = axkit.attr(focused, "AXValue")
             progress, count = effect.typed_progress(value_before, raw if isinstance(raw, str) else None, text)
@@ -1044,7 +1108,7 @@ def create_note(title: str, body: str = "", folder: str | None = None, create_fo
         f"set f to \"\"\ntry\nset f to name of container of n\nend try\n"
         f"return (id of n) & \"{_NOTE_SEP}\" & f\nend tell", timeout=20)
     if not ok:
-        return _automation_hint(out, "Notes")
+        return _not_changed(out, "Notes")
     ident, _, place = out.partition(_NOTE_SEP)
     place = place or target or ""                    # a new note's container is not always readable
     from mint.tools import undo
@@ -1105,7 +1169,7 @@ tell application "Mail"
 end tell"""
     ok, out = _osascript(script, timeout=45)
     if not ok:
-        return "FAILED: could not make the draft in Mail. " + _automation_hint(out, "Mail")
+        return _not_changed(out, "Mail", "FAILED: could not make the draft in Mail. ")
     if out == "NOACCOUNT":
         return ("FAILED: the Mail app has no email account set up, so it cannot hold a draft. Tell the user; "
                 "or draft it in their webmail instead.")

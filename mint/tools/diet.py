@@ -31,6 +31,8 @@ from pathlib import Path
 
 from google.genai import types
 
+from mint.core import recent
+
 log = logging.getLogger("mint.tools.diet")
 
 # Declared in every voice session (9 Oct: ~3k tokens with the instruction). Only what a turn needs at once: opening,
@@ -61,20 +63,21 @@ FAMILIES: dict[str, dict] = {
         "label": "chat apps",
         "tools": (),
         "words": "chat message messages telegram whatsapp slack discord signal bot botfather dm channel group "
-                 "conversation contact send reply",
+                 "conversation contact send reply text texts texting imessage post dm mom mum dad wife husband "
+                 "friend boss sister brother",
         "prompts": ("guides.CHAT_APPS",)},
     "the web: searching, reading pages, browser tabs, tasks on websites, Chrome accounts": {
         "label": "web, browser and websites",
         "tools": ("web_search", "read_url", "browser", "web_goal", "open_chrome"),
         "words": "web search google look up online internet news price weather site website page url link "
                  "browser chrome brave safari tab tabs gmail account profile form book flights find out who what "
-                 "when latest research",
+                 "when latest research browse browsing amazon youtube com org http https www html nytimes",
         "prompts": ("guides.WEB",)},
     "files and folders": {
         "label": "files",
         "tools": ("read_file", "write_file", "find_files", "file_action", "run_applescript"),
         "words": "file files folder document pdf read write save find locate move rename copy trash delete "
-                 "open reveal downloads desktop documents text markdown csv modified yesterday week applescript",
+                 "open reveal downloads desktop documents markdown csv modified yesterday week applescript",
         "prompts": ("guides.FILES", "extra_tools.FILE_CARE")},
     "screenshots and the clipboard": {
         "label": "screenshots and clipboard",
@@ -94,8 +97,10 @@ FAMILIES: dict[str, dict] = {
         "hint": "the Mac's own settings and music, not Mint's look",
         "tools": ("music", "mac", "system_action"),
         "words": "music song play pause spotify playlist artist album next skip brightness dark mode lock sleep "
-                 "mute focus do not disturb window layout half maximize split night shift wifi keep awake "
-                 "mission control settings display",
+                 "mute focus do not disturb window windows layout half third corner maximize split arrange tile "
+                 "grid columns side stack cascade night shift wifi keep awake "
+                 "mission control settings display hidden files extensions dock menu bar desktop icons widgets "
+                 "stage manager true tone natural scroll scrolling screen saver",
         "prompts": ("music", "macctl")},
     "undo and arithmetic": {
         "label": "undo, calculate",
@@ -104,10 +109,10 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("undo", "calc")},
     "memory: remembering, changing and forgetting facts, and what happened before": {
         "label": "remembering and the past",
-        "tools": ("remember", "update_memory", "forget", "recall_history"),
+        "tools": ("remember", "update_memory", "forget", "recall_history", "screen_memory"),
         "words": "remember forget memory memories know about me my name wife manager prefer changed wrong "
-                 "yesterday last week earlier before history what did we",
-        "prompts": ("guides.MEMORY", "journal")},
+                 "yesterday last week earlier before history what did we saw seen remembering",
+        "prompts": ("guides.MEMORY", "journal", "screen_memory")},
     "multi-step tasks: changing the plan, pausing, resuming": {
         "label": "changing a plan",
         "tools": ("task",),
@@ -169,11 +174,11 @@ FAMILIES: dict[str, dict] = {
         "prompts": ("tidy", "merge")},
     "meetings and Google Meet calls": {
         "label": "meetings",
-        "tools": ("meeting", "google_meet", "meeting_rules", "meeting_voices"),
+        "tools": ("meeting", "google_meet", "meeting_rules", "meeting_voices", "copilot"),
         "words": "meeting call record notes transcript zoom teams huddle facetime google meet join share screen "
                  "action items standup auto record always never rule rules recording log consent whatsapp slack "
-                 "speaker voice voices",
-        "prompts": ("meetings", "meet_call", "meeting_rules", "meeting_voices")},
+                 "speaker voice voices copilot co-pilot suggest answer question asked",
+        "prompts": ("meetings", "meet_call", "meeting_rules", "meeting_voices", "copilot")},
     "meeting notes, minutes, action items and past meetings": {
         "label": "meeting notes and action items",
         "tools": ("meeting_review", "meeting_live", "meeting_notes", "meeting_search", "note_templates"),
@@ -222,7 +227,8 @@ FAMILIES: dict[str, dict] = {
         "tools": ("ask_apps", "connector", "app_data"),
         "words": ("connector connect integration integrate service account sign in linear notion jira confluence "
                   "todoist airtable sentry canva google gmail drive docs sheets calendar slack github build "
-                  "issues tickets progress blocked backlog sprint project status workspace relearn"),
+                  "issues tickets progress blocked backlog sprint project status workspace relearn composio hubspot "
+                  "salesforce clickup"),
         "prompts": ("connector_agent", "hub")},
     "apps on this Mac (the app map)": {
         "label": "apps",
@@ -232,7 +238,7 @@ FAMILIES: dict[str, dict] = {
     "delegating to sub-agents (Astra, Luna, Sage, Cody)": {
         "label": "sub-agents",
         "tools": ("delegate_task",),
-        "words": "agent agents astra luna sage cody codex claude delegate ask give hand research build write "
+        "words": "agent agents astra luna sage cody codex claude delegate research build write "
                  "sub-agent team",
         "prompts": ("orchestrator.prompt_text", "orchestrator")},    # the roster (live) and the rules
     "orb expressions (smile, dance, wave)": {
@@ -268,8 +274,16 @@ FAMILIES: dict[str, dict] = {
         "words": "show point highlight underline circle box arrow mark where orb move up down left right "
                  "circle notch island dynamic orb mode voice deeper cheerful accent card count list tiles "
                  "screen share hide visible speak talk chat mic microphone theme color pink purple position "
-                 "language reply hindi setting preference spoken",
+                 "language reply hindi setting settings preference spoken turn enable disable see my screen while "
+                 "talk memory timeline sounds haptics captions voice lock",
         "prompts": ("guides.SETTINGS", "extra_tools.SHOWING", "extra_tools.EXPRESSIVE", "cards")},
+    "drawn cards: explaining with a hand-drawn sketch": {
+        "label": "drawn sketches",
+        "hint": "explain visually: a sketch of where to click, a small flow diagram, a checklist with progress",
+        "tools": ("draw_card",),
+        "words": "draw drawn sketch diagram flowchart flow whiteboard explain explainer illustrate visually picture "
+                 "walk through steps process how works checklist progress job card",
+        "prompts": ("drawn",)},
     "rewriting selected text": {
         "label": "rewriting text",
         "tools": ("edit_selection",),
@@ -317,21 +331,21 @@ LIVE: dict[str, str] = {
     "scroll": "Scroll the window under the pointer.",
     "media_key": "Play, pause, next or previous track (Spotify / Music told directly).",
     "set_volume": "Set the Mac's volume.",
-    "ui_act": "Click, type into or pick a control in an app's window, described in plain words; reports what "
-              "changed. One control per call.",
+    "ui_act": "Click, type into or pick a control in an app's window, in plain words; reports what changed. "
+              "One per call.",
     "click_text": "Click text you can see on screen, when ui_act can't find the control.",
     "click_at": "Last resort: click something in the latest look, named by target; x, y (0-1000) are hints.",
     "look": "See the screen: images, charts, layouts, why an action didn't work. Not routinely.",
     "read_window": "Read ALL the text in the front window exactly, off-screen parts too.",
     "get_status": "The local time and date, battery and volume.",
     "weather": "Weather now or a day ahead: temperature, high/low, sky, rain chance.",
-    "web_answer": "Look anything up in ONE call (news, scores, prices, hours, who/what/when): an answer ready to "
-                  "say, with sources. Say One moment first.",
+    "web_answer": "News, scores, prices, hours or facts you aren't sure of, in ONE call: a sourced answer. Say "
+                  "One moment first. Sums, jokes, common knowledge: just answer.",
     "recall": "Look up saved memories about the user (instant) before answering anything personal.",
-    "background_task": "Run a long job in the BACKGROUND (research, drafts, files, mail) while you keep talking. "
-                       "Not for something the user asked to see on screen now (open an app, search, click, type): "
-                       "do that yourself, step by step. Write the whole job.",
-    "plan_task": "Start a task of three or more steps: the goal and ordered steps first.",
+    "background_task": "Run a job in the BACKGROUND while you keep talking: long ones (research, drafts, files, mail) "
+                       "and ones with parts in several places. Not one or two quick things on screen now: do those "
+                       "yourself. Write the whole job, every part.",
+    "plan_task": "Start a task of 3+ steps in several apps: the goal and ordered steps first.",
     "step_done": "Mark a plan step finished (or failed) with what you checked.",
     "stop_listening": "Go back to sleep when the user is done. Say a short goodbye first.",
 }
@@ -342,8 +356,8 @@ LIVE_ARGS: dict[str, dict[str, str]] = {
                   "field": "A box to type into if not the focused one ('search box')."},
     "press_key": {"key": "return, escape, tab, space, arrows, a letter or digit."},
     "scroll": {"amount": "Steps; about 5 is one screen."},
-    "ui_act": {"action": "dismiss closes the open dialog, menu or popup.",
-               "target": "The control in plain words: 'Create project button in the dialog'.",
+    "ui_act": {"action": "show: only point, 'where is Export'. dismiss: close a popup.",
+               "target": "Plain words ('Save button'), 'numbers' (show numbers) or '2'.",
                "text": "For type: what to type.", "press_return": "For type: press Return after.",
                "app": "Optional: its app if not the front one."},
     "click_text": {"text": "The label as it appears.", "app": "Optional: its app if not the front one."},
@@ -517,60 +531,61 @@ def clip(text: str, limit: int, more: str = "") -> str:
 
 def _sources() -> dict:
     """The modules whose prompt sections the families carry (imported here so the export can move them)."""
-    from mint.tools import agentapps
-    from mint.tools import app_map
-    from mint.tools import apple_apps
-    from mint.tools import shortcuts as apple_shortcuts
-    from mint.tools import automations
-    from mint.tools import briefing
-    from mint.tools import calc
-    from mint.tools import cards
-    from mint.tools import clipboard as clip_tools
-    from mint.tools import connector_agent
-    from mint.tools import connector_maker
-    from mint.tools import convert
-    from mint.tools import file_ops
-    from mint.screen import operator as screen_operator
-    from mint.tools import hub
-    from mint.voice import dictation
-    from mint.tools import extra as extra_tools
-    from mint.core import guides
-    from mint.tools import handoff
-    from mint.tools import harness as harness_tools
-    from mint.tools import imagegen
-    from mint.knowledge import journal
-    from mint.tools import mac as macctl
-    from mint.tools import mailtriage
-    from mint.app import meet_call
-    from mint.tools import meetings
-    from mint.tools import merge
-    from mint.tools import music
-    from mint.ui import notch_agents
-    from mint.tools import notifications
-    from mint.tools import rewrite
-    from mint.tools import screenrec
-    from mint.tools import screenshots
-    from mint.tools import setup_guide
-    from mint.tools import sheets
-    from mint.tools import shortcut_maker
-    from mint.app import tasks
-    from mint.knowledge import teach
-    from mint.tools import tidy
-    from mint.tools import trackers
-    from mint.tools import translate
-    from mint.ui import tutor
-    from mint.tools import undo
-    from mint.tools import video
-    from mint.tools import video_download
-    from mint.tools import video_edit
-    from mint.tools import meeting_rules
-    from mint.tools import meeting_review
-    from mint.tools import meeting_context
-    from mint.tools import meeting_live
-    from mint.tools import meeting_templates
-    from mint.tools import meeting_window
-    from mint.tools import meeting_voices
     from mint.agents import orchestrator
+    from mint.app import meet_call, tasks
+    from mint.core import guides
+    from mint.knowledge import journal, screen_memory, teach
+    from mint.screen import operator as screen_operator
+    from mint.tools import (
+        agentapps,
+        app_map,
+        apple_apps,
+        automations,
+        briefing,
+        calc,
+        cards,
+        connector_agent,
+        connector_maker,
+        convert,
+        copilot,
+        drawn,
+        file_ops,
+        handoff,
+        hub,
+        imagegen,
+        mailtriage,
+        meeting_context,
+        meeting_live,
+        meeting_review,
+        meeting_rules,
+        meeting_templates,
+        meeting_voices,
+        meeting_window,
+        meetings,
+        merge,
+        music,
+        notifications,
+        rewrite,
+        screenrec,
+        screenshots,
+        setup_guide,
+        sheets,
+        shortcut_maker,
+        tidy,
+        trackers,
+        translate,
+        undo,
+        video,
+        video_download,
+        video_edit,
+    )
+    from mint.tools import clipboard as clip_tools
+    from mint.tools import extra as extra_tools
+    from mint.tools import harness as harness_tools
+    from mint.tools import mac as macctl
+    from mint.tools import shortcuts as apple_shortcuts
+    from mint.ui import notch_agents, tutor
+    from mint.voice import dictation
     found = dict(locals())
     return {name: module for name, module in found.items() if not name.startswith("_")}
 
@@ -604,9 +619,13 @@ def guide(family: str) -> str:
 
 
 def prompt_line() -> str:
-    labels = "; ".join(info.get("label") or family for family, info in FAMILIES.items())
-    return ("find_tools also covers: " + labels + ". A tool these instructions name that is not in your list: "
-            "use_tool with its name.")
+    # The everyday hidden tools by name, so a timer or the next meeting is one step, not find_tools and then
+    # use_tool. The rest by topic only: find_tools says what there is.
+    return ("use_tool these directly: set_timer(minutes,cancel), create_reminder(title,when), calendar_events(), "
+            "find_files(query), get_selected_text(), mac(control,value), browser(action,target), web_goal(goal), "
+            "music(action,query), ask_apps(question), draw_card(title,steps) [{say,pieces:[{type:box|arrow,id,label,"
+            "from,to}]}]. find_tools: files, mail, videos, meetings, memory, settings, apps. "
+            "Tool not in your list: use_tool.")
 
 
 def prompt_parts(parts: list[str]) -> list[str]:
@@ -960,8 +979,14 @@ def pack(groups: list[str], about: str = "", budget: int = PACK_BUDGET, again: b
     for i, family in enumerate(groups):
         info = FAMILIES[family]
         share = (budget - used) // (len(groups) - i)
+        from mint.tools import router
+        first = ("browser", "web_goal") if router.web_ask(about) else ()     # the tools that work on a page
+        if first and i == 0 and len(groups) > 1:
+            share = (budget - used) * 3 // 4                             # ...and they need the room
         spent = 0
-        title = f"\n## {info.get('label') or family}"
+        callable_ = [n for n in info["tools"] if n in _all() and not (enabled() and n in CORE)]
+        title = f"\n## {info.get('label') or family}" + (
+            f" (a group, not a tool - use_tool name: {', '.join(callable_[:6])})" if callable_ else "")
         out.append(title)
         spent += len(title)
         text = guide(family)
@@ -971,7 +996,7 @@ def pack(groups: list[str], about: str = "", budget: int = PACK_BUDGET, again: b
             spent += min(len(text), room) + 2
             _served.add(family)
         names = [n for n in info["tools"] if n in _all() and not (enabled() and n in CORE)]
-        names.sort(key=lambda n: -len(wanted & set(_words(f"{n} {_all()[n].description or ''}"))))
+        names.sort(key=lambda n: (n not in first, -len(wanted & set(_words(f"{n} {_all()[n].description or ''}")))))
         _remember(*names)
         for name in names:
             if name in _shown:
@@ -1018,6 +1043,9 @@ def find_for_request(query: str, request: str | None = None) -> str:
     if not groups:
         return find(query)
     answer = pack(groups[:4], f"{query} {request}", again=True)
+    if answer and (recent.is_followup(request) or family_of("find_files") in groups) \
+            and (note := recent.snapshot()):
+        answer += "\n\n" + note
     if answer and request:
         _kits.add(_request_key(request))
     return answer or find(query)
@@ -1092,6 +1120,13 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
         app_tool = _connected_call(inner, raw)
         if app_tool is not None:
             return app_tool
+    if inner not in known and (family := _family_named(inner)):
+        tools_of = [n for n in FAMILIES[family]["tools"] if n in known and n not in BRIDGE]
+        if len(tools_of) != 1:
+            return name, args, (f"'{inner}' is a group of tools, not a tool. Call one of them by its name: "
+                                f"{', '.join(tools_of) or 'find_tools with the job in a few words'}.")
+        log.info("use_tool %r taken for %s (its group's name)", inner, tools_of[0])
+        inner = tools_of[0]
     if inner not in known:
         near = difflib.get_close_matches(inner, list(known), n=3, cutoff=0.6)
         return name, args, (f"There is no tool called '{inner}'."
@@ -1105,7 +1140,8 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
             return name, args, _bad_json(inner, _schema_dict(known[inner]))
     required = list(getattr(known[inner].parameters, "required", None) or [])
     missing = [r for r in required if inner_args.get(r) in (None, "")]
-    if missing:
+    if missing or (len(inner_args) == 1 and
+                   not set(inner_args) <= set(getattr(known[inner].parameters, "properties", None) or {})):
         inner_args = _unnest(inner_args, required) or inner_args
         missing = [r for r in required if inner_args.get(r) in (None, "")]
     if missing:
@@ -1125,6 +1161,16 @@ def unwrap(name: str, args: dict | None) -> tuple[str, dict, str]:
         _after[inner] = f"\n[How {inner} is used, for next time: {guide(family)[:GUIDE_MAX]}]"
     _remember(inner)
     return inner, inner_args, ""
+
+
+def _family_named(text: str) -> str:
+    """The family a use_tool `name` names by its label or its full name ("drawn sketches", the toolkit's heading,
+    11 Dec live), '' when it names none."""
+    said = " ".join(text.lower().replace("_", " ").split()).strip(" .:#")
+    for family, info in FAMILIES.items():
+        if said and said in (family.lower(), str(info.get("label") or "").lower()):
+            return family
+    return ""
 
 
 READ_FIRST = {"meetings and Google Meet calls"}

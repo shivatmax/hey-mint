@@ -1,0 +1,53 @@
+<!--{"full_title": "Open-source Skydive alternative for Mac: Hey Mint", "crumb": "Skydive alternative", "field": "mint",
+"description": "Hey Mint is a free, open-source alternative to OpenAI's Skydive for the Mac. Talk to it, and it answers aloud and clicks and types in your apps. No ChatGPT plan.",
+"h1": "An open-source Skydive alternative.",
+"lead": "Hey Mint hears you, sees your screen, and clicks and types in your Mac apps. It answers out loud, the code is public, and it needs no ChatGPT plan."}-->
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>Say it, and it's done.</h2>
+      <p class="body">Say “Hey Mint” and ask. It reads the window, does the steps in the app's own window, and tells you what came out. Your mouse stays yours nearly all the time. “Use apps by itself” is off until you turn it on.</p>
+      <ul class="pg-say"><li>“Find one-way flights from Zurich to London on November 20.”</li><li>“Reply to Alex that Thursday works.”</li><li>“Where do I click to share this?”</li></ul></div>
+    {{video web-goal | The flight search, done step by step in its own browser tab.}}
+  </div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2>Hey Mint and Skydive.</h2>
+      <p class="body">The same idea, made differently: one is part of a ChatGPT plan, the other is an app whose code you can read and change.</p></div>
+    <div class="cmp"><table><caption class="vh">Hey Mint and Skydive compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">Hey Mint</th><th scope="col">Skydive</th></tr></thead><tbody>
+      <tr><th scope="row">Price</th><td class="c1">Free, with a free Gemini API key (Europe: see the questions below)</td><td>In ChatGPT Pro and Business Premium. Business Standard can try it until 2 January 2027, and so can Plus outside the EEA, UK and Switzerland</td></tr>
+      <tr><th scope="row">How much you can use it</th><td class="c1">Google's daily limits for your key</td><td>5 to 25 hours a week at default speed, by plan</td></tr>
+      <tr><th scope="row">Source code</th><td class="c1">Open, <span class="nb">GPL-3.0</span></td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Runs on</th><td class="c1">Macs with Apple silicon, macOS 14.2+</td><td>Macs with macOS 26+, and Windows</td></tr>
+      <tr><th scope="row">Where you can get it</th><td class="c1">Anywhere the Gemini API is offered</td><td>Pro: not yet in the EEA, the UK and Switzerland</td></tr>
+      <tr><th scope="row">You speak or type</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">How it answers</th><td class="c1">Out loud, and in text</td><td>Text and drawings on screen</td></tr>
+      <tr><th scope="row">Clicks and types in your apps</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Shows you where to click</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Asks before risky steps</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Wakes when you say its name</th><td class="c1">{{yes}}</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Works from your phone, over Telegram</th><td class="c1">{{yes}}</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Meeting notes and dictation</th><td class="c1">{{yes}}</td><td class="u">Not listed</td></tr>
+    </tbody></table></div>
+    <p class="src">Checked on 25 December 2026 against <a href="https://openai.com/index/meet-skydive/">OpenAI's Skydive page</a> and <a href="https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows">its help page</a>. “Not listed” means they don't mention it. Something out of date? <a href="{{repo}}/issues">Tell us</a>.</p>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Pick Hey Mint if</h2><ul><li>you don't want to pay for a ChatGPT plan</li><li>you want to read, change or build the code</li><li>you want an assistant that talks back</li><li>you'd like notes, dictation and the notch in the same app</li></ul></div>
+    <div class="pg-b"><h2>Pick Skydive if</h2><ul><li>you use Windows</li><li>you already have ChatGPT Pro or Business Premium</li><li>speed matters most: OpenAI says it works over 10 times faster than ChatGPT's computer use did before</li></ul></div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>Is there a free alternative to Skydive?<i aria-hidden="true"></i></summary><p>Hey Mint is one, for Macs with Apple silicon. The app is free and runs on a free Gemini API key from Google, which has daily limits.</p></details>
+      <details><summary>Can I use it in Europe and the UK?<i aria-hidden="true"></i></summary><p>Hey Mint itself has no regional limits. It needs a Gemini API key, and Google keeps the <a href="https://ai.google.dev/gemini-api/docs/available-regions">list of countries</a> where it gives those out. For Europe, Switzerland and the UK, its <a href="https://ai.google.dev/gemini-api/terms">terms</a> ask for the paid tier in apps offered to people there, so the free key may not be enough: read them first, and expect to turn on billing at Google.</p></details>
+      <details><summary>Can it use ChatGPT or Claude?<i aria-hidden="true"></i></summary><p>For thinking and longer jobs, yes: with the Claude or ChatGPT plan you already pay for, OpenRouter, Groq or your own Ollama. The talking always runs on Gemini Live.</p></details>
+      <details><summary>How reliable is it?<i aria-hidden="true"></i></summary><p>On our own test of 70 long tasks, the last full run passed 67. The test is in the repository, so you can run it. We haven't raced it against Skydive.</p></details>
+      <details><summary>What does it see?<i aria-hidden="true"></i></summary><p>Once you wake it, your voice goes to Google, with a picture of the screen when a request needs one. Password fields are never read. <a href="docs#safety">More about safety</a></p></details>
+    </div></div>
+</section>

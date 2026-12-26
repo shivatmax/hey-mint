@@ -1,0 +1,136 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 shivatmax and the Hey Mint contributors. The orb and the critters are trademarks: see TRADEMARKS.md. */
+/* Mint and the crew, for every page of the site: the orb's face and expressions, the critters, the gift box.
+   A page sets --face --mint --glow --caption --lilac --spring --body. */
+/* ---------- the orb (hero steps, corner Mint) ---------- */
+.orb{--ink:var(--face);--s:210px;position:relative;width:var(--s);height:var(--s);border-radius:50%;cursor:pointer;border:0;padding:0;flex:none;
+  background:radial-gradient(circle at 34% 30%,#FFFFFF 0,#C9FFF4 12%,#7FE7D6 40%,#35C3B0 72%,#1FA79B 100%);
+  box-shadow:0 0 0 calc(var(--s)*.06) rgba(46,196,182,.14),0 0 0 calc(var(--s)*.12) rgba(46,196,182,.07),
+    0 calc(var(--s)*.1) calc(var(--s)*.28) calc(var(--s)*-.1) rgba(14,143,132,.45),inset 0 calc(var(--s)*-.05) calc(var(--s)*.14) rgba(14,100,110,.25);
+  animation:breathe 4.2s ease-in-out infinite}
+.face{position:absolute;inset:0}
+.eyes{position:absolute;left:50%;top:44%;display:flex;gap:calc(var(--s)*.14);transform:translate(-50%,-50%)}
+.eye{width:calc(var(--s)*.085);height:calc(var(--s)*.13);background:var(--ink);border-radius:50%;position:relative;transition:transform .08s linear,height .15s,border-radius .15s}
+.eye::after{content:"";position:absolute;width:32%;height:22%;border-radius:50%;background:#fff;top:18%;right:16%}
+.orb.blink .eye{transform:scaleY(.12)!important}
+.mouth{position:absolute;left:50%;top:62%;width:calc(var(--s)*.16);height:calc(var(--s)*.07);transform:translateX(-50%);
+  border-bottom:calc(var(--s)*.022) solid var(--ink);border-radius:0 0 50% 50%;opacity:0;transition:all .2s}
+.cheek{position:absolute;top:57%;width:calc(var(--s)*.11);height:calc(var(--s)*.055);border-radius:50%;background:#FF8FB8;opacity:0;transition:opacity .25s}
+.cheek.l{left:18%}.cheek.r{right:18%}
+.brows{position:absolute;left:50%;top:29%;width:calc(var(--s)*.4);transform:translateX(-50%);opacity:0}
+.brows::before,.brows::after{content:"";position:absolute;width:40%;height:calc(var(--s)*.025);background:var(--ink);border-radius:4px}
+.brows::before{left:0;transform:rotate(18deg)}.brows::after{right:0;transform:rotate(-18deg)}
+.shades{position:absolute;left:50%;top:37%;width:calc(var(--s)*.52);height:calc(var(--s)*.14);transform:translate(-50%,-160%);opacity:0;
+  background:#111;border-radius:6px 6px 40% 40%;transition:transform .5s var(--spring),opacity .2s}
+.hand{position:absolute;width:calc(var(--s)*.22);height:calc(var(--s)*.22);border-radius:50%;opacity:0;
+  background:radial-gradient(circle at 35% 30%,#fff,#9BEFE2 50%,#35C3B0);box-shadow:0 2px 6px rgba(14,100,110,.3)}
+.hand.l{left:-12%;top:52%}.hand.r{right:-12%;top:52%}
+.orb .tick{position:absolute;right:-6%;top:-6%;width:calc(var(--s)*.36);height:calc(var(--s)*.36);border-radius:50%;background:#35C37A;color:#fff;
+  font:800 calc(var(--s)*.22)/calc(var(--s)*.36) var(--body);text-align:center;box-shadow:0 4px 10px -4px rgba(0,0,0,.35);animation:tick 3.6s var(--spring) infinite}
+@keyframes tick{0%,30%{transform:scale(0)}40%,90%{transform:scale(1)}100%{transform:scale(0)}}
+.orb.listen .eye{animation:look 3.6s ease-in-out infinite}
+@keyframes look{0%,100%{transform:translateX(-2px)}50%{transform:translateX(2px)}}
+.orb.think .eyes{top:38%}
+.orb.think::before{content:"";position:absolute;inset:-8%;border-radius:50%;border:2px dashed rgba(14,143,132,.35);animation:spin 3s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* expressions */
+.orb.happy .eye,.orb.e-smile .eye,.orb.e-laugh .eye,.orb.e-praise .eye,.orb.e-clap .eye,.orb.e-dance .eye,.orb.e-wave .eye{height:calc(var(--s)*.06);border-radius:50% 50% 0 0;background:none;border:calc(var(--s)*.02) solid var(--ink);border-bottom:0}
+.orb.happy .eye::after,.orb[class*=" e-"] .eye::after{display:none}
+.orb.happy .cheek,.orb.e-smile .cheek,.orb.e-laugh .cheek,.orb.e-blush .cheek,.orb.e-love .cheek,.orb.e-dance .cheek{opacity:.75}
+.orb.happy .mouth{opacity:1}
+.orb.e-blush .cheek{opacity:1;transform:scale(1.3)}
+.orb.e-smile .mouth,.orb.e-dance .mouth,.orb.e-praise .mouth,.orb.e-clap .mouth,.orb.e-wave .mouth{opacity:1}
+.orb.e-laugh .mouth{opacity:1;background:#9E2B45;height:calc(var(--s)*.1);border:0;border-radius:0 0 60% 60%}
+.orb.e-surprised .mouth{opacity:1;border:0;background:#9E2B45;width:calc(var(--s)*.08);height:calc(var(--s)*.1);border-radius:50%}
+.orb.e-surprised .eye{transform:scale(1.35)!important}
+.orb.e-cry .mouth,.orb.e-angry .mouth{opacity:1;border-bottom:0;border-top:calc(var(--s)*.022) solid var(--ink);border-radius:50% 50% 0 0;top:66%}
+.orb.e-angry .brows{opacity:1}
+.orb.e-angry{filter:hue-rotate(-150deg) saturate(1.3)}
+.orb.e-sleepy .eye{height:calc(var(--s)*.02);border-radius:4px}
+.orb.e-sleepy .eye::after{display:none}
+.orb.e-cool .shades{opacity:1;transform:translate(-50%,0)}
+.orb.e-cool .eye{opacity:0}
+.orb.e-love .eye{background:none;width:auto;height:auto;transform:none!important}
+.orb.e-love .eye::before{content:"♥";color:#FF4F7B;font-size:calc(var(--s)*.2);line-height:1}
+.orb.e-love .eye::after{display:none}
+.orb.e-dizzy .eye{background:none;width:auto;height:auto}
+.orb.e-dizzy .eye::before{content:"✕";font:900 calc(var(--s)*.14)/1 var(--body);color:var(--ink)}
+.orb.e-dizzy .eye::after{display:none}
+.orb.e-dizzy .face{animation:wobble .6s ease-in-out 4}
+.orb.e-blush{animation:shy 1.4s ease-in-out}
+.orb.e-wave .hand.r{opacity:1;animation:wave .45s ease-in-out 5 alternate;transform-origin:20% 90%}
+.orb.e-clap .hand{opacity:1}.orb.e-clap .hand.l{animation:clapl .35s ease-in-out 7 alternate}.orb.e-clap .hand.r{animation:clapr .35s ease-in-out 7 alternate}
+.orb.e-praise .hand.r{opacity:1;top:30%;right:-16%}
+.orb.e-dance{animation:dance .6s ease-in-out 6 alternate}
+.orb.e-dance .hand{opacity:1;animation:handsup .6s ease-in-out 6 alternate}
+.orb.e-laugh{animation:giggle .3s ease-in-out 6 alternate}
+.orb.e-surprised{animation:jump .5s var(--spring)}
+.orb.e-angry{animation:shake .4s ease-in-out 3}
+.particle{position:absolute;pointer-events:none;font:700 20px/1 var(--body);animation:float 1.4s ease-out forwards;z-index:3}
+.tear{position:absolute;width:calc(var(--s)*.05);height:calc(var(--s)*.08);background:#8ED0FF;border:1px solid #fff;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;animation:tear 1s ease-in forwards;pointer-events:none}
+@keyframes breathe{50%{transform:scale(1.035)}}
+@keyframes float{from{opacity:0;transform:translate(0,0) scale(.6)}20%{opacity:1}to{opacity:0;transform:translate(var(--dx,0),-90px) scale(1.2)}}
+@keyframes tear{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(40px)}}
+@keyframes wobble{25%{transform:rotate(12deg)}75%{transform:rotate(-12deg)}}
+@keyframes shy{40%{transform:scale(.88) rotate(-8deg)}}
+@keyframes wave{to{transform:rotate(-40deg)}}
+@keyframes clapl{to{transform:translateX(40%)}}@keyframes clapr{to{transform:translateX(-40%)}}
+@keyframes dance{from{transform:rotate(-9deg) translateY(0)}to{transform:rotate(9deg) translateY(-8px)}}
+@keyframes handsup{to{transform:translateY(-60%)}}
+@keyframes giggle{to{transform:translateY(-6px) scale(1.04,.96)}}
+@keyframes jump{40%{transform:translateY(-22px)}}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+@keyframes poke{0%{transform:scale(1)}30%{transform:scale(1.18,.82)}60%{transform:scale(.92,1.1)}100%{transform:scale(1)}}
+.orb.poke{animation:poke .5s var(--spring)}
+
+/* ---------- the crew and the gift box ---------- */
+.playground{position:relative;width:100%;max-width:600px;margin:0 auto;aspect-ratio:1/.9;container-type:inline-size}
+.playground .big-orb{position:absolute;left:50%;top:44%;--s:35cqw;margin:calc(var(--s) / -2) 0 0 calc(var(--s) / -2);z-index:1}
+.critter{all:unset;box-sizing:border-box;cursor:pointer;position:absolute;display:block;width:17cqw;z-index:3;
+  left:calc(var(--x) * 1% - 8.5cqw);top:calc(var(--y) * 1% - 16.5cqw);transform-origin:50% 80%;-webkit-tap-highlight-color:transparent}
+.critter.inside{visibility:hidden;pointer-events:none}
+.critter:hover{z-index:5}
+.critter-svg{display:block;width:100%;height:auto;overflow:visible}
+.critter-svg g{transform-box:view-box}
+.critter-svg .c-body{animation:cbob 3s ease-in-out infinite}
+@keyframes cbob{50%{translate:0 -.9px}}
+.critter-svg .c-eyes{transition:translate .12s linear}
+.critter-svg .c-happy,.critter-svg .c-dizzy{display:none}
+.critter-svg.happy .c-happy,.critter-svg.dizzy .c-dizzy{display:inline}
+.critter-svg.happy .c-eyes,.critter-svg.dizzy .c-eyes,.critter-svg.beaky .c-mouth{display:none}
+/* name tags sit above the head, and stay on screen at the edges */
+.c-tag{position:absolute;left:50%;bottom:78%;transform:translate(-50%,4px);white-space:nowrap;font:12.5px/1.2 var(--body);background:var(--caption);color:#F4F4F8;
+  padding:5px 10px;border-radius:10px;opacity:0;transition:opacity .2s,transform .25s var(--spring);pointer-events:none;z-index:6}
+.c-tag b{color:var(--glow);font-weight:700}
+.critter:hover .c-tag,.critter:focus-visible .c-tag{opacity:1;transform:translate(-50%,-6px)}
+.critter.edge-l .c-tag{left:8%;transform:translate(0,4px)}.critter.edge-l:hover .c-tag,.critter.edge-l:focus-visible .c-tag{transform:translate(0,-6px)}
+.critter.edge-r .c-tag{left:auto;right:8%;transform:translate(0,4px)}.critter.edge-r:hover .c-tag,.critter.edge-r:focus-visible .c-tag{transform:translate(0,-6px)}
+.critter.saying .c-tag{opacity:0}
+.c-say{position:absolute;left:50%;bottom:80%;translate:-50% -6px;white-space:nowrap;font:700 14.5px/1 var(--body);background:#fff;color:var(--face);
+  padding:7px 11px;border-radius:13px;box-shadow:0 10px 20px -12px rgba(40,50,90,.55);pointer-events:none;z-index:7;animation:cpop .3s var(--spring)}
+.critter.edge-l .c-say{left:6%;translate:0 -6px}.critter.edge-r .c-say{left:auto;right:6%;translate:0 -6px}
+.c-say::after{content:"";position:absolute;left:50%;top:100%;translate:-50% -1px;border:6px solid transparent;border-top-color:#fff}
+@keyframes cpop{from{scale:.3;opacity:0}}
+.c-float{position:absolute;bottom:70%;font:700 17px/1 var(--body);pointer-events:none;animation:float 1.4s ease-out forwards;z-index:4}
+.c-flame{position:absolute;left:78%;top:38%;font-size:clamp(16px,2vw,24px);pointer-events:none;animation:flame .75s ease-out forwards;z-index:4}
+.critter.edge-r .c-flame{left:auto;right:78%;transform:scaleX(-1)}
+@keyframes flame{from{transform:translateX(0) scale(.3);opacity:0}40%{opacity:1;transform:translateX(16px) scale(1.2)}to{opacity:0;transform:translateX(42px) scale(.6)}}
+/* the gift box, under Mint; the crew peeks out of it */
+.toybox{all:unset;box-sizing:border-box;cursor:pointer;position:absolute;left:50%;bottom:0;width:21cqw;margin-left:-10.5cqw;z-index:2;-webkit-tap-highlight-color:transparent}
+.toybox > svg{display:block;width:100%;overflow:visible;position:relative;z-index:2}
+.toybox .lid{transform-box:view-box;transform-origin:7px 25px}
+.toybox:hover > svg{animation:boxwiggle .5s ease-in-out}
+@keyframes boxwiggle{25%{rotate:-4deg}75%{rotate:4deg}}
+.peek-clip{position:absolute;left:15%;right:15%;bottom:61%;height:90%;overflow:hidden;z-index:1;pointer-events:none}
+.peeker{position:absolute;left:0;right:0;bottom:0;transform:translateY(100%)}
+.peek-svg{display:none;width:100%;height:auto;overflow:visible}
+.peek-svg.on{display:block}
+.box-hint{position:absolute;left:50%;bottom:104%;translate:-50% 0;white-space:nowrap;font:700 12px var(--mono);color:var(--face);background:#fff;padding:5px 10px;
+  border-radius:999px;box-shadow:0 8px 18px -10px rgba(40,50,90,.5);animation:hint 2.4s ease-in-out infinite;z-index:3;pointer-events:none}
+@keyframes hint{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.playground.open .box-hint{display:none}
+.box-float{position:absolute;left:50%;bottom:100%;font:800 18px/1 var(--body);pointer-events:none;animation:float 1.3s ease-out forwards;z-index:3}
+.box-spark{position:absolute;left:50%;top:30%;font:700 16px/1 var(--body);pointer-events:none;z-index:3;animation:spark .8s ease-out forwards}
+@keyframes spark{from{transform:translate(0,0) scale(.4);opacity:1}to{transform:translate(var(--dx),var(--dy)) scale(1.1);opacity:0}}
+.critter:focus-visible,.toybox:focus-visible,.chip:focus-visible,.big-orb:focus-visible{outline:3px solid var(--lilac);outline-offset:4px;border-radius:14px}

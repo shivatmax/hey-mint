@@ -289,7 +289,7 @@ class _Cancelled(Exception):
 
 
 def _fetch(url: str, part: Path, model: dict, on_change, job: dict) -> None:
-    import urllib.request                       # (the download is the only network call; Lite at rest never loads it: ~2 MB)
+    import urllib.request  # (the download is the only network call; Lite at rest never loads it: ~2 MB)
 
     have = part.stat().st_size if part.exists() else 0
     if have > model["size"]:
@@ -327,6 +327,12 @@ def _tell(on_change) -> None:
             on_change()
         except Exception:
             log.debug("download progress listener failed", exc_info=True)
+
+
+def kept(model_id: str) -> bool:
+    """Is a copy of Mint's own on this Mac, or on its way?"""
+    own = _own(entry(model_id))
+    return downloading(model_id) or own.exists() or own.with_name(own.name + ".part").exists()
 
 
 def remove(model_id: str) -> str:
@@ -481,13 +487,14 @@ def _quiet(module) -> None:
         log.debug("transcribe.cpp log callback", exc_info=True)
 
 
-def _floats(pcm):
-    import numpy as np
+def _floats(pcm) -> bytes:
+    """What the helper reads: 32-bit floats. (Bytes, a dictation, without numpy: Mint Lite keeps no 6 MB for it.)"""
     if isinstance(pcm, (bytes, bytearray, memoryview)):
-        data = bytes(pcm)
-        return np.frombuffer(data[: len(data) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
+        from mint.voice import loud
+        return loud.float_bytes(bytes(pcm))
+    import numpy as np
     array = np.asarray(pcm)
-    return array.astype(np.float32) / 32768 if array.dtype == np.int16 else array.astype(np.float32)
+    return (array.astype(np.float32) / 32768 if array.dtype == np.int16 else array.astype(np.float32)).tobytes()
 
 
 def pieces(samples, longest: float = PIECE) -> list[tuple[int, int]]:
@@ -684,6 +691,10 @@ class _Worker:
         import subprocess
         import sys
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p), PYTHONUNBUFFERED="1")
+        # The engine keeps the model wired for the graphics chip with a thread that looks 200 times a second while the
+        # helper waits. Without it: 163 wake-ups a second -> under 1, and the same 40 ms for a 4 s clip (the first one
+        # after a pause ~100 ms instead of ~70; 22 Dec 2026).
+        env.setdefault("GGML_METAL_NO_RESIDENCY", "1")
         self.proc = subprocess.Popen([sys.executable, "-m", __name__, "--worker"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         self.model_id = ""
@@ -698,7 +709,7 @@ class _Worker:
             raise TimeoutError("no helper running")
         if self.stale and not self._drain(0.5):
             raise TimeoutError("the helper is still busy with an earlier preview")
-        data = samples.astype("float32").tobytes()
+        data = bytes(samples)
         try:
             self.proc.stdin.write((json.dumps({"op": "transcribe", "args": args, "n": len(data)}) + "\n").encode())
             self.proc.stdin.write(data)
@@ -746,7 +757,7 @@ class _Worker:
                 if self.stale and not self._drain():
                     self.stop()
                     self._start()
-                data = b"" if samples is None else samples.astype("float32").tobytes()
+                data = b"" if samples is None else bytes(samples)
                 ready = False
                 try:
                     self.proc.stdin.write((json.dumps({"op": op, "args": args, "n": len(data)}) + "\n").encode())

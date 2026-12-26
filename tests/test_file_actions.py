@@ -1257,3 +1257,29 @@ def test_names_for_a_folder_with_a_dot():
     names = worker._names(Path("/tmp/nowhere/Project v1.2"), is_dir=True)
     next(names)
     assert next(names).name == "Project v1.2 2"
+
+
+def test_a_file_can_be_renamed_to_another_case(tmp_path, monkeypatch):
+    from mint.tools import harness
+    monkeypatch.setattr(harness, "_blocked", lambda path, write=False: "")
+    folder = tmp_path / "work"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("x")
+    said = harness.file_action({"action": "rename", "path": str(folder / "notes.txt"), "to": "Notes.txt"})
+    assert said.startswith("Renamed"), said
+    assert [p.name for p in folder.iterdir()] == ["Notes.txt"]
+
+
+def test_two_backups_in_one_second_are_both_kept(tmp_path, monkeypatch):
+    from mint.tools import harness
+    monkeypatch.setattr(harness, "_blocked", lambda path, write=False: "")
+    monkeypatch.setattr(harness, "BACKUPS", tmp_path / "backups")
+    monkeypatch.setattr(harness, "_would_lose", lambda *a: "")
+    monkeypatch.setattr(harness, "_remember_made", lambda p: None)
+    from mint.tools import undo
+    monkeypatch.setattr(undo, "record", lambda *a, **k: None)
+    for folder, words in (("a", "first"), ("b", "second")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "config.txt").write_text(words)
+        harness.write_file({"path": str(tmp_path / folder / "config.txt"), "content": "new", "mode": "overwrite"})
+    assert sorted(p.read_text() for p in (tmp_path / "backups").iterdir()) == ["first", "second"]

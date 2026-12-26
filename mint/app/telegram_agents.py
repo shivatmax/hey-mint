@@ -104,9 +104,8 @@ def _checks(s) -> str:
 
 
 def alert(bridge, kind: str, s) -> None:
-    from mint.tools import agent_hooks
-    from mint.tools import agent_remote
     from mint.app.telegram import keys
+    from mint.tools import agent_hooks, agent_remote
     head = f"<b>{esc(s.app_name)} · {esc(s.project)}</b>" + (f" <i>({esc(s.title)})</i>" if s.title else "")
     can_type = bool(agent_remote.route(s))
     rows = []
@@ -151,9 +150,8 @@ def alert(bridge, kind: str, s) -> None:
 
 def plan(bridge, name: str, arg: str, message: dict):
     """(toast, act, used label) for the agent buttons."""
-    from mint.tools import agent_hooks
-    from mint.tools import agent_watch
     from mint.app.telegram import _later
+    from mint.tools import agent_hooks, agent_watch
     bid, _, decision = arg.partition(":")
     item = bridge.agent_btns.get(bid)
     if not item:
@@ -212,8 +210,7 @@ def on_reply(bridge, message: dict, text: str, age: float) -> bool:
 
 
 def _send(bridge, key: str, text: str) -> None:
-    from mint.tools import agent_remote
-    from mint.tools import agent_watch
+    from mint.tools import agent_remote, agent_watch
     bridge._action("typing")
     said = agent_remote.send(key, text)
     bridge.audit("agent reply", f"{key} ({len(text)} chars)", said[:100])
@@ -228,9 +225,8 @@ def _send(bridge, key: str, text: str) -> None:
 
 def command(bridge) -> None:
     """/agents: every Claude Code and Codex session, with a 💬 to talk to each."""
-    from mint.tools import agent_remote
-    from mint.tools import agent_watch
     from mint.app.telegram import keys
+    from mint.tools import agent_remote, agent_watch
     items = agent_watch.sessions()[:8]
     if not items:
         bridge.html("🤖 No Claude Code or Codex session in the last hours.")
