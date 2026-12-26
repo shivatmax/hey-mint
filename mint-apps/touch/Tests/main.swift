@@ -14,6 +14,6 @@ strokeTests()
 clickTests()
 planTests()
 knockTests()
-MainActor.assumeIsolated { windowTests() }
+MainActor.assumeIsolated { restTests(); windowTests() }
 print("Mint Touch: \(passed) checks passed" + (failed > 0 ? ", \(failed) FAILED" : ""))
 exit(failed > 0 ? 1 : 0)

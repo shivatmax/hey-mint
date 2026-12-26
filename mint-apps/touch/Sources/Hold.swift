@@ -19,9 +19,11 @@ final class Hold {
     /// A finger is on a trackpad now.
     var touching: () -> Bool = { false }
     private static let mine: Int64 = 0x4D696E74     // on clicks given back: they are not looked at again
+    private let pretend: ((Bool) -> Void)?          // the checks: told when macOS would be, and nothing is listened to
+    init(pretend: ((Bool) -> Void)? = nil) { self.pretend = pretend }
 
     private func ready() -> Bool {
-        if tap != nil { return true }
+        if tap != nil || pretend != nil { return true }
         let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp]
         let mask = kinds.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << CGEventMask($1.rawValue) }
         tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, kind, event, me in
@@ -35,11 +37,20 @@ final class Hold {
         return true
     }
 
-    private func listen() { if let tap { CGEvent.tapEnable(tap: tap, enable: place != nil || clicks.open) } }
+    private var wanted: Bool { place != nil || clicks.open }
+    private func listen() {
+        pretend?(wanted)
+        if let tap { CGEvent.tapEnable(tap: tap, enable: wanted) }
+    }
 
     /// -> let it through
-    private func saw(_ kind: CGEventType, _ event: CGEvent) -> Bool {
-        if kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput { listen(); return true }
+    func saw(_ kind: CGEventType, _ event: CGEvent) -> Bool {
+        // macOS says this also when it was switched off here. Switching it off once more brings the next one, and so on without end:
+        // half a processor, all day. So only ever on again.
+        if kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput {
+            if wanted { listen() }
+            return true
+        }
         if event.getIntegerValueField(.eventSourceUserData) == Self.mine { return true }
         if kind == .mouseMoved {
             guard let place else { return true }

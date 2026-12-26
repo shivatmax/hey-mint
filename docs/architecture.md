@@ -553,7 +553,7 @@ second does the drop show for a text, and only when two things were copied withi
 **Mint Touch** (`mint-apps/touch`) has two senses. `Pad` gets the fingers from macOS's private MultitouchSupport, and `Strokes` decides what they do:
 a slide counts only if it begins in the strip along an edge and goes along it, with one finger, not while typing or pressing. `Hold`
 listens to macOS's events only during a slide or a tap in a corner, so that the pointer stays where it is and the tap's click can be given
-back. `Motion` reads the MacBook's motion sensor (800 readings a second, fetched from the driver's buffer 30 times a second) and only while a
+back. (macOS reports `tapDisabledByUserInput` also when the app switches its own event tap off: answer it only by switching on, or it never ends.) `Motion` reads the MacBook's motion sensor (800 readings a second, fetched from the driver's buffer 30 times a second) and only while a
 tap on the frame can do something, or its window is open to try it. `Knocks` finds taps in it, and `Ear` compares each with the ones the user taught and with
 everyday bumps: too far from all of them, or too close to call, is no tap. ("Bumps" that look like taps are left out, unless they are much more like each other: then they are a habit, and no tap.) `Pairs` waits for the second tap: the
 lid still swings from the first, so one that is clear is enough, if the other follows in the rhythm of two taps, about as hard and the same way (the swing goes the other way). A key, a click, a scroll or a finger on the trackpad at that moment
