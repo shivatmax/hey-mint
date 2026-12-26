@@ -17,6 +17,7 @@
     "Opens zip, 7z, rar, tar, gz, bz2, xz, cab and lha",
     "Leaves out what only a Mac needs, like .DS_Store"
   ],
+  "kind": "files",
   "symbol": "doc.zipper",
   "tint": "#2FA9C9",
   "author": "Hey Mint",

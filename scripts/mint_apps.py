@@ -61,6 +61,8 @@ def problems(ident: str) -> list[str]:
         found.append(f"app.json: {', '.join(FOR_LIST)} are filled in when it is published")
     if not app.features or not app.text or not app.words:
         found.append("app.json: text, features and words are needed (its page and search show them)")
+    if data.get("kind") not in tuple(mint_apps.KINDS):
+        found.append(f"app.json: kind is one of {', '.join(mint_apps.KINDS)}")
     sources = sorted(p for part in ("Sources", "Tests") for p in place.glob(f"{part}/**/*.swift"))
     if not (place / "Sources" / "main.swift").is_file():
         found.append("Sources/main.swift is missing")
@@ -174,7 +176,8 @@ def publish(old: dict) -> Path:
             continue
         before = out.get(ident)
         if before and number(before.get("version")) >= number(data["version"]):      # (higher: an old run, started again)
-            rows.append(before)
+            same = before.get("version") == data["version"]           # (its kind is only for the list: no new version needed)
+            rows.append({**before, "kind": data["kind"]} if same else before)
             continue
         bundle = build(ident)
         file = f"{ident}-{data['version']}.zip"

@@ -17,6 +17,7 @@
     "Opens apps, pages, files and shortcuts, or presses keys",
     "The pointer stays still while you slide"
   ],
+  "kind": "mac",
   "symbol": "hand.tap.fill",
   "tint": "#4C8DF0",
   "author": "Hey Mint",

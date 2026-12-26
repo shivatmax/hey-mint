@@ -18,6 +18,7 @@
     "Many videos in a row: pause, go on, stop",
     "Never writes over a file"
   ],
+  "kind": "pictures",
   "symbol": "film.stack",
   "tint": "#E0605E",
   "author": "Hey Mint",

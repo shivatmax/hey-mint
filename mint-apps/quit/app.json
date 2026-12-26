@@ -16,6 +16,7 @@
     "Music and calls go on: an app that plays sound stays",
     "You choose the apps that never quit"
   ],
+  "kind": "windows",
   "symbol": "xmark.circle",
   "tint": "#E5604D",
   "author": "Hey Mint",

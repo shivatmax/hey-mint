@@ -42,6 +42,8 @@ SIGNED_AS = "io.github.shivatmax.heymint.app."           # + the app's id
 NEEDS = {"accessibility": "Move, close and bring forward your windows", "screen": "Take pictures of your windows",
          "calendar": "Show your events and birthdays",
          "camera": "Use the camera. macOS asks for it in this app's own name, once"}
+KINDS = {"windows": "Windows & desktop", "files": "Files & clipboard", "voice": "Voice & calls", "pictures": "Pictures & video",
+         "mac": "Mac controls"}              # what an app is for: the menu above the tiles, in this order
 ONCE_USED = ("calendar",)                    # only parts of an app need it: asked for when the app says it misses it
 LOOK_AGAIN = 20.0                            # s; after a try that failed
 ITS_OWN = ("camera",)                        # the app has this permission itself, not Mint: the app says when it misses it
@@ -125,6 +127,7 @@ class App:
     sha256: str = ""
     size: int = 0
     words: str = field(default="", compare=False)
+    kind: str = ""                           # one of KINDS ("" = it doesn't say, or one that a newer Mint knows)
 
     @property
     def rows(self) -> tuple:
@@ -248,7 +251,7 @@ def parse(data, folder: Path | None = None) -> App:
                _text(data, "credits", 240, need=False), features, needs, tuple(sections), tuple(commands), widget, run, mint, macos,
                api, folder, file if isinstance(file, str) else "", sha256 if isinstance(sha256, str) else "",
                size if isinstance(size, int) and not isinstance(size, bool) else 0,
-               _text(data, "words", 240, need=False))
+               _text(data, "words", 240, need=False), data["kind"] if data.get("kind") in tuple(KINDS) else "")
 
 
 def why_not(app: App) -> str:
@@ -361,6 +364,12 @@ def look(every: float = LOOK_EVERY) -> bool:
     part.write_bytes(raw)
     os.replace(part, path)
     return fresh != before
+
+
+def kind_of(ident: str) -> str:
+    """What it says itself, else what the list says (one that was installed before apps said it)."""
+    here, listed = get(ident), catalogue().get(ident)
+    return (here.kind if here is not None else "") or (listed.kind if listed is not None else "")
 
 
 def no_answer() -> bool:

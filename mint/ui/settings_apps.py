@@ -23,6 +23,8 @@ import time
 from mint.core import hotkeys, own_apps, parts, prefs
 from mint.tools import mint_apps
 from mint.ui import settings as _sw
+from mint.ui import settings_apps_find as find
+from mint.ui.settings_apps_find import Item
 
 # (page key, what it does, in the order of the page)
 APPS = (("windows", "Halves, corners, all windows at once"), ("switches", "Dark mode, keep awake, the Dock"),
@@ -426,6 +428,10 @@ class MintAppsCard(_sw._SettingsSideItem):
     def mouseExited_(self, event):
         self.paint()
 
+    def mouseDown_(self, event):
+        find.everything(self.owner)          # (from here it is all of them; back from an app's page, what was looked for)
+        objc.super(MintAppsCard, self).mouseDown_(event)
+
 
 # --- the ones that are pinned: rows of their own under the card -----------------------------------------------------------------
 
@@ -634,59 +640,83 @@ def _tile(owner, page, n: int, key: str, title: str, symbol: str, words: str, rg
     page.doc.addSubview_(tile)
 
 
-def page(owner, page) -> None:
-    """Settings ▸ Mint apps."""
-    read(owner)
+def _tiles(owner, page, shown: list) -> None:
+    for n, item in enumerate(shown):
+        _tile(owner, page, n, item.key, *item.tile)
+    page.gap((len(shown) + 1) // 2 * (TILE_H + GAP))
+
+
+def items(owner) -> list:
+    """Every app as the page shows it: the ones here, then the ones to get."""
     titles = {key: (title, symbol) for key, title, symbol in _sw.PAGES}
-    there, ours = mint_apps.more(), own_to_get()
-    owner._label(page.doc, "Your small apps inside Mint. Open one to see what it does and set it up.", 4, page.y + 5,
-                 page.width - 108, h=18, size=12, alpha=0.65)
-    # What there is to get is below the fold: a button goes there. It is there with nothing to get too, so that people know the place.
-    owner._button(page.doc, "Get more", page.width - 90, page.y, 90, lambda: owner.select("mint_apps", anchor="get_more"))
-    page.gap(37)
-    own = [(key, words) for key, words in APPS if parts.has(key)]
-    for n, (key, words) in enumerate(own):
-        _tile(owner, page, n, key, *titles[key], words, _sw.PAGE_TINTS[key], *status(key))
-    here = list(mint_apps.installed().values())
-    for n, app in enumerate(here, len(own)):
-        fresh, on = mint_apps.update_for(app), mint_apps.is_on(app.id)
-        doing = mint_apps.working.get(app.id)
-        _tile(owner, page, n, _sw.ADDED + app.id, app.name, app.symbol, app.about, app.tint,
-              doing or ("Update" if fresh else _keys(app) if on else "Off"), on,
+    made = []
+
+    def own(key: str, words: str, here: bool, *state) -> None:
+        made.append(Item(key, titles[key][0], here, own_apps.APPS[key].kind, f"{words} {find.own_words(key)}",
+                         (*titles[key], words, _sw.PAGE_TINTS[key], *state)))
+
+    def added(app, here: bool, words: str, *state) -> None:
+        kind = getattr(app, "kind", "") or find.kind_of(_sw.ADDED + app.id)
+        made.append(Item(_sw.ADDED + app.id, app.name, here, kind, f"{app.about} {app.words}", (app.name, app.symbol, words, app.tint, *state)))
+    for key, words in APPS:
+        if parts.has(key):
+            own(key, words, True, *status(key), None)
+    for app in mint_apps.installed().values():
+        fresh, on, doing = mint_apps.update_for(app), mint_apps.is_on(app.id), mint_apps.working.get(app.id)
+        added(app, True, app.about, doing or ("Update" if fresh else _keys(app) if on else "Off"), on,
               functools.partial(get, owner, app.id) if fresh and not doing else None)
-    page.gap((len(own) + len(here) + 1) // 2 * (TILE_H + GAP))
-    page.gap(8)
-    owner._anchor(page, "get_more")
-    owner._label(page.doc, "Get more", 4, page.y, page.width - 8, h=20, size=15, bold=True)
+    for key, words in own_to_get():
+        own(key, words, False, "Install", False, functools.partial(put_in, owner, key))
+    for app in mint_apps.more():
+        why, doing, failed = mint_apps.why_not(app), mint_apps.working.get(app.id), mint_apps.errors.get(app.id)
+        added(app, False, f"Couldn't install: {failed}" if failed and not doing else app.about, doing or why or "Install", False,
+              None if doing or why else functools.partial(get, owner, app.id))
+    return made
+
+
+def page(owner, page) -> None:
+    """Settings ▸ Mint apps, below its bar (settings_apps_find.py)."""
+    read(owner)
+    state, every = find.shown(owner), items(owner)
     owner._apps_said = nothing_to_get()
-    owner._label(page.doc, "Free, and checked before they show here. What you don't install never runs." if there or ours
-                 else owner._apps_said, 4, page.y + 21, page.width - 8, h=18, size=12, alpha=0.65)
-    page.gap(50)
-    if there or ours:
-        for n, (key, words) in enumerate(ours):
-            _tile(owner, page, n, key, *titles[key], words, _sw.PAGE_TINTS[key], "Install", False, functools.partial(put_in, owner, key))
-        for n, app in enumerate(there, len(ours)):
-            why, doing = mint_apps.why_not(app), mint_apps.working.get(app.id)
-            failed = mint_apps.errors.get(app.id)
-            _tile(owner, page, n, _sw.ADDED + app.id, app.name, app.symbol,
-                  f"Couldn't install: {failed}" if failed and not doing else app.about, app.tint, doing or why or "Install", False,
-                  None if doing or why else functools.partial(get, owner, app.id))
-        page.gap((len(there) + len(ours) + 1) // 2 * (TILE_H + GAP))
-    owner._anchor(page, "apps_auto")
-    page.section()
-    owner._row_switch(page, mint_apps.AUTO, "Update apps automatically",
-                      "New versions go in while you're away from the Mac. Each app's page has a switch of its own too.") \
-        .setAccessibilityLabel_("Update apps automatically")
-    page.end()
+    for key in WATCHED:                      # a change elsewhere (by voice, in the menu) shows here
+        owner._drawn[key] = prefs.get(key)
+    _look(owner)
+    if state.asked:                          # what fits, in one list
+        fits = find.found(every, state)
+        owner._apps_first = fits[0].key if fits and state.query.strip() else ""
+        _tiles(owner, page, fits) if fits else find.nothing(owner, page, every)
+        return
+    owner._apps_first = ""
+    ours, there = [item for item in every if item.here], [item for item in every if not item.here]
+    if state.view != "more":
+        _tiles(owner, page, ours) if ours or state.view == "all" else find.nothing(owner, page, every)
+        page.gap(8)
+    if state.view != "here":
+        owner._anchor(page, "get_more")
+        top = 0
+        if state.view == "all":
+            owner._label(page.doc, "Get more", 4, page.y, page.width - 8, h=20, size=15, bold=True)
+            top = 21
+        owner._label(page.doc, "Free, and checked before they show here. What you don't install never runs." if there
+                     else owner._apps_said, 4, page.y + top, page.width - 8, h=18, size=12, alpha=0.65)
+        page.gap(top + 29)
+        _tiles(owner, page, there)
+    if state.view != "more":
+        owner._anchor(page, "apps_auto")
+        page.section()
+        owner._row_switch(page, mint_apps.AUTO, "Update apps automatically",
+                          "New versions go in while you're away from the Mac. Each app's page has a switch of its own too.") \
+            .setAccessibilityLabel_("Update apps automatically")
+        page.end()
+    if state.view == "here":
+        return
     owner._anchor(page, "make_own")
     page.section()
     owner._row_buttons(page, "Make your own", [("Open the guide", 120, lambda: _sw._open(GUIDE))],
                        hint="A Mint app is a small folder on GitHub. The guide starts with one you can build in five minutes.",
                        icon=_sw._symbol_icon("hammer.fill", MINT))
     page.end()
-    for key in WATCHED:                      # a change elsewhere (by voice, in the menu) shows here
-        owner._drawn[key] = prefs.get(key)
-    _look(owner)
 
 
 # --- Mint's own: installed, removed, and their versions (core/parts.py, core/own_apps.py) ----------------------------------------------------------------

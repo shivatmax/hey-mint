@@ -17,6 +17,7 @@
     "Notes, lists and habits, written right on the desktop",
     "Your next events and birthdays, if you allow the calendar"
   ],
+  "kind": "windows",
   "symbol": "square.grid.2x2.fill",
   "tint": "#2FA37C",
   "author": "Hey Mint",

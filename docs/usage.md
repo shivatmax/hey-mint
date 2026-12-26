@@ -756,7 +756,12 @@ click it to open the chat.
 | "stop screen recording" | `screen_record action=stop` (also stops by itself after two hours) |
 
 - **Mint apps have their own card** at the top of the Settings sidebar: the icons of the ones on your Mac, and how many more
-  you can add. **Get more** on its page goes to those; **Make your own** opens the guide for building one.
+  you can add. **Get more** on its page shows those; **Make your own** opens the guide for building one.
+- **Find an app among many:** the Mint apps page has a search field at the top. Type its name or what it is for ("zip", "volume",
+  "screenshot") and only what fits is left, the best first; Return opens the first one. **All | On your Mac | Get more** shows only the
+  ones you have, or only the ones you can add, and the menu beside it only one kind: Windows & desktop, Files & clipboard, Voice &
+  calls, Pictures & video, or Mac controls. It stays that way while you look at an app and come back; click the Mint apps card in the
+  sidebar to see all of them again.
 - **Pin an app** (the **Pin** button at the top of its page, or the pin on its tile): it gets a row of its own in the Settings sidebar,
   under the pages, and opens with one click. Works for Dictation, Meetings and every other app on your Mac; Pinned takes it out.
 - **Mint Windows and Mint Switches are optional:** Settings ▸ Mint apps ▸ Get more ▸ **Install** (or say "install Mint Windows"),
