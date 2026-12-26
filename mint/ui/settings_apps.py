@@ -364,9 +364,21 @@ def _touch(scene: Scene, rgb) -> None:
     scene.add((98, 47, 14, 18), WHITE, 7, to=(98, 15, 14, 50))
 
 
+def _clean(scene: Scene, rgb) -> None:
+    """A disk that is nearly full: bubbles rise out of it with what it can do without, and the bar gets short."""
+    disk = scene.add((22, 42, 76, 24), WHITE, 7)
+    scene.add((8, 9, 46, 6), _ink(rgb, 0.18), 3, parent=disk)
+    scene.add((8, 9, 42, 6), _ink(rgb, 0.95), 3, to=(8, 9, 14, 6), parent=disk)
+    scene.add((63, 9.5, 5, 5), _ink(rgb, 0.35), 2.5, to_fill=_ink(rgb, 0.95), parent=disk)
+    for x, y, d, up in ((34, 40, 5, (28, 20, 13, 13)), (52, 42, 6, (49, 6, 20, 20)), (72, 41, 4, (78, 22, 11, 11)), (62, 43, 3, (70, 9, 7, 7))):
+        ball = scene.add((x, y, d, d), (1, 1, 1, 0), 10, to=up, to_fill=(1, 1, 1, 0.34))
+        scene.add((d * 0.2, d * 0.2, 1, 1), (1, 1, 1, 0), 4, to=(up[2] * 0.22, up[3] * 0.2, up[2] * 0.24, up[3] * 0.2), to_fill=(1, 1, 1, 0.95), parent=ball)
+
+
 ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.ADDED + "quit": _quit,
                 _sw.ADDED + "compress": _compress, _sw.ADDED + "video": _video, _sw.ADDED + "drops": _drops,
-                _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch}                    # (one without gets its symbol)
+                _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch,
+                _sw.ADDED + "clean": _clean}                    # (one without gets its symbol)
 
 
 # --- the card in the sidebar -------------------------------------------------------------------------------------------------

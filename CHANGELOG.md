@@ -6,6 +6,12 @@
   or a damaged copy could leave you with none. It now copies and checks the new one first, then swaps them.
 - **One name: Hey Mint.** The project lives at github.com/shivatmax/hey-mint, and the README, the website's front and comparison pages and the
   headings of the docs say "Hey Mint" in full. So do the names of the releases. Old github.com/shivatmax/heymint links and the updater in installed copies keep working.
+- **Mint Clean: a new add-on that frees up storage and memory** (Settings ▸ Mint apps ▸ Get more). It finds caches, logs, old installers and
+  developer downloads; shows what fills the disk, your biggest files and files that are there twice; uninstalls apps with everything they kept,
+  also what long gone apps left behind; and offers to quit apps that hold memory while you don't use them. You see everything first, it goes to
+  the Trash, and one click puts it back, also days later. <kbd>⌃⌥L</kbd> cleans up quickly, <kbd>⌃⌥M</kbd> frees memory. Five colour themes, dark or light.
+- **A notch widget for it: Room on your Mac.** How much storage is free and how much memory is in use, with a button for each. It is in Customize notch when Mint
+  Clean is installed.
 - **Mint Touch 1.0.2: two taps on the frame of the screen are recognised.** A tap in everyday use differs a little from the ones in the lesson, and the
   lid still swings when the second one comes; both made it miss nearly every double tap. A tap on the frame in the last part of the
   lesson no longer spoils it either. What you taught it stays: no need to teach it again.

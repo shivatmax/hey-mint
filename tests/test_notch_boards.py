@@ -743,3 +743,20 @@ def test_the_timer_that_ran_out_while_the_mac_slept(monkeypatch, press):
     getattr(clock, press)(25, 5)
     state = clock.now(25, 5)
     assert told == ["Well done. Time for a break."] and state["rest"] and not state["running"] and state["left"] == 300
+
+
+def test_mint_cleans_widget_is_only_there_with_mint_clean_and_its_buttons_reach_it(monkeypatch):
+    from mint.tools import mint_apps
+    from mint.widgets import clean
+    asked = []
+    monkeypatch.setattr(mint_apps, "get", lambda ident: None)
+    assert not clean.WIDGET.available()
+    monkeypatch.setattr(mint_apps, "get", lambda ident: ident == "clean" or None)
+    assert clean.WIDGET.available()
+    monkeypatch.setattr(mint_apps, "control", lambda action, words: asked.append((action, words)) or "FAILED: it is off.")
+    assert clean.WIDGET.do("quick", None, {}) and asked == [("quick", "Mint Clean")]
+    commands = {one["key"] for one in json.loads((Path(__file__).parents[1] / "mint-apps/clean/app.json").read_text())["commands"]}
+    assert {"quick", "free"} <= commands
+    free, whole = clean.room()
+    assert 0 <= free <= whole
+    assert [clean.size(count) for count in (236_732_542_560, 8.44e9, 999.6e6, 1.5e12)] == ["237 GB", "8.4 GB", "1.0 GB", "1.5 TB"]

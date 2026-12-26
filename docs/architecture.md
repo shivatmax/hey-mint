@@ -560,6 +560,25 @@ lid still swings from the first, so one that is clear is enough, if the other fo
 rules it out. `Strokes`, `Knocks` and `Ear` know no Mac, so `Tests/` plays them fingers and a simulated MacBook. What was taught is
 in `taps.json` in the app's own folder, as summed-up movements, not sound; what each place does is in `plan.json`.
 
+**Mint Clean** (`mint-apps/clean`) is two processes of one program. `Keeper` is always there and does next to nothing (10 MB, 0 % CPU): it
+remembers which app was in front when, watches the Applications folders for an app that is thrown away, and lets macOS ask it about once an hour
+whether the disk is nearly full. For anything that shows, it starts the program again with `--window` (`Studio`), over the same JSON lines
+Mint uses, and that half ends with its window, so its memory goes back. The two agree on the end: the window half says how many commands it
+heard, and the keeper lets it go only if that is all it sent.
+
+What may be removed is decided in one place, `Rules.why(path)`, asked again for each thing right before it goes: a list of what is closed
+(keychains, mail, messages, photo libraries, iCloud, `~/.ssh`, macOS's own, Mint's own), the real path behind links, and never a whole shelf such
+as `~/Documents` or `~/Library/Caches`. `Rules.hides` then looks into a folder: with a photo library or an editor's history in it, it stays. `Bin` moves things to the Trash and writes a receipt with each one's place and file number, so
+"Put it back" works later (`Bin.open` is the list on the page "Put back"), and "Free the space now" deletes only what Mint Clean put there itself, never the rest of the Trash. A receipt is kept for as long as something of it is in the Trash; what can't be written down isn't moved. Only caches
+and logs can be deleted at once, if the user chose that. What belongs to the administrator goes through Finder, which asks for the
+password; Mint never sees it. An app goes first and its files after it (`Load.after`), so that one that stays keeps its data. `Apps.traces` gives an app only files with its whole identifier or its exact name, never a part of a
+name. `Walk` measures the disk several folders at a time and downloads nothing from iCloud. `Twins` compares files byte for byte (by their hash), and once more
+right before a copy goes. There is no "purge memory" button: macOS gives idle memory away by itself, and emptying it only makes the Mac
+slower. What helps is quitting apps nobody uses, politely, so that they can ask about unsaved work.
+
+Without Full Disk Access, macOS would ask one question for each app's private folder. `Disk.shut` leaves those out until the user switched it on, and the window says so.
+`Tests/` works in a made-up home folder with a Trash of its own; `CLEAN_PICTURES=folder` draws every page in every theme into a folder.
+
 **Mint Face ID** (`mint-apps/face`) is two programs in one file. The one Mint Lite starts (`FaceID`) keeps the password and types it, and never
 sees a picture; for each look it starts itself again as "the eye" (`Eye.swift`), which has the camera and the networks, never the password,
 answers yes or no as a line of JSON, and ends. So nothing of the camera or the networks is in memory between two looks, and macOS asks for
