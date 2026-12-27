@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Preview the guide locally with Cloudflare's clean URLs (/docs -> docs.html) and _redirects.
+"""Preview the guide locally with Cloudflare's clean URLs (/docs -> docs.html), _redirects and 404.html.
 Run: python3 guide/serve.py [port]"""
 import http.server
 import sys
@@ -28,6 +28,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path != "/" and "." not in path.rsplit("/", 1)[-1] and (HERE / (path.lstrip("/") + ".html")).exists():
             self.path = path + ".html"
         super().do_GET()
+
+    def send_error(self, code, message=None, explain=None):
+        page = HERE / "404.html"
+        if code != 404 or not page.exists():
+            return super().send_error(code, message, explain)
+        body = page.read_bytes()
+        self.send_response(404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
 
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765

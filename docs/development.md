@@ -205,7 +205,8 @@ desktop and records the whole screen at full resolution (the agent scene is a re
 Settings and the welcome window need no recording: `guide/make_settings_clips.py` and `guide/make_onboarding.py` draw the real
 windows with made-up data and never show them (under a minute each). Run them after a change to either window. The two
 clips `mint-apps` and `face-id` also play in the welcome tour (`TOUR` in `mint/ui/onboarding.py`), from the site.
-`python3 guide/serve.py` previews the site with the same clean URLs as Cloudflare.
+`python3 guide/serve.py` previews the site with the same clean URLs as Cloudflare, and the same page for a wrong address
+(`guide/404.html`, written by `guide/build.py`). What a search result calls each docs page is in `DOC_TITLES` there.
 
 Changes to `guide/` on `main` are deployed to Cloudflare Pages by
 `.github/workflows/cloudflare.yml` when the repository has the `CLOUDFLARE_API_TOKEN` and
