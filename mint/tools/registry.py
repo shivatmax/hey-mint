@@ -415,7 +415,8 @@ def _times(args: dict):
 
 _SYNC = {
     "open_app": lambda a: macos.open_app(a["name"]),
-    "open_url": lambda a: page_check.doubt(a["url"]) or macos.open_url(a["url"], a.get("browser", "")),
+    "open_url": lambda a: page_check.doubt(a["url"]) or page_check.opened(a["url"],
+                                                                                macos.open_url(a["url"], a.get("browser", ""))),
     "open_folder": lambda a: macos.open_folder(a["name"]),
     "scroll": lambda a: fastinput.scroll(a.get("direction", "down"), a.get("amount", 3)),
     "press_key": lambda a: __import__("mint.tools.harness", fromlist=["harness"]).key_refusal(str(a["key"]), a.get("modifiers")) or \
@@ -527,7 +528,12 @@ async def _routine_step(tool: str, step: dict) -> str:
     from mint.core import guard
 
     async def run() -> str:
-        return (await dispatch(tool, step))[0]
+        from mint.tools import harness
+        mark = harness.scripted.set(True)
+        try:
+            return (await dispatch(tool, step))[0]
+        finally:
+            harness.scripted.reset(mark)
     named = str(step.get("target") or step.get("text") or "") if tool in ("ui_act", "click_text", "click_at") else \
         re.split(r"\s*>\s*", str(step.get("path") or ""))[-1] if tool == "menu" else ""
     with guard.said_yes(named):
@@ -1073,8 +1079,26 @@ async def dispatch(name: str, args: dict) -> tuple[str, dict | None]:  # noqa: F
             return unusable, None
         if name in tool_diet.BRIDGE:
             return f"use_tool runs a tool; call {name} directly.", None
+    from mint.screen import browser_history
+    given = args
+    if name in _WRITES:
+        args = browser_history.real_in(args)
+        if name not in _FOR_MINT and browser_history.names_a_part({k: v for k, v in args.items() if k not in ("url", "target")}):
+            return f"FAILED: {browser_history.ONLY_A_PART}", None
+    if name in _OPENS:
+        args = args | {k: browser_history.real(v) for k, v in args.items() if k in ("url", "target") and isinstance(v, str)}
     result, image = await _dispatch_before_diet(name, args)
+    if args != given and isinstance(result, str):
+        result = browser_history.hidden_again(result)
     return tool_diet.fit(name, result), image
+
+
+# What writes or sends the user's words: a link in them is the real one. (Not what asks a model or searches the web.)
+_WRITES = {"type_text", "ui_act", "browser", "compose_email", "create_note", "notes", "create_reminder", "reminders_manage",
+           "create_event", "data_to_sheet", "calendar_manage", "create_pdf", "write_file", "clipboard", "notifications", "show_on_screen", "show_card",
+           "notify", "iwork", "edit_spreadsheet", "safari", "app_data", "apps", "run_applescript", "shortcut", "download_video", "task"}
+_FOR_MINT = {"show_on_screen", "show_card", "notify", "notifications", "task", "download_video", "shortcut"}      # stays with the user
+_OPENS = {"open_url", "open_chrome", "browser", "read_url", "web_goal"}       # an address from the user's history opens as the real one
 
 
 # --- Parallel work: background jobs (background.py) -----------------------------------
@@ -1108,8 +1132,26 @@ def tools() -> list[types.Tool]:  # noqa: F811
 
 
 def _web_goal(args: dict) -> str:
-    from mint.tools import webgoal
-    return webgoal.run_tool(args)
+    from mint.app import live
+    from mint.core import jev
+    from mint.screen import browser_history, operator
+    from mint.tools import harness, webgoal
+    if live.turn() and not args.get("resume") and str(args.get("goal") or "").strip() and not harness.scripted.get() \
+            and str(args.get("mode") or "") != "headless" and operator.enabled() and not jev.available():
+        # Without its own fast model the web engine thinks for half a minute a step (27 Dec: 70 s, nothing done); the
+        # screen operator does the same goal at a second or two a step.
+        url = browser_history.hidden_again(str(args.get("url") or "").strip())      # (the operator's goto turns it back)
+        details = webgoal._clean(args.get("details")).strip()
+        more = f" ({details})" if details else ""
+        if str(args.get("tab") or "").lower() == "current":
+            more += " (in the tab that is open now)"
+        return operator._tool({"goal": f"{args['goal']}{more}" + (f" (on {url})" if url else "")})
+    if not args.get("url"):                       # (it would start at Google, where a stand-in means nothing)
+        words = f"{args.get('goal') or ''} {args.get('details') or ''}"
+        if browser_history.names_an_address(words) and not args.get("resume") and str(args.get("tab") or "").lower() != "current":
+            return ("NOT STARTED: say where to start, in url=. If the address in the goal is to be opened: that address, exactly as it is "
+                    "written. If it is only to be written or sent somewhere: the site to do that on.")
+    return browser_history.hidden_again(webgoal.run_tool(args))
 
 
 _SYNC["web_goal"] = _web_goal

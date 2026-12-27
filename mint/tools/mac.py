@@ -118,7 +118,71 @@ def awake_left() -> float | None:
     return float(now["minutes"]) if now["state"] == "on" else None
 
 
+# Restarting Mint (an update, a crash, "Restart Mint") ended keep-awake without a word, while the conversation, which does
+# come back, still said it was on: asked again, the model answered "I just did that" (27 Dec, live). It is written down, and
+# taken up again by the next Mint - until its time is up, it is switched off, the user quits Mint, or the Mac restarts.
+def _kept():
+    from mint.core import prefs
+    return prefs.PATH.with_name("keep-awake.json")
+
+
+def _this_start() -> str:
+    """Which start of the Mac this is."""
+    try:
+        return subprocess.run(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def forget_awake() -> None:
+    """The next Mint does not take keep-awake up again."""
+    try:
+        _kept().unlink(missing_ok=True)
+    except OSError as error:
+        log.warning("keep awake: could not forget it: %s", error)
+
+
+RESTART_WITHIN = 180.0          # s: a Mint told to end from outside (an install, the menu bar's Quit) that is back by then restarted
+
+
+def awake_ends() -> None:
+    """This Mint is told to end from outside, which may be a restart or the user quitting it: note when."""
+    import json
+    try:
+        kept = json.loads(_kept().read_text())
+        _kept().write_text(json.dumps(kept | {"ended": time.time()}))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError):
+        forget_awake()
+
+
+def awake_again() -> str:
+    """At start: keep-awake as the Mint before this one left it, or ""."""
+    import json
+    if _awake()["state"] == "on":
+        return ""
+    try:
+        kept = json.loads(_kept().read_text())
+        until, start, ended = float(kept["until"]), str(kept["start"]), float(kept.get("ended") or 0)
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        forget_awake()
+        return ""
+    if ended and not 0 <= time.time() - ended <= RESTART_WITHIN:
+        forget_awake()
+        return ""
+    left = (until - time.time()) / 60 if until else 0.0
+    if not start or start != _this_start() or (until and left <= 0):
+        forget_awake()
+        return ""
+    return _keep_awake("on", left)
+
+
 def _keep_awake(state: str = "on", minutes: float = 0) -> str:
+    import json
     proc = _caffeinate["proc"]
     running = proc is not None and proc.poll() is None
     state = str(state or "on").lower()
@@ -126,6 +190,7 @@ def _keep_awake(state: str = "on", minutes: float = 0) -> str:
         if running:
             proc.terminate()
         _caffeinate["proc"] = None
+        forget_awake()
         return "The Mac can sleep normally again." if running else "It was not being kept awake."
     if state == "status":
         if not running:
@@ -143,7 +208,11 @@ def _keep_awake(state: str = "on", minutes: float = 0) -> str:
         _caffeinate["until"] = 0.0
     _caffeinate["proc"] = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL)
-    return ("Keeping the Mac and its display awake" + (f" for {minutes:g} min." if minutes else
+    try:
+        _kept().write_text(json.dumps({"until": _caffeinate["until"], "start": _this_start()}))
+    except OSError as error:                   # it works all the same, it just ends with this Mint
+        log.warning("keep awake: could not write it down: %s", error)
+    return ("Keeping the Mac and its display awake" + (f" for {round(float(minutes), 1):g} min." if minutes else
             " until you say it can sleep (or Mint quits)."))
 
 
@@ -526,7 +595,7 @@ def tool(args: dict) -> str:
     try:
         if control == "brightness":
             return brightness(value)
-        if control == "keep_awake":
+        if control in ("keep_awake", "keepawake", "awake", "caffeinate"):
             return keep_awake(value or "on", float(args.get("minutes") or 0))
         if control == "focus":
             return focus(value or "on")

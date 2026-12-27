@@ -940,3 +940,41 @@ def _no_yes_left_from_another_test(monkeypatch):
     """A yes to "may I bring it to the front?" holds for a while: never from one test into the next."""
     from mint.screen import operator
     monkeypatch.setattr(operator, "_space_ok", [-1e9])
+
+
+@pytest.fixture(autouse=True)
+def _no_real_browser_history(monkeypatch):
+    """No test reads this Mac's browser history or asks a real site whether it answers: every site does, and there is
+    no history to look in. (test_browser_history.py keeps the real functions and hands them a fake browser.)"""
+    from mint.screen import browser_history, browser_page
+
+    def none(*_a, **_k):
+        raise browser_page.Unavailable("no browser in a test")
+    browser_history._let.clear()
+    browser_history._answered.clear()
+    monkeypatch.setattr(browser_history, "search", none)
+    monkeypatch.setattr(browser_history, "_connects", lambda url: True)
+    monkeypatch.setattr(browser_history, "_online", lambda: True)
+    monkeypatch.setattr(browser_history, "silent", lambda pid: "")
+    from mint.tools import page_check
+    monkeypatch.setattr(page_check, "_loaded", lambda *a: False)
+    monkeypatch.setattr(browser_page, "_has_window", lambda app: True)
+    monkeypatch.setattr(browser_page, "_within_reach", lambda app: True)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_live_model_for_jobs(monkeypatch):
+    """A job's step also asks a Gemini Live model when the ordinary ones queue (live_chat.py): never a real one in a test.
+    (test_live_chat.py keeps the real chat() and hands it a fake session.)"""
+    from mint.agents import live_chat
+
+    def none(*_a, **_k):
+        raise live_chat.NoAnswer("no Live model in a test")
+    monkeypatch.setattr(live_chat, "chat", none)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_said_before(monkeypatch):
+    """What the "user" said in an earlier test is not this test's request."""
+    from mint.app import live
+    monkeypatch.setattr(live, "_text", "")

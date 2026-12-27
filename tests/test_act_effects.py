@@ -1216,3 +1216,21 @@ def test_stop_during_a_real_click_never_leaves_the_button_down(monkeypatch, unst
     ground.mouse_click(10, 10, spark=False)
     down, up = ground.Quartz.kCGEventLeftMouseDown, ground.Quartz.kCGEventLeftMouseUp
     assert kinds.count(down) == kinds.count(up) == 1
+
+
+def test_typing_over_selected_words_is_seen_as_done(quick):
+    """It landed, read as "nothing was typed" (the text got shorter, or the word was there already), and the keyboard
+    typed it a second time: "milkmilk" (27 Dec)."""
+    class Selecting(FakeAX):
+        def set(self, element, name, value):
+            if name == "AXSelectedText":
+                self.writes.append((name, value))
+                element.attrs["AXValue"] = element.get("AXValue").replace(element.get("AXSelectedText"), value, 1)
+                return 0
+            return super().set(element, name, value)
+    for held, chosen, text in (("milk\nbread\napples", "milk\nbread\napples", "milk"), ("milk", "milk", "milk"),
+                               ("a red kettle", "red", "blue")):
+        field = Node("AXTextArea", AXValue=held, AXSelectedText=chosen, AXFocused=True)
+        assert effect.ax_insert(field, text, ax=Selecting(), settle=0)[0] == "complete", held
+    assert not effect.took_its_place("a red kettle", "a red kettle", "red", "blue")
+    assert not effect.took_its_place("a red kettle", "a blu kettle", "red", "blue")

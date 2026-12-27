@@ -142,6 +142,18 @@ def typed_progress(before: str | None, after: str | None, text: str) -> tuple[st
     return "partial", delivered
 
 
+def took_its_place(before: str, after: str, chosen: str, text: str) -> bool:
+    """Is `after` what was there with the selected words `chosen` replaced by `text`? Counting what was added can't
+    tell: "milk" typed over a selected old list read as "nothing was typed", and was typed a second time."""
+    cut = len(after) - len(before) + len(chosen) - len(text)
+    at = before.find(chosen)
+    while cut == 0 and at >= 0:
+        if before[:at] + text + before[at + len(chosen):] == after:
+            return True
+        at = before.find(chosen, at + 1)
+    return False
+
+
 def replaced_progress(before: str | None, after: str | None, text: str) -> tuple[str, int]:
     """The same for replacing a field's whole value with `text`."""
     if after is None:
@@ -279,6 +291,7 @@ def ax_insert(element, text: str, at: str = "caret", ax=None, settle: float = 0.
         # Focusing a field selects all of it: say where the text goes.
         whole = _utf16(before)
         ax.set(element, "AXSelectedTextRange", ax.text_range(0, whole) if at == "all" else ax.text_range(whole, 0))
+    chosen = ax.attr(element, "AXSelectedText") if at == "caret" else ""
     err = ax.set(element, "AXSelectedText", text)
     if err != 0 and at == "all":
         err = ax.set(element, "AXValue", text)
@@ -287,6 +300,9 @@ def ax_insert(element, text: str, at: str = "caret", ax=None, settle: float = 0.
     time.sleep(settle)
     raw = ax.attr(element, "AXValue")
     after = raw if isinstance(raw, str) else None
+    if text and chosen and isinstance(chosen, str) and before is not None and after is not None \
+            and took_its_place(before, after, chosen, text):
+        return "complete", len(text), ""
     # Replacing an empty field is just typing into it: then a shortfall is an exact partial count.
     progress, n = (replaced_progress if at == "all" and before else typed_progress)(before, after, text)
     return progress, n, ""

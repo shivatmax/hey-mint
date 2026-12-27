@@ -9,6 +9,8 @@ page or a search. Any other is looked at first:
 
   * asked for the latest or newest of something, an address that names one item (iphone-15, not /news or an inbox):
     memory is older than that, so it opens only after a look on the web;
+  * a site nobody named (27 Dec: "the Hi Anime website" became an address that never answered): the site of that name
+    the user visits is offered instead, or, when it takes no connection, nothing opens (browser_history.doubt);
   * the site answers "no such page" (404/410): not opened. A page behind a sign-in also answers 404 to someone signed
     out, so the same address asked for once more opens.
 """
@@ -86,8 +88,16 @@ def doubt(url: str) -> str:
     if not url.lower().startswith(("http://", "https://")):
         return ""
     from mint.app import live
+    from mint.tools import harness
+    if harness.scripted.get():                         # the user's own routine: they wrote this address
+        return ""
     request = live.request() or ""
     try:
+        from mint.screen import browser_history
+        elsewhere = browser_history.doubt(url, request, look=bool(live.turn()))          # (a job looks in no history)
+        if elsewhere:
+            return handed_over(browser_history.host_of(url), f"{browser_history.host_of(url)} was an address from memory and was not opened") \
+                or f"FAILED: {elsewhere}"
         if not _made_up(url, request):
             return ""
     except ValueError:                                # not an address at all: opening it says so
@@ -111,3 +121,89 @@ def doubt(url: str) -> str:
         for old in [k for k, at in _doubted.items() if now - at > AGAIN]:
             del _doubted[old]
     return GONE
+
+
+def handed_over(host: str, why: str) -> str:
+    """The site the voice model guessed is no good: the screen operator gets the user's request as they said it - it finds
+    sites by their name. Left to the voice model, it guessed the next address and gave up (27 Dec). '' = it can't.
+
+    By itself only when the request is all there: it names that site, and nothing was said or done before that belongs to
+    it (a mail would be sent twice, and "yes" says nothing). Else the voice model is told to call operate itself."""
+    from mint.app import live
+    from mint.screen import operator
+    from mint.tools import harness
+    request = live.current_request() if live.turn() and not harness.scripted.get() else ""
+    if not request or not operator.enabled() or operator.busy() or operator.of_this_turn() is not None:
+        return ""                                      # (one that failed or was stopped in this turn isn't started again)
+    if harness.changed_something() or live.said_yes() or live.newest() != request or not _names(host, request):
+        return (f"FAILED: {why}. Call operate now with what the user wants, in their own words and with the names they used: "
+                "it finds the right site itself. Leave out what is done already.")
+    from mint.screen import browser_history
+    held = browser_history._let.pop(host, None)         # (the operator's first try at it is no "asked for once more")
+    run, said = operator.hand_over(request)
+    if run is None and held is not None:
+        browser_history._let[host] = held
+    return (f"{why}. The screen operator has the whole request now, every part of it, and finds the right site itself: do no "
+            f"part of it yourself. {said}") if run else ""
+
+
+def _names(host: str, request: str) -> bool:
+    """Is this the site they named ("the Kettle World website" for kettleworldz.to)?"""
+    from mint.screen import browser_history as history
+    label = history.squash(history._label(host))
+    words = [history.squash(w) for w in re.findall(r"\w+", request)]
+    said = {"".join(words[at:at + n]) for at in range(len(words)) for n in range(1, 6)}
+
+    def same(one: str) -> bool:
+        short, long = sorted((one, label), key=len)
+        return one == label or len(short) >= 5 and long.startswith(short) and len(long) - len(short) <= 3
+    return bool(label) and any(same(one) for one in said)
+
+
+def _wrote(host: str, request: str) -> bool:
+    """Did the user say this very address (and not only the site's name)?"""
+    def bare(text: str) -> str:
+        return text.lower().removeprefix("www.")
+    return bare(host) in {bare(word.strip(".-")) for word in re.findall(r"[\w-]+(?:\.[\w-]+)+", request)}
+
+
+def _loaded(url: str, host: str, request: str) -> bool:
+    """Does the browser show a page of this site? It can reach one Mint can't (its own secure DNS, a VPN of its own)."""
+    from mint.screen import browser_history, browser_page
+    from mint.tools import harness
+    try:
+        bundle = browser_page._choose(url, request, "")
+        name = harness._BROWSERS.get(bundle, ("",))[0]
+        app = browser_page.running(bundle) if name and not browser_page.ruled_out(name) else None
+        for tab in harness._tabs(app) if app is not None else []:
+            title = tab["title"].strip().lower()
+            if tab["window"] == 1 and tab["active"] and browser_history.host_of(tab["url"]) == host and title and not _NO_TITLE.match(title) \
+                    and not title.removeprefix("www.").startswith((host, "http://", "https://")):
+                return True
+    except Exception as error:
+        log.info("no look at the browser's tab: %s", str(error)[:120])
+    return False
+
+
+_NO_TITLE = re.compile(r"(?:untitled|loading|new tab|start page|failed to open|can.t open|problem loading|about:)", re.I)
+
+
+def opened(url: str, said: str) -> str:
+    """What opening `url` came to: "Opened" is not true of a page that stays blank because its site doesn't answer."""
+    from mint.screen import browser_history
+    url = str(url).strip()
+    if "://" not in url and not re.match(r"[a-z][a-z0-9+.-]*:(?!\d)", url, re.I):         # ("nas.lan:5000" is an address)
+        url = "https://" + url
+    if not url.lower().startswith(("http://", "https://")):
+        return said                                    # an app's own link (slack://, facetime:): no site to answer
+    if said.startswith(("FAILED", "Could not", "No ", "Only ")) or browser_history.answers(url):
+        return said
+    host = browser_history.host_of(url)
+    from mint.app import live
+    if _loaded(url, host, live.request() or ""):
+        return said
+    going = "" if _wrote(host, live.request() or "") else handed_over(host, f"{host} is not answering")
+    if going:
+        return going
+    return (f"FAILED: {said} But {host} is not answering, so the page stays blank: the site is down or blocked on this "
+            "connection. Don't read or wait for that page. Tell the user that.")

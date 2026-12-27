@@ -773,7 +773,7 @@ class Replayer:
                 said += (f" Then this was tried and may or may not have happened: "
                          f"{_describe(self.tried, self.values)} - check the screen before doing it.")
             self.run.handed = said + f" Stopped repeating because {why}. Do only what is left.)"
-        self.real = self.make(op._whole_goal(self.run))
+        self.real = self.make(op._whole_goal(self.run) + op._in_their_words(self.run))
         self.run.brain_name = f"{self.real.name} (took over from kept steps: {why})"
         return self._guarded(shot, "")
 

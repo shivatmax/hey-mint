@@ -44,13 +44,10 @@ def _ocr_front_window() -> str:
 
         from mint.screen import ocr
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        try:
-            # A picture of that window alone: no other window's words, and not Mint's own notch or cursor tag.
-            inside, _, _ = ocr.read_window(app)
-        except Exception:
-            items, _ = ocr.read_screen()
-            front = ocr._front_window()
-            inside = [i for i in items if front is None or ocr._inside(i, front)]
+        # A picture of that window alone: no other window's words, and not Mint's own notch or cursor tag. When it
+        # can't be taken, nothing: reading the whole screen instead gave a blank page the words of the window behind
+        # it, and Mint told the user that was the page (27 Dec).
+        inside, _, _ = ocr.read_window(app)
         inside.sort(key=lambda i: (round(i["y"] / 8), i["x"]))
         return "\n".join(i["text"] for i in inside)
     except Exception:
@@ -129,8 +126,16 @@ def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: boo
     # A just-opened web app is often still loading: in testing Notion read as an
     # "Untitled" page and the model filled the gap with a guess. Wait for the
     # page to say it has loaded, and for a real title.
-    deadline = time.monotonic() + 10
+    started = time.monotonic()
+    deadline, asked = started + 10, False
     while time.monotonic() < deadline:
+        if not asked and time.monotonic() - started > 2:
+            asked = True
+            from mint.screen import browser_history
+            host = browser_history.silent(front.processIdentifier())
+            if host:
+                return (f"FAILED: there is nothing to read. {host} is not answering, so the page is blank: the site is "
+                        "down or blocked on this connection. Tell the user that; don't wait or read again.")
         title = _ax(window, "AXTitle") or ""
         area = _find_web_area(window)
         loaded = area is None or _ax(area, "AXLoaded") is not False

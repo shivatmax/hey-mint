@@ -47,30 +47,47 @@ def _squash(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
+_SPOKEN = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "code": "Visual Studio Code",
+           "codex": "ChatGPT", "chat gpt": "ChatGPT", "claude desktop": "Claude",
+           "settings": "System Settings", "system preferences": "System Settings"}
+
+
+def known(name: str) -> tuple[str | None, str]:
+    """The installed app `name` surely means -> (its name, how it was found) or (None, ""). By spelling only: no
+    guess at a misheard name, no model asked."""
+    apps = installed()
+    said = custom.alias(str(name or "").strip())
+    bare = re.sub(r"\s+(app|application|browser)$", "", said, flags=re.I)        # "the Music app", "Safari browser"
+    for words in dict.fromkeys((said, bare)):
+        # Exact, ignoring case, spaces and punctuation: "zcode" = "ZCode", "vs code" ≠ though.
+        squashed = _squash(words)
+        if not squashed:
+            continue
+        for app in apps:
+            if _squash(app) == squashed:
+                return app, "exact"
+        # Common spoken names for apps whose real names differ.
+        if _SPOKEN.get(words.lower()) in apps:
+            return _SPOKEN[words.lower()], "known name"
+        # Partial names: "visual studio" in "Visual Studio Code". The other way round
+        # only when nearly the whole name: "Photos" must not answer "Photoshop".
+        hits = [app for app in apps if len(squashed) >= 3 and (
+            squashed in _squash(app)
+            or (_squash(app) in squashed and len(_squash(app)) >= 0.85 * len(squashed)))]
+        if len(hits) == 1:
+            return hits[0], "partial name"
+    return None, ""
+
+
 def resolve(name: str) -> tuple[str | None, str]:
     """-> (app name to open, how it was found) or (None, why not)."""
     said = custom.alias(name.strip())
-    apps = installed()
     if not said:
         return None, "No app name given."
-    # Exact, ignoring case, spaces and punctuation: "zcode" = "ZCode", "vs code" ≠ though.
-    squashed = _squash(said)
-    for app in apps:
-        if _squash(app) == squashed:
-            return app, "exact"
-    # Common spoken names for apps whose real names differ.
-    spoken = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "code": "Visual Studio Code",
-              "codex": "ChatGPT", "chat gpt": "ChatGPT", "claude desktop": "Claude",
-              "settings": "System Settings", "system preferences": "System Settings"}
-    if said.lower() in spoken and spoken[said.lower()] in apps:
-        return spoken[said.lower()], "known name"
-    # Partial names: "visual studio" in "Visual Studio Code". The other way round
-    # only when nearly the whole name: "Photos" must not answer "Photoshop".
-    hits = [app for app in apps if len(squashed) >= 3 and (
-        squashed in _squash(app)
-        or (_squash(app) in squashed and len(_squash(app)) >= 0.85 * len(squashed)))]
-    if len(hits) == 1:
-        return hits[0], "partial name"
+    app, how = known(said)
+    if app:
+        return app, how
+    apps, squashed = installed(), _squash(said)
     # A misheard letter or two: "xcode" for "zcode" is one edit away; "photoshop"
     # from "photos" is three, and is a different app.
     near = [app for app in apps if _edits(squashed, _squash(app)) <= max(1, len(squashed) // 5)]

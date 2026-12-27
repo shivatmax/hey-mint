@@ -22,6 +22,7 @@ _at = 0.0
 _claimed_at = -1.0     # when the current request's context pack was delivered
 _typed = False         # the current request was typed, not spoken
 _turn = 0              # which utterance it is: more of the same transcript keeps the number
+_since = 0             # the turn its first words were: speech added to it keeps this one
 _said = ("", 0.0)       # Mint's last words, and when
 _before = ""           # ... when they came just before the current request
 _answered = False      # Mint has answered the current request
@@ -62,23 +63,25 @@ def _just_said() -> str:
 
 
 def heard(chunk: str, new_turn: bool = False) -> None:
-    global _text, _at, _typed, _turn, _newest, _before, _answered
+    global _text, _at, _typed, _turn, _since, _newest, _before, _answered
     with _lock:
         if new_turn or time.monotonic() - _at > 20:
             _before = _just_said()
             _text, _newest = "", (0, "")
             _typed = _answered = False
             _turn += 1
+            _since = _turn
         _text = (_text + chunk) if _text else chunk.lstrip()
         _at = time.monotonic()
 
 
 def typed(text: str) -> None:
-    global _text, _at, _typed, _turn, _newest, _before, _answered
+    global _text, _at, _typed, _turn, _since, _newest, _before, _answered
     with _lock:
         _text, _at, _typed, _newest, _before = text, time.monotonic(), True, (0, ""), _just_said()
         _answered = False
         _turn += 1
+        _since = _turn
 
 
 def new_utterance(words: str = "", offer: str = "") -> None:
@@ -117,6 +120,14 @@ def turn() -> int:
         return 0
     with _lock:
         return _turn
+
+
+def since() -> int:
+    """The turn that request() began in: the same while words are added to it (0 in a background job)."""
+    if _job.get() is not None:
+        return 0
+    with _lock:
+        return _since
 
 
 def was_typed() -> bool:

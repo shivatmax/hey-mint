@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- **Mint gets things done in apps and on websites with only a Gemini key.** Using apps by itself was slow, gave up and
+  sometimes said "done" when it wasn't. It now keeps one Gemini Live conversation open for the whole job and answers in
+  about a second a step, where the ordinary free models took 6 to 60 seconds or were overloaded. "Set the hallway to 21
+  degrees" on a test page took over 80 seconds without finishing; now it takes about 25. The voice you talk to keeps its
+  own model, so it no longer changes in the middle of a job.
+- **"Open the X website" opens the one you use.** Mint no longer makes up an address and waits for it. It looks at the
+  sites you visited in that browser, your open tabs and the web at the same time, checks which of them answer, and opens
+  that one. "The episode I watched last" or "the article I was reading" is looked up in the browser's history. When a
+  site is gone, Mint looks for the same thing elsewhere and tells you it is a different site.
+- **"Done" means it is there.** Before saying so, Mint has to name what on the screen shows each part you asked for.
+- **"In a new document" never writes over the one that is open.**
+- **Text typed over a selection no longer appears twice** in some apps ("milkmilk").
+- **Buttons under a floating banner:** Mint clicks beside the banner, or closes it first, so an advert no longer gets
+  the click. The same button several times ("two degrees warmer") is pressed that often in one step.
+- **Long jobs go to the right helper.** When Mint starts working through an app click by click in the conversation, it
+  hands the job over. If "Use apps by itself" is off, it tells you once that you can turn it on. Without a TypeSafe key,
+  jobs on a website go there too: they took over a minute and often got nowhere.
+- **Longer jobs in the background move along with only a Gemini key.** "Look this up and write it into a document" did
+  two steps in four minutes while Google's ordinary models were overloaded. Mint now also asks a Gemini Live model when
+  the ordinary one hasn't answered in 2.5 seconds (6 for a job that needs thought), and takes the first answer: about two seconds a step.
+- **A finished request stays finished.** Asked for three things one after the other, Mint could do the first two again
+  together with the third.
+- **"Keep the Mac awake" stays on when Mint restarts** (an update, a crash, *Restart Mint*). It used to end without a word,
+  and asked again, Mint answered "I just did that". When Mint says the Mac is kept awake and it isn't, it is now told so
+  and switches it on.
+- **Looking in the browser's history leaves your tabs alone.** With no window open, Brave and Chrome bring your last tabs
+  back into the first new one; Mint then tried to close that whole window.
+- **It begins instead of asking what it is for.** "Is this for work or personal?" is no longer a reason to stop before
+  anything is done.
+- **A button that finishes something is pressed once.** Pressing Equals again "to be sure" turned a right 736 into 92.
+- **"In TextEdit" means open in TextEdit.** A longer job that wrote a file for an app now opens it there too.
+- **One pair of hands.** While that job runs, Mint no longer also clicks and types in the same page, and text for a page
+  never goes into the browser's address bar.
+
 ## 1.13.2 (2026-12-27)
 
 - **Mint knows more buy buttons.** "Order now", "Place your order", "Complete purchase", "Check out", "Pre-order" and

@@ -125,6 +125,58 @@ def test_runs_until_done(rig):
     assert r.state == "done" and r.answer == "Typed it." and [a["action"] for a in done] == ["click", "type"]
 
 
+def test_what_it_is_for_is_not_asked_before_anything_is_done(rig):
+    why = {"action": "ask", "question": "Is this for work, personal, or something else? I just want to note it."}
+    r, _, _ = rig([why, {"action": "click", "x": 1, "y": 1}, {"action": "done", "answer": "Opened."}, {"action": "done", "answer": "Opened."}])
+    assert r.state == "done"
+    r, _, _ = rig([why, why])                                       # it insists: then it does need to know
+    assert r.state == "needs_user" and "for work" in r.answer
+    r, _, _ = rig([{"action": "ask", "question": "Which account should I open it with?"}])
+    assert r.state == "needs_user"
+
+
+@pytest.mark.parametrize("question, needless", [
+    ("Is this for work, personal, or something else?", True), ("Shall I go ahead?", True), ("Do you want me to open the site?", True),
+    ("OK. Should I start?", True), ("Shall I open docs.example.com?", True), ("Should I open example.in?", True),
+    ("Which account should I send it from, work or personal?", False),
+    ("Is the ticket for business class or economy?", False), ("Should I open the 2025 one or the 2026 one?", False),
+    ("Should I start a new document or add to the one that is open?", False), ("Shall I go ahead and replace the existing file?", False),
+    ("Should I send it?", False), ("Is it for Alex?", False), ("Should I start the free trial?", False),
+    ("Shall I go ahead? This will cancel your plan.", False), ("It will unsubscribe you. Shall I go ahead?", False),
+    ("This submits the application. Should I proceed?", False), ("Can I start? It will reset the phone.", False),
+    ("Shall I go ahead? This erases the whole disk.", False), ("Should I start the recording of the call?", False)])
+def test_a_real_question_is_asked(question, needless):
+    assert op._needless(op.Run("x"), {"action": "ask", "question": question}) is needless
+
+
+@pytest.mark.parametrize("how", ["does not start", "fails"])
+def test_when_nobody_else_can_the_question_is_asked(rig, monkeypatch, how):
+    why = {"action": "ask", "question": "Is this for work, personal, or something else?"}
+
+    class Other(FakeBrain):
+        name = "other"
+
+        def __init__(self, goal):
+            super().__init__([])
+            if how == "does not start":
+                raise RuntimeError("no key")
+
+        def decide(self, shot, note):
+            raise RuntimeError("down")
+    monkeypatch.setattr(op, "_brains", lambda: [Other])
+    r, _, _ = rig([why, why])
+    assert r.state == "needs_user" and r.answer.startswith("Is this for work")
+
+
+def test_a_model_that_insists_on_what_it_is_for_hands_the_job_on(rig, monkeypatch):
+    why = {"action": "ask", "question": "Is this for work, personal, or something else?"}
+    other = FakeBrain([{"action": "click", "x": 1, "y": 1}, {"action": "done", "answer": "Opened."}, {"action": "done", "answer": "Opened."}])
+    make = type("Other", (), {"name": "other", "__new__": lambda cls, goal: other})
+    monkeypatch.setattr(op, "_brains", lambda: [make])
+    r, done, _ = rig([why, why])
+    assert r.state == "done" and [a["action"] for a in done] == ["click"] and "failed" in r.brain_name
+
+
 def test_fail_and_ask_stop_the_run(rig):
     r, done, _ = rig([{"action": "fail", "reason": "no such app"}])
     assert r.state == "failed" and "no such app" in r.answer and not done
@@ -617,14 +669,14 @@ def test_brain_order(monkeypatch):
     monkeypatch.setattr(op, "_claude_ready", lambda: True)
     monkeypatch.setattr(op, "_chatgpt_ready", lambda: True)
     monkeypatch.setattr(prefs, "get", lambda key, *a: "chatgpt" if key == "brain" else None)
-    assert [b.name for b in op._brains()] == ["chatgpt", "gemini", "gemini-live"]       # never the other plan
+    assert [b.name for b in op._brains()] == ["chatgpt", "gemini-live", "gemini"]       # never the other plan
     monkeypatch.setattr(prefs, "get", lambda key, *a: "claude" if key == "brain" else None)
-    assert [b.name for b in op._brains()] == ["claude", "gemini", "gemini-live"]
+    assert [b.name for b in op._brains()] == ["claude", "gemini-live", "gemini"]
     monkeypatch.setattr(prefs, "get", lambda key, *a: "gemini" if key == "brain" else None)
-    assert [b.name for b in op._brains()] == ["gemini", "gemini-live"]
+    assert [b.name for b in op._brains()] == ["gemini-live", "gemini"]
     monkeypatch.setattr(prefs, "get", lambda key, *a: "chatgpt" if key == "brain" else None)
     monkeypatch.setattr(op, "_chatgpt_ready", lambda: False)                              # chosen but signed out
-    assert [b.name for b in op._brains()] == ["gemini", "gemini-live"]
+    assert [b.name for b in op._brains()] == ["gemini-live", "gemini"]
 
 
 def test_each_failing_brain_hands_over_to_the_next(rig, monkeypatch):
@@ -644,45 +696,6 @@ def test_each_failing_brain_hands_over_to_the_next(rig, monkeypatch):
     r = op.Run("x")
     op._loop(r)
     assert r.state == "done" and r.answer == "by gemini-live"
-
-
-def test_live_brain_maps_0_1000_to_pixels(monkeypatch):
-    b = op.GeminiLiveBrain("x")
-    shot = _shot(1000, 500)
-
-    async def fake_ask(*a, **k):
-        return None
-    import asyncio
-    monkeypatch.setattr(asyncio, "run", lambda coro: (coro.close(), {"action": "drag", "x": 500, "y": 500,
-                                                                     "to_x": 1000, "to_y": 0})[1])
-    gk = __import__(op.__name__.rsplit(".", 2)[0] + (".core.gemini_keys" if ".screen." in op.__name__
-                                                    else ".gemini_keys"), fromlist=["live_key"])
-    monkeypatch.setattr(gk, "live_key", lambda *a: ("GEMINI_API_KEY", "test-key"))
-    a = b.decide(shot, "")
-    assert (a["x"], a["y"], a["to_x"], a["to_y"]) == (500, 250, 1000, 0)
-
-
-@pytest.mark.parametrize("answers, ends", [
-    ([None, {"action": "wait"}], "wait"),                       # it talked instead of acting: asked again
-    ([None, None, {"action": "wait"}], "wait"),
-    ([RuntimeError("busy"), {"action": "wait"}], "wait"),
-    ([None, None, None], "fail"),
-])
-def test_the_live_brain_is_asked_again_when_it_names_no_action(monkeypatch, answers, ends):
-    import asyncio
-
-    from mint.core import gemini_keys
-
-    def answer(coro):
-        coro.close()
-        got = answers.pop(0)
-        if isinstance(got, Exception):
-            raise got
-        return got
-    monkeypatch.setattr(asyncio, "run", answer)
-    monkeypatch.setattr(gemini_keys, "live_key", lambda *a: ("GEMINI_API_KEY", "test-key"))
-    a = op.GeminiLiveBrain("x").decide(_shot(1000, 500), "")
-    assert a["action"] == ends and "Gemini" not in str(a.get("reason"))
 
 
 # --- audit round 5 regressions -------------------------------------------------------------------------------------

@@ -336,6 +336,40 @@ def test_a_request_with_no_answer_moves_to_the_next_model_at_once(models, monkey
     assert live_models.benched("models/a-live") > 0
 
 
+@pytest.mark.parametrize("typed_now", [True, False])
+def test_a_typed_request_whose_turn_ended_empty_is_asked_again(models, monkeypatch, typed_now):
+    """The model ended the turn with no word: that counted as an answer, and the switch to the next model lost the request."""
+    monkeypatch.setattr(session, "STALL_AFTER", 0.05)
+    m = _stalling(models, _unanswered="", _heard="")
+
+    async def run():
+        m.loop = asyncio.get_running_loop()
+        m._asked_at = asked = time.monotonic()
+        m._typed_at = (asked if typed_now else asked - 60, "open its comments")
+        await m._stall_watch(asked)
+        await asyncio.sleep(0)
+    asyncio.run(run())
+    assert m.switches and m._unanswered == ("open its comments" if typed_now else "")
+
+
+def test_with_no_other_model_the_same_one_is_asked_for_its_answer(models, monkeypatch):
+    monkeypatch.setattr(session, "STALL_AFTER", 0.05)
+    monkeypatch.setattr(live_models, "next_attempt", lambda *a: None)
+    m, asked_for = _stalling(models, _unanswered="", _heard="", _stop_epoch=0), []
+
+    async def silence(epoch, since, wait, leaked):
+        asked_for.append(leaked)
+    m._silence_watch = silence
+
+    async def run():
+        m.loop = asyncio.get_running_loop()
+        m._asked_at = asked = time.monotonic()
+        m._typed_at = (asked, "open its comments")
+        await m._stall_watch(asked)
+    asyncio.run(run())
+    assert asked_for == ["empty"] and not m.switches and m._unanswered == ""       # not sent at the next drop, hours later
+
+
 def test_no_switch_when_it_answered_or_a_tool_runs(models, monkeypatch):
     monkeypatch.setattr(session, "STALL_AFTER", 0.05)
     for kw, asked_now in (({}, False), ({"_busy": True}, True)):

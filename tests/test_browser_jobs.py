@@ -546,6 +546,7 @@ def test_goto_opens_only_web_addresses(screen, url):
 def test_without_a_browser_goto_says_to_use_the_address_bar(screen, monkeypatch):
     from mint.screen import browser_page
     monkeypatch.setattr(browser_page, "running", lambda bundle: None)
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr=""))
     r, brain = screen.run([{"action": "goto", "url": "example.com"}])
     assert "NOT DONE" in brain.notes[1] and "address bar" in brain.notes[1]
 
@@ -574,9 +575,10 @@ def test_page_text_takes_the_page_through_the_browser(monkeypatch):
 def test_the_brains_are_told_about_goto_and_page_text():
     from mint.screen import operator as op
     assert "goto {url" in op.SYSTEM and "page_text" in op.SYSTEM
-    spec = op.GeminiLiveBrain("x")._declaration()
-    assert {"goto", "page_text"} <= set(spec.parameters.properties["action"].enum)
-    assert {"url", "find"} <= set(op._LIVE_FIELDS)
+    from mint.screen import live_brain
+    step = live_brain.declarations()[0].parameters.properties["steps"].items
+    assert {"goto", "page_text", "find"} <= set(step.properties["action"].enum)
+    assert {"url", "find", "text"} <= set(step.properties)
 
 
 def test_the_address_is_read_from_the_page(monkeypatch):

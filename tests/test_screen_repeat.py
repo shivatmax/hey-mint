@@ -650,7 +650,7 @@ def test_a_handed_over_run_moves_to_the_users_own_model_once_they_pick_it(rig, m
     class Own(op.OwnModelBrain):
         def __init__(self, goal):
             self.goal = goal
-    r = types.SimpleNamespace(replay={"routine": {"steps": []}, "values": []}, goal="add milk", changes=[], before="", source="",
+    r = types.SimpleNamespace(replay={"routine": {"steps": []}, "values": []}, goal="add milk", changes=[], before="", source="", asked="", after="",
                               handed="\n(Done already: click “New Item”)", steps=["1. -> click -> clicked"], brain_name="x")
     player = repeat.Replayer(r, None)
     monkeypatch.setattr(op, "OwnModelBrain", Own)

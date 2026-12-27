@@ -312,13 +312,14 @@ def chat(agent: dict, system: str, messages: list[dict], tools: list[dict], effo
     first = entries[0]
     reasons: list[str] = []
     last, any_transient = None, True
+    jobs_own = agent.get("runner") in ("mint", "detached")       # Mint's own jobs may go on with a Live model (live_chat.py)
     for round_, wait in enumerate(BACKOFF):
         if round_ and not any_transient:
             break
         if wait:
             log.info("every model for %s is busy; retrying in %ss", agent.get("name"), wait)
             time.sleep(wait)
-        any_transient = False
+        any_transient = no_live = False
         for provider, model in entries:
             problem = (_problem(provider) if provider not in ("codex", "claudecode")
                        else "Cody runs through its own coding runner.")
@@ -326,18 +327,25 @@ def chat(agent: dict, system: str, messages: list[dict], tools: list[dict], effo
                 if round_ == 0:
                     reasons.append(f"{provider}/{model}: {problem}")
                 continue
-            if round_ == 0 and _skip(provider, model):
+            raced = jobs_own and provider == "gemini" and not no_live
+            if round_ == 0 and _skip(provider, model) and not raced:
                 any_transient = True          # benched a moment ago: try again in a later round
                 continue
             try:
                 started = time.monotonic()
-                out = _call(provider, model, system, messages, tools, effort)
+                benched = raced and round_ == 0 and _skip(provider, model)
+                out = _raced(model, system, messages, tools, effort, benched) if raced else \
+                    _call(provider, model, system, messages, tools, effort)
             except KeyProblem as error:
                 reasons.append(f"{provider}/{model}: {error}")
                 last = error
                 continue                      # this provider cannot run now; the next one may
             except Exception as error:
                 last = error
+                no_live |= raced              # (it was asked as well: not again for each model in the chain)
+                if raced and benched:         # only Live was: that says nothing about this model
+                    any_transient = True
+                    continue
                 transient = _mark(provider, model, error)
                 any_transient |= transient
                 if round_ == 0:
@@ -355,6 +363,37 @@ def chat(agent: dict, system: str, messages: list[dict], tools: list[dict], effo
         raise last
     detail = "; ".join(reasons)[:600] or str(last)[:300]
     raise RuntimeError(f"no model answered ({', '.join(f'{p}/{m}' for p, m in entries)}): {detail}")
+
+
+def _raced(model: str, system: str, messages: list[dict], tools: list[dict], effort: str | None,
+           benched: bool = False) -> dict:
+    """An ordinary Gemini model, and a Live one beside it when that queues: the first answer counts. benched: only Live."""
+    from mint.agents import live_chat
+    limit = getattr(_limits, "ms", None)                     # (this thread's: the call runs on another)
+    until = time.monotonic() + limit / 1000 if limit else None
+
+    def by_live(stop=None) -> dict:
+        return live_chat.chat(system, messages, tools, max(0.1, until - time.monotonic()) if until else None, stop)
+    if benched:
+        return by_live()
+
+    def ordinary() -> dict:
+        with time_limit(limit / 1000) if limit else contextlib.nullcontext():
+            return _call("gemini", model, system, messages, tools, effort)
+    thinks = {"head_start": live_chat.THINKING_START} if effort in ("medium", "high") else {}
+    out, live_won, error = live_chat.race(ordinary, by_live, **thinks)
+    slow = _slow.pop(model, 0) + 1
+    slow = slow if live_won and error is None else 0
+    if live_won and error is not None:
+        _mark("gemini", model, error)                          # (used up for today is an hour, not 90 s)
+    elif slow >= 2:
+        _dead[("gemini", model)] = time.monotonic() + 90       # it queues: the next steps don't wait for it first
+    elif slow:
+        _slow[model] = slow                                    # (once can be a long answer)
+    return out
+
+
+_slow: dict[str, int] = {}       # model -> how often in a row a Live one was faster
 
 
 def _call(provider: str, model: str, system: str, messages: list[dict], tools: list[dict],

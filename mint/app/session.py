@@ -166,10 +166,43 @@ def _carry_on_note(mint) -> str:
             parts.append(f"The user asked: \u201c{request[:300]}\u201d")
     except Exception:
         pass
-    said = [text for _, text in getattr(mint, "_user_lines", [])][-3:]
-    if said:
+    said, before = _users_lines(mint)
+    if said or before:
+        said = said or [before]
         parts.append("The user's latest words (they override the plan): " + " | ".join(f"\u201c{t}\u201d" for t in said))
     return "\n".join(parts)
+
+
+def _users_lines(mint, since: float = 0.0) -> tuple[list[str], str]:
+    """-> (what the user said for what is under way, newest last; the request before it that is finished, or "").
+    Three separate requests in three minutes were all given as "for this", and the third did the first two again (27 Dec)."""
+    lines = [(at, text) for at, text in getattr(mint, "_user_lines", []) if at >= since]
+    ended = getattr(mint, "_lines_done", 0.0) if not getattr(mint, "task", None) else 0.0
+    now = [text for at, text in lines if at > ended]
+    # Spoken words join _user_lines when the turn is over, after its tool calls: until then they are here.
+    # (Talk that turned out not to be for Mint is left out: what came before it in the turn was.)
+    heard = str(getattr(mint, "_heard", "") or "")
+    if getattr(mint, "_dropping", False):
+        heard = heard[:getattr(mint, "_seg", 0)]
+    heard = " ".join(heard.split())[:240]
+    if heard and not getattr(mint, "_suppress_turn", False) and heard not in now:
+        now.append(heard)
+    earlier = [(at, text) for at, text in lines if at <= ended and text not in now]
+    keep = 1
+    if getattr(mint, "_lines_asked", False):
+        # "email Sam the report", "Which Sam?", "the work one", "Shall I send it?": back to the request those answers belong to.
+        while keep < min(3, len(earlier)) and _an_answer(earlier[-keep][1]) and earlier[-keep - 1][0] > getattr(mint, "_lines_over", 0.0):
+            keep += 1
+    return now[-3:], " | ".join(text for _at, text in earlier[-keep:])
+
+
+_ANSWER = re.compile(r"^\W*(?:yes|yeah|yep|no|nope|ok(?:ay)?|sure|the|to|at|in|on|for|from|with|my|his|her|their|both|all|only|just|either|neither"
+                     r"|it|that|this|these|those|i mean|not|and|but|\d+)\b|\b(?:it|that|them|one|ones)\b", re.I)
+
+
+def _an_answer(words: str) -> bool:
+    """Do these words answer a question of Mint's, rather than ask for something of their own?"""
+    return len(words.split()) <= 2 or bool(_ANSWER.search(words))
 
 
 def _by_modality(meta) -> str:
@@ -337,6 +370,8 @@ def _trace(name: str, args: dict, result: str) -> None:
     one short line per call, which hid what Mint actually saw (a VS Code run looked like 4 controls)."""
     try:
         os.makedirs(os.path.dirname(TRACE), exist_ok=True)
+        from mint.core import untrusted
+        result = untrusted.without("found", result)          # (which pages the user visited is kept nowhere)
         shown = json.dumps(args, ensure_ascii=False, default=str)[:600]
         with _trace_lock:
             if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
@@ -2029,11 +2064,18 @@ class Mint:
                 due = getattr(self, "_last_chunk_at", 0.0) + STALL_AFTER
                 if due <= time.monotonic():
                     break
+            empty = False
             if not self._unanswered:
                 words = self._heard_words()
+                typed_at, typed = getattr(self, "_typed_at", (0.0, ""))
                 if words and getattr(self, "_after_wake", False):
                     self._unanswered = words           # asked again on the new connection (run)
+                elif empty := typed_at == asked:       # (its turn ended without a word: no answer to what was typed
+                    self._unanswered = typed           # either; it was lost with the switch - 27 Dec, live)
             self._move_model(f"no answer in {STALL_AFTER:g} s", strike=True, at_once=True)
+            if empty and not getattr(self, "_speed_switching", False):
+                self._unanswered = ""                  # no other model to go to: this one is asked for its answer (and
+                await self._silence_watch(self._stop_epoch, time.monotonic(), 0.1, "empty")    # nothing is sent hours later)
         except Exception:
             log.debug("the stall watch failed", exc_info=True)
 
@@ -2804,6 +2846,7 @@ class Mint:
         self._print(f"[typed: {text[:120]}]")
         self._asked_at = time.monotonic()
         self._typed_request = text
+        self._typed_at = (self._asked_at, text)
         from mint.app import telegram
         telegram.on_event("request", {"text": text})    # its own request from the phone, or one typed here
         # Close any open stretch of microphone audio first: in testing, a typed
@@ -3226,7 +3269,8 @@ class Mint:
                 # Tools ran and the model ended its turn without a word for them: the user is still waiting.
                 # Seen 10 Oct 17:43: find_files, then an empty turn, and Mint fell asleep 6 s later - "it died".
                 unanswered = (not self._suppress_turn and not finished_said.strip()
-                              and (getattr(self, "_tools_unspoken", 0) > 0 or leaked))
+                              and (getattr(self, "_tools_unspoken", 0) > 0 or leaked is True or bool(
+                                  leaked and (self._heard.strip() or getattr(self, "_typed_request", "")))))
                 request = " ".join((self._heard or getattr(self, "_typed_request", "") or "").split())
                 self._typed_request = ""
                 if (not self._suppress_turn and request and self.loop is not None
@@ -3598,18 +3642,22 @@ class Mint:
     _LEAK = re.compile(r"""(\bname\s*:\s*[a-z_]{3,}\s*\}|[,{(]\s*name\s*:\s*[a-z]+_[a-z_]+|["']name["']\s*:\s*["']?[a-z_]|\buse_tool\s*\(|"""
                        r"""\bdefault_api\.|\btool_code\b|\bfunction_?call\b|\{\s*["']?(args|arguments)["']?\s*:)""", re.I)
 
+    # "(Mint note: Noted.)", said out loud to a note that needed no answer (27 Dec, live)
+    _NOTE_ECHO = re.compile(r"\W*\(\s*mint(?: note\b| - not the user| autopilot\b)", re.I)
+
     def _leak_check(self, chunk: str) -> bool:
         """The model 'said' a tool call (seen 10 Oct 17:43:51: Mint spoke ",name:find_files}" and did nothing).
         From the first sign of it the rest of the turn is cut: not played, not shown, not remembered; the turn's
         end asks for the real call (_silence_watch)."""
         if getattr(self, "_leaked", False):
             return True
-        if not self._LEAK.search(self._said[-80:] + chunk):
+        echo = self._NOTE_ECHO.match(self._said[:80] + chunk)
+        if not echo and not self._LEAK.search(self._said[-80:] + chunk):
             return False
-        self._leaked = True
+        self._leaked = "note" if echo else True
         self._flush_playback()
         self._said, self._yes_to = "", 0
-        self._print(f"[the model wrote a tool call as words ({chunk.strip()[:60]}): cut]")
+        self._print(f"[the model wrote a {'note of Mint' if echo else 'tool call'} as words ({chunk.strip()[:60]}): cut]")
         return True
 
     # Tools whose repeat is harmless: a new session may run them again for the same request.
@@ -3736,10 +3784,13 @@ class Mint:
             return
         self._rescues = rescues + 1
         self._print("[the model went quiet after its tools: asking it to answer]"
-                    if not leaked else "[asking the model to make the call it wrote as words]")
+                    if leaked is not True else "[asking the model to make the call it wrote as words]")
         note = ("(Mint note - not the user: your last reply came out as tool-call text, which did nothing and the "
-                "user didn't hear. Make the real tool call now; don't mention this.)" if leaked else
-                "(Mint note - not the user: you ran tools for the user's request and then said nothing, so they are "
+                "user didn't hear. Make the real tool call now; don't mention this.)" if leaked is True else
+                f"(Mint note - not the user: you ended your turn without a word or a tool call, so nothing has happened yet. "
+                f"The request: \"{request}\". Do it now, or answer it.)" if leaked == "empty" and getattr(self, "_tools_unspoken", 0) <= 0 else
+                "(Mint note - not the user: " + ("you ran tools for the user's request and then said nothing"
+                if getattr(self, "_tools_unspoken", 0) > 0 or not leaked else "your last reply was not heard") + ", so they are "
                 f"still waiting. The request: \"{request}\". Answer them now in one or two short sentences from the "
                 "results you got: what you found or did. If it isn't finished, carry on with the next step. If "
                 "something failed or found nothing, say so and try another way (another query, folder or tool) - "
@@ -3806,6 +3857,10 @@ class Mint:
             if epoch == self._stop_epoch and said.strip():
                 # Finished: quiet, nothing running, nothing to carry on. bench/reliability waits for this line.
                 self._print("[done]")
+                if not asking and (how := autopilot.ended(said)):
+                    self._lines_done, self._lines_asked = time.time(), how == "asked"
+                    if how == "over":
+                        self._lines_over = self._lines_done
                 from mint.app import telegram
                 telegram.on_event("done", {})
             return
@@ -4852,10 +4907,13 @@ class Mint:
             instant.started(entry)
             self._print(f"[instant] {label}")
             from mint.app import background
+            from mint.tools import harness
+            mark = harness.scripted.set(True)          # only the first words are heard yet: never the start of a longer job
             try:
                 async with background.hold(background.Screen.YOU, name, args):      # not in the middle of a job's step
                     result, _image = await tools.dispatch(name, args)
             finally:
+                harness.scripted.reset(mark)
                 instant.ended(entry, result)
         except Exception:
             log.exception("instant %s failed", name)
@@ -5095,10 +5153,21 @@ class Mint:
                 since = min(since, float(self.task.get("created") or since) - 60)
         # What the user said while this is under way, pinned to every result: seen 9 Oct, "don't search with @, the
         # chat is already there" was forgotten two tool calls later and Mint did the same thing again.
-        said = [text for at, text in getattr(self, "_user_lines", []) if at >= since][-3:]
+        said, before = _users_lines(self, since)
         if said:
             notes.append("[The user's words for this, newest last - they override your plan: "
                          + " | ".join(f"\u201c{t}\u201d" for t in said) + "]")
+        if before and not said and getattr(self, "_lines_asked", False):
+            notes.append(f"[The user's last request: \u201c{before}\u201d. What is done of it stays done, don't do it again. You ended "
+                         "it with a question they have not answered yet: leave what you asked about.]")
+        elif before and not said:              # Mint goes on by itself (a job reported, a timer rang)
+            notes.append(f"[The user's last request, answered already: \u201c{before}\u201d. Only what is still open of it is left "
+                         "to do.]")
+        elif before and getattr(self, "_lines_asked", False):
+            notes.append(f"[Before that: \u201c{before}\u201d. You ended it with a question. Only if the words above answer that "
+                         "question, go on with it; if they ask for something else, it is over: do nothing more for it.]")
+        elif before:
+            notes.append(f"[Before that, finished: \u201c{before}\u201d - only to understand those words; don't do it again.]")
         return ("\n" + "\n".join(notes)) if notes else ""
 
     def _start_timer(self, minutes: float, label: str) -> str:
@@ -5186,6 +5255,9 @@ class Mint:
         music.start_service()               # now-playing watcher + the mini player
         from mint.tools import clipboard as clip_tools
         clip_tools.start_watching()         # the clipboard history, from the start (it survives restarts)
+        from mint.tools import mac
+        if said := mac.awake_again():       # a restart, an update or a crash does not end "keep the Mac awake"
+            self._print(f"[keep awake, as before the restart] {said}")
         from mint.knowledge import teach
 
         def teaching(state, detail=""):

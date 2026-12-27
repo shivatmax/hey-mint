@@ -1531,6 +1531,21 @@ def settle_pending(inv: dict) -> dict | None:
     return fresh
 
 
+def _means_address_bar(words: set) -> bool:
+    """ "the address bar", "url", "search bar" - not "email address field" or "website field", which are the page's."""
+    named = words - {"the", "a", "an", "of", "in", "at", "on", "s", "field", "box", "browser", "browsers", "and", "top", "window",
+                     "chrome", "chromes", "google", "safari", "brave", "edge", "firefox", "arc", "tab"}
+    return bool(named & {"url", "omnibox", "bar"}) and named <= {"url", "omnibox", "bar", "address", "search", "location"}
+
+
+def _address_bar(field: dict, inv: dict) -> bool:
+    """The browser's own bar, not a field of the page."""
+    if field.get("in_web_content") or field.get("in_dialog") or not inv.get("pid"):
+        return False
+    from mint.screen import browser_page
+    return browser_page.browser_of(inv["pid"]) is not None
+
+
 def ground(target: str, action: str = "click", inv: dict | None = None,
            use_vision: bool = True) -> tuple[dict | None, dict, str]:
     """-> (element or None, inventory, how it was chosen)."""
@@ -1581,6 +1596,11 @@ def ground(target: str, action: str = "click", inv: dict | None = None,
                                "dialog (ui_act action dismiss) or name that field")
     buttonish = action != "type" and bool(words & {"button", "link", "icon", "item", "tab", "menu", "option",
                                                         "checkbox", "toggle", "project", "chat"})
+    lone = fields[0] if len(fields) == 1 else pool[0] if len(pool) == 1 else None
+    if action == "type" and lone is not None and _address_bar(lone, inv) and not _means_address_bar(words):
+        # "the temperature field" is not the browser's own bar: typed there, it left the page (27 Dec).
+        return None, inv, (f"no field like '{target}' is on this page as far as it can be read; the only one to type in is the "
+                           "browser's address bar. Nothing was typed")
     if (len(fields) == 1 and not buttonish and (action == "type" or words & _FIELD_WORDS)
             and not choose_by_text(target, pool, area)[0]):
         # "the message box", "the prompt", "where I type": with one text field
@@ -1766,7 +1786,14 @@ def running_app(name: str):
     """The running app called `name` (see same_app), or None."""
     apps = list(AppKit.NSWorkspace.sharedWorkspace().runningApplications())
     exact = next((a for a in apps if (a.localizedName() or "").lower() == (name or "").lower()), None)
-    return exact or next((a for a in apps if a.activationPolicy() == 0 and same_app(name, a)), None)
+    found = exact or next((a for a in apps if a.activationPolicy() == 0 and same_app(name, a)), None)
+    if found is not None or not name:
+        return found
+    # "Brave" is Brave Browser, "the Safari browser" is Safari. By what is installed, not by what is running: with
+    # only YouTube Music open, "Music" is still not it.
+    from mint.tools import appfinder
+    real, _how = appfinder.known(name)
+    return next((a for a in apps if a.activationPolicy() == 0 and same_app(real, a)), None) if real else None
 
 
 def bring_forward(app_or_name, wait: float = 2.0) -> bool:
