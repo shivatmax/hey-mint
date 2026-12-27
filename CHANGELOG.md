@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **Mint knows more buy buttons.** "Order now", "Place your order", "Complete purchase", "Check out", "Pre-order" and
+  "Make payment" are now treated like "Place order": on web pages, in menus and in scripts Mint presses them only when
+  you asked to buy, and asks you when it isn't sure. A task it does for you in the browser stops there and asks first. A
+  long button that ends in "...black, buy now" no longer slips through. "Order it, no wait" and "order it, I'll confirm
+  it myself" now hold "Place order" and "Buy now" back too. "View order", "Purchase history" and "Check out our blog"
+  open as before.
+- **The same check for clicks in other apps.** When Mint clicked inside an app (a named button, words on screen, a spot
+  you described), nothing stopped it from pressing "Place order", "Send" or "Delete" that you hadn't asked for. It now
+  reads the button it is about to press and asks you first. "Order" columns, Arrange > Order, "Close" and "Send to Back"
+  work as before, and so does most of what you ask for by name. "Write to Alex but don't send it" now types the words and
+  leaves them there, even when Mint would have pressed Return.
+- **When Mint isn't sure about a button in an app, you get a card.** A saved skill, a routine or a request in other words ("ise
+  bhej do") may not say "send". Mint then shows the card you know from deleting, with Yes and Don't, and goes on when you
+  say yes. The yes is for that one button: if the window changed meanwhile, nothing is pressed. A yes to "Shall I send it?" counts too.
+- **Some questions are no longer read as orders.** "Can I order this online?", "order kar diya kya?", "send karne se
+  pehle dikhao" and "why did it send twice?" could let Mint press Place order or Send. They don't now. Return after typing
+  no longer presses a window's Place order button, and Command-Return in Mail, Slack and other chat apps counts as Send.
+- **Copilot keeps a call on your Mac when you asked for that.** With Meeting transcripts set to On this Mac and no speech
+  model downloaded, Copilot still sent the call's sound to Gemini. It never does now: it tells you to download a model in
+  Settings ▸ Mint apps ▸ Dictation instead, or that the model keeps failing. In Mint Lite, choosing On this Mac during a
+  call now also stops the live transcript from using Gemini, from the next words on.
+- **The privacy page says where your dictation goes.** It said your voice always goes to Gemini. When a speech model
+  on your Mac writes it down, it doesn't. The page now lists each case for dictation and meetings: on this Mac, by
+  Gemini, and with the AI clean-up, which sends the text and not your voice. The README, SECURITY.md and the guide are
+  corrected too.
+
 ## 1.13.1 (2026-12-27)
 
 - **The calendar has more depth.** On Home and as a widget: today is lit, every event is a card in its calendar's colour (stronger while it is on), and

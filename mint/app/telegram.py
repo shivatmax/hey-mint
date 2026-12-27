@@ -174,6 +174,21 @@ LOCKED_NOTE = ("🔒 The Mac's screen is locked: clicking, typing and apps on sc
 _QUIET = {"plan_task", "step_done", "task", "express", "move_orb", "show_chat", "memory_used", "skill_result",
           "find_skill", "show_card", "draw_card", "clear_marks"}
 
+
+def _pressed_to_buy(name: str, args: dict) -> str:
+    """What a click, menu command or script would buy ("Order now"), or ''. Not read in a task or typed text: "order the
+    photos by date" buys nothing."""
+    from mint.tools import wanted
+    if name in ("browser", "ui_act") and "click" not in str(args.get("action") or "click"):
+        return ""                                                       # a field or a list called "Order"
+    path = str(args.get("path") or "") if name == "menu" else ""        # "Arrange > Order" is no shop's
+    if name == "run_applescript":
+        labels = wanted.pressed(str(args.get("script") or ""))
+    else:
+        labels = [path.split(">")[-1] or str(args.get("text" if name == "click_text" else "target") or "")]
+    return next((word for label in labels for word in wanted.buys(label, path)), "")
+
+
 # Read-only from Telegram: the words that mean a send, a delete or a purchase.
 _RO_WORDS = re.compile(
     r"\b(send|sending|sent|submit|post|publish|tweet|reply|forward|delete|deleting|remove|erase|wipe|trash|"
@@ -2769,8 +2784,11 @@ def _read_only_block(name: str, args: dict) -> str:
             words = " ".join(json.dumps(args.get(f), ensure_ascii=False) if isinstance(args.get(f), (list, dict))
                              else str(args.get(f) or "") for f in fields)
             hit = _RO_WORDS.search(words)
+            hit = hit.group(0) if hit else ""
+            if not hit and name in ("ui_act", "click_text", "menu", "browser", "run_applescript"):
+                hit = _pressed_to_buy(name, args)
             if hit:
-                return f"“{hit.group(0)}” in {name.replace('_', ' ')}"
+                return f"“{hit}” in {name.replace('_', ' ')}"
     press_return = str(args.get("press_return", "")).lower() in ("true", "1", "yes")
     if name in ("type_text", "ui_act") and press_return:
         app = str(args.get("app") or "") or _frontmost()

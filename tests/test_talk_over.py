@@ -186,3 +186,21 @@ def test_which_one_is_no_message_sent(mint, monkeypatch):  # noqa: F811
         assert "CONFIRMED" in _answers(mint)["1"]
         assert "NOT SENT AGAIN" in _answers(mint)["2"] or "ALREADY" in _answers(mint)["2"]
     _go(mint, scenario)
+
+
+def test_what_was_typed_but_held_back_can_still_be_sent(mint, monkeypatch):  # noqa: F811
+    """ "Write it but don't send it", then "send it now": nothing was sent the first time."""
+    done = []
+
+    async def tool(name, args):
+        done.append(args["target"])
+        return "CONFIRMED: Typed 'on my way'; NOT sent: the user said not to send it", None
+    monkeypatch.setattr(mint, "_run_detachable", tool)
+    monkeypatch.setattr(session, "_messaging_front", lambda: True)      # whatever is in front on this Mac
+
+    async def scenario():
+        for i, target in enumerate(("message", "the message box")):
+            await mint._run_tools(_call((str(i), "ui_act", {"action": "type", "target": target, "text": "on my way",
+                                                            "press_return": True})))
+        assert done == ["message", "the message box"], _answers(mint)
+    _go(mint, scenario)

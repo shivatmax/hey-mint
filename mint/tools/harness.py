@@ -290,7 +290,11 @@ def looping(name: str, args: dict) -> str:
     """Before a call: why not to run it (the same call, same arguments, same outcome twice already in this
     request), or ''."""
     args = normalize_args(args)
+    from mint.core import guard
     if _repeat_ok(name, args):
+        return ""
+    if guard.only()[0]:                          # the user has just said yes to this very call: it starts afresh
+        _this_request.pop((_request_now(), _fingerprint(name, args)), None)
         return ""
     now = time.monotonic()
     for stale in [k for k, v in _this_request.items() if now - v[-1][0] > 300]:
@@ -411,6 +415,19 @@ _RISKY = {
     "unsubscribe": ("unsubscribe",),
     "confirm": ("confirm", "yes", "go ahead"),
 }
+# What a button does that buys under another name ("Order now": wanted.buys) -> words that ask for it. These only add to
+# the table above: a request it refuses stays refused.
+_BUYS = {
+    "place an order": ("order", "buy", "purchase", "preorder", "reorder"),
+    "place another order": ("reorder", "order", "buy", "purchase"),
+    "buy it": ("buy", "purchase", "order", "checkout", "pay", "preorder", "reorder"),
+    "check out": ("checkout", "check out", "buy", "purchase", "order", "preorder", "reorder"),
+    "complete the checkout": ("checkout", "buy", "purchase", "order", "preorder", "reorder"),       # not "check out my cart"
+    "pay for it": ("pay", "purchase", "buy", "checkout", "order", "preorder", "reorder"),
+    "go on to the payment": ("pay", "purchase", "buy", "checkout", "check out", "order", "preorder", "reorder"),
+    "submit the order": ("order", "buy", "purchase", "preorder", "reorder", "submit"),      # the last ones as an answer
+    "confirm the order": ("order", "buy", "purchase", "preorder", "reorder", "confirm", "yes", "go ahead"),
+}
 
 
 _NEGATED = r"(?:don'?t|do not|not|never|without|no need to|avoid)\s+(?:\w+\s+){0,2}"
@@ -425,19 +442,267 @@ def _asked(request: str, word: str) -> bool:
     return any(h not in negated for h in hits)
 
 
-def _risky(text: str, request: str | None = None) -> str:
-    """The first risky word in a command or label that the user's request did not ask for, or ''."""
+def _risky(text: str, request: str | None = None, script: bool = False, label: str = "", skip=(), bare: bool = True) -> str:
+    """The first risky word in a command or label that the user's request did not ask for, or ''; then what it would buy
+    under another name ("Order now"). That is read only on buttons: `text`, or `label` when `text` is just its start, or
+    the controls a `script` presses - not the words it writes into a note. `skip`: risky words settled already; `bare`:
+    see wanted.buys."""
+    answer = offer = ""
     if request is None:
         from mint.app import live
         request = live.request() or ""
+        answer, offer = live.yes_to()
     from mint.tools import wanted
-    words = wanted.label_words(text)
-    said, request = " ".join(request.lower().replace("’", "'").split()), wanted.plain(request)
-    for risky, asked in _RISKY.items():
-        if f" {risky} " in words and not (any(_asked(said, a) for a in asked)              # its word is there...
-                                          and wanted.wanted(request, risky, asked)):       # ...and asks for it
+    words, names = wanted.label_words(text), wanted.pressed(text) if script else [label or text]
+    does = [(risky, asked) for risky, asked in _RISKY.items() if f" {risky} " in words and risky not in skip]
+    said, plain = " ".join(request.lower().replace("’", "'").split()), wanted.plain(request)
+    for risky, asked in does:
+        if not (any(_asked(said, a) for a in asked)                        # its word is there...
+                and wanted.wanted(plain, risky, asked)                     # ...and asks for it
+                or risky not in _MONEY and wanted.agreed_to(answer, offer, risky, asked, label or text)):    # "Shall I send it?" "Yes"
             return risky
+    for name in names:
+        for buys in wanted.buys(name, request, bare):
+            if buys not in skip and not (wanted.wanted(wanted.naming(plain, name), buys, _BUYS[buys]) and not wanted.other_yes(plain, offer)
+                    or wanted.agreed(answer, offer, buys, _BUYS[buys], name)):        # "Shall I place the order?" "Yes"
+                return buys
     return ""
+
+
+def _risky_label(label: str) -> str:
+    """_risky for a link or button on a page, which may be a whole card: past its first 80 characters only a button that
+    buys counts ("...black, buy now"), not a word of the text ("...read the full post")."""
+    return _risky(label[:80], label=label)
+
+
+# --- the same for a click in another app (ui_act, click_text, click_at) or a key on the focused button
+
+# A click there only puts the cursor in it, sorts a list or opens an app...
+_INPUTS = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXColumn", "AXSortButton", "AXDockItem"}
+# ... or picks it, or shows its choices.
+_LISTED = {"AXRow", "AXCell", "AXOutlineRow", "AXCheckBox", "AXSwitch", "AXRadioButton", "AXTab", "AXPopUpButton"}
+_OPENS = {"AXMenuItem", "AXMenuBarItem", "AXMenuButton"}                             # Arrange > Order
+_BUTTONS = {"AXButton", "AXLink", *_OPENS}
+_AROUND = {"AXWindow", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXApplication", "AXStaticText"}
+_BOX = re.compile(r"send (?:a|your) (?:message|reply)\b", re.I)                      # what an empty message box says
+_SENDS = re.compile(r"\W*send(?: message| now)?\W*", re.I)                            # not "Send $500"
+_MONEY = {*_BUYS, "buy", "pay", "place order", "checkout", "confirm"}
+_TITLE = re.compile(r"(?:how|why)\b(?!.* (?:press|click|tap) )[^?!.:;,|·•]*\??", re.I)     # "How to send money abroad": a page
+_BLANK = re.compile(r"\bempty (?:area|space|spot|place|part|cell|row|column|canvas|(?:(?:message|text|search|input) )?(?:box|field))\b"
+                    r"|\bsend (?:me|us)\b", re.I)                # a place to click, as Mint calls it, or what a friend writes
+_STARTS = re.compile(r"\W*(?:(?:and|then|yes) )*((?:sign|log|shut|place|check|empty) \w+|\w+)", re.I)
+_AGREES = re.compile(r"\W*(?:yes|no|ok|okay|i (?:agree|understand|accept|confirm))\b", re.I)
+_ASIDE = {"cancel", "close", "save", "reply", "back", "archive", "edit", "keep"}      # a button of its own beside "Send"
+# What to say to a risky word, where it isn't "<word> it".
+_SAY = {"place order": "order it", "place an order": "order it", "place another order": "order it", "buy it": "buy it",
+        "check out": "order it", "checkout": "buy it", "complete the checkout": "order it", "pay for it": "pay for it",
+        "go on to the payment": "order it", "submit the order": "order it", "confirm the order": "order it", "trash": "delete it",
+        "empty": "empty the trash", **{word: word for word in ("sign out", "log out", "shut down", "unsubscribe", "quit", "restart")}}
+
+
+def control_at(node) -> tuple[str, list[str]]:
+    """(role, its names) of the control that a click on `node` presses: itself, the button around it, or a pressable part
+    of a row, which is a button too. "AXGroup" is a part named only by the texts drawn in it, maybe a chat ("Alex Smith",
+    "can you send me the file"): each is read as a line of text. ("", [...]) when Accessibility shows none."""
+    from mint.screen import effect, ground
+    ax, part, kind = effect.LIVE, [], "AXButton"
+
+    def names(node, role: str = "AXButton") -> tuple[str, list[str]]:
+        says = [ax.attr(node, name) for name in ("AXTitle", "AXDescription", "AXValue")]
+        says = list(dict.fromkeys(" ".join(s.split()) for s in says if isinstance(s, str) and s.strip()))
+        if says:
+            return role, says
+        texts = ground.child_texts(ax.attr(node, "AXChildren"), most=20)
+        if len(texts) > 1:
+            whole = " ".join(texts)                            # ("Buy", "now")
+            chat = ax.attr(node, "AXRole") not in _BUTTONS | _LISTED
+            return "AXGroup" if chat else role, [*texts, *([] if chat and len(whole.split()) > 4 else [whole])]
+        return role, texts or [s for s in (ax.attr(node, "AXHelp"),) if s]
+    first = node
+    for _ in range(5):
+        if node is None:
+            break
+        role = ax.attr(node, "AXRole") or ""
+        if role in _INPUTS or ax.attr(node, "AXSubrole") == "AXSortButton":
+            return "AXSortButton", []
+        if role in _BUTTONS:
+            role, own = names(node, role)
+            return role, own + part
+        if role in _LISTED:
+            return (kind, part) if part else names(node, role)
+        if not part and role and role not in _AROUND and "AXPress" in ax.actions(node):
+            kind, part = names(node)
+        node = ax.attr(node, "AXParent")
+    if part:
+        return kind, part
+    return "", names(first)[1] if first is not None and ax.attr(first, "AXRole") == "AXImage" else []
+
+
+def _command(label: str, words: str, role: str, typing: bool) -> str:
+    """The part of a label to read for a risky word: all of a short one, or of a button's first clause ("Alex Smith, please
+    send me the report" is a chat in a list); of a row or a line of text only what a command starts with."""
+    count = len(words.split())
+    if role in _LISTED:
+        return label if words.strip() in ("buy", "pay", "checkout") else ""
+    if role == "AXLink" and count > 6 and not _AGREES.match(label):       # a headline: "I tried to buy now, pay later for a year"
+        return " ".join(starts[1] for starts in map(_STARTS.match, re.split(r"[;|·•]", label)) if starts)
+    title, *rest = re.split(" [-\u2013\u2014] ", label, maxsplit=1)
+    if role in ("", "AXLink") and _TITLE.fullmatch(title):
+        return " ".join(rest)
+    if role:
+        if count <= 6 or _AGREES.match(label):
+            return label
+        first, *others = re.split(r"[,;|·•]|:(?!\d)", label)               # "Sure, delete my account and all data"
+        return " ".join([first, *(starts[1] for starts in map(_STARTS.match, others) if starts)])
+    if _BOX.match(label) or typing and count > 2:
+        return ""
+    return label if count <= 4 else " ".join(label.split()[:2])
+
+
+_held: dict[str, tuple[str, ...]] = {}       # a label click_refusal held back -> all that its control said
+
+
+def held(label: str) -> tuple[str, ...]:
+    return _held.get(label, (label,))
+
+
+def click_refusal(role: str, *labels: str, typing: bool = False) -> str:
+    """Why a click on the control with these labels (its title first) waits for the user's word, or ''. `role` '' = only
+    its words are known; `typing`: the click is meant for a text box. "Close" is an ordinary click."""
+    from mint.app import live
+    from mint.core import guard
+    from mint.tools import wanted
+    labels = [" ".join(str(label or "").split()) for label in labels]
+    only, then = guard.only()
+    if only and not (typing and role in _INPUTS) and (only not in [label[:80] for label in labels] or next(filter(None, labels)) not in then or
+                 any(label not in then and _does(label) for label in labels)):
+        return (f"NOT DONE: the user said yes to '{only}', and it isn't there any more, so nothing was pressed. Look again, then "
+                "do it.")
+    if role in _INPUTS:
+        return ""
+    role = role if role in _LISTED | _BUTTONS else ""
+    title = next((wanted.label_words(label) for label in labels if label), "")
+    plain = wanted.plain(live.request() or "")
+    settled = _does(only) if only else set()               # a yes to "Order now" is one to its "Order now, Acme lamp" too
+    for label in dict.fromkeys(labels):
+        words = wanted.label_words(label)
+        text = _command(label if role else _BLANK.sub("spot", label), words, role, typing)
+        skip = settled | (set() if " account " in words else {"close"})
+        while risky := _risky(text, label=label, skip=skip, bare=role not in _LISTED | _OPENS):
+            if not (guard.approved(words) or f" {risky} " in title and guard.approved(title)       # yes, on the guard's card
+                    or risky == "send" and _SENDS.fullmatch(label) and wanted.messaging(plain)
+                    or risky not in _MONEY and not wanted.buys(label) and _opened(plain, words.strip(), role)):
+                _held[label[:80]] = tuple(labels)
+                while len(_held) > 20:
+                    _held.pop(next(iter(_held)), None)
+                return (f"REFUSED: '{label[:80]}' would {risky}, and the user did not ask for that. Ask them first, and don't "
+                        "press it another way. A plain yes may not be enough: they need to say it in words, such as "
+                        f'"{_SAY.get(risky, risky + " it")}".')
+            skip.add(risky)
+    return ""
+
+
+def _does(label: str) -> set[str]:
+    """Everything a button with this label would do that needs a yes."""
+    does: set[str] = set()
+    while risky := _risky(label, "", label=label, skip=does):
+        does.add(risky)
+    return does
+
+
+def _opened(plain: str, name: str, role: str) -> bool:
+    """The user named this very thing to click or open: "open the Trash talk chat". One word is not enough for text that may
+    be a button, nor to read "open" as a click on one."""
+    from mint.tools import wanted
+    if " " not in name:
+        return name in ("trash", "empty") and wanted.opens(plain, name, look=role in ("AXLink", "AXMenuItem"))
+    return wanted.opens(plain, name, look=role in ("AXLink", "AXMenuItem"), chat=not role)
+
+
+def asks_first(result: str) -> bool:
+    """A result that waits for the user's word: not a miss, so nothing may suggest another way to do it."""
+    return result.lstrip().startswith("REFUSED") and "did not ask for that" in result
+
+
+def point_refusal(x: float, y: float, pid, *words: str, typing: bool = False) -> str:
+    """click_refusal for what is at a screen point in app `pid`. `words`: what was clicked there, then the line it is in
+    ("order" in "Place order"), read only when Accessibility names no control."""
+    from mint.screen import effect
+    role, names = "", []
+    try:
+        node = effect.LIVE.element_at(x, y)
+        if node is not None and (not pid or effect.LIVE.pid(node) == pid):
+            role, names = control_at(node)
+    except Exception:
+        log.debug("what is at the point", exc_info=True)
+    beside = words[0].strip().lower() in _ASIDE and not re.search(r"&|\+|\b(?:and|to|account)\b", words[-1], re.I)     # "Cancel  Place order"
+    return click_refusal(role, *names, *(words[:1] if role and names or beside else words), typing=typing)
+
+
+# Mail and chat apps, where Command-Return in a message sends it.
+_WRITES_TO_PEOPLE = ("com.apple.mail", "com.apple.mobilesms", "com.microsoft.outlook", "com.microsoft.teams", "com.readdle.smartemail",
+                     "com.readdle.sparkdesktop", "com.superhuman.", "com.mimestream.", "it.bloop.airmail", "com.tinyspeck.slackmacgap",
+                     "com.hnc.discord", "net.whatsapp.", "desktop.whatsapp", "ru.keepcoder.telegram", "org.telegram.desktop",
+                     "com.tdesktop.telegram", "org.whispersystems.signal-desktop")
+
+
+def _app_of(node) -> str:
+    """The bundle id of the app a control is in, in small letters."""
+    import AppKit
+
+    from mint.screen import effect
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(effect.LIVE.pid(node) or 0)
+    return str(app.bundleIdentifier() or "").lower() if app is not None else ""
+
+
+def return_refusal(field) -> str:
+    """Why Return typed into this field waits for the user's word: it would press the window's default button."""
+    from mint.screen import effect
+    try:
+        default = effect.LIVE.attr(effect.LIVE.attr(field, "AXWindow") or field, "AXDefaultButton")
+        role, names = control_at(default) if default is not None else ("", [])
+    except Exception:
+        log.debug("the default button", exc_info=True)
+        return ""
+    return click_refusal(role, *names) if role else ""
+
+
+def key_refusal(key: str, modifiers=None, pid: int | None = None) -> str:
+    """The same for Return or Space: a click on the focused button, and Return on the window's default one. In a long text
+    Return is a new line, with Command it isn't, and sends a message; Command or Control with Space is the Mac's own
+    (Spotlight). `pid`: the app the key goes to, if not the one in front."""
+    from mint.screen import axkit, effect
+    key, held = key.strip().lower(), " ".join(modifiers if isinstance(modifiers, (list, tuple)) else [str(modifiers or "")]).lower()
+    command = "command" in held or "cmd" in held
+    if key not in ("return", "enter", "space") or key == "space" and (command or "control" in held or "ctrl" in held):
+        return ""
+    from mint.core import guard
+    refused = ""
+    try:
+        node, ax = axkit.focused_element(pid) if pid else axkit.focused_element(), effect.LIVE
+        (only, _), there = guard.only(), []                          # (a yes was given to one button: is it one of these?)
+        if key != "space" and "shift" not in held and node is not None and ax.attr(node, "AXRole") == "AXTextArea":
+            from mint.app import live
+            from mint.tools import wanted
+            if wanted.unsent(wanted.plain(live.request() or "")):
+                return ("REFUSED: Return may send it, and the user did not ask for that: the request says not to send it. Leave it "
+                        "there, or ask them.")
+        there.append(control_at(node))
+        if key != "space" and node is not None and (command or ax.attr(node, "AXRole") != "AXTextArea"):
+            default = ax.attr(ax.attr(node, "AXWindow") or node, "AXDefaultButton")
+            there.append(control_at(default) if default is not None else ("", []))
+        if command and node is not None and ax.attr(node, "AXRole") == "AXTextArea" and _app_of(node).startswith(_WRITES_TO_PEOPLE):
+            there.append(("AXButton", ["Send"]))
+        there = [(role, names) for role, names in there if role]
+        if only:
+            pressed = [each for each in there if only in [" ".join(name.split())[:80] for name in each[1]]]
+            there = pressed or [("AXButton", [])]                    # (none: click_refusal says so)
+        for role, names in there:
+            refused = refused or click_refusal(role, *names)
+    except Exception:
+        log.debug("what a key would press", exc_info=True)
+        return "NOT DONE: the button the user said yes to can't be read any more, so nothing was pressed." if guard.only()[0] else refused
+    return refused
 
 
 # --- Paths ----------------------------------------------------------------------------------
@@ -1688,7 +1953,7 @@ def run_applescript(args: dict) -> str:
     if _NEVER.search(script):
         return ("REFUSED: scripts that run shell commands, other scripts, Objective-C, or touch passwords are "
                 "not allowed. Use the dedicated tools instead.")
-    risky = _risky(script)
+    risky = _risky(script, script=True)
     if risky:
         return (f"REFUSED: the script would '{risky}', which the user did not ask for. Ask them first, or "
                 "leave that step to them.")
@@ -2342,9 +2607,14 @@ def menu(args: dict) -> str:
         return f"'{' > '.join(trail)}' is a submenu. Its items:\n" + _describe_items(_menu_children(item))
     if _attr(item, "AXEnabled") is False:
         return f"FAILED: '{' > '.join(trail)}' is greyed out in {name} right now (nothing selected, or not possible here)."
-    risky = _risky(title)
-    if risky:
-        return (f"REFUSED: '{title}' would {risky}, and the user did not ask for that. Ask them first.")
+    from mint.core import guard
+    from mint.tools import wanted
+    risky, only = _risky(title), guard.only()[0]
+    if only and only != title[:80]:
+        return f"NOT DONE: the user said yes to '{only}', and that command isn't there any more, so nothing was pressed."
+    if risky and not only and not guard.approved(wanted.label_words(title)):      # (a yes on the guard's card, or a routine's step)
+        return (f"REFUSED: '{title[:80]}' would {risky}, and the user did not ask for that. Ask them first, and don't press it "
+                "another way.")
     top_item = _match(tops_named, trail[0]) if trail else None
     if top_item is not None:
         _highlight(top_item, " › ".join(trail), seconds=1.2)
@@ -2635,7 +2905,9 @@ document.querySelectorAll(sel).forEach(function (e) {
 });
 if (!best) return 'NOTFOUND';
 if (RISKY_CHECK && /\\b(send|submit|post|publish|delete|remove|buy|pay|place order|checkout|confirm|unsubscribe)\\b/i
-    .test(label(best))) return 'RISKY ' + label(best).slice(0, 80);
+    .test(label(best))) return 'RISKY ' + label(best).slice(0, 2000);     // Python decides...
+if (RISKY_CHECK && /\\b((pre|re)?order|purchase|check.?out|payment)\\b/i
+    .test(label(best))) return 'SHOP ' + label(best).slice(0, 2000);      // ...here only whether the button buys
 best.scrollIntoView({block: 'center'});
 best.click();
 var shown = (best.innerText || best.getAttribute('aria-label') || best.title || best.value || '').replace(/\\s+/g, ' ').trim();
@@ -4069,11 +4341,11 @@ def _browser(args: dict) -> str:
                     "Ask them first.")
         code = _CLICK_JS.replace("WANT", json.dumps(target))
         ok, output = _js(app, code.replace("RISKY_CHECK", "true"))
-        if ok and output.startswith("RISKY"):
-            label = output[6:]
-            risky = _risky(label)
+        if ok and output.startswith(("RISKY ", "SHOP ")):
+            kind, _, label = output.partition(" ")
+            risky = _risky_label(label) if kind == "RISKY" else _risky("", label=label)
             if risky:
-                return (f"REFUSED: '{label}' would {risky}, and the user did not ask for that. Ask them first.")
+                return (f"REFUSED: '{label[:80]}' would {risky}, and the user did not ask for that. Ask them first.")
             ok, output = _js(app, code.replace("RISKY_CHECK", "false"))
         if ok and output.startswith("CLICKED"):
             time.sleep(0.6)
@@ -4156,8 +4428,9 @@ def _ax_click(app, target: str, url: str) -> str:
         return (f"FAILED: nothing called '{target}' on the page. Use browser action=links or read to see what "
                 "is there, or scroll_to it first.")
     element = _pressable(_rank(hits, target)[0])
-    label = _label(element)[:80] or target
-    risky = _risky(label)
+    label = _label(element) or target
+    risky = _risky_label(label)
+    label = label[:80]
     if risky:
         return f"REFUSED: '{label}' would {risky}, and the user did not ask for that. Ask them first."
     AX = _ax()

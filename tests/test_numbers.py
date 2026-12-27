@@ -10,7 +10,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Mint's screen code imports macOS frameworks")
 
 try:
-    from mint.app import control, telegram
+    from mint.app import control, live, telegram
     from mint.core import guard
     from mint.screen import ground, numbers, where
     from mint.ui import tags
@@ -83,6 +83,10 @@ def screen(monkeypatch):
     monkeypatch.setattr(ground, "_act_click", clicked)
     monkeypatch.setattr(ground, "_act_type", lambda chosen, name, why, text, *a, **k:
                         now.clicked.append(("type", chosen["ref"], text)) or "CONFIRMED: typed")
+    for name in ("_text", "_at", "_typed", "_turn", "_newest", "_said", "_before", "_answered"):
+        monkeypatch.setattr(live, name, getattr(live, name))         # (put back afterwards)
+    now.say = live.typed
+    now.say("delete it")
     numbers.clear()
     numbers._gone_at = -1e9
     yield now
@@ -249,6 +253,20 @@ def test_the_guard_judges_the_numbered_control(screen):
     screen.clock[0] += 100                                    # the guard is asking: the choice waits
     ground.act("click", args["target"], number=args["_number"])
     assert screen.clicked[0][1] == "del-Sam"
+
+
+@pytest.mark.parametrize("request_,answer,pressed", [
+    ("send it to Sam", "two", True), ("send it to Sam", "the second one, please", True), ("read my chats", "two", False),
+    ("send it to Sam", "number two, but don't send it yet", False), ("send it to Sam", "one", False),
+    ("show numbers", "two", False)])
+def test_the_number_goes_with_the_request_it_answers(screen, request_, answer, pressed):
+    """"Two" alone asks to send nothing; as the answer to "Which number?" it does what was asked for."""
+    screen.inv = inventory([el(1, "Send", 100, 100, within="a"), el(2, "Send", 100, 200, within="b")])
+    screen.say(request_)
+    ground.act("click", "Send")
+    screen.say(answer)
+    said = ground.act("click", "number 2")
+    assert bool(screen.clicked) is pressed and said.startswith("REFUSED") is not pressed
 
 
 def test_a_number_of_the_models_own_making_is_dropped(screen):

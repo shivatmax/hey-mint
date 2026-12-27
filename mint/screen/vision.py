@@ -445,6 +445,14 @@ def click_at(x: float | None = None, y: float | None = None, button: str = "left
                 f"'{target}' is within {int(SNAP_X)} points of it. Use ui_act or click_text with '{target}', or "
                 "look again and point at it.")
 
+    from mint.screen import axkit, effect, ground
+    owner = ground.owner_at(px, py)
+    if button != "right":                                   # (that only opens a menu)
+        from mint.tools import harness
+        refused = harness.point_refusal(px, py, owner, found or target)
+        if refused:
+            return refused
+
     from mint.ui.effects import fx
     time.sleep(fx.click(point.x, point.y, (found or target)[:40]))
     from mint.app import control
@@ -453,9 +461,7 @@ def click_at(x: float | None = None, y: float | None = None, button: str = "left
 
     # An accessibility press on the control at the point first: no cursor, and the app may stay in
     # the background. The real pointer for everything else (canvases, Chromium, double clicks).
-    from mint.screen import axkit, effect, ground
     windows_before = effect.window_snapshot()
-    owner = ground.owner_at(px, py)
     pressed, evidence = None, []
     if not double:
         try:

@@ -1007,6 +1007,16 @@ def _handed_back() -> bool:
         return False
 
 
+def aimed_at():
+    """The app that a tool called without `app` acts in: the one Mint works in, else the one in front (as _ensure_target_front)."""
+    import os
+    app, front = _target["app"], AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    own_front = front is not None and front.processIdentifier() == os.getpid()
+    if app is None or app.isTerminated() or time.monotonic() - _target["at"] > (OWN_FRONT_FOR if own_front else TARGET_FOR):
+        return front
+    return app
+
+
 def _ensure_target_front(name: str = "", args: dict | None = None) -> tuple[str, object]:
     """('', prior) if fine; (a FAILED message, None) if the app Mint just opened is not in front and
     cannot be brought there - typing then would land elsewhere.
@@ -1234,7 +1244,7 @@ async def _wrapped(core, name: str, args: dict):
         if prior is not None and _target["app"] is not None:
             retry_args["app"] = _target["app"].localizedName() or ""     # the front went back to the user's app
         retry, image = await core("ui_act", retry_args)
-        if not retry.startswith(("FAILED", "Unknown", "The ui_act")):
+        if not retry.startswith(("FAILED", "REFUSED", "Unknown", "The ui_act")):
             return retry + " (typed through ui_act - the box was in a menu or dialog)", image
         result += f" ui_act also could not: {retry[:200]}"
 

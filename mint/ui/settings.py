@@ -1132,7 +1132,10 @@ class SettingsWindow:
         """Turning Copilot on the first time asks who you are (the setup window); it does not start a call by itself."""
         prefs.set("copilot", on)
         if on:
-            from mint.tools import copilot_profile
+            from mint.tools import copilot, copilot_profile
+            missing = copilot.no_model()
+            if missing:                              # "On this Mac" without its model: said now, not on the next call
+                copilot._tell(missing)
             copilot_profile.ask_once()
 
     @staticmethod

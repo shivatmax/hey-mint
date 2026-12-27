@@ -764,8 +764,9 @@ _SECRET_FIELD = re.compile(r"password|passcode|\bpin\b|card number|cvv|cvc|secur
                            r"verification code|social security|\bssn\b|aadhaar|passport", re.I)
 
 
-def risky(label: str) -> bool:
-    return bool(_RISKY.search(label or ""))
+def risky(label: str, goal: str = "", kind: str = "click") -> bool:
+    from mint.tools import wanted
+    return bool(_RISKY.search(label or "") or kind == "click" and wanted.buys(label, goal))         # "Order now", "Complete purchase"
 
 
 def _ask_first(label: str, host: str, goal: str) -> None:
@@ -1081,7 +1082,7 @@ class Task:
                 return self._result(status, message, started)
             action = next(a for a in page["actions"] if a["id"] == choice)
             host = re.sub(r"^https?://(www\.)?", "", page["url"]).split("/")[0]
-            if action["kind"] in ("click", "select") and risky(action["label"]):
+            if action["kind"] in ("click", "select") and risky(action["label"], self.goal, action["kind"]):
                 _ask_first(action["label"], host, self.goal)
             if action["kind"] == "enter" and _COMPOSER.search(action["label"]):
                 _ask_first(f"Enter (send) in {action['label']}", host, self.goal)

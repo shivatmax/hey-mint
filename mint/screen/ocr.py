@@ -282,9 +282,10 @@ def _running(app):
     return ground.running_app(str(app))
 
 
-def click_text(target: str, double: bool = False, app=None) -> str:
+def click_text(target: str, double: bool = False, app=None, typing: bool = False) -> str:
     """Click the on-screen text that best matches `target`. With `app`, only that app's window is
-    read (a picture of it alone), so another window lying on top or beside cannot lend its text."""
+    read (a picture of it alone), so another window lying on top or beside cannot lend its text.
+    `typing`: the click is meant to put the cursor in a text box."""
     import Quartz
 
     if not fastinput.has_accessibility():
@@ -296,7 +297,7 @@ def click_text(target: str, double: bool = False, app=None) -> str:
         import AppKit
         front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         if front is not None and front.processIdentifier() != os.getpid() and front.localizedName():
-            first = click_text(target, double, app=front.localizedName())
+            first = click_text(target, double, app=front.localizedName(), typing=typing)
             if not first.startswith(("FAILED: could not find", "No text is visible", "FAILED: ")) or \
                     "covers that spot" in first:
                 return first
@@ -388,6 +389,12 @@ def click_text(target: str, double: bool = False, app=None) -> str:
             return (f"FAILED: '{item['text'][:40]}' is in {front['app']}'s window, but {who} covers that "
                     f"spot, so nothing was clicked. Bring {front['app']} forward first, or use ui_act (no pointer).")
         window = front
+    from mint.tools import harness
+    span = target_span(item["text"], target)
+    clicked = item["text"][slice(*span)] if span else item["text"]
+    refused = harness.point_refusal(px, py, (window or {}).get("pid"), clicked, item["text"], typing=typing)
+    if refused:
+        return refused
     # Without an app the text was read off the screen as drawn, so it belongs to the window on top
     # at that spot (`window`) - even when the front app's window lies under it.
     before = _texts_in(items, window)

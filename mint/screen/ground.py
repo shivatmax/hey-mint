@@ -33,6 +33,7 @@ What OSWorld-style agents do instead, and what this does:
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
@@ -655,17 +656,22 @@ def _control_name(node, role: str, value: str, children, web: bool, help_: str =
     return ""
 
 
-def _child_text(children, budget: int = 3) -> str:
-    """A web button's name often lives in its text children."""
+def child_texts(children, budget: int = 3, most: int = 4) -> list[str]:
+    """The first texts drawn inside a control."""
     parts, queue = [], [(c, 0) for c in children or []]
-    while queue and len(parts) < 4:
+    while queue and len(parts) < most:
         node, level = queue.pop(0)
         value = axkit.attr(node, "AXValue") if axkit.attr(node, "AXRole") == "AXStaticText" else None
         if isinstance(value, str) and value.strip():
             parts.append(value.strip())
         elif level < budget:
             queue.extend((c, level + 1) for c in axkit.attr(node, "AXChildren") or [])
-    return " ".join(parts)[:90]
+    return parts
+
+
+def _child_text(children, budget: int = 3) -> str:
+    """A web button's name often lives in its text children."""
+    return " ".join(child_texts(children, budget))[:90]
 
 
 def _overlap(a, b) -> float:
@@ -2231,6 +2237,10 @@ def _pick_remembered(target: str, app, started: float) -> str:
     title = _option_named(target, held)
     if not title:
         return ""
+    from mint.tools import harness
+    refused = harness.click_refusal("AXMenuItem", title)
+    if refused:
+        return refused
     prior, pid = front_app(), app.processIdentifier()
     before = inventory(app)
     windows_before = effect.window_snapshot()
@@ -2430,7 +2440,26 @@ def act(action: str, target: str, text: str = "", press_return: bool = False,
                               + hint + (f" ({back})" if back else ""))
     name = f"{chosen['kind']} '{chosen['label'][:50]}'" if chosen["label"] else chosen["kind"]
     windows_before = effect.window_snapshot()
+    if not own and action != "right_click":            # (a right click only opens a menu)
+        from mint.app import live
+        from mint.tools import harness
+        role, names = harness.control_at(chosen["ref"])
+        typing = action == "type"
+        label = chosen["label"] or chosen.get("hint") or ("" if names or typing else target)
+        label = "" if role == "AXGroup" and names else label            # (its label is the same texts, glued together)
+        # "Delete Sam's", "Which number?", "two": judged with the request that the number answers.
+        with live.background(picked.request) if picked and picked.request else contextlib.nullcontext():
+            refused = harness.click_refusal(role or chosen["role"], *names, label, typing=typing)
+        if refused:
+            front.give_back()
+            return refused
     if action == "type":
+        from mint.app import live
+        from mint.tools import harness, wanted
+        if press_return and not own and chosen["role"] != "AXTextArea" and not wanted.unsent(wanted.plain(live.request() or "")):
+            if refused := harness.return_refusal(chosen["ref"]):          # before anything is typed: it is done again after a yes
+                front.give_back()
+                return refused
         return _act_type(chosen, name, why, text, press_return, replace, inv, before, app, own, front,
                          started, windows_before, asked_at)
     return _act_click(action, chosen, name, why, inv, before, app, own, front, started, windows_before)
@@ -2672,13 +2701,23 @@ def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, 
         time.sleep(0.3)             # let the editor take the text before Return
     if press_return and control.generation() != asked_at:
         sent_note, press_return = "; the user said stop, so it was not sent", False
+    from mint.app import live
+    from mint.tools import harness, wanted
+    if press_return and not own and chosen.get("subrole") != "AXSearchField" and wanted.unsent(wanted.plain(live.request() or "")):
+        sent_note, press_return = "; NOT sent: the request says not to send it (ask, if it meant something else)", False
+
+    def send_button():
+        """The box's own Send. A Submit nobody asked for may be another form's: Return, which was asked for, does it."""
+        found = _send_button(inventory(app), x, y)
+        other = found is not None and not own and "submit" in found["label"].lower()
+        return None if other and harness.click_refusal("AXButton", found["label"]) else found
     if press_return and progress != "unchanged":
         # A chat box with a Send button: click it, as a person would. In
         # ChatGPT (24 Sep) Return emptied the box and the message vanished,
         # unsent, three times in a row, while clicking Send worked at once.
         # Its accessibility press reaches the app behind other windows; only the pointer or the
         # Return key need it in front.
-        send = _send_button(inventory(app), x, y)
+        send = send_button()
         if send is not None:
             _press(send, inv, own, front)
             how = " and clicked Send"
@@ -2690,7 +2729,7 @@ def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, 
         remaining = _text(axkit.attr(ref, "AXValue"))
         if typed_ok and text.strip()[:30].lower() in remaining.lower():
             # Still there: it was not sent. Do what a person does.
-            send = send or _send_button(inventory(app), x, y)
+            send = send or send_button()
             if send is not None and how != " and clicked Send":
                 _press(send, inv, own, front)
                 sent_note = "; Return did not send it, so it clicked Send"
@@ -2763,10 +2802,12 @@ def _by_screen_text(action: str, target: str, text: str, press_return: bool, inv
         hits = [i for i in mine if _shown_as(i["text"]).startswith(want + " ") and len(_shown_as(i["text"]).split()) <= 3]
     if len(hits) != 1:
         return ""
-    clicked = ocr.click_text(hits[0]["text"], double=action == "double_click", app=app)
+    clicked = ocr.click_text(hits[0]["text"], double=action == "double_click", app=app, typing=action == "type")
     note = " (Accessibility did not list it; found by its text on screen)"
     if action != "type":
         return clicked + note
+    if clicked.startswith("REFUSED"):          # not clicked, so the words would go to whatever has the keyboard
+        return clicked
     if clicked.startswith(("FAILED", "STOPPED", "Cannot", "SUSPECTED NO-OP")) and "keyboard focus" not in clicked:
         return clicked + note
     from mint.tools import everyday as skills

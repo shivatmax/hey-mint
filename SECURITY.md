@@ -29,12 +29,15 @@ accepting someone else's voice.
 There is no Hey Mint server, no account and no analytics in the app. (The website, hey-mint.pages.dev, counts
 visits with Cloudflare Web Analytics, without cookies.) Everything below goes straight from your Mac to
 the service, with **your own** keys or accounts, and only when the feature is in use. While Mint is asleep, no
-audio leaves the Mac: the wake word and the voice lock run on it.
+audio leaves the Mac, except a dictation, a recording or a call Copilot listens to, when Gemini writes it down. The
+wake word and the voice lock run on the Mac.
 
 - **Google Gemini** (your Gemini key; required). The Live voice models get your voice and words once Mint is
   awake (after the wake word, a shortcut or a typed request), screenshots or screen text when a task needs them,
-  and the memory facts relevant to the conversation. Gemini's text models handle dictation, meeting notes, video,
-  translations, documents and other background work, with the audio, frames or text involved.
+  and the memory facts relevant to the conversation. Gemini's text models handle meeting notes, video,
+  translations, documents and other background work, with the audio, frames or text involved. They also write down
+  dictation and meetings from the audio, unless your Mac does it with a speech model you downloaded; when that is,
+  and when a thinking plan of yours gets the text instead: [PRIVACY.md](PRIVACY.md).
 - **Other AI providers, only if you add their key** (Settings ▸ Accounts & keys, Settings ▸ Models & agents):
   OpenAI (background agents and Codex), Anthropic, OpenRouter, Groq, xAI or a custom OpenAI-compatible endpoint
   get the task you hand an agent and the files or pages it works on. Ollama runs on your Mac.

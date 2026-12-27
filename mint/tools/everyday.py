@@ -203,9 +203,15 @@ def type_text(text: str, press_return: bool = False, pid: int | None = None) -> 
     windows_before = effect.window_snapshot()
     from mint.ui.effects import fx
     fx.highlight_focused(seconds=min(4.0, 1.6 + len(text) / 400), label="Typing")
-    from mint.app import control
+    from mint.app import control, live
     if control.stopped():
         return "STOPPED by the user before typing; nothing was typed."
+    from mint.tools import harness, wanted
+    searching = focused is not None and axkit.attr(focused, "AXSubrole") == "AXSearchField"       # (not "Message #research")
+    held = press_return and not searching and wanted.unsent(wanted.plain(live.request() or ""))
+    press_return = press_return and not held
+    if press_return and (refused := harness.key_refusal("return", pid=pid)):       # Return would press "Place order"
+        return refused
     progress, count, route, delivery = "skipped", 0, "", ""
     if focused is not None and axkit.attr(focused, "AXRole") in _EDITABLE_ROLES \
             and not effect.LIVE.chromium(app_pid):
@@ -239,6 +245,7 @@ def type_text(text: str, press_return: bool = False, pid: int | None = None) -> 
     if press_return:
         fastinput.press_key("return", pid=pid)
     done = f"Typed {len(text)} characters" + (" and pressed Return" if press_return else "")
+    done += "; NOT sent: the request says not to send it (ask, if it meant something else)" if held else ""
     evidence = []
     if progress == "complete":
         evidence.append("the field reads it back")

@@ -232,7 +232,8 @@ hand in **Settings ▸ Updates & Help**.
 ## Your Mac stays yours
 
 - **No Hey Mint server, account or analytics in the app.** Requests go straight from your Mac to the services they need.
-- **Asleep means asleep.** The wake word runs on your Mac; no audio leaves it until Hey Mint is awake.
+- **Asleep means asleep.** The wake word runs on your Mac; no audio leaves it until Hey Mint is awake,
+  unless Gemini is writing down your dictation, a recording or a call for Copilot.
 - **You say yes first.** Risky steps ask, and doing whole jobs in your apps by itself is off until you turn it on.
 - **No passwords.** Hey Mint never fills in passwords or card numbers.
 - **Stop is instant.** Say “stop”, or press <kbd>esc</kbd> twice.

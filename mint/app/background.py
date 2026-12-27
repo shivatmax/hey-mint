@@ -319,16 +319,38 @@ class hold:
     def __init__(self, who: str, name: str, args: dict | None = None, on_wait=None) -> None:
         self.who, self.wanted, self.on_wait = who, needs_screen(name, args), on_wait
         self.note = ""
+        self.let_go = False              # the screen was given up while the user is asked something
 
     async def __aenter__(self):
         if self.wanted:
             self.note = await screen.acquire(self.who, self.on_wait)
+            self.before = _holding.set(self)
         return self
 
     async def __aexit__(self, *exc):
         if self.wanted:
-            screen.release(self.who)
+            _holding.reset(self.before)
+            if not self.let_go:
+                screen.release(self.who)
         return False
+
+
+_holding: contextvars.ContextVar = contextvars.ContextVar("mint_screen_holding", default=None)
+
+
+@contextlib.asynccontextmanager
+async def let_go():
+    """While the user is asked something in the middle of a call: the screen is free, and then this call's again (not when it
+    was stopped meanwhile)."""
+    held = _holding.get()
+    if held is None:
+        yield
+        return
+    screen.release(held.who)
+    held.let_go = True
+    yield
+    held.note = await screen.acquire(held.who, held.on_wait) or held.note
+    held.let_go = False
 
 
 # --- the worker: a background job with Mint's own tools ----------------------------------
@@ -526,7 +548,8 @@ async def call(run, name: str, args: dict, on_wait=None) -> str:
         name, args, unusable = tool_diet.unwrap(name, args)     # use_tool: the real tool, before any check
         if unusable:
             return unusable
-        refused = await guard.check(name, args, who=f"Mint (background job: {getattr(run, 'title', run.task)[:50]})")
+        who = f"Mint (background job: {getattr(run, 'title', run.task)[:50]})"
+        refused = await guard.check(name, args, who=who)
         if refused:
             return refused
         if name == "mac" and str(args.get("control", "")).lower() == "window" and \
@@ -541,16 +564,24 @@ async def call(run, name: str, args: dict, on_wait=None) -> str:
                 result = await _operate(run, args, on_wait)
             _log_step(run, name, args, result)
             return result + _stuck_note(run, name, result)
-        with live.background(run.task, run.__dict__.setdefault("_live", {})):
+        note = ""
+
+        async def once() -> str:
+            nonlocal note
             async with hold(run.id, name, args, on_wait) as held:
                 if held.wanted and control.stopped():
                     if time.monotonic() - control.stopped_at() < 5:
                         return "STOPPED: the user said stop just now. Do nothing more on the screen; end the job."
                     control.resume()        # an old stop, for something else: this job's own input may go
                 _begin_step(run, name)
-                result, _image = await tools.dispatch(name, args)
-                _log_step(run, name, args, str(result))
-                return held.note + str(result) + _stuck_note(run, name, str(result))
+                note = held.note or note
+                return str((await tools.dispatch(name, args))[0])
+        with live.background(run.task, run.__dict__.setdefault("_live", {})):
+            result = await guard.ask_for_click(await once(), name, args, once, who)     # (the screen is free while they are asked)
+        if result.startswith("STOPPED: the user said stop just now"):
+            return result
+        _log_step(run, name, args, result)
+        return note + result + _stuck_note(run, name, result)
     except Exception as error:
         log.exception("background tool %s failed", name)
         return f"The {name} tool failed: {error}"
@@ -694,7 +725,8 @@ GIVE_UP_AFTER = 7       # ... and before it must end and report
 def _stuck_note(run, name: str, result: str) -> str:
     """Steps that keep failing: change route, then end and say so - never keep "working" in circles. Seen 10 Oct:
     a Telegram job failed step after step for minutes while Mint told the user "it's still processing"."""
-    if name in ("report_progress", "ask_user"):
+    from mint.tools import harness
+    if name in ("report_progress", "ask_user") or harness.asks_first(result):
         return ""
     misses = run.__dict__.get("_misses", 0) + 1 if _MISSED.match(result.strip()) else 0
     run.__dict__["_misses"] = misses

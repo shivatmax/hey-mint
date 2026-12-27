@@ -502,7 +502,8 @@ An in-person recording (no call) only stops when you stop it.
   else, with names filled in when the conversation makes them clear. Without headphones your microphone also
   hears the call from the speakers; after the call Mint compares the sound of both tracks and leaves that copy
   out of "You" (your own words stay, also when you talk over someone).
-- **At the end:** Gemini writes a timestamped transcript and the notes: summary, decisions, action
+- **At the end:** you get a timestamped transcript (written on this Mac or by Gemini, as
+  Settings ▸ Mint apps ▸ Dictation ▸ Storage and more ▸ Meeting transcripts says) and the notes, which Gemini or your chosen thinking plan writes from its text: summary, decisions, action
   items (who, by when), open questions and key quotes. Times are aligned on the Mac, not guessed.
 - **Where:** `Meetings/<date time> <title>/` in the storage folder, with `transcript.md`, `notes.md` and
   the recording (compressed to .m4a; Settings ▸ Storage & Privacy can drop it). The title comes
@@ -649,10 +650,13 @@ You, plus any nicknames in `copilot_names`) or ask "you" something clearly aimed
   card ("From Linear"). Turn lookups off with `copilot_lookups`.
 - **Not noisy.** The same question is carded once; no more than one card every 12 seconds; nothing if you are already
   answering; small talk and "can you hear me?" are ignored.
-- **Privacy.** Audio is transcribed on this Mac when a local speech model is installed (Settings > Mint apps > Dictation), else by
-  Gemini within a small per-minute budget. Without a recording Mint listens through a private scratch recording that is
+- **Privacy.** Copilot follows Settings > Mint apps > Dictation > Storage and more > Meeting transcripts. On this Mac: no audio goes to
+  Gemini; without the speech model Copilot doesn't listen and tells you to download it. Automatic: on this Mac when the
+  speech model in use is downloaded and knows your language, else by Gemini. Gemini: by Gemini. Gemini gets the audio
+  within a small per-minute budget. Without a recording Mint listens through a private scratch recording that is
   deleted when Copilot ends. Only the models, apps and web search Mint already uses see text. A web lookup sends a short search query that the model wrote from the question (it can contain words from the call) to web search; turn lookups off with `copilot_lookups` to prevent that. Copilot follows your recording rule for the call's app: if it is "never record", Copilot does not listen and tells you why; what it decided goes in the recording log. If Mint is force-quit, a small watchdog stops the scratch recording and deletes it within a few seconds (Mint also sweeps leftovers when it starts).
-- **Off by default** (Settings > Mint apps > Meetings > Copilot on calls); saying "turn on copilot" turns the setting on. "Turn off
+- **Off by default** (Settings > Mint apps > Meetings > Copilot on calls); saying "turn on copilot" turns the setting on
+  (unless it is kept to this Mac and its speech model is missing: then it says so). "Turn off
   copilot", the call ending, or switching the setting off stops it, and nothing runs while it is off.
 
 ### Teaching: the pointer and the clicks look recorded
@@ -1080,7 +1084,11 @@ click it to open the chat.
   long it was, the model and the time it took, and the text across the full width (cut after three lines; hover for
   all of it). Small icons copy it (a green check says it did), transcribe it again from its recording, or delete it.
 - **Dictation** (`mint/voice/dictation.py`): the session's own microphone feed (echo-cancelled; Mint does not
-  hear or answer while dictating; a separate microphone stream if Mint lent the mic to a call). Two quick
+  hear or answer while dictating; a separate microphone stream if Mint lent the mic to a call). With the speech
+  model in use downloaded and Settings ▸ Mint apps ▸ Dictation ▸ Written down by set to On this Mac, or to Automatic if that model knows
+  your language, it is written down on this Mac and nothing is sent (Also clean it up with AI sends the text, not your voice). With Gemini chosen, or on
+  Automatic when that model isn't downloaded, fails or doesn't know your language, your voice goes to Gemini (On this
+  Mac never sends it: it says it failed): two quick
   Gemini Flash Lite steps (word for word from audio, then tidied as text: punctuation, fillers dropped,
   self-corrections applied, lists, the app's style, Hindi/English/Hinglish script), ~3 s; pasted with the
   clipboard put back; the last 50 kept in `dictations.jsonl` ("paste my last dictation"). You can dictate again while the
@@ -1714,8 +1722,8 @@ and if anything hangs Mint exits anyway after 15 seconds.
 
 ## 14. Voice: wake word, voice lock, talking over Mint
 
-- **"Hey Mint"** is Mint's own on-device wake word model. Nothing leaves the Mac
-  while it is asleep.
+- **"Hey Mint"** is Mint's own on-device wake word model. No audio leaves the Mac
+  while it is asleep, unless Gemini is writing down your dictation, a recording or a call for Copilot.
 - **Train my voice** (menu bar): about two minutes. Mint then only wakes for your
   "Hey Mint", and only your speech reaches Gemini. The first time, Mint downloads the voice lock's model (28 MB),
   so it needs the internet once. If that file is ever missing while the lock is on (a new Mac), Mint fetches it
@@ -1740,7 +1748,24 @@ and if anything hangs Mint exits anyway after 15 seconds.
   only when you asked, and never twice within two minutes.
 - A button, menu command or script that buys, sends, posts, deletes or closes runs only when your request asks for
   that action. The word alone is not enough: "sort my files in alphabetical order" never presses "Place order", and
-  "reply, but don't send it" never presses Send. When Mint isn't sure, it asks (`mint/tools/wanted.py`).
+  "reply, but don't send it" never presses Send. When Mint isn't sure, it asks (`mint/tools/wanted.py`). Buttons that
+  buy under another name count too: "Order now", "Place your order", "Complete purchase", "Check out", "Make payment".
+  Going to the checkout is not ordering yet: the button there needs "order it", its name, or a yes when Mint asks
+  (a bare "yes" is not enough for "Place order" and "Buy now": they need the words, or a yes on the card below).
+  The check covers web pages, menus, scripts, what the pointer is on, and Mint's own clicks in other apps: on a named
+  button, on words, on a spot of the screen, and Return or Space on the button they would press. Mint reads the button
+  it found, not the words it was looking for, and asks you before it presses one you didn't ask for. If you already
+  said yes on the card that asks before a delete, it doesn't ask twice. In other apps it asks with that same card (**Yes,
+  do it** / **Don't**, or by voice, or on Telegram when you are away), also from a saved skill, a routine or a background job
+  whose words don't say "send". A yes presses that one button, once: if the window or the page has changed meanwhile, nothing is pressed.
+  A button that your own routine names needs no yes. A yes to Mint's question "Shall I send it?" counts too. With *Ask before
+  deleting or changing* set to never there is no card: Mint doesn't press it and tells you why. In other apps "Close" is an ordinary click,
+  and rows, tabs, columns, checkboxes and pop-up menus are only checked for buying. "Message Alex that I'm late" or
+  "tell Alex I'm late" is enough to press Send, said as one plain sentence; anything after a comma ("..., let me check it first"), a word that
+  could hold it back ("but", "only", "after") or a looser wording is asked about. Two limits: where Accessibility
+  names nothing, a click on a described spot ("the blue button") is judged by that description only, and the plain Return
+  that Mint presses right after typing (or the Send button of that box, which it clicks instead) is only held back in
+  chat apps and when you said not to send.
 - Never quits or closes your apps unless you asked; never deletes files (Trash
   only, and only when asked); never overwrites a file without a backup.
 - Private folders (keys, keychains, browser profiles, Mail, Messages) are off
