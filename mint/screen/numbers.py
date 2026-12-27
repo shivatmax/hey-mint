@@ -43,6 +43,7 @@ class Choice:
     keep: float = KEPT_FOR
     generation: int = 0
     showing: bool = False
+    request: str = ""           # what the user had asked for: "two" goes with it
 
 
 @dataclass
@@ -55,6 +56,7 @@ class Picked:
     replace: bool = True
     number: int = 0
     problem: str = ""
+    request: str = ""           # the request that "two" answers for, when the user said only that
 
 
 _lock = threading.RLock()
@@ -258,13 +260,13 @@ def offer(elements: list, inv: dict, action: str, text: str = "", press_return: 
           replace: bool = True) -> list[str]:
     """Tag these controls. -> one line about each, numbered as tagged."""
     global _choice
-    from mint.app import control
+    from mint.app import control, live
     from mint.ui.effects import fx
     everything = inv.get("elements") or []
     items = [(dict(e, _told_apart=told_apart(e, everything)), context(e, everything)) for e in elements]
     clear()
     choice = Choice(items, inv.get("pid") or 0, inv.get("window_id") or 0, action, text, press_return, replace,
-                    at=time.monotonic(), generation=control.generation(), showing=True)
+                    at=time.monotonic(), generation=control.generation(), showing=True, request=live.request() or "")
     with _lock:
         _choice = choice
     boxes = [e["box"] for e, _ in items]
@@ -381,11 +383,24 @@ def named(args: dict) -> dict:
     return out
 
 
+_used: tuple = (None, 0.0)           # the tags the last number was taken from, and when
+
+
+def _for_a_yes() -> Choice | None:
+    """The tags of a moment ago, for the one call that the user's yes on the guard's card repeats."""
+    from mint.core import guard
+    global _used
+    if not guard.only()[0]:
+        return None
+    (choice, at), _used = _used, (None, 0.0)
+    return choice if time.monotonic() - at < guard.WAIT_PHONE + 30 else None
+
+
 def take(action: str, target: str, text: str = "", press_return: bool = False,
          replace: bool = True, number: int | None = None) -> Picked | None:
     """For ground.act: None when this call is not an answer to the tags; else the control, found again (`problem`
     set instead when it can't be)."""
-    choice = current()
+    choice = current() or _for_a_yes()
     said = number or parse(target, len(choice.items) if choice else 0)
     if said is None:
         return None
@@ -406,9 +421,14 @@ def take(action: str, target: str, text: str = "", press_return: bool = False,
     press_return = press_return or choice.press_return
     found, app, problem = _again(element, row, choice)
     clear()                                              # a number is used once
+    global _used
+    _used = choice, time.monotonic()
     if problem:
         return Picked(problem=problem)
-    return Picked(found, app, action or "click", text, press_return, replace and choice.replace, said)
+    from mint.app import live
+    answered = parse(live.request(), len(choice.items)) == said
+    return Picked(found, app, action or "click", text, press_return, replace and choice.replace, said,
+                  request=choice.request if answered else "")
 
 
 def _again(element: dict, row: tuple, choice: Choice) -> tuple:

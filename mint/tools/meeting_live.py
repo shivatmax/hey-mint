@@ -224,6 +224,10 @@ def transcribe_pcm(pcm: bytes, who: str) -> str:
     if not has_speech(pcm):
         return ""
     from mint.core import prefs
+    try:
+        prefs.check_file()          # Mint Lite runs this in a process of its own: "On this Mac" chosen during the call counts
+    except Exception:
+        log.debug("live: the settings file", exc_info=True)
     choice = str(prefs.get("meeting_transcriber") or "auto")
     try:
         from mint.voice import local_speech

@@ -1220,9 +1220,29 @@ def local_ready() -> bool:
         return False
 
 
+NO_MODEL = ("Copilot isn't listening: Meeting transcripts is set to On this Mac, but no speech model is ready here. "
+            "Download one in Settings ▸ Mint apps ▸ Dictation.")
+
+
+MODEL_FAILS = ("Copilot can't write this call down: the speech model on your Mac keeps failing. Try another one in "
+               "Settings ▸ Mint apps ▸ Dictation.")
+FAILS_TOLD = 3                  # this many pieces in a row
+
+
+def _local_only() -> bool:
+    from mint.core import prefs
+    return str(prefs.get("meeting_transcriber") or "auto") == "local"
+
+
+def no_model() -> str:
+    """"" when Copilot can write the call down, else why not: "On this Mac" is chosen and the model isn't there. The
+    call's audio then goes nowhere (meetings.py and meeting_live.py keep the same promise)."""
+    return NO_MODEL if _local_only() and not local_ready() else ""
+
+
 def transcribe(pcm: bytes) -> str:
     """Text of 16 kHz int16 mono bytes: the local model when ready (nothing leaves the Mac), else Gemini inside the
-    per-minute budget. Silence costs nothing."""
+    per-minute budget - never Gemini when "On this Mac" is chosen. Silence costs nothing."""
     from mint.tools import meeting_live
     if not meeting_live.has_speech(pcm):
         return ""
@@ -1231,6 +1251,8 @@ def transcribe(pcm: bytes) -> str:
         from mint.voice import local_speech
         heard = local_speech.transcribe(pcm, language=str(prefs.get("speech_language") or "auto"))
         return " ".join(str(heard.get("text") or "").split())
+    if _local_only():                            # (not a second look at the model: it may just have arrived)
+        return ""
     if not _gemini_ok(time.monotonic(), int(prefs.get("copilot_budget") or GEMINI_PER_MINUTE)):
         return ""
     from google.genai import types
@@ -1415,7 +1437,7 @@ class Loop:
         self.copilot, self.audio = copilot, audio
         self.on_call_start = on_call_start
         self.call_active = call_active or (lambda: True)
-        self.you_text = local_ready() if you_text is None else you_text   # your own words only when it costs no cloud call
+        self.you_text = you_text                 # None: your own words only while it costs no cloud call (local_ready)
         self.clock = clock
         self.transcribe = transcribe_fn or transcribe
         self.stop_event = threading.Event()
@@ -1423,11 +1445,21 @@ class Loop:
         self.seen_call = False
         self.gone_since: float | None = None
         self.reason = ""
+        self.failed = 0                          # pieces in a row that couldn't be written down; -1: the user was told
+        self.unasked = False                     # it ended for a reason the user has to be told
 
     def step(self) -> bool:
         """One look. -> False when the worker should end."""
         now = self.clock()
         active = bool(self.call_active())
+        if active or self.seen_call:             # every look: the setting or the model may change during a call
+            from mint.core import prefs
+            with contextlib.suppress(Exception):
+                prefs.check_file()               # (one stat; the worker's own timer reads it only every 5 s)
+            missing = no_model()
+            if missing:
+                self.reason, self.unasked = missing, True
+                return False
         if active:
             if not self.seen_call and self.on_call_start is not None:
                 try:
@@ -1448,11 +1480,12 @@ class Loop:
             return True                          # nothing to listen to yet (no recorder is started for no call)
         self.audio.sync()
         if self.audio.failed and self.audio.folder is None:
-            self.reason = self.audio.failed
+            self.reason, self.unasked = self.audio.failed, True
             return False
         you_pcm, them_pcm = self.audio.read()
         heard = False
-        if you_pcm and self.you_text:                    # yours first: the others' track may carry your own voice back
+        if you_pcm and (local_ready() if self.you_text is None else self.you_text):
+            # Yours first: the others' track may carry your own voice back.
             text = self._text(you_pcm)
             if text:
                 self.copilot.hear("You", text, now)
@@ -1467,9 +1500,17 @@ class Loop:
 
     def _text(self, pcm: bytes) -> str:
         try:
-            return self.transcribe(pcm).strip()
+            text = self.transcribe(pcm).strip()
+            if text:                             # (silence says nothing about the model)
+                self.failed = min(self.failed, 0)
+            return text
         except Exception:
             log.info("copilot transcribe failed", exc_info=True)
+            if self.failed >= 0 and local_ready():       # the model is there and doesn't work: nothing would say so
+                self.failed += 1
+                if self.failed >= FAILS_TOLD:
+                    self.failed = -1
+                    _tell(MODEL_FAILS)
             return ""
 
     def run(self) -> None:
@@ -1575,6 +1616,9 @@ def _start() -> str:
         return parts.off_words("meetings")
     if is_on():
         return "Copilot is already on."
+    missing = no_model()
+    if missing:
+        return missing
     guard = _Guard()
     if not guard.take():                             # somebody else is starting it: wait for them
         return "Copilot is already on." if _wait_until(is_on, START_WAIT) else "Copilot could not start."
@@ -1616,7 +1660,13 @@ def stop() -> str:
 
 
 def toggle() -> str:
-    return stop() if is_on() else start()
+    """The call pill's button. Nobody reads its answer, so a missing speech model is told in a notification."""
+    if is_on():
+        return stop()
+    text = start()
+    if text == NO_MODEL:
+        _tell(text)
+    return text
 
 
 def status() -> str:
@@ -1764,10 +1814,7 @@ def run_worker() -> int:
             loop.run()
         finally:
             done.set()
-            if loop.reason:
-                print(f"  {time.strftime('%H:%M:%S')} [copilot] {loop.reason}", flush=True)
-                if audio.failed:
-                    _tell(loop.reason)                   # not listening: the user is told why
+            _say_why(loop)
             AppHelper.callAfter(AppHelper.stopEventLoop)
 
     ticks = [0]
@@ -1806,6 +1853,14 @@ def run_worker() -> int:
         audio.close()
         lock.release()
     return 0
+
+
+def _say_why(loop: Loop) -> None:
+    """Why the worker ended: in the log, and to the user when it is not listening although it was asked to."""
+    if loop.reason:
+        print(f"  {time.strftime('%H:%M:%S')} [copilot] {loop.reason}", flush=True)
+        if loop.unasked:
+            _tell(loop.reason)
 
 
 def _tell(text: str) -> None:

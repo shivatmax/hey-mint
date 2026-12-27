@@ -85,7 +85,8 @@ def role_class(role: str) -> str:
 
 
 def risky(label: str) -> bool:
-    return bool(RISKY.search(label or ""))
+    from mint.tools import wanted
+    return bool(RISKY.search(label or "") or wanted.buys(label))          # "Complete order", "Make payment"
 
 
 def _where(box, area) -> str:

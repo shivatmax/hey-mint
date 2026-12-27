@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
 from google.genai import types
@@ -406,12 +407,19 @@ def _number(value) -> float | None:
         return None
 
 
+def _times(args: dict):
+    """How often to press a key: once when the user has just said yes to the button it presses."""
+    from mint.core import guard
+    return 1 if guard.only()[0] else args.get("times", 1)
+
+
 _SYNC = {
     "open_app": lambda a: macos.open_app(a["name"]),
     "open_url": lambda a: page_check.doubt(a["url"]) or macos.open_url(a["url"], a.get("browser", "")),
     "open_folder": lambda a: macos.open_folder(a["name"]),
     "scroll": lambda a: fastinput.scroll(a.get("direction", "down"), a.get("amount", 3)),
-    "press_key": lambda a: fastinput.press_key(a["key"], a.get("modifiers"), a.get("times", 1)),
+    "press_key": lambda a: __import__("mint.tools.harness", fromlist=["harness"]).key_refusal(str(a["key"]), a.get("modifiers")) or \
+        fastinput.press_key(a["key"], a.get("modifiers"), _times(a)),
     "set_volume": lambda a: fastinput.set_volume(a["level"]),
     "media_key": lambda a: fastinput.media_key(a["action"]),
     "frontmost_app": lambda a: macos.frontmost_app(),
@@ -513,6 +521,20 @@ async def _open_chrome(args: dict) -> str:
         apps.open_chrome, args.get("account", ""), args.get("url", ""), fallback)
 
 
+async def _routine_step(tool: str, step: dict) -> str:
+    """One step of the user's own routine. A button they wrote down there is one they asked for; anything else that needs
+    their word is asked for with the card."""
+    from mint.core import guard
+
+    async def run() -> str:
+        return (await dispatch(tool, step))[0]
+    named = str(step.get("target") or step.get("text") or "") if tool in ("ui_act", "click_text", "click_at") else \
+        re.split(r"\s*>\s*", str(step.get("path") or ""))[-1] if tool == "menu" else ""
+    with guard.said_yes(named):
+        result = await run()
+    return await guard.ask_for_click(result, tool, step, run)
+
+
 async def _run_routine(name: str) -> str:
     found = custom.routines()
     from mint.screen import operator, repeat          # screen work the user named (operate action=name)
@@ -529,7 +551,7 @@ async def _run_routine(name: str) -> str:
     for number, step in enumerate(found[chosen].get("steps", []), 1):
         step = dict(step)
         tool = step.pop("tool", "")
-        result, _ = await dispatch(tool, step)
+        result = await _routine_step(tool, step)
         results.append(f"{number}. {tool}: {result}")
     return f"Ran '{chosen}':\n" + "\n".join(results)
 

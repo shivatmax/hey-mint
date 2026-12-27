@@ -7,7 +7,13 @@ Project nothing about you or how you use it. What leaves your Mac goes straight 
 ## Stays on your Mac
 
 - **Asleep:** the wake word ("Hey Mint"), the voice lock and speaker checks run on your Mac. While Mint is
-  asleep, no audio leaves it.
+  asleep, no audio leaves it, except a dictation, a recording or a call Copilot listens to, when Gemini is
+  the one writing it down (see the table).
+- **Speech to text, when your Mac does the writing.** Your Mac writes down dictation (Settings ▸ Mint apps ▸ Dictation ▸
+  *Written down by*) and meetings (Settings ▸ Mint apps ▸ Dictation ▸ Storage and more ▸ *Meeting transcripts*) when the
+  speech model marked *✓ in use* in Settings ▸ Mint apps ▸ Dictation is downloaded and the setting is *On this Mac*, or
+  *Automatic* and that model knows the language you picked. It works offline. On *Gemini*, or when *Automatic*
+  can't use a model, Gemini does it. *On this Mac* never sends the audio; without a working model it says so.
 - **Your data:** memory, learned skills, settings, chat history, clipboard history, dictation history,
   meeting notes and recordings are saved as local files (in `~/Library/Application Support/Mint` and
   your Mint folder). Delete them any time.
@@ -20,8 +26,15 @@ Project nothing about you or how you use it. What leaves your Mac goes straight 
 | When | What is sent | To |
 |---|---|---|
 | Mint is awake (after the wake word, a shortcut or a typed request) | Your voice and words, and screenshots or text from the screen when a task needs them | Google Gemini API |
-| Dictation | The audio you hold the key for | Google Gemini API |
-| Meeting notes, video watching and editing, translations, documents | The recorded audio, video frames or captions, and the document text being worked on | Google Gemini API |
+| Dictation, when your Mac writes it down | Nothing: not your voice, not the text (unless you later ask Mint what you dictated) | Nobody |
+| *Also clean it up with AI* for that dictation (optional; off until you turn it on) | The text, not your voice, with your name if you set one, the app you are typing in and your *Words to spell exactly* | Google Gemini API. Anthropic instead if your Claude plan does Mint's thinking and the full Mint does the clean-up, not its small helper (for example when you transcribe a dictation again) |
+| Dictation, when Gemini writes it down: you chose *Gemini*, or, on *Automatic*, the model in use isn't downloaded, doesn't know the language you picked or fails. Never with *On this Mac*: it tells you it failed instead | Your voice: the whole dictation with your *Words to spell exactly*, and short clips while you speak for the live words (off with *Show the words as you speak*). Then its text, to tidy it, with the same details as in the row above | Google Gemini API; for the tidying, the same as in the row above |
+| Meeting transcripts, and the live transcript during a call | When your Mac writes them down: nothing. When Gemini does (you chose *Gemini*, or, on *Automatic*, the model in use isn't downloaded, doesn't know the language you picked or, for the transcript after the meeting, fails; never with *On this Mac*): the recorded audio, with names and words to spell right (from the calendar event, your list and what Mint has learned) | Google Gemini API |
+| Meeting notes, action items and suggestions during a call, also when your Mac wrote the transcript | The transcript's text and the notes, with your name, the names of the people invited, and names and words to spell right; not the audio | Google Gemini API, or the Claude, ChatGPT or Google AI Pro plan that does Mint's thinking |
+| Questions about your meetings | The question and the parts of transcripts and notes that fit it | Google Gemini API, or Anthropic if your Claude plan does Mint's thinking |
+| Finding things in your meetings by meaning (on by default; off with `meeting_ask_embeddings` in `settings.json`) | Short pieces of the transcripts and notes, after each meeting, and your questions | Google Gemini API |
+| Copilot on calls (optional; off until you turn it on) | What was said, as text, and your Copilot profile; for facts, a short search in your connected apps or on the web. The call's audio too when Gemini writes it down: you chose *Gemini* for *Meeting transcripts*, or, on *Automatic*, the model in use isn't downloaded or doesn't know the language you picked. Never with *On this Mac*: without a model, Copilot doesn't listen and tells you to download one | The same as for meeting notes; the audio only to the Google Gemini API |
+| Video watching and editing, translations, documents | The recorded audio, video frames or captions, and the document text being worked on | Google Gemini API |
 | Thinking, background agents, web tasks or screen work with another AI provider (optional; only once you add its key, connect its plan or pick its model; for coding jobs, also when Codex is already signed in on your Mac) | The task and what it works on: files, pages, and pictures or text from the screen | That provider: Anthropic (Claude), OpenAI (ChatGPT, Codex), OpenRouter, Groq, xAI, or an address of your own. A model that runs on your Mac through Ollama gets it without it leaving your Mac (Ollama's cloud models do not run there) |
 | Memory | Short pieces of what Mint remembers, so it can find the ones that fit a request | Google Gemini API |
 | Looking things up on the web (when you ask, or a task needs it) | The search words or the address of the page, and for a quick answer the country set on your Mac | Google (through Gemini), DuckDuckGo, Yahoo or Wikidata, and the sites it opens; Exa or Tavily if you add their key |
@@ -56,8 +69,10 @@ The app is not part of this.
 ## You are in control
 
 - "Stop" halts everything at once. "Go to sleep" stops listening until the wake word.
-- Meeting and screen recordings start only when you press record.
-- Dictation listens only while you hold the key.
+- Meeting and screen recordings start only when you press record or ask for one; calls also by themselves if you
+  set them to record automatically (off until you turn it on).
+- Dictation listens only while you hold the key or, after a double tap, until you tap it again (the same with
+  the hands-free shortcut, if you set one: press to start, press to stop).
 - Mint is invisible in screen shares unless you ask it to show.
 - Never sends email on its own (drafts only). The one exception is email control, which you set up: Mint
   replies by email only to the allowed senders who wrote to it. Messages, posts and forms go out only when you
@@ -70,4 +85,4 @@ The app is not part of this.
 Questions or concerns: open an issue, or contact the Maintainer through
 [github.com/shivatmax](https://github.com/shivatmax).
 
-*Last updated: 26 December 2026.*
+*Last updated: 27 December 2026.*

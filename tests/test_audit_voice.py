@@ -1145,3 +1145,33 @@ def test_timers_are_cancelled_by_name_and_listed(mint, monkeypatch):
         assert (await mint._run_one("set_timer", {"cancel": True, "label": "all"}))[0].startswith("Timer cancelled")
         assert not mint._timers
     _run(mint, s)
+
+
+# --- a yes is to Mint's last question, not to one a "stop" ended ----------------------------------------------------
+
+@pytest.mark.parametrize("how,pressed", [(None, True), ("typed", False), ("voice", False), ("cut", False),
+                                         ("no typed", False), ("no said", False)])
+def test_a_yes_after_stop_buys_nothing(mint, how, pressed):
+    from mint.tools import harness
+
+    async def s():
+        if how != "cut":
+            mint._remember_reply("It is $24. Shall I place the order?")
+        if how == "typed":
+            await mint.inject_text("stop")
+        elif how == "voice":
+            await mint._on_heard("stop")
+            mint._turn_open = False
+        elif how in ("no typed", "no said"):                 # a no over the question, which is recorded after it
+            live.said("")
+            mint._turn_open, mint._voice_turn, mint._said = True, False, "It is $24. Shall I place the order?"
+            await (mint.inject_text if how == "no typed" else mint._on_heard)("no")
+            mint._remember_reply(mint._said)
+            mint._turn_open = False
+        elif how == "cut":                                   # stopped before its turn was over: recorded after the stop
+            mint._turn_open, mint._said = True, "It is $24. Shall I place the order?"
+            await mint.stop_everything("menu")
+            mint._remember_reply(mint._said)
+        await mint.inject_text("yes")
+        assert (harness._risky("Place your order") == "") is pressed
+    _run(mint, s)

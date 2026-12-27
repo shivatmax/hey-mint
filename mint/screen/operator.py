@@ -71,7 +71,8 @@ RISKY_WORDS = re.compile(r"\b(delete|remove|erase|trash|bin|send|submit|buy|pay|
 # rename): a reviewer model looks at such a step in its context before it runs (_review).
 SUSPECT_WORDS = re.compile(r"\b(confirm|place|book|reserve|approve|accept|decline|sign|deploy|push|upload|archive|"
                            r"block|report|forward|invite|apply|cancel|leave|join|unfollow|follow|enrol+|register|"
-                           r"proceed|finish|complete|continue to|authori[sz]e|grant|allow|renew|upgrade|downgrade)\b",
+                           r"proceed|finish|complete|continue to|check[- ]?out(?=\W*$|\W+\d| (?:now|with|as|securely)\b)|"
+                           r"(?:make|to) payment|authori[sz]e|grant|allow|renew|upgrade|downgrade)\b",
                            re.I)
 # Anything hesitant in the user's answer means it is not a yes: no, not, don't/won't/shouldn't/can't..., never,
 # cancel, wait, actually, hold on.

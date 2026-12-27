@@ -965,7 +965,7 @@ def _brain_section(win, page, facts: dict) -> None:
             win._row_popup(page, "claude_for", "Use it for",
                            [("everything", "Everything it can (recommended)"), ("long", "Long jobs only")],
                            hint=(f"Model: {model.split(' - ')[0].split(' (')[0]} - change it in {name} ▸ Details. "
-                                 if model else "") + "Audio, pictures and quick steps stay on Gemini.", w=260)
+                                 if model else "") + ("Audio, video" if brain == "claude" else "Audio, pictures") + " and quick steps stay on Gemini.", w=260)
     _screen_rows(win, page)
     page.end()
 

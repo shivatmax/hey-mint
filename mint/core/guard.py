@@ -22,6 +22,7 @@ Levels (Settings ▸ General ▸ Ask before deleting or changing, pref "guard"):
     all      deleting, and changing or moving existing things, and risky system commands (default)
     delete   deleting and risky system commands only
     off      the guard never asks (Mint's older rule still applies: risky words need your request)
+A click in an app that your words don't ask for ("Send", "Place order") is asked about at "all" and "delete".
 
 Whatever the level, Mint's own files always ask first: its app-support folder (.venv, settings.json, memory,
 skills), Mint.app, and Claude Code's / Codex's config (~/.claude, ~/.codex) - by a tool or a shell command.
@@ -45,6 +46,8 @@ API:
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import itertools
 import logging
 import os
@@ -85,7 +88,7 @@ SETTLE = 1.0                       # s a spoken "yes" waits: speech comes in pie
 
 @dataclass
 class Danger:
-    kind: str                      # delete / change / system / protect (Mint's own files: asked at every level)
+    kind: str                      # delete / change / system / click / protect (Mint's own files: asked at every level)
     title: str                     # "move 3 files to the Trash"
     lines: list = field(default_factory=list)   # what exactly (paths, the command)
     mono: bool = False             # the lines are code
@@ -652,8 +655,111 @@ def _nothing_there(name: str, args: dict) -> str:
     return "" if row is not None else problem
 
 
+_yes: contextvars.ContextVar = contextvars.ContextVar("mint_guard_yes", default="")     # the button a yes was just given to
+
+
+_only: contextvars.ContextVar = contextvars.ContextVar("mint_guard_only", default=("", ()))   # ... and nothing else may be pressed
+
+
+def approved(words: str) -> bool:
+    """The user has just said yes on the card to clicking a button with these words, for this call."""
+    said = set(re.findall(r"[a-z]+", _yes.get().lower()))
+    return bool(said) and set(words.split()) <= said
+
+
+@contextlib.contextmanager
+def said_yes(label: str):
+    """The user asked for the button with this label (a step of their own routine), for the calls in here."""
+    token = _yes.set(label)
+    try:
+        yield
+    finally:
+        _yes.reset(token)
+
+
+def only() -> tuple[str, tuple[str, ...]]:
+    """The one button (its label, as the card showed it, and all it said then) that a yes was just given to, when this call may
+    press no other."""
+    return _only.get()
+
+
+# What click_refusal (harness.py) answers for a click that the user's words don't ask for.
+_WAITS = re.compile(r"\s*REFUSED: '(.{1,80})' would ([a-z ]+), and the user did not ask for that\. Ask them first, and don't press")
+_CLICKS = {"ui_act", "click_text", "click_at", "press_key", "type_text", "menu"}
+
+
+def _session_on() -> bool:
+    """Is Mint itself running here (somebody to ask), and not one tool run from a terminal or for another program?"""
+    try:
+        from mint.agents.runtime import hub
+        return hub.loop is not None and hub.loop.is_running()
+    except Exception:
+        return False
+
+
+def _place(app: str) -> tuple[int, str]:
+    """Where a click would go: the app (the one Mint works in, when none is named) and what its window or page is called, without
+    counters ("Inbox (3)"). (0, "") when that is Mint or can't be told."""
+    try:
+        from mint.screen import effect, ground
+        from mint.tools import extra
+        found = ground.running_app(app) if app else extra.aimed_at()
+        pid = int(found.processIdentifier()) if found is not None else 0
+        if not pid or pid == os.getpid():
+            return 0, ""
+        ax = effect.LIVE
+        title = ax.attr(ax.attr(ground.AX.AXUIElementCreateApplication(pid), "AXFocusedWindow"), "AXTitle")
+        return pid, " ".join(re.sub(r"\W?\d+\W?|[•*●]|\bedited\b", " ", title.lower()).split()) if isinstance(title, str) else ""
+    except Exception:
+        log.debug("where the click would go", exc_info=True)
+        return 0, ""
+
+
+def _moved(then: tuple[int, str], now: tuple[int, str]) -> bool:
+    return bool(then[0] and now[0] and (then[0] != now[0] or then[1] and now[1] and then[1] != now[1]))
+
+
+async def ask_for_click(result, name: str, args: dict, again, who: str = "Mint"):
+    """A click held back because the user's words don't ask for it ("Send", in a saved routine; "ise bhej do"): ask with the
+    card, and on a yes run the tool `again` (it finds the button anew, and may press only that one). -> the result to give."""
+    m = _WAITS.match(result) if isinstance(result, str) and name in _CLICKS else None
+    if m is None or level() == "off" or not _session_on():
+        return result
+    from mint.app import live
+    from mint.tools import harness
+    from mint.tools import wanted as words
+    if words.unsent(words.plain(live.request() or "")):          # they said not to: that is the answer
+        return result
+    import asyncio
+    label, there, app = m[1], harness.held(m[1]), str((args or {}).get("app") or "")
+    where = await asyncio.to_thread(_place, app)
+    long = len(label) > 40                                       # (the title has two lines: the whole label goes below it)
+    danger = Danger("click", f"click “{label[:38].rstrip() + '…' if long else label}”" + (f" in {app}" if app else ""),
+                    ([f"“{label}”"] if long else []) + ["You didn't say to do this, so Mint is checking first."])
+    from mint.app import background
+    async with background.let_go():                               # (a routine has the screen: others may use it meanwhile)
+        yes = await asyncio.to_thread(_ask_showing, name, args, danger, who)
+    if not yes:
+        if tripped(_request_key(who)):
+            return STOP_TASK.format(n=BREAKER)
+        return (f"NOT DONE: the user was asked before you clicked '{label}', and they said no or didn't answer. Nothing was "
+                "pressed. Tell them in one short sentence that you didn't do it; don't try another way.")
+    if _moved(where, await asyncio.to_thread(_place, app)):
+        return (f"NOT DONE: the user said yes to '{label}', but another window or page is there now, so nothing was pressed. Go "
+                "back to the right one and do it again.")
+    yes, one = _yes.set(label), _only.set((label, there))
+    try:
+        after = await again()
+    finally:
+        _yes.reset(yes)
+        _only.reset(one)
+    return (f"NOT DONE: the user said yes to '{label}', but it needs more than that: say what it is and ask them what to do."
+            if harness.asks_first(after) else after)
+
+
 async def check(name: str, args: dict, who: str = "Mint") -> str:
     """'' to go ahead, else what to tell the model (the user said no, or didn't answer)."""
+    _yes.set("")
     danger = assess(name, args)
     if not wanted(danger):
         return ""
@@ -663,6 +769,8 @@ async def check(name: str, args: dict, who: str = "Mint") -> str:
         return missing
     ok = await asyncio.to_thread(_ask_showing, name, args, danger, who)
     if ok:
+        clicked = re.match(r"click “(.*)”", danger.title)
+        _yes.set(clicked[1] if clicked else "")
         return ""
     if tripped(_request_key(who)):
         return STOP_TASK.format(n=BREAKER)

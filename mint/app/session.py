@@ -109,8 +109,9 @@ def _ladder(owner, name: str, result: str) -> str:
     """After two screen actions in one request didn't work: the next way to try, so the model changes method
     instead of retrying variants of the same call (seen 9 Oct: ui_act, ui_act, type_text, click_text x2 in
     Telegram, then "try it yourself"). '' while things work."""
-    if name not in _SCREEN_TOOLS:
-        return ""
+    from mint.tools import harness
+    if name not in _SCREEN_TOOLS or harness.asks_first(result):
+        return ""                           # (not a miss: the user is asked, no other way is tried)
     track = owner.__dict__.setdefault("_misses", {"asked": 0.0, "n": 0})
     if track["asked"] != getattr(owner, "_asked_at", 0.0):
         track.update(asked=getattr(owner, "_asked_at", 0.0), n=0)
@@ -910,10 +911,10 @@ class Mint:
         elif said.strip():
             self._remember_reply(said)          # its turn ended under the keys: recorded here, or never
 
-    def _remember_reply(self, said: str) -> None:
+    def _remember_reply(self, said: str, going_on: bool = False) -> None:
         """What Mint said in a turn: the next words are judged against it (a "yes" to its question), and it is in
         the history."""
-        from mint.app import telegram
+        from mint.app import live, telegram
         from mint.knowledge.conversation import memory
         self._answered_at = time.monotonic()
         self._fresh_retry = ""             # it answered: a later silence gets its own retry
@@ -921,6 +922,8 @@ class Mint:
         telegram.on_event("reply", {"text": " ".join(said.split())})
         memory.add("mint", said)
         self._last_said = said
+        # Only what came after the last "stop" or other words: a later "yes" is not to a question answered already.
+        live.said(said[max(getattr(self, "_yes_to", 0), getattr(self, "_talk_from", 0)):], going_on)
 
     async def _send_clip(self, session, clip: dict) -> None:
         if _slept_since(clip):                   # said before the Mac slept: not acted on after it wakes
@@ -2781,6 +2784,10 @@ class Mint:
             del lines[:-6]
         try:
             from mint.app import live
+            answering = self._said[getattr(self, "_yes_to", 0):] if self._turn_open else ""
+            if answering.strip():
+                live.said(answering)        # typed over an answer: a "yes" is to that, not to the one before
+                self._talk_from = len(self._said)
             live.typed(asked or text)       # the user's own words decide what they asked (not a file name)
         except ImportError:
             pass
@@ -3212,7 +3219,8 @@ class Mint:
                         if teach.recording():
                             teach.add_narration(self._heard)      # what the user says while showing Mint
                     if self._said.strip():
-                        self._remember_reply(self._said)
+                        self._remember_reply(self._said, going_on="IN_PROGRESS" in str(
+                            getattr(server, "interaction_status", "") or ""))
                 leaked, self._leaked = getattr(self, "_leaked", False), False
                 finished_said = "" if self._suppress_turn else self._said
                 # Tools ran and the model ended its turn without a word for them: the user is still waiting.
@@ -3249,7 +3257,7 @@ class Mint:
                 if self._silent_on_purpose():
                     self._disarm_watches()
                 self._heard = self._said = ""
-                self._yes_to = 0
+                self._yes_to = self._talk_from = 0
                 self._turn_open = False
                 self._turn_ended_at = time.monotonic()
                 self._turn_levels = []
@@ -3347,7 +3355,8 @@ class Mint:
             self._new_segment()
         if not self._turn_open:
             self._heard = self._said = ""
-            self._yes_to, self._talked_over = 0, False
+            self._yes_to = self._talk_from = 0
+            self._talked_over = False
             self.ui.new_exchange()
             self._turn_open = True
             self._stop_armed = True
@@ -3862,6 +3871,9 @@ class Mint:
         awaited = self._reply_awaited()       # (before the request is forgotten below)
         self._stop_epoch += 1
         self._halted = True
+        from mint.app import live
+        live.said("")                         # a "yes" after this is not to what Mint asked before it
+        self._yes_to = len(getattr(self, "_said", "") or "")
         self._unanswered = ""                 # a stopped request is not sent again after a reconnect
         self._disarm_watches()                # nor waited on: its silence is not the model being slow or deaf
         self._drop_backlog()
@@ -3999,6 +4011,7 @@ class Mint:
         self._voice_turn = True
         self._mid_turn = True
         self._seg = len(self._heard)
+        self._talk_from = len(getattr(self, "_said", "") or "")
         self._stop_armed = True
         self._filler_checked = True
         self._kind, self._next_kind = self._next_kind, "follow"
@@ -4417,7 +4430,7 @@ class Mint:
                                          "Continue from there."), None
                     elif sent and time.monotonic() - sent[0] < 120 and not any(
                             w in sent[1] for w in ("FAILED", "WARNING", "Not confirmed", "not verified", "REFUSED",
-                                                   "NOT RUN", "PERMISSION", "Cannot")):
+                                                   "NOT RUN", "NOT sent", "PERMISSION", "Cannot")):
                         result, image = (f"NOT SENT AGAIN: exactly this was already sent "
                                          f"{int(time.monotonic() - sent[0])}s ago ({sent[1][:160]}). Never send a "
                                          "message twice - wait for the reply with wait_until_done."), None
@@ -4768,8 +4781,13 @@ class Mint:
 
             def waiting(what: str) -> None:
                 self._print(f"[{name}: {what}]")
-            async with background.hold(background.Screen.YOU, name, args, waiting):
-                result, image = await tools.dispatch(name, args)
+            async def run() -> str:
+                nonlocal image
+                async with background.hold(background.Screen.YOU, name, args, waiting):
+                    text, image = await tools.dispatch(name, args)
+                return text
+            image = None
+            result = await guard.ask_for_click(await run(), name, args, run)      # "Send", but they didn't say so: their yes first
         self.ui.activity_end(name, not _looks_failed(result))
         return result + await self._glance(name), image
 
