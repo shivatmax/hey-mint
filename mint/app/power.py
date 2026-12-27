@@ -176,6 +176,9 @@ def quit_fully(*_args, reason: str = "") -> None:
     if _quitting.is_set():
         return
     _quitting.set()
+    if not putting_in():                       # (an update quits Mint too, and the new one keeps the Mac awake on)
+        from mint.tools import mac
+        mac.forget_awake()
     threading.Thread(target=_shutdown, args=(reason,), name="mint-quit", daemon=True).start()
 
 

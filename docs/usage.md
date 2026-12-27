@@ -323,6 +323,17 @@ own, leaving your page as it was, and read the text of the page. An address that
 somewhere you did not name (a long query, an odd-looking host) waits for your OK. It also waits,
 for a few seconds at most, while a page is still loading.
 
+**A site by its name.** Say "open the … website" or "the episode I watched last" and Mint looks in your browser's
+history, your open tabs and the web at the same time, sees which of them answers, and opens that one. If the site is gone
+it looks for what you wanted somewhere else and tells you so. The history works in Chrome, Brave and Edge; in Safari
+and Arc Mint looks at the open tabs and the web. (Private windows are left out in Chrome, Brave and Edge;
+Safari doesn't say which of its windows are private.) Only the entries that match your words are read, from the browser's own
+history page in a tab that is closed again; they go to the model that does the screen work, without sign-in codes in
+their addresses, and are not kept. Any other part of an address that looks like a code (a document's or a shared link's) stays
+on your Mac: the model gets a stand-in for it ("hidden-…"), which opens only the page it came from. A link you ask Mint to
+write or send is the real one. (An open page is
+seen as it is, its address included.)
+
 In a browser the operator no longer asks before three harmless things: Return in a search box
 (Gmail's included), entering an address in the address bar while a mail tab is open, and a
 "Reply" button that only opens a draft in webmail or Mail. It decides from the control that
@@ -1040,8 +1051,9 @@ click it to open the chat.
   Mint may not ask Finder which folders are open, it says they weren't opened again.
 - **The first time**, macOS may ask to let Hey Mint control System Events (Dock, menu bar) or Finder (file
   extensions, and the folders to open again). Bluetooth is not offered: macOS doesn't let Mint switch it.
-- **Keep awake** lasts until its time is up, you switch it off, or Mint quits. Meanwhile Mint neither unloads nor
-  installs an update by itself (either would end it).
+- **Keep awake** lasts until its time is up, you switch it off, you quit Mint, or the Mac restarts. When Mint itself restarts
+  (an update, a crash, *Restart Mint*), it goes on. Meanwhile Mint neither unloads nor
+  installs an update by itself (either would interrupt it).
 - **Do Not Disturb:** macOS has no command or API for Focus, and on macOS 27 Control Center's menu
   bar icon has no accessible name. The first time you ask, Mint builds two one-action shortcuts ("Set
   Focus" on / off), signs them with `shortcuts sign` and opens them in Shortcuts: click **Add
@@ -1195,6 +1207,8 @@ click it to open the chat.
     answer) to its question continues the same run. Per-app rules: prefs `operator_apps` {"App": "never" | "ask"}.
     What worked is kept per app (control names only) in `~/Library/Application Support/Mint/operator-what-worked.json`.
     The notch shows the app and the plan step it is on.
+    With only a Gemini key it works through one Gemini Live conversation kept open for the job, about a second a step.
+    Before it says "done" it names what on the screen shows each part; "a new document" is never the one already open.
     It reads what each box holds and whether a control is ticked, selected or greyed out (never what is in a password
     box), can scroll to a control further down by its name, and looks closer when the window is small on a big screen.
   - **Repeating a screen job** (Settings ▸ General ▸ Repeating screen jobs, off by default). After a job ends with its

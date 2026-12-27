@@ -186,9 +186,12 @@ def match(said: str) -> tuple[str, dict, str] | None:
         return "mac", {"control": "show", "value": "desktop"}, "Desktop"
     if full(r"(?:open |show )?mission control"):
         return "mac", {"control": "show", "value": "mission_control"}, "Mission Control"
-    if full(r"(?:keep (?:the |my )?(?:mac|computer|screen) (?:awake|on)|stay awake|don'?t (?:go to )?sleep|"
-            r"caffeinate)"):
+    if full(r"(?:(?:keep (?:the |my )?(?:mac|macbook|computer|laptop|screen) (?:awake|on)|stay awake|don'?t (?:go to )?sleep|"
+            r"caffeinate|(?:turn |switch )(?:on keep[ -]awake|keep[ -]awake on)|keep[ -]awake(?: on)?)"
+            r"(?: until i (?:say (?:otherwise|so|stop)|tell you(?: otherwise| to stop)?|stop you|turn it off))?)"):
         return "mac", {"control": "keep_awake", "value": "on"}, "Staying awake"
+    if full(r"(?:turn |switch )(?:off keep[ -]awake|keep[ -]awake off)|keep[ -]awake off"):
+        return "mac", {"control": "keep_awake", "value": "off"}, "It may sleep again"
     for words, layout, note in ((r"left(?: half)?", "left_half", "Left half"),
                                 (r"right(?: half)?", "right_half", "Right half")):
         if full(rf"(?:snap|move|put) (?:this|the|it)?(?: window)? ?(?:to |on )?(?:the )?{words}"

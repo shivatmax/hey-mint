@@ -449,6 +449,8 @@ def system(run) -> str:
         "earlier try may have done part of it: look before you create or add, so nothing is made twice. Before you "
         "finish, check the result itself (read the file again, list the reminder, read the window); say what is done "
         "first, then what is not.\n"
+        "When the job names an app for the result (\"in TextEdit\", \"in Excel\"), it ends open in that app: a file you wrote is "
+        "opened there too (file_action action=open, to=the app), and your result says that it is open.\n"
         "Never resize windows, switch full screen or change settings unless the job asks: the user may be "
         "using the Mac. If a step's result says the user used the Mac, look again before going on.\n"
         "Rules: never send, post, buy or delete anything the job did not plainly ask for; deletes and risky "
@@ -719,6 +721,7 @@ _DO = (r"add|ask|book|build|calculate|change|check|collect|compare|convert|copy|
 _MISSED = re.compile(r"^(FAILED|NOT |SUSPECTED NO-OP|UNVERIFIED|Could not|Cannot|No text is visible|REFUSED|BLIND|"
                      r"NEEDS PERMISSION|STILL NO PERMISSION|There is no tool)")
 STUCK_AFTER = 4         # steps in a row that didn't work before a job must change route or end
+STUCK_TELL = 25.0       # s it may still find another way by itself before the conversation hears of it
 GIVE_UP_AFTER = 7       # ... and before it must end and report
 
 
@@ -754,10 +757,15 @@ def _tell_stuck(run) -> None:
         note = (f"(Mint - not the user: background job {run.id} ({title}) is stuck - several steps in a row didn't "
                 "work and it is trying another way. If the user asks how it is going, say exactly that - don't say "
                 "it is progressing.)")
+
+        async def still_stuck():               # (it is often past it by then, and nothing need be said - or answered aloud)
+            await asyncio.sleep(STUCK_TELL)
+            if run.active and run.__dict__.get("_misses", 0) >= STUCK_AFTER:
+                await hub.tell_mint(Report(note, False))
         loop = getattr(getattr(hub, "mint", None), "loop", None)
         if loop is not None:
             from mint.app.pending_work import Report
-            asyncio.run_coroutine_threadsafe(hub.tell_mint(Report(note, False)), loop)
+            asyncio.run_coroutine_threadsafe(still_stuck(), loop)
     except Exception:
         log.debug("could not tell the conversation the job is stuck", exc_info=True)
 

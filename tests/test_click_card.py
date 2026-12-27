@@ -85,6 +85,7 @@ def test_a_yes_after_noes_is_not_taken_for_looping(screen, asked, card, monkeypa
             return (await registry._dispatch_before_diet("ui_act", dict(args)))[0]
         return await guard.ask_for_click(await again(), "ui_act", args, again)
     monkeypatch.setattr("mint.tools.extra._ensure_target_front", lambda *a, **k: ("", None))
+    monkeypatch.setattr(axkit, "unlock", lambda *a, **k: False)              # (the app really in front on this Mac)
     assert asyncio.run(run()).startswith("NOT DONE") and not screen.pressed()
     card.answers = [True]
     said = asyncio.run(run())

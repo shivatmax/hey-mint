@@ -284,6 +284,44 @@ def parts(request: str) -> int:
     return len(pieces)
 
 
+def ended(said: str) -> str:
+    """How these words of Mint's leave the request: "over", "asked" (it ends with a question: about the request, or only to be
+    nice - the words that come next tell), or "" (a step is the user's, or work for it goes on)."""
+    from mint.app import pending_work
+    said = " ".join((said or "").split())
+    if _YOUR_TURN.search(said) or at_work() is not None:
+        return ""
+    with _lock:
+        _sync_request()
+        waiting = _state["waiting"]
+    if waiting and not pending_work.claims_done(said):
+        return ""
+    return "asked" if any(s.endswith("?") for s in re.split(r"(?<=[.!?])\s+", said)[-2:]) else "over"
+
+
+def at_work():
+    """What still works on (or asks about) this very request: the screen operator's run, a job, an agent; or None. Not one from
+    before: it would keep every request since open."""
+    from mint.app import live
+    turn = live.turn()
+    try:
+        from mint.agents.runtime import hub
+        from mint.screen import operator
+        run = operator.of_this_turn()
+        if run is not None and run.state in ("running", "needs_user"):
+            return run
+        return next((r for r in list(hub.runs.values()) if turn and r.active and r.said_in == turn), None)
+    except Exception:
+        return None
+
+
+def times(tool: str) -> int:
+    """How often a call of this tool worked for this request."""
+    with _lock:
+        _sync_request()
+        return sum(name == tool and _for_this(asked) for _, name, asked in _acts)
+
+
 def decide(said: str, task_step: str = "", agent_asking: bool = False) -> str:
     """The note to send the model now, or '' to leave it be. `task_step`: the plan's next step, if any."""
     with _lock:

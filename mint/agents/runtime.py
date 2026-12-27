@@ -81,6 +81,14 @@ def too_small(task: str) -> bool:
     return len(task.split()) < 6
 
 
+def _turn_now() -> int:
+    try:
+        from mint.app import live
+        return live.turn()
+    except Exception:
+        return 0
+
+
 class Run:
     def __init__(self, agent: dict, task: str, context: str = "", effort: str = "low") -> None:
         self.id = f"{agent['name'].lower()}-{next(_ids)}"
@@ -96,6 +104,7 @@ class Run:
         self.asking_why = ""            # the screen operator's kind of question ("risk", "space"): a yes-or-no one
         self.stop = False
         self.started = time.time()
+        self.said_in = _turn_now()             # the user's words (live.turn) it was started for; 0: another job's
         self.finished: float | None = None
         self.steps = 0
         self.doing = "starting"
@@ -458,6 +467,7 @@ class Hub:
             if thinking in providers.EFFORTS:
                 run.effort = thinking
             run.inbox.append(message)
+            run.said_in = _turn_now() or run.said_in
             run.stop, run.status, run.finished, run.doing = False, "working", None, "starting the changes"
 
             async def again():
@@ -470,6 +480,7 @@ class Hub:
         if thinking in providers.EFFORTS:
             run.effort = thinking
         run.inbox.append(message)
+        run.said_in = _turn_now() or run.said_in
         self.emit("steered", run, message)
         if run.status == "asking" and run.answer is not None and not run.answer.done():
             # A new instruction while it waits counts as the answer too.
@@ -1016,7 +1027,7 @@ class Hub:
         await self.tell_mint(pending_work.Report(head + " | ".join(batch) + pending + key_note + (
             " This is for your context only: say nothing about it unless it changes what the user is doing now."
             if quiet_ones else
-            " Tell the user the outcome briefly - one sentence per job; offer to open files."
+            " Tell the user the outcome briefly - one sentence per job; offer to open files (not one that is open already)."
             if jobs_only else
             " Tell the user the outcome briefly - one sentence per agent; offer to open files."), ok))
 

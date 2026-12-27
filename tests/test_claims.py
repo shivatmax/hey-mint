@@ -19,7 +19,7 @@ CLAIMS = [
     "Your meeting is scheduled for Friday.", "Reminder set for six.", "I set a timer for five minutes.",
     "I've turned on dark mode.", "I muted it.", "Saved it to your notes.", "That's done.", "It's been sent.",
     "I moved it to the Acme folder.", "I've gone ahead and booked the room.", "The event has been added.",
-    "Sure. I've copied the link.", "I've added it, let me know if the time is wrong.",
+    "Consider it done.", "Consider your reminder set, Boss!", "Sure. I've copied the link.", "I've added it, let me know if the time is wrong.",
 ]
 # Not claims of work done now: offers, plans, denials, earlier work, quoting, the user's own work, plain talk.
 NOT_CLAIMS = [
@@ -231,3 +231,62 @@ def test_an_unchecked_version_does_not_hide_another_false_claim():
     live.typed("send Sam the file and check for updates")
     note = pending_work.unbacked("I've sent it, and I'm up to date.")
     assert "Either do it now" in note and "call the update tool" in note
+
+
+# "Keep the Mac awake": looked up, not judged by the words ----------------------------------------------------------------
+
+AWAKE = ["Got it, keeping it awake for you. Anything else I can help with?", "Understood, Boss. Mac's staying awake, as ordered!",
+         "On it, Boss! Consider the keep awake feature officially switched on.", "Your Mac won't go to sleep.",
+         "Wait a second... I just did that! Are you double checking?", "It's already awake."]
+
+
+@pytest.mark.parametrize("said", AWAKE)
+@pytest.mark.parametrize("asked", ["Keep the Mac awake until I say otherwise", "Turn on keep awake", "mute the sound and keep my Mac awake", "Please stay awake",
+                                   "Stop my Mac from going to sleep", "I want my Mac to stay awake", "Keep the screen on",
+                                   "Keep my screen on during the call", "keep my screen on all night", "keep the screen on, I'm presenting", "Don't let my Mac go to sleep"])
+def test_kept_awake_is_looked_up(monkeypatch, said, asked):
+    from mint.tools import mac
+    on = {"left": None}
+    monkeypatch.setattr(mac, "awake_left", lambda: on["left"])
+    assert "keep awake is OFF" in pending_work.unbacked(said, asked)
+    on["left"] = 0.0                                                   # it is on: whatever the words, they are true
+    assert pending_work.unbacked(said, asked) == "" or "OFF" not in pending_work.unbacked(said, asked)
+
+
+@pytest.mark.parametrize("asked,said", [
+    ("Keep the Mac awake", "I couldn't keep it awake."), ("Keep the Mac awake", "For how long should it stay awake?"),
+    ("Keep the Mac awake", "Shall I keep it awake all night?"), ("Is my Mac being kept awake?", "Yes, it is awake."),
+    ("You can stop keeping the Mac awake", "It was awake until now, and may sleep again."),
+    ("Turn off keep awake", "It's not being kept awake any more."), ("switch off the keep awake", "Done, keep awake is switched off."),
+    ("disable keep awake", "Okay, it won't stay awake any more. Done."), ("cancel keep awake", "Done."), ("Keep the Mac awake", "Keep awake is off."),
+    ("you don't need to stay awake anymore", "Okay, done."), ("can you check if keep awake is on", "Done, and it is awake."),
+    ("set a reminder to stay awake during the call", "Done, reminder set."), ("play the song Stay Awake on Spotify", "Done."),
+    ("Move Slack over and keep the screen on the left side", "Done."), ("keep my display on the second monitor", "Done."),
+    ("Keep my screen on dark mode", "Done."), ("keep the screen on 70% brightness", "Done."), ("Keep the screen on Zoom", "Done."),
+    ("keep me awake with a joke", "Done, that should keep you awake."), ("How do I stay awake in class?", "Drink water to stay awake.")])
+def test_other_talk_about_being_awake_is_left_alone(monkeypatch, asked, said):
+    from mint.tools import mac
+    monkeypatch.setattr(mac, "awake_left", lambda: None)
+    assert "OFF" not in pending_work.unbacked(said, asked)
+
+
+def test_an_answer_read_before_the_job_had_one_is_taken_back(monkeypatch):
+    """"The answer is 92.", off the last sum in the Calculator, 14 s before the operator said 736 (27 Dec)."""
+    from mint.screen import operator as op
+    work = ["the screen operator (sum)"]
+    live.typed("what is 128 times 46 divided by 8, in the Calculator")
+    run = op.Run("work it out", said_in=live.turn())
+    monkeypatch.setattr(op, "_run", run)
+    monkeypatch.setattr(op, "_handed", [])
+    autopilot.note("operate", {}, pending_work.started("the screen operator is working on it"))
+    for said in ("The answer is 92. Anything else you need calculated?", "It's 92.", "Okay, that comes to $92.", "The answer's 92.", "128 times 46 divided by 8 is 92.",
+                 "That gives 92.", "Sure, the answer is 92.", "The answer to that is 92.", "The price is $92.", "128 × 46 = 5888."):
+        assert "NOT finished" in pending_work.correction(said, work), said
+    for said in ("I'll tell you what the answer is.", "What is the total?", "I don't know what the result is yet.", "I'm on it, Boss!",
+                 "Checking what the total is now.", "I'm opening the page to see what the temperature is."):
+        assert pending_work.correction(said, work) == "", said
+    assert pending_work.correction("The answer is 736.", []) == ""
+    autopilot.note("operate", {}, pending_work.started("the screen operator is working on it"))
+    assert pending_work.correction("The answer is 736.", work) == ""       # two jobs: it may be the first one's
+    live.typed("and what is two plus two?")                               # another question meanwhile: its own answer
+    assert pending_work.correction("The answer is 4.", work) == ""

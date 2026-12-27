@@ -60,7 +60,8 @@ _SAID_DONE = [re.compile(p, re.I) for p in (
     rf"\b(?:your (?:[\w'-]+ ){{0,3}}?{_THING} (?:is|has been)(?: now)?|"
     rf"the (?:[\w'-]+ ){{0,3}}?{_THING} (?:has been|is now)) (?P<verb>{_PASSIVE})\b",
     rf"\b(?:it|that)(?:'s| is| has been|'s been)(?: now| all)? (?P<verb>{_PASSIVE})\b",
-    rf"{_LEAD}{_THING} (?P<verb>set|sent|added|saved|booked|created|deleted)\b")]
+    rf"{_LEAD}{_THING} (?P<verb>set|sent|added|saved|booked|created|deleted)\b",
+    rf"\bconsider (?:it|that|(?:the|your) (?:[\w'-]+ ){{1,5}}?)(?: \w+ly)? ?(?P<verb>done|switched (?:on|off)|{_PASSIVE})\b")]
 _ONLY_DONE = re.compile(r"\W*(?:(?:ok(?:ay)?|sure|alright|right|yes|yep|great|there|all)\W+)*(?:done|set)\b", re.I)
 _HOW_THINGS_ARE = _SAID_DONE[2:4]        # "your meeting is scheduled", "it has been sent"
 # The request only asks to look ...
@@ -172,10 +173,42 @@ def claimed(said: str, deeds_only: bool = False) -> str:
     return found
 
 
+# "Keep the Mac awake" - "Got it, keeping it awake for you.", "On it! Consider keep awake officially switched on.", with no call
+# (27 Dec, live, four times in a row): how it is said has no end, but whether it is on can be looked up.
+_THE_MAC = r"(?:(?:the|my|this) )?(?:mac|macbook|computer|laptop|screen|display|it|system|yourself)"
+_KEEP_AWAKE = re.compile(
+    r"(?:^|[,;.!]|\b(?:and|then|also)\b)\W*(?:(?:hey|mint|please|ok(?:ay)?|now|just|(?:can|could|will|would) you|i (?:want|need) you to|make sure(?: to| you)?)\b\W*)*"
+    rf"(?:(?:keep|leave) {_THE_MAC} (?:\w+ )?awake\b|(?:(?:turn|switch) on|enable|activate|start) (?:the )?keep[ -]?awake\b|"
+    rf"(?:turn|switch) (?:the )?keep[ -]?awake (?:mode )?on\b|keep[ -]?awake(?: mode)?(?: on)?\W*$|stay awake(?: until\b.*| for\b.*)?\W*$|"
+    rf"(?:don'?t|do not|never) let {_THE_MAC} (?:go to |fall a)?sleep\b|(?:keep|stop|prevent) {_THE_MAC} from (?:sleeping|(?:going to|falling a)\W*sleep)\b|"
+    rf"(?:(?:i want|make) )?{_THE_MAC} (?:to stay|stays?|must stay|should stay) awake\b|keep (?:the|my) (?:screen|display) on(?=\W*(?:$|,|(?:until|till|for|while|when|during|tonight|today|overnight|all|the whole|at all|so|as|and|then|please|now|mint)\b)))", re.I)
+_IS_AWAKE = re.compile(r"\bawake\b|\b(?:switched|turned) on\b|\b(?:did|done)\b|\b(?:won't|will not|not going to) (?:go to |fall )?(?:a)?sleep",
+                       re.I)
+_ISNT_AWAKE = re.compile(r"\b(?:couldn't|can't|cannot|could not|isn't|is not|wasn't|unable|failed|not (?:on|done|awake|being|keeping)|didn't|if|shall|"
+                         r"should|want me|off|no longer|any ?more|can sleep)\b", re.I)
+
+
+def _not_awake(said: str, request: str) -> str:
+    """A note when it says the Mac is being kept awake, as asked, and keep-awake is off."""
+    if len(request) > 300 or request.startswith(("(", "[")) or not _KEEP_AWAKE.search(request.replace("\u2019", "'")):
+        return ""
+    if not any(_IS_AWAKE.search(s) and "?" not in s and not _ISNT_AWAKE.search(s)
+               for s in re.split(r"(?<=[.!?])\s+|;\s+", " ".join(str(said or "").split()).replace("\u2019", "'"))):
+        return ""
+    from mint.tools import mac
+    if mac.awake_left() is not None:
+        return ""
+    return ("(Mint note - not the user: keep awake is OFF right now, whatever was said or done before: the Mac can go to sleep. "
+            "Call the mac tool now with control=keep_awake, value=on (and minutes, if they gave a time), then say in a few "
+            "words what it returns.)")
+
+
 def unbacked(said: str, request: str | None = None, ordered: bool = False) -> str:
     """A note for the model when it says something was done, or that Mint is up to date, and no call shows it, else ""."""
     from mint.app import live
     request = " ".join(str(live.request() if request is None else request).split())
+    if note := _not_awake(said, request):
+        return note
     return "\n".join(n for n in (_undone(said, request, ordered), unchecked_version(said, request)) if n)
 
 
@@ -242,7 +275,7 @@ def started(what: str, how: str = "") -> str:
     """The tool result for work that has begun and is NOT finished. It carries no word of completion."""
     return (f"STARTED, not finished: {what}. Say in a few words that you're on it - nothing more. Do NOT say it is "
             "done, finished or put back: you will be told the real outcome when it ends, and that message is the "
-            "only thing to say as the result." + (f" {how}" if how else ""))
+            "only thing to say as the result. What you read before this is old and not the answer." + (f" {how}" if how else ""))
 
 
 def finish_message(goal: str, outcome: str, state: str, extra: str = "") -> str:
@@ -280,14 +313,33 @@ def running(jobs: bool = True) -> list[str]:
     return out
 
 
+# "The answer is 92.", read off the Calculator before the job had begun (27 Dec, live: it was 736).
+_ANSWER = re.compile(r"^(?:(?:so|sure|yes|yep|ok(?:ay)?|well|right|alright|got it|boss)\b[,!. ]*)*(?:(?:the|your|that) (?:\w+ )?"
+                     r"(?:answer|result|total|sum|price|balance|score|temperature)(?: to (?:it|that|this))?"
+                     r"(?:'s| is| was| comes (?:out )?(?:to|at))|(?:it|that)(?:'s| is| comes (?:out )?to| gives| equals| makes)|"
+                     r"\d[\d\s.,+*/\u00d7\u00f7x-]*(?:(?:times|plus|minus|over|divided by|multiplied by|percent of)[\d\s.,]+)*(?: is| equals| makes| gives|=)) "
+                     r"?(?:now |exactly |about )?[$\u20ac\u00a3\u20b9]?\d", re.I)
+
+
+def _gives_the_answer(said: str) -> bool:
+    """Does it answer what the screen operator was just asked to find out? (Not another question, asked meanwhile, nor the first
+    of two jobs, which has reported.)"""
+    from mint.app import autopilot
+    text = " ".join(str(said or "").split()).replace("\u2019", "'")
+    if not any(_ANSWER.match(s) and "?" not in s for s in re.split(r"(?<=[.!?])\s+", text)):
+        return False
+    run = autopilot.at_work()
+    return hasattr(run, "goal") and run.state == "running" and autopilot.times("operate") <= 1
+
+
 def correction(said: str, work: list[str] | None = None, jobs: bool = False) -> str:
     """A note for the model when it claimed completion while `work` is not finished, else "". The screen operator
     always counts; other jobs only when this turn started one (jobs=True): a true "done" for a quick file move must
     not be retracted just because an unrelated research job runs."""
     work = running(jobs) if work is None else work
-    if not work or not claims_done(said):
+    if not work or not (claims_done(said) or _gives_the_answer(said)):
         return ""
-    return ("(Mint note - not the user: you just said it was done, but " + ", ".join(work[:3]) + " is still "
+    return ("(Mint note - not the user: you just spoke as if it was done, but " + ", ".join(work[:3]) + " is still "
             "running and has NOT finished, so that was not true. Say right away, in one short sentence, that you "
             "got ahead of yourself and it is still in progress. Say the real result only when you are told it.)")
 

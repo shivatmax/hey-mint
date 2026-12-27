@@ -35,6 +35,7 @@ safe places); the code is Mint's own.
 
 from __future__ import annotations
 
+import contextvars
 import datetime
 import hashlib
 import json
@@ -362,6 +363,191 @@ def check(name: str, args: dict, result: str) -> str:
     return ""
 
 
+# Working the screen call by call: every one costs the voice model a whole turn (27 Dec: 25 of them, 130 s, for one
+# website, and the voice changed when its tokens ran out). operate does the same steps in about a second each.
+_HAND_ACTS = {"ui_act", "click_text", "click_at", "type_text", "press_key"}
+_HAND_LOOKS = {"look", "read_window", "ui_elements", "scroll"}
+BY_HAND = 4        # this many for one request: told to hand over
+BY_HAND_MAX = 5    # this many: no more of them are run
+_by_hand: dict = {"request": "", "acts": 0, "all": 0, "last": None}
+scripted = contextvars.ContextVar("scripted", default=False)        # the user's own routine: its steps are its steps
+
+
+def _can_hand_over() -> bool:
+    try:
+        from mint.screen import operator
+        failed = operator._run is not None and operator._run.state == "failed" \
+            and time.monotonic() - operator._run.started < 600          # it couldn't: by hand is what is left
+        return operator.enabled() and not operator.busy() and not failed
+    except Exception:
+        return False
+
+
+def _utterance() -> str:
+    """The request being worked on, told apart from the same words said again ("next slide", ten times)."""
+    try:
+        from mint.app import live
+        return f"{live.turn()} {live.current_request()}" if live.turn() and live.current_request() else ""
+    except Exception:
+        return ""
+
+
+def _worker_off() -> bool:
+    """"Use apps by itself" is off: several steps in an app are then the voice model's own, slowly."""
+    try:
+        from mint.screen import operator
+        return not operator.enabled()
+    except Exception:
+        return False
+
+
+# What changes nothing: these can be done again without harm (page_check.handed_over). Any other tool counts as a part of
+# the request that may be done.
+_CHANGES_NOTHING = {"find_tools", "open_url", "open_app", "open_chrome", "open_folder", "switch_to", "web_search", "web_answer",
+                    "read_url", "look", "read_window", "ui_elements", "scroll", "scroll_to", "list_open", "list_windows",
+                    "frontmost_app", "get_status", "find_files", "find_skill", "list_skills", "list_memories", "recall",
+                    "recall_history", "calculate", "weather", "calendar_events", "list_emails", "read_email", "read_file",
+                    "list_accounts", "list_agents", "agent_status", "verify_state", "wait_for_text", "wait_until_done",
+                    "screen_memory", "get_selected_text", "express", "plan_task", "step_done", "setup_status", "operate"}
+_BROWSER_LOOKS = {"list", "links", "find", "read", "new_tab", "go", "switch", "back", "forward", "reload"}
+_changed_in = [0]           # the request (live.since) in which something that changes things was run
+
+
+def _request_began() -> int:
+    try:
+        from mint.app import live
+        return live.since()
+    except Exception:
+        return 0
+
+
+# What the operator does for a request that was handed over whole: done here as well, it is done twice. Mint's own (a timer,
+# the volume, stop listening) isn't.
+_TWICE = _HAND_ACTS | {"compose_email", "mail", "chat_action", "connector", "background_task", "web_goal", "write_file",
+                       "file_action", "run_applescript", "agent_app", "app_data", "iwork", "notes", "create_note",
+                       "create_event", "calendar_manage", "create_reminder", "reminders_manage", "create_pdf",
+                       "make_spreadsheet", "edit_spreadsheet", "data_to_sheet", "make_image", "menu", "drag", "ask_apps",
+                       "delegate_task", "delegate_tasks", "hand_to_app", "message_agent", "shortcut", "safari", "mac", "automation",
+                       "run_routine", "quit_app", "system_action"}
+_READS = {"read", "list", "search", "find", "get", "status", "show", "unread", "info", "check", "triage", "reveal"}
+_OWN = {"music", "brightness", "keep_awake", "mute", "unmute"}       # (mac, system_action: Mint's own, and no harm done twice)
+
+
+def _done_twice(name: str, args: dict) -> bool:
+    """Would this do again what the operator does for the request it has?"""
+    if name not in _TWICE or name == "ask_apps":                       # (it only reads)
+        return False
+    words = {str(args.get(k) or "").lower() for k in (("control", "value", "action") if name in {"mac", "system_action"} else ("action",))}
+    return not words & (_READS | _OWN if name in {"mac", "system_action"} else _READS)
+
+
+def _changes(name: str, args: dict) -> bool:
+    return name not in _CHANGES_NOTHING and not (name == "browser" and str(args.get("action") or "").lower() in _BROWSER_LOOKS)
+
+
+def _note_change(name: str, args: dict) -> None:
+    """Called before a tool runs (one sent along with it may be asking already)."""
+    if _changes(name, args):
+        _changed_in[0] = _request_began() or _changed_in[0]
+
+
+def changed_something() -> bool:
+    """May a part of what the user asked for be done already? (Also when they went on talking since.)"""
+    return bool(_changed_in[0]) and _changed_in[0] == _request_began()
+
+
+def _is_acting(name: str, args: dict) -> bool:
+    return name in _HAND_ACTS or (name == "browser" and str(args.get("action")) in {"click", "fill", "select"})
+
+
+def _front_pid() -> int:
+    import AppKit
+    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    return int(app.processIdentifier()) if app is not None else 0
+
+
+def _handed_whole() -> bool:
+    try:
+        from mint.screen import operator
+        return operator.has_it_all()
+    except Exception:
+        return False
+
+
+def _already_on_it(name: str, args: dict) -> bool:
+    """Is the screen operator doing this very request now? A hand in the same windows types over its work (27 Dec: "22"
+    and Return went into the address bar while it set the thermostat)."""
+    try:
+        from mint.screen import operator
+        run = operator.of_this_turn()
+        if run is None or run is not operator._run or run.state != "running":              # (not one that waits in line)
+            return False
+        if name == "browser" or not run.target_pid:
+            return True
+        app = str(args.get("app") or "").strip().lower()
+        if app:
+            its = operator._app_name(run.target_pid).lower()
+            return not its or app in its or its in app
+        return _front_pid() in (0, run.target_pid)          # ("... and pause the music": a key for another app)
+    except Exception:
+        return False
+
+
+def _did_not_work(result: str) -> bool:
+    return bool(re.match(r"\s*(?:FAILED|PARTIAL|NOT )", result))
+
+
+_offered: list[bool] = []           # said once in this session, not after every few steps
+
+
+def _one_character(call: tuple | None) -> bool:
+    if not call or call[0] != "press_key":
+        return False
+    args = json.loads(call[1])
+    return len(str(args.get("key") or "").strip()) == 1 and not args.get("modifiers")
+
+
+def by_hand(name: str, args: dict) -> tuple[str, str]:
+    """(why not to run this screen call, what to add to its result): after a few of them for one request, the whole job
+    goes to operate."""
+    acts = _is_acting(name, args)
+    if not acts and name not in _HAND_LOOKS:
+        return "", ""
+    request = _utterance()
+    if not request or request != _by_hand["request"]:
+        _by_hand.update(request=request, acts=0, all=0, last=None)
+    this = (name, json.dumps(args, sort_keys=True, default=str))
+    if not request or scripted.get():                  # (nobody asked)
+        return "", ""
+    if acts and _already_on_it(name, args):
+        return ("NOT RUN: the screen operator is doing this request now, in its own window; a second hand would spoil it. "
+                "Wait: you will be told how it ends. (Something to add or change: operate action=change.)"), ""
+    before, _by_hand["last"] = _by_hand["last"], this
+    if this == before:                                 # ("down" ten times is one thing)
+        return "", ""
+    if _one_character(this) and _one_character(before):          # (1, 2, 8, *, 4, 6 is typing: one thing too)
+        return "", ""
+    _by_hand["all"] += 1
+    _by_hand["acts"] += acts
+    if _by_hand["all"] < BY_HAND or _by_hand["acts"] < 2:
+        return "", ""
+    if _worker_off():
+        if _offered:
+            return "", ""
+        _offered.append(True)
+        return "", ("\n(Mint note: jobs of several steps go much faster and surer with the setting 'Use apps by itself', "
+                    "which is off. Go on with this one; when you report how it went, add in one sentence that they can "
+                    "say \"turn on use apps by itself\". Don't turn it on yourself.)")
+    if not _can_hand_over():
+        return "", ""
+    if _by_hand["all"] > BY_HAND_MAX:
+        log.info("by hand: %s not run, %d screen calls for one request", name, _by_hand["all"])
+        return ("NOT RUN: this job is too long to do call by call. Call operate now with the user's whole request in "
+                "their own words and what is done so far.", "")
+    return "", ("\n(Mint note: that is several screen steps for one request. If more than one is left, call operate now "
+                "with the user's whole request in their own words and what is done so far; it is much faster.)")
+
+
 async def guard(core, name: str, args: dict):
     """Around every tool call."""
     import asyncio
@@ -381,9 +567,21 @@ async def guard(core, name: str, args: dict):
     stuck = looping(name, args)
     if stuck:
         return stuck, None
+    no, hint = by_hand(name, args)
+    if no:
+        return no, None
+    if (_done_twice(name, args) or _is_acting(name, args)) \
+            and not scripted.get() and _handed_whole():        # (the mail in it would go twice)
+        return ("NOT RUN: the screen operator has this whole request, this part too. You will be told how it ends. Only if "
+                "the user asks for something new is that yours."), None
+    _note_change(name, args)
     result, image = await core(name, args)
     if isinstance(result, str):
-        result += check(name, args, result)
+        if not hint and _is_acting(name, args) and _did_not_work(result) and not scripted.get() and _utterance() \
+                and _can_hand_over():
+            hint = ("\n(Mint note: don't guess on from here. If this isn't plain now, call operate with what is left of the "
+                    "user's request in their own words: it looks at the window before each step.)")
+        result += check(name, args, result) + hint
     return result, image
 
 
@@ -3169,11 +3367,24 @@ def _url(text: str) -> str:
     return "https://" + text
 
 
-def _tabs(app) -> list[dict]:
-    """Every tab of every window: [{window, tab, active, title, url}], front window first."""
+def _close_tab(name: str, window: int, tab: int) -> str:
+    """The script that closes a tab; the only one of its window goes with the window (Brave 159 crashed otherwise)."""
+    return (f'tell application "{name}"\nif (count of tabs of window {window}) is 1 then\nclose window {window}\nelse\n'
+            f'close tab {tab} of window {window}\nend if\nend tell')
+
+
+def _passed(url: str) -> str:
+    """A tab's address for the model, cut short: one from the user's history as it was passed on before."""
+    from mint.screen import browser_history
+    return browser_history.hidden_again(url)[:90]
+
+
+def _tabs(app, private: bool = True) -> list[dict]:
+    """Every tab of every window: [{window, tab, active, title, url}], front window first. private: a private window's too."""
     name, family = _BROWSERS[app.bundleIdentifier()]
     current = "active tab index of w" if family == "chrome" else "index of current tab of w"
     title = "title of t" if family == "chrome" else "name of t"
+    skip = 'if mode of w is not "normal" then error "private"\n                ' if family == "chrome" and not private else ""
     # Inside a browser's tell block `tab` is its tab object, not the tab character.
     script = f'''set sep to (ASCII character 9)
     tell application "{name}"
@@ -3182,7 +3393,7 @@ def _tabs(app) -> list[dict]:
         repeat with w in windows
             set wi to wi + 1
             try
-                set act to {current}
+                {skip}set act to {current}
                 set ti to 0
                 repeat with t in tabs of w
                     set ti to ti + 1
@@ -3244,7 +3455,7 @@ def _browser_tabs(app, action: str, target: str) -> str:
         if not tabs:
             return f"{name} has no open tabs Mint can read."
         rows = [f"{i}. {'▶ ' if t['active'] and t['window'] == 1 else ''}{t['title'][:70] or '(untitled)'} - "
-                f"{t['url'][:90]}  (window {t['window']})" for i, t in enumerate(tabs, 1)]
+                f"{_passed(t['url'])}  (window {t['window']})" for i, t in enumerate(tabs, 1)]
         return f"{name}: {len(tabs)} tabs (▶ = the one showing):\n" + "\n".join(rows)
 
     if action == "new_tab":
@@ -3266,7 +3477,7 @@ def _browser_tabs(app, action: str, target: str) -> str:
             if ok:
                 from mint.screen.ground import bring_forward
                 bring_forward(app, 2.0)
-                return f"Already open - switched to the {name} tab '{same['title'][:60]}' - {same['url'][:90]}."
+                return f"Already open - switched to the {name} tab '{same['title'][:60]}' - {_passed(same['url'])}."
         blank = next((t for t in tabs if t["window"] == 1 and t["active"] and browser_choice._is_blank(t["url"])), None)
         if blank is not None and family == "chrome":
             ok, output = _osascript(f'tell application "{name}" to set URL of active tab of front window to {_as_string(url)}', 8)
@@ -3318,7 +3529,7 @@ def _browser_tabs(app, action: str, target: str) -> str:
                 return "FAILED: no current tab found."
         w, t = chosen["window"], chosen["tab"]
         if action == "close_tab":
-            ok, output = _osascript(f'tell application "{name}" to close tab {t} of window {w}', 6)
+            ok, output = _osascript(_close_tab(name, w, t), 6)
             return f"Closed the tab '{chosen['title'][:60]}'." if ok else f"FAILED: {output[:200]}"
         if family == "chrome":
             script = (f'tell application "{name}"\n set active tab index of window {w} to {t}\n'
@@ -3331,7 +3542,7 @@ def _browser_tabs(app, action: str, target: str) -> str:
             return f"FAILED: {output[:200]}"
         from mint.screen.ground import bring_forward
         bring_forward(app, 2.0)
-        return f"Switched to '{chosen['title'][:70]}' - {chosen['url'][:90]}."
+        return f"Switched to '{chosen['title'][:70]}' - {_passed(chosen['url'])}."
     return "FAILED: unknown tab action."
 
 
@@ -4040,7 +4251,7 @@ def _tab_group(app, name: str, which: str) -> str:
     # Close the originals afterwards, last window and highest tab number first so the numbers stay right
     # (closing a window's last tab closes the window).
     for t in sorted(moved, key=lambda t: (-t["window"], -t["tab"])):
-        _osascript(f'tell application "{browser_name}" to close tab {t["tab"]} of window {t["window"]}', 6)
+        _osascript(_close_tab(browser_name, t["window"], t["tab"]), 6)
     if moved:
         # Reopened pages start blank: give them a moment to take their address.
         deadline = time.monotonic() + 6

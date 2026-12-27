@@ -111,6 +111,12 @@ def was_shown(url: str) -> bool:
         return address_key(url) in _shown
 
 
+def site_shown(host: str) -> bool:
+    """Did a tool show any page of this site?"""
+    with _lock:
+        return any(re.split(r"[/?#]", key, maxsplit=1)[0] == host for key in _shown)
+
+
 def searched(within: float) -> bool:
     """Did a tool look something up on the web in the last `within` seconds?"""
     with _lock:

@@ -13,6 +13,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import re
+import time
 import urllib.parse
 
 from mint.screen.axkit import attr
@@ -44,6 +45,14 @@ def _web_area(pid: int):
     from mint.tools.documents import _find_web_area
     window = axkit.focused_window(pid)
     return _find_web_area(window, limit=800) if window is not None else None
+
+
+def readable(pid: int) -> None:
+    """A Chromium browser describes its pages to other programs only once it is asked to."""
+    import ApplicationServices as AX
+    app = AX.AXUIElementCreateApplication(pid)
+    for switch in ("AXManualAccessibility", "AXEnhancedUserInterface"):
+        AX.AXUIElementSetAttributeValue(app, switch, True)
 
 
 def page_url(pid: int | None) -> str:
@@ -121,6 +130,15 @@ def mail_page(url: str) -> bool:
     return parts.scheme == "https" and parts.netloc.lower() in _MAIL_HOSTS and not parts.path.startswith("/chat")
 
 
+def typed_address(text: str) -> str:
+    """The web address Return on this address-bar text opens ('' for words to search for)."""
+    text = str(text or "").strip()
+    if not text or re.search(r"\s", text) or not re.search(r"\w\.\w|^https?://", text, re.I):
+        return ""
+    return text if re.match(r"https?://", text, re.I) else "" if re.match(r"[a-z][a-z0-9+.-]*:(?!\d)", text, re.I) \
+        else "https://" + text
+
+
 def typed_risk(text: str, asked: str) -> set[str]:
     """What Return on this address-bar text needs the user's OK for. Words to search for are not an address."""
     text = text.strip()
@@ -133,23 +151,153 @@ def typed_risk(text: str, asked: str) -> set[str]:
 
 # --- opening an address ----------------------------------------------------------------------------------------
 
-def goto(url: str, mine: dict) -> int:
-    """Open `url` in the browser the user's rules pick, in a tab of Mint's own (`mine`: the one this run opened,
-    used again only while it still shows what Mint left there). The browser isn't raised. -> its pid."""
+def _choose(url: str, words: str, working: str) -> str:
+    """The browser (bundle id) for `url`: the one the user's words name, their rule for it, the one the job is already
+    working in, else the usual one."""
+    from mint.tools import browser_choice
+    return str(browser_choice.choose(url, working, **({"request": words} if words else {}))[0])
+
+
+def search_url(text: str) -> str:
+    """The address of a web search for `text`. Google in every browser: Brave's own search answered Mint's tab with a
+    robot check (27 Dec)."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        raise ValueError("search needs the words to search for in \"text\"")
+    return f"https://www.google.com/search?q={urllib.parse.quote_plus(text)}"
+
+
+def _has_window(app) -> bool:
+    from mint.screen import operator
+    return bool(operator.app_windows(int(app.processIdentifier()))[0])
+
+
+def _within_reach(app) -> bool:
+    from mint.screen import operator
+    return operator.on_current_space(int(app.processIdentifier()))
+
+
+def _wait(app, url: str) -> None:
+    """Until the page has loaded, up to 8 s - but not for a site that doesn't answer at all."""
+    from mint.screen import browser_history
+    from mint.tools import harness
+    if not url.startswith(("http://", "https://")):
+        return                                         # the browser's own page: there at once
+    if not harness._wait_loaded(app, 2.5) and browser_history.answers(url):
+        harness._wait_loaded(app, 5.5)
+
+
+def _started(bundle: str, name: str, url: str, mine: dict) -> int:
+    """The browser isn't open (or has no window): it is opened behind the user's apps, on this page. -> its pid."""
+    import subprocess
+
+    from mint.tools import harness
+    done = subprocess.run(["open", "-g", "-b", bundle, url], capture_output=True, text=True, check=False)
+    for _ in range(40 if done.returncode == 0 else 0):
+        time.sleep(0.25)
+        app = running(bundle)
+        if app is not None and _has_window(app):
+            _wait(app, url)
+            mine.update(bundle=bundle, url=harness._tab_info(app)[0])
+            return int(app.processIdentifier())
+    raise Unavailable(f"goto isn't available ({name} didn't open) - open it and use the address bar")
+
+
+def goto(url: str, mine: dict, words: str = "", working: str = "") -> int:
+    """Open `url` in a tab of Mint's own (`mine`: the one this run opened, used again only while it still shows what
+    Mint left there), in the browser the user's words, their rules or the job so far pick (`working`: the browser it
+    works in now). The browser isn't raised. -> its pid."""
+    return _open(url, mine, _choose(url, words, working))
+
+
+def ruled_out(name: str) -> bool:
+    """Has the user set this browser to "never" or "ask first"?"""
     from mint.core import prefs
-    from mint.tools import browser_choice, harness
-    bundle, _why = browser_choice.choose(url, "")
-    app = running(bundle) if bundle in harness._BROWSERS else None
-    if app is None:
-        raise Unavailable("goto isn't available (that browser isn't open) - open it and use the address bar")
-    name, family = harness._BROWSERS[bundle]
     rules = {str(k).lower(): str(v).lower() for k, v in (prefs.get("operator_apps") or {}).items()}
-    if rules.get(name.lower()) in ("never", "ask"):
+    return rules.get(name.lower()) in ("never", "ask")
+
+
+class Glance:
+    """A tab for one look, opened beside the others and closed again, with the tab that was in front back in front: never
+    the tab Mint works in (a half-filled form), never one of the user's. Chromium browsers."""
+
+    def __init__(self, bundle: str) -> None:
+        from mint.tools import harness
+        self.name, self.app = harness._BROWSERS[bundle][0], running(bundle)
+        if self.app is None or ruled_out(self.name):
+            raise Unavailable(f"{self.name} can't be looked in")
+        self.pid, self.at = int(self.app.processIdentifier()), None
+
+    def show(self, url: str) -> None:
+        from mint.tools import harness
+        address = harness._as_string(url)
+        if self.at is not None:
+            window, tab, _was = self.at
+            ok, _said = harness._osascript(
+                f'tell application "{self.name}" to set URL of (first tab of (first window whose id is {window}) '
+                f'whose id is {tab}) to {address}', 8)
+            if not ok:
+                raise Unavailable(f"the tab in {self.name} is gone")
+            return
+        beside = (f'tell application "{self.name}"\nset w to front window\nif mode of w is not "normal" then error "private"\n'
+                  'set was to active tab index of w\n'
+                  f'set t to make new tab at end of tabs of w with properties {{URL:{address}}}\n'
+                  'return "" & (id of w) & " " & (id of t) & " " & was\nend tell')
+        # Its window is on another desktop, or a private one (which has no history): a window of its own, here.
+        apart = (f'tell application "{self.name}"\nset w to make new window\nset URL of active tab of w to {address}\n'
+                 'return "" & (id of w) & " " & (id of active tab of w) & " 0"\nend tell')
+        for script in ([beside] if _has_window(self.app) and _within_reach(self.app) else []) + [apart]:
+            ok, said = harness._osascript(script, 8)
+            ids = said.split()
+            if ok and len(ids) == 3 and all(i.isdigit() for i in ids):
+                self.at = tuple(map(int, ids))
+                return
+            if "private" not in said:                  # (it may have opened all the same: not a second one)
+                break
+        raise Unavailable(f"no tab could be opened in {self.name}")
+
+    def close(self) -> None:
+        from mint.tools import harness
+        if self.at is None:
+            return
+        (window, tab, was), self.at = self.at, None
+        # A browser that carries on where the user left off puts their last tabs into the first new window, beside Mint's:
+        # closing that window asked "Close all tabs?" and hid every page from then on (27 Dec). A window with only
+        # Mint's tab in it goes as a window (Brave 159 crashed when its last tab was closed).
+        back = f"\nset active tab index of w to {was}" if was else ""
+        script = (f"set w to first window whose id is {window}\n"
+                  f"if (count of tabs of w) is 1 and ((id of first tab of w) as text) is \"{tab}\" then\nclose w\nelse\n"
+                  f"close (first tab of w whose id is {tab}){back}\nend if")
+        harness._osascript(f'tell application "{self.name}"\n{script}\nend tell', 6)
+
+    def __enter__(self) -> "Glance":
+        return self
+
+    def __exit__(self, *_error) -> None:
+        self.close()
+
+
+def _open(url: str, mine: dict, bundle: str) -> int:
+    """goto, in this browser."""
+    from mint.tools import harness
+    if bundle not in harness._BROWSERS:
+        raise Unavailable("goto isn't available (it can't work that browser) - open it and use the address bar")
+    name, family = harness._BROWSERS[bundle]
+    if ruled_out(name):
         raise Unavailable(f"goto can't use {name} by the user's setting for it - use open_app, which asks them")
+    app = running(bundle)
+    if app is None or not _has_window(app):
+        return _started(bundle, name, url, mine)
     literal = harness._as_string(url)
     active = "active tab" if family == "chrome" else "current tab"
     again = mine.get("bundle") == bundle and mine.get("url") and harness._tab_info(app)[0] == mine["url"]
-    if again:
+    if not again and not _within_reach(app):
+        # Its window is on another desktop, minimised or full screen: a click there would need the user's screen
+        # switched. A window of Mint's own opens on the desktop they are on, behind their apps.
+        script = (f'tell application "{name}" to set URL of active tab of (make new window) to {literal}'
+                  if family == "chrome" else
+                  f'tell application "{name}" to make new document with properties {{URL:{literal}}}')
+    elif again:
         script = f'tell application "{name}" to set URL of {active} of front window to {literal}'
     elif family == "chrome":
         script = f'tell application "{name}" to tell front window to make new tab with properties {{URL:{literal}}}'
@@ -160,7 +308,7 @@ def goto(url: str, mine: dict) -> int:
     if not ok:
         log.info("goto in %s failed: %s", name, output[:200])
         raise Unavailable(f"goto isn't available (no {name} window Mint can use) - use the address bar")
-    harness._wait_loaded(app, 8)
+    _wait(app, url)
     mine.update(bundle=bundle, url=harness._tab_info(app)[0])
     return int(app.processIdentifier())
 

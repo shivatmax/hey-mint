@@ -34,7 +34,9 @@ wake word and the voice lock run on the Mac.
 
 - **Google Gemini** (your Gemini key; required). The Live voice models get your voice and words once Mint is
   awake (after the wake word, a shortcut or a typed request), screenshots or screen text when a task needs them,
-  and the memory facts relevant to the conversation. Gemini's text models handle meeting notes, video,
+  and the memory facts relevant to the conversation. When you name a site or a page you had open, the entries of your
+  browser's history that match those words go along (title and address; sign-in codes are left out, and other parts that look like a code stay on the Mac), to Gemini or to
+  the model of yours that does the screen work. Mint keeps them nowhere, not in its logs either. Gemini's text models handle meeting notes, video,
   translations, documents and other background work, with the audio, frames or text involved. They also write down
   dictation and meetings from the audio, unless your Mac does it with a speech model you downloaded; when that is,
   and when a thinking plan of yours gets the text instead: [PRIVACY.md](PRIVACY.md).
@@ -57,7 +59,8 @@ wake word and the voice lock run on the Mac.
 - **GitHub** (the downloaded app's updater, at launch and every 12 hours; off with Settings ▸ Updates & Help).
   It asks GitHub's API for the latest release, reads its `latest.json`, and downloads the DMG and its `.sha256`.
   No data about you is sent (GitHub sees your IP address, as with any download).
-- **The web, when a task needs it.** Searches (DuckDuckGo, or Exa or Tavily with your key), the pages and videos
+- **The web, when a task needs it.** Searches (DuckDuckGo, or Exa or Tavily with your key; Google's page in your own
+  browser when Mint works there), the pages and videos
   you ask about (videos through yt-dlp), and the daily briefing's weather (wttr.in) and headlines (Google News).
 
 ## What stays on your Mac

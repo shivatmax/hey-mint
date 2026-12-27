@@ -525,6 +525,19 @@ def _select_all(pid: int | None) -> bool:
         return False
 
 
+def nothing_selected(pid: int | None) -> bool:
+    """The cursor is in a text, and no text is selected (False when that can't be read)."""
+    try:
+        from mint.screen import axkit, effect
+        focused = axkit.focused_element(pid)
+        if focused is None or str(axkit.attr(focused, "AXRole") or "") not in effect.TEXT_INPUT:
+            return False
+        return axkit.attr(focused, "AXSelectedText") == "" and bool(axkit.attr(focused, "AXValue"))
+    except Exception:
+        log.debug("selection", exc_info=True)
+        return False
+
+
 def keys(key: str, modifiers: list[str] | None = None, *, pid: int | None = None) -> Result:
     """Press a key (with modifiers) in app `pid`: the events go to that process only."""
     from mint.app import control

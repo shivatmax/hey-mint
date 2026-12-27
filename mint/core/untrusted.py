@@ -262,6 +262,12 @@ def wrap(source: str, text: str) -> str:
     return fenced
 
 
+def without(source: str, text: str) -> str:
+    """`text` with what is fenced from `source` left out (for a log)."""
+    return re.sub(rf'(<{TAG} source="{re.escape(source)}">).*?(</{TAG}>)', r"\1 (not logged) \2", str(text or ""),
+                  flags=re.S)
+
+
 # The fences this process made (their hashes): only those pass through fence() unchanged. A page can copy the
 # look of a fence, but not get into this set.
 _MADE: dict[str, None] = {}

@@ -4,6 +4,7 @@
 touches the real Mac: every way in is a fake."""
 import os
 import subprocess
+import threading
 import types
 
 import pytest
@@ -247,6 +248,7 @@ def test_keep_awake_ends_with_mint_and_can_be_timed(monkeypatch):
             self.over = 0
     monkeypatch.setattr(mac.subprocess, "Popen", Proc)
     monkeypatch.setitem(mac._caffeinate, "proc", None)
+    monkeypatch.setattr(mac, "_this_start", lambda: "start-1")
     monkeypatch.setattr(undo, "record", lambda *a, **k: None)
     switches.turn("keep_awake", True, 30)
     argv = started[-1]
@@ -256,6 +258,101 @@ def test_keep_awake_ends_with_mint_and_can_be_timed(monkeypatch):
     assert len(started) == 2 and mac.awake_left() == 0
     switches.turn("keep_awake", False)
     assert mac.awake_left() is None
+
+
+@pytest.fixture
+def awake(monkeypatch, tmp_path):
+    """Keep-awake with a pretend caffeinate, and a new Mint on demand."""
+    from mint.core import prefs
+    started = []
+
+    class Proc:
+        def __init__(self, argv, **_):
+            started.append(argv)
+            self.over = None
+
+        def poll(self):
+            return self.over
+
+        def terminate(self):
+            self.over = 0
+    monkeypatch.setattr(prefs, "PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(mac.subprocess, "Popen", Proc)
+    monkeypatch.setitem(mac._caffeinate, "proc", None)
+    monkeypatch.setitem(mac._caffeinate, "until", 0.0)
+    monkeypatch.setattr(mac, "_this_start", lambda: "start-1")
+    monkeypatch.setattr(undo, "record", lambda *a, **k: None)
+
+    def next_mint():
+        mac._caffeinate.update(proc=None, until=0.0)
+        started.clear()
+        return mac.awake_again()
+    return types.SimpleNamespace(started=started, next_mint=next_mint)
+
+
+def test_keep_awake_is_still_on_after_mint_restarted(awake):
+    mac.keep_awake("on")
+    assert awake.next_mint() and mac.awake_left() == 0 and "-t" not in awake.started[0]
+    assert awake.next_mint() and mac.awake_left() == 0                # and after the restart after that
+
+
+def test_a_timed_keep_awake_goes_on_for_what_is_left(awake, monkeypatch):
+    mac.keep_awake("on", 30)
+    now = mac.time.time()
+    monkeypatch.setattr(mac.time, "time", lambda: now + 20 * 60)
+    assert "10 min" in awake.next_mint()
+    assert 595 <= int(awake.started[0][awake.started[0].index("-t") + 1]) <= 600
+    monkeypatch.setattr(mac.time, "time", lambda: now + 31 * 60)
+    assert awake.next_mint() == "" and awake.next_mint() == "" and mac.awake_left() is None
+
+
+def test_switched_off_quit_or_after_the_mac_restarted_it_stays_off(awake, monkeypatch):
+    mac.keep_awake("on")
+    mac.keep_awake("off")
+    assert awake.next_mint() == ""
+    mac.keep_awake("on")
+    monkeypatch.setattr(mac, "_this_start", lambda: "start-2")
+    assert awake.next_mint() == ""
+    from mint.app import power, updater
+    monkeypatch.setattr(power, "_shutdown", lambda reason: None)
+    for updating, back in ((True, True), (False, False)):               # an update quits Mint too: that is a restart
+        monkeypatch.setattr(power, "_quitting", threading.Event())
+        monkeypatch.setattr(updater, "putting_in", lambda is_=updating: is_)
+        mac.keep_awake("on")
+        power.quit_fully(reason="test")
+        assert bool(awake.next_mint()) is back
+
+
+def test_ended_from_outside_it_goes_on_only_if_mint_is_soon_back(awake, monkeypatch):
+    """An install ends Mint with the same signal as Quit in the menu bar: how long it is gone tells them apart."""
+    now = mac.time.time()
+    for gone, back in ((20, True), (600, False)):
+        monkeypatch.setattr(mac.time, "time", lambda: now)
+        mac.keep_awake("on")
+        mac.awake_ends()
+        monkeypatch.setattr(mac.time, "time", lambda after=gone: now + after)
+        assert bool(awake.next_mint()) is back and mac._kept().exists() is back
+    mac.awake_ends()                                                      # nothing kept: nothing written
+    assert not mac._kept().exists()
+
+
+def test_a_broken_note_about_keep_awake_is_dropped(awake):
+    for text in ("", "[]", "{}", '{"until": "x", "start": "start-1"}'):
+        mac._kept().write_text(text)
+        assert mac.awake_again() == "" and not mac._kept().exists()
+
+
+@pytest.mark.parametrize("words,value", [
+    ("Keep the Mac awake until I say otherwise", "on"), ("turn on keep awake", "on"), ("Keep my screen on.", "on"),
+    ("turn keep awake off", "off"), ("Turn off keep-awake please", "off")])
+def test_keep_awake_said_plainly_needs_no_model(words, value):
+    name, args, _note = instant.match(words)
+    assert name == "mac" and args == {"control": "keep_awake", "value": value}
+
+
+@pytest.mark.parametrize("words", ["keep the mac awake for two hours", "keep the mac awake until six", "keep awake the baby"])
+def test_keep_awake_with_a_time_goes_to_the_model(words):
+    assert instant.match(words) is None
 
 
 def test_mint_stays_loaded_while_it_keeps_the_mac_awake(monkeypatch):

@@ -993,7 +993,12 @@ def main() -> int:
     # Logout and `killall Mint` send SIGTERM. Quit properly instead of dying on
     # the spot, so the conversation still gets folded into memory.
     import signal
-    signal.signal(signal.SIGTERM, lambda *_: ui.quit_app())
+
+    def told_to_end(*_) -> None:
+        from mint.tools import mac
+        mac.awake_ends()
+        ui.quit_app()
+    signal.signal(signal.SIGTERM, told_to_end)
 
     def build():
         presence.build()

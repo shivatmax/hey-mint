@@ -136,6 +136,7 @@ def _message(number: int) -> dict:
 def draft_reply(number: int, instruction: str = "") -> str:
     from mint.core import llm, prefs, untrusted
     from mint.knowledge.skills import has_secret
+    from mint.screen import browser_history
     from mint.tools import everyday as skills
     try:
         msg = _message(number)
@@ -165,7 +166,7 @@ def draft_reply(number: int, instruction: str = "") -> str:
     subject = msg["subject"] if msg["subject"].lower().startswith("re:") else f"Re: {msg['subject']}"
     # The message came from Mail, so the reply is drafted in Mail (a real, saved draft), not through the
     # default mailto: handler - which may be a browser (29 Sep: Chrome), far from the message it answers.
-    made = skills.compose_email(to, subject, body, app="Mail")
+    made = skills.compose_email(to, subject, browser_history.real_in(body), app="Mail")
     if made.startswith("FAILED"):
         return f"{made} The reply would have said: {body[:600]}"
     return (f"Made a draft reply to {to} ('{subject}') in the Mail app - NOT sent; the user reads and sends it. "

@@ -473,6 +473,9 @@ def choose(page: dict, goal: str, history: list[dict], details: str = "") -> dic
     operations.update({key: value["label"] for key, value in controls.items()})
     operations.update(DONE="Every requirement is visibly satisfied.", BLOCKED="No supported operation can progress.")
     rules = NEXT_ACTION + (f"\nDetails from the user: {details[:600]}" if details else "")
+    from mint.screen import browser_history                   # (a link typed into a field comes back with the page)
+    page = page | {"text": browser_history.hidden_again(page["text"])}
+    elements = browser_history.hidden_in(elements)
     questions = {"operation": {"type": "choice", "criteria": operations,
                                "instructions": {"goal": goal, "rules": rules}}}
     for operation, candidates in targets.items():
@@ -487,10 +490,11 @@ def choose(page: dict, goal: str, history: list[dict], details: str = "") -> dic
         return _gemini_choose(page, goal, history, rules, elements, operations, targets, controls)
     from mint.core import jev
     body = {"model": os.environ.get("TYPESAFE_MODEL", jev.MODEL),
-            "state": {"page": {k: page[k] for k in ("url", "title", "text")}, "elements": elements,
+            "state": {"page": _told(page) | {"text": page["text"]}, "elements": elements,
                       "recent_actions": [{k: h.get(k) for k in ("action", "kind", "text", "page_changed")}
                                          for h in history[-10:]]},
             "questions": questions}
+    body = browser_history.hidden_in(body)
     started = time.perf_counter()
     try:
         result = _post(body)
@@ -556,10 +560,12 @@ def _gemini_choose(page: dict, goal: str, history: list[dict], rules: str, eleme
         elif h.get("kind") in ("click", "enter"):
             pending = []
     prompt = json.dumps({"goal": goal, "rules": rules, "typed_but_not_submitted_yet": pending, "target_rules": TARGET, "OPERATIONS": operations,
-                         "TARGETS": offered, "page": {k: page[k] for k in ("url", "title")},
+                         "TARGETS": offered, "page": _told(page),
                          "page_text": page["text"][:3000], "elements": elements,
                          "recent_actions": [{k: h.get(k) for k in ("action", "kind", "text", "page_changed")}
                                             for h in history[-10:]]}, ensure_ascii=False)
+    from mint.screen import browser_history
+    prompt = browser_history.hidden_again(prompt)
     started = time.perf_counter()
     chain = [("live", "live")] + [("gemini", m) for m in DECIDE_MODELS] + \
         [("openai", m) for m in OPENAI_DECIDE_MODELS]
@@ -722,6 +728,9 @@ def _jev_span(context: dict):
 def field_text(context: dict) -> tuple[str | None, dict]:
     """The value to type, as {"text": ...}: Gemini's fast models, then OpenAI's small ones, then (no text model at
     all) Jev choosing among the goal's own phrases."""
+    from mint.screen import browser_history
+    said = {k: context[k] for k in ("goal", "details") if k in context}       # (as asked: only what a page shows is hidden)
+    context = browser_history.hidden_in(context) | said
     prompt = TEXT_VALUE + "\n\n" + json.dumps(context, ensure_ascii=False)
     started = time.perf_counter()
     chain = [("gemini", m) for m in TEXT_MODELS] + [("openai", m) for m in OPENAI_TEXT_MODELS] + \
@@ -745,7 +754,11 @@ def field_text(context: dict) -> tuple[str | None, dict]:
                 _bench[model] = time.monotonic() + 30
             continue
         if _valid(output):
-            return output["text"], {"model": f"{provider}/{model}",
+            text = output["text"] and browser_history.as_said(output["text"], str(said))
+            if text and browser_history.names_a_part(text):
+                raise Stop("The text for a field has a part of a link in it that Mint does not know any more; nothing typed. Look the "
+                           "link up again.")
+            return text, {"model": f"{provider}/{model}",
                                     "latency_ms": round((time.perf_counter() - started) * 1000)}
         last = ValueError("the text writer returned something other than {\"text\": ...}")
     raise Stop(f"Could not write the text for a field ({str(last)[:100]}); nothing typed.")
@@ -790,6 +803,12 @@ def _ask_first(label: str, host: str, goal: str) -> None:
 
 # --- one task ------------------------------------------------------------------------------------------------
 
+def _told(page: dict) -> dict:
+    """The page's address and title for the model (an address from the user's history: without the codes in it)."""
+    from mint.screen import browser_history
+    return {"url": browser_history.hidden_again(page["url"]), "title": page["title"]}
+
+
 def _fingerprint(page: dict) -> str:
     content = {k: page.get(k) for k in ("url", "text", "actions", "scroll")}
     return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
@@ -815,15 +834,16 @@ class Result:
         out = (f"{head} in {self.seconds:.1f} s ({len(self.steps)} actions, {self.decisions} decisions, "
                f"{self.mode}). {self.message}".strip())
         # The title, address, labels and text are all the website's: one frame, data for the model.
+        from mint.screen.browser_history import hidden_again               # (before it is cut: a cut-off link looks like any word)
         seen = []
         if self.url:
-            seen.append(f"Page: {self.title} - {self.url}")
+            seen.append(f"Page: {hidden_again(self.title)} - {hidden_again(self.url)}")
         if self.quoted:
-            seen.append(f"Named on the page: {self.quoted[:200]}")
+            seen.append(f"Named on the page: {hidden_again(self.quoted)[:200]}")
         if did:
             seen.append(f"Steps: {did}")
         if self.text:
-            seen.append(f"What the page shows now:\n{self.text[:text_chars]}")
+            seen.append(f"What the page shows now:\n{hidden_again(self.text)[:text_chars]}")
         if seen:
             from mint.core import untrusted
             out += "\n" + untrusted.wrap("web_goal", "\n".join(seen))
@@ -927,7 +947,8 @@ class Task:
                 self.tab.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "a", "code": "KeyA",
                                                          "modifiers": 4, "commands": ["selectAll"]})
                 self.tab.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "a", "code": "KeyA", "modifiers": 4})
-                self.tab.call("Input.insertText", {"text": text or ""})
+                from mint.screen import browser_history          # (a link it writes is the real one)
+                self.tab.call("Input.insertText", {"text": browser_history.real_in(text or "")})
         self._after = action
 
     # the loop
@@ -1117,8 +1138,9 @@ class Task:
             did = {"click": "clicked", "fill": "typed", "select": "chose", "scroll": "scrolled",
                    "wait": "waited", "enter": "pressed"}[action["kind"]]
             label = action["label"] if action["kind"] != "fill" else f"{text!r} into {action['label']}"
+            from mint.screen import browser_history
             step = {"action": action["label"], "kind": action["kind"], "text": text, "page_changed": None,
-                    "did": f"{did} {label}"[:140], "ms": decision["latency_ms"],
+                    "did": browser_history.hidden_again(f"{did} {label}")[:140], "ms": decision["latency_ms"],
                     "helper_ms": helper["latency_ms"] if helper else 0}
             self.history.append(step)
             self.on_step(step["did"])

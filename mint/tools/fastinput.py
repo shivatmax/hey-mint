@@ -122,6 +122,11 @@ def press_key(key: str, modifiers: list[str] | None = None, times: int = 1,
     if not has_accessibility():
         return _NO_ACCESS
     name = key.strip().lower()
+    if name not in KEYS and len(name) == 1 and name.isprintable() and not modifiers:       # "*", "+", "é": the character itself
+        times = max(1, min(int(times), 50))
+        done = type_unicode(key.strip() * times, pid)
+        return f"Pressed {key.strip()}" + (f" {times} times" if times > 1 else "") if done == times else \
+            f"NOT ALL PRESSED: {done} of {times}"
     if name not in KEYS:
         return f"Unknown key '{key}'. Known keys include return, escape, tab, arrows, letters and digits."
     code = KEYS[name]

@@ -5,6 +5,8 @@ window over the app, named clicks are allowed in chat apps, misnamed tool calls 
 built-in skills teach the way round an app that shows Accessibility nothing."""
 from pathlib import Path
 
+import pytest
+
 try:
     from mint.app import telegram
     from mint.screen import ocr
@@ -341,3 +343,273 @@ def test_mint_is_blind_when_another_apps_window_cannot_be_pictured(monkeypatch):
     assert probe(None) is False                                                        # a flat grey stand-in
     monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *a: [])
     assert probe(None) is None and not vision.blind_to_others()                        # nothing to try: can't tell
+
+
+def test_a_finished_request_is_not_given_as_part_of_the_next_one():
+    import time
+
+    from mint.app import session
+    mint, now = object.__new__(session.Mint), time.time()
+    mint.task = None
+    mint._user_lines = [(now - 90, "keep the Mac awake"), (now - 60, "work out 128 times 46"), (now - 5, "open GitHub trending"),
+                        (now - 2, "only Python")]
+    mint._lines_done = now - 30
+    note = mint._context_after("read_url")
+    for_this, _, earlier = note.partition("[Before that")
+    assert "open GitHub trending" in for_this and "only Python" in for_this and "128" not in for_this and "awake" not in for_this
+    assert "128 times 46" in earlier and "don't do it again" in earlier and "awake" not in earlier
+    assert "128" not in session._carry_on_note(mint)
+    mint._lines_done = now                                    # Mint carries on by itself: its last request still counts
+    assert "only Python" in mint._context_after("read_url")
+    assert "answered already" in mint._context_after("read_url")
+    mint._lines_done = 0.0                                    # corrections while it works all count
+    assert "128" in mint._context_after("read_url").partition("[Before that")[0]
+
+
+def test_spoken_words_are_the_request_before_the_turn_is_over():
+    """They join the list only when Mint has answered: until then the finished request was given as the current one."""
+    import time
+
+    from mint.app import session
+    mint, now = object.__new__(session.Mint), time.time()
+    mint.task, mint._heard = None, " open  GitHub trending"
+    mint._user_lines, mint._lines_done = [(now - 40, "keep the Mac awake")], now - 30
+    for_this, _, earlier = mint._context_after("read_url").partition("[Before that")
+    assert "open GitHub trending" in for_this and "awake" not in for_this and "keep the Mac awake" in earlier
+    assert "GitHub" in session._carry_on_note(mint) and "awake" not in session._carry_on_note(mint)
+    mint._dropping, mint._seg = True, len(mint._heard)
+    mint._heard += " wait, dinner is ready"                   # somebody else, in the middle of it
+    assert "\u201copen GitHub trending\u201d" in mint._context_after("read_url") and "dinner" not in mint._context_after("read_url")
+    mint._dropping, mint._heard = False, mint._heard[:mint._seg]
+    mint._suppress_turn = True                                # talk that was not for Mint
+    assert "GitHub" not in mint._context_after("read_url")
+
+
+@pytest.mark.parametrize("said, how", [
+    ("Which Sam should I send it to?", "asked"), ("Which Sam? Tell me.", "asked"), ("I've drafted it. Shall I send it?", "asked"),
+    ("The answer is 736. Anything specific you wanted to know?", "asked"), ("It is Golden Gate. Pretty neat, huh?", "asked"),
+    ("Please sign in there first.", ""), ("Your Mac stays awake.", "over"), ("Done.", "over"), ("Working on it, you will be told.", "over")])
+def test_how_a_reply_leaves_the_request(monkeypatch, said, how):
+    from mint.app import autopilot, live, pending_work
+    from mint.screen import operator as op
+    monkeypatch.setattr(op, "_run", None)
+    monkeypatch.setattr(op, "_handed", [])
+    autopilot.reset()
+    live.typed("email Sam the report")
+    assert autopilot.ended(said) == how
+    for state in ("running", "needs_user"):
+        monkeypatch.setattr(op, "_run", op.Run("the job", said_in=live.turn() - 1, state=state))
+        assert autopilot.ended(said) == how                   # a job from before is not this request
+        monkeypatch.setattr(op, "_run", op.Run("the job", said_in=live.turn(), state=state))
+        assert autopilot.ended(said) == ""
+    op._run.state = "done"
+    assert autopilot.ended("I crunched the numbers, and the answer is 736.") == "over"
+    autopilot.reset()
+    live.typed("ask ChatGPT for a title")
+    autopilot.ended("Done.")
+    autopilot._state["waiting"] = True                        # another app's agent, which has not reported
+    assert not autopilot.ended("Working on it, you will be told.") and autopilot.ended("Done, the title is there.") == "over"
+    assert pending_work.claims_done("Done, the title is there.")
+    autopilot.reset()
+
+
+def test_after_a_question_the_next_words_tell_whether_it_goes_on():
+    """Mint ends most answers with one ("Anything specific you wanted to know?"), and did a finished request again with the
+    next one (27 Dec, live). Whether the new words answer it is the model's to see, and it is told both."""
+    import time
+
+    from mint.app import session
+    mint, now = object.__new__(session.Mint), time.time()
+    vars(mint).update(task=None, _heard="", _lines_done=now - 30, _lines_asked=True,
+                      _user_lines=[(now - 60, "tell me about the top story"), (now - 5, "set a timer for one minute")])
+    for_this, _, earlier = mint._context_after("read_url").partition("[Before that")
+    assert "timer" in for_this and "top story" not in for_this
+    assert "top story" in earlier and "ended it with a question" in earlier and "do nothing more for it" in earlier
+    mint._user_lines = [(now - 90, "what time is it"), (now - 60, "email Sam the report but not the salary sheet"), (now - 40, "the work one"),
+                        (now - 5, "yes")]                     # "Which Sam?" - "Shall I send it now?"
+    mint._lines_over = now - 80
+    for_this, _, earlier = mint._context_after("read_url").partition("[Before that")
+    assert "yes" in for_this and "not the salary sheet" in earlier and "the work one" in earlier and "what time" not in earlier
+    mint._user_lines.pop()                                    # a timer rings meanwhile
+    assert "not answered yet" in mint._context_after("read_url")
+    mint._user_lines = [(now - 70, "email Sam the report"), (now - 60, "delete the old draft"), (now - 40, "post the update in the team channel")]
+    note = mint._context_after("read_url")                    # three finished ones, each with "Anything else?"
+    assert "team channel" in note and "stays done" in note and "email Sam" not in note and "old draft" not in note
+
+
+def test_an_agent_at_work_keeps_the_request_open(monkeypatch):
+    from mint.agents import runtime
+    from mint.app import autopilot, live
+    autopilot.reset()
+    monkeypatch.setattr(runtime.hub, "runs", {})
+    live.typed("have Codex fix the login")
+    run = runtime.Run({"name": "Codex", "runner": "codex"}, "fix the login")
+    runtime.hub.runs["a1"] = run
+    assert not autopilot.ended("Codex is on it.")
+    live.typed("what time is it")
+    assert autopilot.ended("It is six.")                    # nothing of this request's
+    run.said_in, run.status = live.turn(), "done"
+    assert autopilot.ended("Codex fixed it, the tests pass.")
+    autopilot.reset()
+
+
+def test_a_character_is_a_key_too(monkeypatch):
+    from mint.tools import fastinput
+    typed = []
+    monkeypatch.setattr(fastinput, "has_accessibility", lambda: True)
+    monkeypatch.setattr(fastinput, "_post", lambda *a, **k: None)
+    monkeypatch.setattr(fastinput, "type_unicode", lambda text, pid=None, **k: typed.append((text, pid)) or len(text))
+    assert fastinput.press_key("*") == "Pressed *" and fastinput.press_key("+", times=2, pid=7) == "Pressed + 2 times"
+    assert typed == [("*", None), ("++", 7)]
+    assert fastinput.press_key("8") == "Pressed 8" and len(typed) == 2                      # a real key stays one
+    assert fastinput.press_key("*", ["command"]).startswith("Unknown key") and fastinput.press_key("f99").startswith("Unknown key")
+
+
+def test_equals_is_not_pressed_again_to_be_sure(monkeypatch):
+    """736, and Equals once more "to be absolutely sure": 92."""
+    from types import SimpleNamespace
+
+    from mint.screen import operator as op
+    names = {1: "Equals", 2: "4", 3: "Next", 4: "Delete"}
+    monkeypatch.setattr(op, "_point", lambda shot, a, prefix="": (1, 1, names[a["element"]]))
+    monkeypatch.setattr(op, "_element_of", lambda *a, **k: None)
+
+    def click(element):
+        return {"action": "click", "element": element}
+
+    def steps(*of):
+        return {"action": "steps", "steps": list(of)}
+
+    def again(a, *before, nothing=False, run=None):
+        run = run or SimpleNamespace(pressed_twice=set())
+        return "was the last thing pressed" in op._pressed_already(run, a, None, [(op._signature(b), nothing) for b in before])
+    verify = {"action": "verify", "text": "736"}
+    assert not again(click(1)) and not again(click(1), click(1), nothing=True)             # it had done nothing: again is right
+    assert again(click(1), click(1)) and again(click(1), click(1), verify)
+    assert again(click(1), steps(click(2), click(1), verify)) and again(steps(click(1), verify), click(1))
+    assert not again(click(1), steps(click(1), click(2))) and not again(steps(click(2), click(1)), click(1))
+    for other in (2, 3, 4):                                                                 # 44, the next page, the next row
+        assert not again(click(other), click(other))
+    run = SimpleNamespace(pressed_twice=set())
+    assert again(click(1), click(1), run=run) and not again(click(1), click(1), run=run)    # it insists
+    # a button that is gone meanwhile is no reason to end the job: the step itself says so
+    with monkeypatch.context() as gone:
+        gone.setattr(op, "_point", lambda *a, **k: (_ for _ in ()).throw(ValueError("there is no element [1]")))
+        assert not again(click(1), click(1))
+    # ... nor in a reply whose steps run while it is still being written, and then it is told so once the reply is whole
+    from mint.app import control
+    monkeypatch.setattr(control, "stopped", lambda: False)                                  # (another test's stop)
+    done = []
+    monkeypatch.setattr(op, "_do_step", lambda sub, *a: done.append(sub) or "ok")
+    live = op._Live(op.Run("sum"), SimpleNamespace(app="Calculator", pid=0, inv={}), control.generation(), [(op._signature(click(1)), False)])
+    monkeypatch.setattr(op, "_steps_problem", lambda a: "")
+    monkeypatch.setattr(op, "_by_name", lambda *a: "")
+    assert not live.take(click(1), 1) and live.halt == "problem" and not done and not live.run.pressed_twice
+
+
+def test_a_yes_makes_the_paused_job_this_requests(monkeypatch):
+    from mint.agents import runtime
+    from mint.app import autopilot, live
+    from mint.screen import operator as op
+    live.typed("order the milk")
+    run = op.Run("order the milk", said_in=live.turn(), state="needs_user")
+    monkeypatch.setattr(op, "_run", run)
+    monkeypatch.setattr(op, "_launch", lambda *a, **k: None)
+    live.typed("yes, go ahead")
+    monkeypatch.setattr(op, "_resumable", lambda goal, confirm: {"run": run, "brain": None, "why": "ask", "at": 0})
+    asked_in = []
+    monkeypatch.setattr(op, "_go_on", lambda parked, answer: asked_in.append(run.said_in) or "goes on")      # (later, if others wait)
+    op._start("order the milk", confirm="yes, go ahead")
+    run.state = "running"
+    assert asked_in == [live.turn()] and autopilot.at_work() is run
+    monkeypatch.setattr(op, "_run", None)
+    monkeypatch.setattr(op, "_handed", [])
+    agent = runtime.Run({"name": "Codex", "runner": "codex"}, "fix the login")
+    agent.status = "working"
+    monkeypatch.setattr(runtime.hub, "runs", {agent.id: agent})
+    monkeypatch.setattr(runtime.hub, "emit", lambda *a: None)
+    live.typed("also tell Codex to add tests")
+    assert autopilot.at_work() is None
+    runtime.hub.steer(agent.id, "add tests")
+    assert autopilot.at_work() is agent
+
+
+def test_a_job_that_is_past_its_trouble_is_not_talked_about(monkeypatch):
+    """Four failed searches in eight seconds, and the user heard "(Mint note: Noted.)"."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from mint.agents.runtime import hub
+    from mint.app import background
+    told = []
+
+    async def tell(note):
+        told.append(str(note))
+
+    async def go(misses):
+        monkeypatch.setattr(hub, "mint", SimpleNamespace(loop=asyncio.get_running_loop()), raising=False)
+        run = SimpleNamespace(id="task-1", title="Mountains", task="", active=True, _misses=background.STUCK_AFTER)
+        background._tell_stuck(run)
+        run._misses = misses
+        await asyncio.sleep(0.1)
+    monkeypatch.setattr(hub, "tell_mint", tell)
+    monkeypatch.setattr(background, "STUCK_TELL", 0.03)
+    asyncio.run(go(0))
+    assert not told
+    asyncio.run(go(background.STUCK_AFTER + 1))
+    assert len(told) == 1 and "stuck" in told[0]
+
+
+def test_a_note_said_out_loud_is_cut():
+    from mint.app import session
+    mint = object.__new__(session.Mint)
+    vars(mint).update(_said="", _yes_to=0, _leaked=False, _flush_playback=lambda: None, _print=lambda *a: None)
+    mint._said = "(Mint"
+    assert mint._leak_check(" note: Noted.)") and mint._leaked == "note" and mint._said == ""
+    for said in ("Mint notes that you are late.", "I made a mint note.", "(Mint tea is ready.)"):
+        mint._said, mint._leaked = "", False
+        assert not mint._leak_check(said), said
+
+
+def test_a_request_mint_asks_back_about_is_marked_so(monkeypatch):
+    import asyncio
+    import time
+
+    from mint.app import autopilot, live, session
+    from mint.screen import operator as op
+    monkeypatch.setattr(op, "_run", None)
+    monkeypatch.setattr(op, "_handed", [])
+    mint = object.__new__(session.Mint)
+    vars(mint).update(task=None, _heard="", _stop_epoch=1, session=object(), _typed_turn=True, paused=False, asleep=False,
+                      _model_active_at=0.0, _turn_open=False, _busy=False, _tool_task=None, _lines_done=0.0,
+                      audio=type("A", (), {"playing": False})(), audio_in=asyncio.Queue(), _print=lambda *a: None)
+    for said, asked in (("Which Sam should I send it to?", True), ("Sent to Sam from Acme.", False)):
+        autopilot.reset()
+        live.typed("email Sam the report")
+        asyncio.run(mint._autopilot_tick(said, 1, time.monotonic() - 5))
+        assert mint._lines_done and mint._lines_asked is asked, said
+    autopilot.reset()
+
+
+def test_a_note_said_instead_of_an_answer_is_not_a_tool_call_to_make_again(monkeypatch):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from mint.app import live, session
+    live.typed("send Sam hi")
+    sent = []
+
+    async def send(note):
+        sent.append(note)
+    for leaked, call, tools in (("note", False, 1), (True, True, 0), ("note", False, 0), ("empty", False, 0), ("empty", False, 1)):
+        mint = object.__new__(session.Mint)
+        vars(mint).update(_stop_epoch=1, session=object(), _heard="", _busy=False, _tool_task=None, _model_active_at=0.0, _nudged_at=0.0,
+                          audio=SimpleNamespace(playing=False), audio_in=asyncio.Queue(), _tools_unspoken=tools, _rescues=0, _turn_open=False,
+                          paused=False, asleep=False, _typed_turn=True, _print=lambda *a: None, _send_note=send, _suppress_turn=False,
+                          _window=SimpleNamespace(handling=lambda: None, finished=lambda at: None), _retry_fresh=lambda *a: False)
+        sent.clear()
+        asyncio.run(mint._silence_watch(1, time.monotonic(), 0.05, leaked))
+        assert len(sent) == 1 and ("Make the real tool call" in sent[0]) is call, sent
+        assert ("you ran tools" in sent[0]) is (tools > 0), sent
+        assert ("nothing has happened yet" in sent[0]) is (leaked == "empty" and not tools), sent

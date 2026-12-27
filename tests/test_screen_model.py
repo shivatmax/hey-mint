@@ -109,17 +109,17 @@ def _online(monkeypatch):
 def test_nothing_changes_for_someone_who_chose_nothing(net, monkeypatch):
     prefs.set("brain", "gemini")
     assert screen_model.chosen() == ""
-    assert [b.name for b in op._brains()] == ["gemini", "gemini-live"]
+    assert [b.name for b in op._brains()] == ["gemini-live", "gemini"]
     monkeypatch.setattr(op, "_chatgpt_ready", lambda: True)
     prefs.set("brain", "chatgpt")
-    assert [b.name for b in op._brains()] == ["chatgpt", "gemini", "gemini-live"]
+    assert [b.name for b in op._brains()] == ["chatgpt", "gemini-live", "gemini"]
 
 
 def test_a_model_of_your_own_looks_alone(net):
     screen_model.choose(LOCAL)
     assert [b.name for b in op._brains()] == ["own-model"]
     screen_model.allow_fallback(True)
-    assert [b.name for b in op._brains()] == ["own-model", "gemini", "gemini-live"]
+    assert [b.name for b in op._brains()] == ["own-model", "gemini-live", "gemini"]
 
 
 # --- what is sent ---------------------------------------------------------------------------------------------
@@ -268,7 +268,7 @@ def test_only_with_the_users_yes_do_the_usual_models_take_over(rig, net, monkeyp
     net.replies = [ConnectError("Connection refused")]
     run = op.Run("tidy this")
     op._loop(run)
-    assert run.state == "done" and run.answer == "by gemini" and used == ["gemini"]
+    assert run.state == "done" and run.answer == "by gemini-live" and used == ["gemini-live"]
 
 
 def test_the_yes_is_for_that_model_only(net):
