@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.13.2 (2026-12-27)
+
 - **Mint knows more buy buttons.** "Order now", "Place your order", "Complete purchase", "Check out", "Pre-order" and
   "Make payment" are now treated like "Place order": on web pages, in menus and in scripts Mint presses them only when
   you asked to buy, and asks you when it isn't sure. A task it does for you in the browser stops there and asks first. A
