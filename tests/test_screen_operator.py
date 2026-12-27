@@ -1230,7 +1230,8 @@ def test_gone_is_judged_by_the_window_when_the_saved_data_has_nothing(monkeypatc
 def test_an_old_runs_cleanup_never_removes_the_next_runs_escape_monitor(monkeypatch):
     import sys
     queue, monitors = [], []
-    fake_appkit = types.SimpleNamespace(NSEventMaskKeyDown=1, NSEvent=types.SimpleNamespace(
+    fake_appkit = types.SimpleNamespace(NSEventMaskKeyDown=1, NSEventMaskLeftMouseDown=2, NSEventMaskRightMouseDown=4,
+                                        NSEventMaskScrollWheel=8, NSEvent=types.SimpleNamespace(
         addGlobalMonitorForEventsMatchingMask_handler_=lambda mask, h: monitors.append("m") or f"m{len(monitors)}",
         removeMonitor_=lambda m: monitors.remove("m")))
     monkeypatch.setitem(sys.modules, "AppKit", fake_appkit)

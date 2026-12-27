@@ -1833,6 +1833,9 @@ class Mint:
             ears.skip()              # Mint's own voice, someone else's, or the microphone was away meanwhile
             return
         whole = ears.feed(pcm, loud)
+        if self._gate is None or self._gate.state == "open":
+            if part := ears.so_far():
+                self._ears_part = self._spawn(self._get_ready(part, ears.utterance))
         # With a voice lock: only once it has said this was the user (its own end of speech comes ~0.1 s later).
         if whole and self._gate is not None and self._gate.state == "pending":
             self._ears_wait = (ears.utterance, whole)
@@ -1845,6 +1848,38 @@ class Mint:
         if event:
             self._ears_wait = None
 
+    async def _get_ready(self, pcm: bytes, utterance: int) -> None:
+        """The first words of a request that still goes on: the app it names is started and the site looked up (early.py)."""
+        from mint.app import early
+        from mint.voice import local_speech
+        if not early.enabled():
+            return
+        words = await asyncio.to_thread(local_speech.transcribe_preview, bytes(int(turns.RATE_BYTES * 0.3)) + pcm)
+        if words is None:
+            local_speech.warm()
+        elif words and not self.asleep and self._ears is not None and utterance == self._ears.utterance:
+            self._ready_for(words)
+
+    def _ready_for(self, words: str) -> None:
+        """Only for words that are for Mint without a doubt: after the wake word or the keys, or with its name."""
+        from mint.app import early
+        from mint.core import prefs
+        from mint.voice import listening
+        kind = self._kind if self._turn_open else self._next_kind
+        if (kind in ("wake", "asked", "call") or listening.addressed(words, prefs.name())) and self._verdict != "ignore" \
+                and early.enabled() and early.wanted(words) != ("", ""):
+            self._spawn(self._begin_early(words))
+
+    async def _begin_early(self, words: str) -> None:
+        from mint.app import early
+        try:
+            began = await asyncio.to_thread(early.ready, words)
+        except Exception:
+            log.debug("getting ready", exc_info=True)
+            return
+        if began:
+            self._print(f"[getting ready while you speak: {began}]")
+
     async def _quick_check(self, pcm: bytes, utterance: int | None) -> None:
         """The words of a short utterance, about a second before Gemini's transcript has them: "stop" and the
         instant commands act on them at once. Everything else is left to the model, which hears the same audio.
@@ -1854,6 +1889,9 @@ class Mint:
         from mint.voice import local_speech
         ears, ended, epoch = self._ears, time.monotonic(), self._stop_epoch
         # (A lone "stop" with no quiet before it comes back empty.)
+        part = self.__dict__.get("_ears_part")
+        if part is not None and not part.done():                  # the model reads one thing at a time: the first words still
+            await asyncio.wait({part}, timeout=0.5)
         words = await asyncio.to_thread(local_speech.transcribe_preview, bytes(int(turns.RATE_BYTES * 0.3)) + pcm)
         if words is None:
             local_speech.warm()                 # given back after a quiet while: there for the next words
@@ -3436,6 +3474,8 @@ class Mint:
         if not _foreign(self._heard) and chunk.strip():
             self.ui.user_said(chunk)
             self._instant_poke()
+            if self.loop is not None:
+                self._ready_for(said)
         self._last_voice = time.monotonic()
         if self._stop_armed and control.is_stop(said, prefs.get("stop_words")):
             self._stop_armed = False
@@ -4480,7 +4520,7 @@ class Mint:
                                          "would double it. Go on from there: click the result or button you need by "
                                          "its name (click_text), or look first."), None
                     elif name in self._IDEMPOTENT and seen and time.monotonic() - seen[0] < 10 \
-                            and not seen[1].startswith("FAILED"):                       # (nothing was done: try again)
+                            and not seen[1].startswith(("FAILED", "NOT RUN")):                     # (nothing was done: try again)
                         result, image = (f"ALREADY DONE a moment ago, not repeated: {seen[1][:300]} "
                                          "Continue from there."), None
                     elif sent and time.monotonic() - sent[0] < 120 and not any(
@@ -4768,7 +4808,8 @@ class Mint:
                 return "FAILED: for how many minutes? (cancel=true stops a running timer.)", None
             return self._start_timer(float(args["minutes"]), str(args.get("label") or "")), None
 
-        if name == "get_status" and self._timers:
+        from mint.app import pending_work
+        if name == "get_status" and self._timers and not pending_work.wrong_place(name, look=True):
             return f"{await asyncio.to_thread(skills.get_status)} Timers running: {self._timers_left()}.", None
 
         if name == "plan_task":
@@ -5250,7 +5291,7 @@ class Mint:
         from mint.core import usage
         usage.install()                     # token counts per model for Settings ▸ Usage
         from mint.app import updater
-        updater.start(can_install=self._can_unload)   # "Updated to vX" card, checks, idle install
+        updater.start(can_install=self._can_update)   # "Updated to vX" card, checks, idle install
         from mint.tools import music
         music.start_service()               # now-playing watcher + the mini player
         from mint.tools import clipboard as clip_tools
@@ -5651,7 +5692,13 @@ class Mint:
                         f"{received['live'] / 32000:.1f} s live; stop at {stop_at or 0:.1f} s; "
                         f"our microphone at {time.monotonic() - started:.1f} s]")
 
-    def _can_unload(self) -> bool:
+    def _can_update(self) -> bool:
+        """May an update that was downloaded go in now? Keep-awake is taken up again by the new Mint, and a Settings window left
+        open by someone who went away is no reason either. (27 Dec: keep-awake was on, then Settings was open: 1.14.0 was ready
+        for a quarter of an hour, with nobody at the Mac, and would have waited for days.)"""
+        return self._can_unload(for_update=True)
+
+    def _can_unload(self, for_update: bool = False) -> bool:
         from mint.agents.runtime import hub
         busy = (not self.asleep or self._busy or self._timers or self._ringing or self.enroller is not None
                 or self._pending_text or self._pending_wake or self._ear_feeding
@@ -5665,7 +5712,7 @@ class Mint:
             return False
         try:
             from mint.tools import mac
-            if mac.awake_left() is not None:     # "keep awake" ends with Mint: stay until it is over
+            if not for_update and mac.awake_left() is not None:     # "keep awake" ends with Mint: stay until it is over
                 return False
         except Exception:
             pass
@@ -5706,9 +5753,33 @@ class Mint:
             pass
         # Settings, Skills & Memory, training: a window the user is in - open now, or closed less than WINDOW_GRACE ago
         # (Settings is opened and closed again and again while someone sets Mint up; each unload looked like a crash).
+        if for_update and self._only_settings_left_open():
+            return True
         if self._window_open() or time.monotonic() - self._window_seen < self.WINDOW_GRACE:
             return False
         return True
+
+    LEFT_OPEN = 30 * 60                        # nobody at the Mac for this long: a Settings window still open was left there
+
+    LEFT_TYPING = 3 * 3600
+
+    def _only_settings_left_open(self) -> bool:
+        """Settings is the only Mint window, and nobody has touched the Mac for a while (longer with the cursor in a filled field)."""
+        try:
+            import AppKit
+
+            from mint.app import updater
+            from mint.core import prefs
+            if updater._idle_seconds() < self.LEFT_OPEN:
+                return False
+            left = [w for w in AppKit.NSApp.windows() if w.isVisible() and w.canBecomeKeyWindow()]
+            if not left or any(str(w.title() or "") != f"{prefs.name()} Settings" for w in left):
+                return False
+            typed = left[0].firstResponder()          # (a few fields are saved only when the editing ends: those get longer)
+            return not (isinstance(typed, AppKit.NSText) and str(typed.string() or "").strip()) or \
+                updater._idle_seconds() >= self.LEFT_TYPING
+        except Exception:
+            return False
 
     WINDOW_GRACE = 5 * 60                      # seconds after the last Mint window was open (or a setting changed)
     _window_seen = -1e9                        # time.monotonic() of that moment

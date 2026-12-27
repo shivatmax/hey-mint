@@ -125,6 +125,7 @@ class Shot:
     offscreen: list = field(default_factory=list)  # names of controls scrolled out of view, likeliest first
     url: str = ""                         # a browser: the address of the page in the window
     loading: bool = False                 # a browser page that was still loading after the wait
+    taken: float = field(default_factory=time.monotonic)
 
     def to_screen(self, x: float, y: float) -> tuple[float, float]:
         return self.origin[0] + x * self.scale, self.origin[1] + y * self.scale
@@ -1232,6 +1233,11 @@ _SNAP_ROLES = {"AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuB
                "AXComboBox", "AXRow", "AXCell", "AXIncrementor"}
 
 
+# The user took over for a moment: what Mint saw may be gone, and two hands in one window get in each other's way.
+THEIRS = "the user is using this app themselves just now, so this step was not done. Look at what they changed before going on; " \
+    "don't undo it"
+HOLD = 2.5                 # s without a click, key or scroll of theirs before Mint goes on
+HOLD_MOST = 180.0          # ...and the longest it waits
 _INPUT = {"click", "drag", "type", "key", "scroll", "move", "select"}
 _GUIDED = {"click", "drag", "type", "key", "scroll", "move", "select", "menu", "steps", "goto"}
 GUIDE_WAIT = 90.0          # s Mint waits for the user to do a shown step before it looks again anyway
@@ -1620,6 +1626,8 @@ def act(a: dict, shot: Shot) -> str:
     from mint.screen import hands
     kind = str(a.get("action") or "").lower()
     pid = shot.pid
+    if kind in _INPUT | {"menu", "goto"} and _run is not None and _run.touched > shot.taken and not _run.guide:
+        raise ValueError(THEIRS)
     if a.get("_field"):                     # it was let through because of where the cursor was: still there?
         from mint.screen import browser_page
         if browser_page.focused_field(pid)[0] != a["_field"]:
@@ -2426,6 +2434,7 @@ class Run:
     before: str = ""                            # a restart cut it off earlier: what had been done then
     dropped: str = ""                           # an older question its own one pushed out (said with it)
     turn: int = 0                               # how often it was started or continued
+    touched: float = 0.0                        # when the user last clicked, typed or scrolled in the app it works in
     brain: object = None                        # a job's paused run keeps its brain here until it is answered
     replay: object = None                       # kept steps this run replays (repeat.request)
     needs_front: int = 0                        # steps refused because its app is on another desktop
@@ -3258,6 +3267,8 @@ def _loop(run: Run, brain=None) -> None:
                 if _out_of_reach(looked_for) and not _only_in_front(run, looked_for) \
                         and not _come_forward(run, looked_for):
                     return
+            if not _wait_for_their_hands(run, generation):
+                continue                                # (stopped: said at the top)
             run.doing = "looking"
             took, clock = {"settle": settled}, time.monotonic()
             settled = 0.0
@@ -3525,8 +3536,12 @@ def _loop(run: Run, brain=None) -> None:
                 run.unchecked = False             # the last thing it did was a check that said yes
             if re.match(r"(?:\d+\. verify: )?CHECKED: ", last_part):
                 run.unsure = bool(re.match(r"(?:\d+\. verify: )?CHECKED: unsure", last_part))
-            errors_in_a_row = errors_in_a_row + 1 if failed else 0
-            recent.append((signature, failed))
+            theirs = THEIRS in result or hands.THEIR_MOUSE in result                    # (no fault of the step's)
+            if hands.THEIR_MOUSE in result:
+                run.touched = time.monotonic()           # until the mouse rests
+            errors_in_a_row = errors_in_a_row + 1 if failed and not theirs else 0
+            if not theirs:
+                recent.append((signature, failed))
             # (a page's text is for the next turn only: not for the recap, the report or the log)
             line = f"{n}. {thought} -> {kind} -> " + (
                 "read the page" if kind == "page_text" and not failed else
@@ -3572,7 +3587,7 @@ def _loop(run: Run, brain=None) -> None:
                            "closer, do it another way)")
             if kind == "scroll" and previous and previous.get("action") == "scroll" and _web_page(shot) and not failed:
                 result += " (looking for something on this page? page_text with find reads all of it at once, and its links)"
-            note, previous, before = result, a, shot.image
+            note, previous, before = result, None if theirs else a, shot.image
             last_thought = thought
             clock = time.monotonic()
             time.sleep(SETTLE)
@@ -4557,6 +4572,42 @@ _own_escape_at = [-1e9]      # when Mint itself did, as a step
 _escape: list = [None, None]    # the key monitor while a run is on (none at all otherwise), and the run it is for
 
 
+def _on_touch(event) -> None:
+    """A click, key or scroll anywhere while a run is on: the user's own, in the app Mint works in, makes Mint wait."""
+    try:
+        import Quartz
+
+        from mint.screen import hands
+        run = _run
+        if run is None or run.state != "running" or not run.target_pid or hands.front_pid() != run.target_pid:
+            return
+        # What a program sends (Mint, a text expander) carries its process; what comes from the keyboard and mouse does not.
+        if Quartz.CGEventGetIntegerValueField(event.CGEvent(), Quartz.kCGEventSourceUnixProcessID) == 0:
+            run.touched = time.monotonic()
+    except Exception:
+        log.debug("their hands", exc_info=True)
+
+
+def _wait_for_their_hands(run: "Run", generation: int) -> bool:
+    """While the user clicks or types in the app Mint works in, Mint holds still. False: stopped meanwhile."""
+    began = time.monotonic()
+    while run.touched and not run.guide and (now := time.monotonic()) - run.touched < HOLD and now - began < HOLD_MOST:
+        if _stopped(run, generation):
+            return False
+        run.doing = "waiting while you use it"
+        time.sleep(0.1)
+    return True
+
+
+def _on_input(event) -> None:
+    import AppKit
+    if event.type() == AppKit.NSEventTypeKeyDown:
+        _on_key(event)
+        if event.keyCode() == 53:
+            return
+    _on_touch(event)
+
+
 def _on_key(event) -> None:
     """A key pressed anywhere while a run is on: Escape stops it when the app Mint drives is in front."""
     try:
@@ -4592,8 +4643,9 @@ def _escape_stops(on: bool, run: "Run | None" = None) -> None:
 
     def install() -> None:
         if _escape[0] is None:
-            _escape[0] = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskKeyDown,
-                                                                                         _on_key)
+            mask = AppKit.NSEventMaskKeyDown | AppKit.NSEventMaskLeftMouseDown | AppKit.NSEventMaskRightMouseDown | \
+                AppKit.NSEventMaskScrollWheel
+            _escape[0] = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(mask, _on_input)
         _escape[1] = run
 
     def remove() -> None:

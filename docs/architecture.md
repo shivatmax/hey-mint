@@ -881,6 +881,16 @@ changed; if neither, the tool answers "WHICH job". `background_task("stop task-3
   last word the dictation model reads it on this Mac (`Mint._quick_check`, ~0.05 s) and "stop" or an instant command
   (`instant.match`) runs at once. Gemini's transcript has the same words about a second later and finds them done
   (`_ears_had`); the model's own call is answered "already done" (`instant.claim`). Anything else is left to the model.
+- **Ready before the end** (`app/early.py`): every 1.2 s of a request that goes on, the same model reads what was said so far
+  (`ShortWords.so_far`, `Mint._get_ready`; without it, Gemini's transcript as it comes). `early.wanted` takes an app or a
+  site only when its name is over, and nothing after "don't", "remind", "tomorrow" or "wait". The app is started with
+  `open -g`; the site goes to `browser_history.look_ahead` (the web and the list of open tabs; the history is a page in a
+  tab, so it waits for the end), whose answer the operator's `find` takes when it asks for the same name in the same browser
+  within a minute. Only words that are for Mint without a doubt count: after the wake word or the keys, or with its name.
+- **Their hands** (`operator._on_touch`): a run watches clicks, keys and scrolls. One from the real keyboard or mouse (no
+  sending process on the event) in the app it works in holds it (`_wait_for_their_hands`), and a step decided on an older
+  picture is refused (`THEIRS`), which counts as no failure. A click with the real pointer is not made when the pointer is
+  no longer where Mint put it.
   Not while Mint speaks, not for a voice the lock turned away, never Google Meet. The pref `quick_commands` is
   automatic: only with the model downloaded and 16 GB of memory, since the model (~190 MB) is loaded on waking and given
   back after five idle minutes.

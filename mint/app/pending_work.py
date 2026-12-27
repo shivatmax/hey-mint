@@ -132,6 +132,81 @@ _UNSURE = re.compile(r"\b(?:if|whether|not sure|let me|not certain|don't know|i'
 _DENIES = re.compile(r"\b(?:not|never|unable|cannot|about to|failed)\b|n't\b", re.I)
 
 
+_POLITELY = r"(?:(?:can|could|would|will) you |please |go (?:ahead and )?|just |now |then |also )*"
+_WHEN = r"(?: (?:please|now|right now|today|for me|boss|to the (?:latest|newest|new)(?: version)?))*"
+_KIND = r"(?:(?:the|your|an?|any|own|new|newer|newest|latest|available|current) )*"
+_ITSELF = r"(?:yourself|you|(?:hey )?mint)"
+_UPDATE_SELF = re.compile(rf"{_POLITELY}(?:update|upgrade) (?:yourself|(?:hey )?mint){_WHEN}", re.I)
+_INSTALL_ONE = re.compile(rf"{_POLITELY}(?:install|get|download|put in) {_KIND}(?:updates?|version|release)(?P<own> (?:of|for|to) {_ITSELF})?{_WHEN}",
+                          re.I)
+_INSTALL_IT = re.compile(rf"{_POLITELY}(?:install|get|download) (?:it|them|that|one)(?: if (?:there is|there's) one)?{_WHEN}", re.I)
+_VERSION_ASKED = re.compile(
+    rf"{_POLITELY}(?:check (?:for|if there(?: is|'s| are))|look for|is there|are there|do you have|what(?: is|'s)|which(?: is|'s)|what about) "
+    rf"{_KIND}(?:(?:updates?|version|release)(?: (?:available|out))? (?:of|for|to) {_ITSELF}|(?:hey )?mint(?:'s)? (?:updates?|version))"
+    rf"(?: (?:available|out|yet))*{_WHEN}|"
+    rf"{_POLITELY}(?:check )?(?:what|which) version (?:of (?:hey )?mint )?(?:are you|is this|do i have|am i (?:on|running|using))(?: on| running)?{_WHEN}|"
+    rf"(?:are you|is (?:hey )?mint) (?:already |still )?(?:up[ -]to[ -]date|updated|(?:on |running )*the (?:latest|newest) version){_WHEN}", re.I)
+_UPDATE_HELD_BACK = re.compile(r"\b(?:do not|don't|not|no|nope|never|stop|cancel|wait|later|when|once|after|before|until|should|tonight|tomorrow)\b", re.I)
+_ONLY_POLITE = re.compile(r"(?:(?:please|thanks|thank you|thx|a lot|very much|boss|mint|now|right now|ok(?:ay)?) ?)+", re.I)
+_THE_UPDATE = re.compile(rf"{_POLITELY}(?:install|get|download|put in) (?:the|your) (?:(?:new|newest|latest|available) )*update{_WHEN}", re.I)
+_LEAD_IN = re.compile(r"^(?:(?:ok(?:ay)?|so|hey|hi|mint|boss|yes|if so)\W+)+", re.I)
+
+
+def _clauses(request: str) -> list[str]:
+    asked = " ".join(str(request or "").replace("\u2019", "'").split())
+    if not asked or len(asked) > 200:
+        return []
+    parts = (_LEAD_IN.sub("", p.strip(" .!?") + " ").strip() for p in re.split(r"[,;.!?]+\s*|\band\b|\bthen\b", asked))
+    return [p for p in parts if p and not _ONLY_POLITE.fullmatch(p)]
+
+
+def about_own_version(request: str) -> bool:
+    """One of the things asked is Hey Mint's own version or update, and nothing else is meant by it ("the mint version of the
+    phone case", "update yourself on the weather")."""
+    return any(_UPDATE_SELF.fullmatch(c) or _VERSION_ASKED.fullmatch(c) or (m := _INSTALL_ONE.fullmatch(c)) and m["own"]
+               for c in _clauses(request))
+
+
+def asked_to_update(request: str) -> bool:
+    """The user's own words say to put Mint's update in, now, and nothing else: "update yourself", "check for a new version of
+    Mint and install it". In a longer request ("add to my list: buy milk, update mint") the words may be what is to be written."""
+    parts = _clauses(request)
+    if not parts or _UPDATE_HELD_BACK.search(str(request).replace("\u2019", "'")):
+        return False
+    if len(parts) == 1 and _THE_UPDATE.fullmatch(parts[0]):
+        return True
+    kinds = (_UPDATE_SELF, _INSTALL_ONE, _INSTALL_IT, _VERSION_ASKED, _ANY_UPDATE)
+    if not all(any(k.fullmatch(p) for k in kinds) for p in parts):
+        return False
+    return about_own_version(request) and any(k.fullmatch(p) for p in parts for k in kinds[:3])
+
+
+# "Update yourself now" was answered with the time and the battery; "check for a new version of Mint and install it" with a web
+# search that knew a version from last week (27 Dec, live).
+_ELSEWHERE = {"get_status", "web_answer", "web_search"}
+_sent_on: tuple = ()             # the request that was sent on to the update tool: once, whatever comes of it (offline, say)
+
+
+def wrong_place(name: str, look: bool = False) -> str:
+    """What a tool that can't know Mint's own version answers when that is what the user just asked, else "". `look`: only asked
+    whether it would."""
+    global _sent_on
+    if name not in _ELSEWHERE:
+        return ""
+    from mint.app import autopilot, background, live
+    if background.current() is not None:            # (a job has no update tool)
+        return ""
+    request = live.current_request()
+    this = (live.turn(), request)
+    if not about_own_version(request) or this == _sent_on or autopilot.called("update"):
+        return ""
+    if not look:
+        _sent_on = this
+    action = "install" if asked_to_update(request) else "check"
+    return (f"NOT RUN: this is about Hey Mint's own version, and only the update tool knows it. Call "
+            f"use_tool(name=\"update\", args={{\"action\": \"{action}\"}}) now and say what it returns.")
+
+
 def unchecked_version(said: str, request: str) -> str:
     """A note for the model when it says Mint is the newest version and hasn't asked GitHub for this request, else ""."""
     from mint.app import autopilot

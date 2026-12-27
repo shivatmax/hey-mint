@@ -387,16 +387,64 @@ WEB = 6                       # web results passed on
 WAYS = 14.0                   # s for the slowest way; what is there by then is what counts
 
 
+_ahead: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()      # looked up while the user was still speaking (app/early.py)
+HISTORY = "Visited by the user, newest first"
+AHEAD = 60.0                  # s it is good for
+
+
+def ready_key(asked: str, bundle: str) -> str:
+    """"Hi Anime" and "hianime website" in one browser are one look."""
+    return f"{squash((wordings(asked) or [asked])[0])} {bundle}"
+
+
+def _ways(asked: str, words: str, working: str, look: bool = True) -> dict:
+    web = {"On the web": lambda: _web(asked)}
+    return {"Open in the user's tabs now": lambda: _open_tabs(asked, words, working),
+            HISTORY: lambda: search(asked, words, working), **web} if look else web
+
+
+def look_ahead(asked: str, words: str = "") -> None:
+    """Begin what `find` will be asked for in a moment: the ways that show nothing. (The history is a page in a tab: only
+    once the user has finished speaking.) Nothing waits for it."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mint.screen import browser_page as page
+    key = ready_key(asked, page._choose("https://history.invalid/", words, ""))
+    pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="find-ahead")
+    begun = {title: pool.submit(way) for title, way in _ways(asked, words, "").items() if title != HISTORY}
+    pool.shutdown(wait=False)
+    with _lock:
+        _ahead[key] = (time.monotonic(), begun)
+        while len(_ahead) > 4:
+            _ahead.popitem(last=False)
+
+
+def _looked_ahead(asked: str, words: str, working: str) -> dict:
+    """What `look_ahead` began for this very question in this browser: used once (asked again, Mint looks again)."""
+    if not _ahead:
+        return {}
+    from mint.screen import browser_page as page
+    with _lock:
+        when, begun = _ahead.pop(ready_key(asked, page._choose("https://history.invalid/", words, working)), (0.0, {}))
+    return begun if time.monotonic() - when < AHEAD else {}
+
+
 def find(asked: str, words: str = "", working: str = "", look: bool = True) -> str:
     """A site or a page by its name, every way at the same time: what the user visited, their open tabs and the web,
     each with whether it answers now -> the text for the model. look: False = the web only (another app's request)."""
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="find-site")
-    ways = {"On the web": pool.submit(_web, asked)}
-    if look:
-        ways = {"Open in the user's tabs now": pool.submit(_open_tabs, asked, words, working),
-                "Visited by the user, newest first": pool.submit(search, asked, words, working), **ways}
-    until, said = time.monotonic() + WAYS, []
+    until, said, begun = time.monotonic() + WAYS, [], _looked_ahead(asked, words, working) if look else {}
+
+    def one(title: str, way) -> list:
+        if title in begun:
+            try:
+                if found := begun[title].result(WAYS / 2):
+                    return found
+            except Exception:
+                log.debug("looked ahead in vain: %s", title, exc_info=True)
+        return way()
+    ways = {title: pool.submit(one, title, way) for title, way in _ways(asked, words, working, look).items()}
     for title, way in ways.items():
         try:
             found = way.result(max(0.1, until - time.monotonic()))
