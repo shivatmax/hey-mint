@@ -3,7 +3,8 @@
 """Build the guide: guide/src/index.html -> guide/index.html, and the docs:
 guide/src/docs.html + guide/src/docs/*.html -> guide/docs.html (the overview) and one page per
 docs group, guide/docs/<slug>.html. Also the search index (assets/docs-index.js), the sitemap,
-robots.txt and _redirects (the old one-page-per-topic addresses point into the docs).
+robots.txt, _redirects (the old one-page-per-topic addresses point into the docs) and 404.html (without that file
+Cloudflare answers every wrong address with the front page, which a search engine takes for copies of it).
 
 Each top-level source page starts with a JSON comment: <!--{"title": ..., "description": ..., "hello": ...}-->
 Shortcuts inside pages:
@@ -75,6 +76,21 @@ DOC_PAGES = [
      "How Hey Mint is built: the big picture, the packages, how a request flows, the helper apps, safety by "
      "construction, and every tool.", ("arch-overview", "arch-packages", "arch-flow", "arch-helpers", "arch-safety", "tools")),
 ]
+# What a search result calls each docs page (its <title>); a page that isn't here is "<title> · Hey Mint docs".
+DOC_TITLES = {
+    "start": "Install Hey Mint, the voice assistant for Mac · Docs",
+    "using": "Control Mac apps, files and the web by voice · Hey Mint docs",
+    "remote": "Control your Mac from your phone with Telegram · Hey Mint docs",
+    "agents": "AI agents and Claude Code in the Mac notch · Hey Mint docs",
+    "learning": "A Mac assistant that remembers and learns · Hey Mint docs",
+    "personality": "Personality and 30 voices for your Mac assistant · Hey Mint",
+    "voice": "Wake word and voice lock on the Mac · Hey Mint docs",
+    "safety": "Safety and privacy: what stays on your Mac · Hey Mint docs",
+    "settings": "Hey Mint settings and updates, page by page · Docs",
+    "configuration": "Configuration: every Hey Mint setting and its default",
+    "troubleshooting": "Hey Mint not working? Fixes for common problems",
+    "architecture": "How Hey Mint works: the architecture of a Mac voice agent",
+}
 # The pages for what people search for: guide/src/pages/<name>.html -> /<name>.
 SEARCH_PAGES = ("skydive-alternative", "wispr-flow-alternative", "granola-alternative", "notch-app", "mint-apps")
 # Old addresses (one page per topic) -> the section that content lives in now.
@@ -294,6 +310,7 @@ LANDING_TAIL = """</main>
 <ul><li><a href="docs/safety">Safety and privacy</a></li><li><a href="{repo}/blob/main/LICENSE">GPL-3.0 licence</a></li><li><a href="https://youtu.be/dmxK-wFhuow">Launch film</a></li></ul>
 <ul>{more}</ul>
 <p>The notch in Hey Mint grew out of <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch</a>, also GPL-3.0. Thank you. Skydive, ChatGPT, Claude, Gemini and the other names belong to their owners, who have nothing to do with this page.</p></div>
+<p class="seen"><a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" width="378" height="28" loading="lazy"></a></p>
 <p class="copy">© 2026 shivatmax and the Hey Mint contributors</p></div></footer>
 <dialog class="cinema" data-cinema aria-label="The launch film"><button type="button" data-close>Close</button><video controls playsinline preload="none" poster="media/film.jpg" src="media/film.mp4?v=4"></video></dialog>
 <script src="assets/install.js"></script><script src="assets/landing.js"></script><script src="assets/critters.js"></script>
@@ -462,11 +479,14 @@ def main():
                     print(f"  warning: id {i!r} is on two docs pages ({where[i]}, {p['slug']})")
                 where.setdefault(i, p["slug"])
 
-    def write(rel, *, full_title, desc, url, jsonld, hello, page, doc, depth, body, extra=""):
-        root = "../" * depth
+    def write(rel, *, full_title, desc, url, jsonld, hello, page, doc, depth, body, extra="", root=None):
+        root = "../" * depth if root is None else root
         out = HEAD.format(full_title=html.escape(full_title), desc=html.escape(desc), url=url, site=SITE, jsonld=jsonld,
                           og_alt=html.escape(OG_ALT), hello=html.escape(hello), page=page, doc=doc, root=root,
                           home=root or "./", repo=REPO, download=DOWNLOAD, docs_on=' class="on"' if page == "docs" else "")
+        if url is None:                                          # not a page of its own: nothing for a search engine
+            out = re.sub(r'<link rel="canonical"[^>]*>', '<meta name="robots" content="noindex">', out)
+            out = re.sub(r'<meta property="og:url"[^>]*>', "", out)
         out += body + TAIL.format(orb=ORB, repo=REPO, extra=extra, root=root)
         path = HERE / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -556,7 +576,7 @@ def main():
                 f'{relink(sections, 1, p["slug"], where)}{pager(prev, nxt)}</article></div>')
         url = f'{SITE}docs/{p["slug"]}'
         desc = p["blurb"] or f'{p["title"]}: part of the Hey Mint docs.'
-        write(f'docs/{p["slug"]}.html', full_title=f'{p["title"]} · Hey Mint docs', desc=desc, url=url,
+        write(f'docs/{p["slug"]}.html', full_title=DOC_TITLES.get(p["slug"], f'{p["title"]} · Hey Mint docs'), desc=desc, url=url,
               jsonld=crumbs((NAME, SITE), ("Docs", SITE + "docs"), (p["title"], url)),
               hello=docs_meta.get("hello", ""), page="docs", doc=p["slug"], depth=1, body=body,
               extra=search.format(root="../"))
@@ -564,6 +584,14 @@ def main():
     for old in (HERE / "docs").glob("*.html"):                    # pages of groups that no longer exist
         if old.name not in keep:
             old.unlink()
+
+    # ---- the page for a wrong address, shown at any depth: its links start at the top of the site ----
+    links = "".join(f'<li><a href="/{to}">{html.escape(name)}</a></li>' for to, name in
+                    [("", "The front page"), ("docs/start", "Install Hey Mint"), ("docs", "All the docs"), ("mint-apps", "Mint apps")])
+    write("404.html", full_title="Page not found · Hey Mint", desc="This address isn't on the Hey Mint site.", url=None, jsonld="",
+          hello="I looked everywhere. No such page.", page="404", doc="", depth=0, root="/",
+          body=f'<main class="lost"><h1>This page isn’t here.</h1><p>The address may be old or have a typo. Try one of these:</p>'
+               f'<ul>{links}</ul></main>')
 
     unlisted = sorted(set(pref_defaults()) - DOCUMENTED_SETTINGS)
     if unlisted:

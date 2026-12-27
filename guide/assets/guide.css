@@ -99,6 +99,9 @@ tr:target td{background:var(--target)}
 .doc-head{padding:10px 0 34px;border-bottom:1px solid var(--line);margin-bottom:40px}
 .doc-head h1{font-weight:800;font-size:clamp(40px,5vw,60px);line-height:1;letter-spacing:-.04em;margin:12px 0 12px}
 .doc-head p{font-size:19px;color:var(--slate);max-width:58ch;margin:0}
+.lost{max-width:720px;margin:0 auto;padding:90px 28px 160px;font-size:19px}
+.lost h1{font-weight:800;font-size:clamp(40px,6vw,64px);line-height:1;letter-spacing:-.04em;margin:0 0 18px}
+.lost li{margin:10px 0}
 article section{max-width:760px;margin-bottom:72px;scroll-margin-top:84px}
 article h2{font-weight:800;font-size:34px;line-height:1.08;letter-spacing:-.03em;margin:0 0 10px}
 article h3{font-weight:800;font-size:20px;margin:28px 0 8px}

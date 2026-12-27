@@ -12,6 +12,9 @@
   never installed itself, not even with nobody at the Mac. Keep awake is on again in the new version.
 - **"Update yourself" does just that.** Mint could answer with the time, or search the web for its own version, and then ask
   whether you really want it. It now uses its own updater at once and asks nothing you have just said.
+- **Website:** a wrong address now says the page isn't there, instead of showing the front page. The docs pages have
+  titles that say what is on them, and the link to *File actions* on the Configuration page works again. The footer
+  has the badge of the Open Source Alternatives directory.
 
 ## 1.14.0 (2026-12-27)
 
