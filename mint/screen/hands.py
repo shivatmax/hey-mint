@@ -315,16 +315,24 @@ def _unseen(mine, pid: int | None, x: float = 0.0, y: float = 0.0, kind: str = "
     return Result(BACKGROUND, UNSEEN)
 
 
-def _real_click(x: float, y: float, button: str, count: int) -> None:
+MOVED = 6.0             # points: the pointer is somewhere else than Mint put it - the user has the mouse
+THEIR_MOUSE = "the user moved the mouse at that moment, so nothing was clicked: try again"
+
+
+def _real_click(x: float, y: float, button: str, count: int) -> bool:
+    """False: the user moved the mouse meanwhile, and nothing was pressed."""
     import Quartz
 
-    from mint.screen import ground
+    from mint.screen import effect, ground
     point = Quartz.CGPointMake(x, y)
     down, up, which = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft
     if button == "right":
         down, up, which = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
     ground._post(Quartz.kCGEventMouseMoved, point, which)        # enter first: Chromium ignores a press without
     time.sleep(0.09)
+    at = effect.pointer_at()
+    if at is not None and max(abs(at[0] - x), abs(at[1] - y)) > MOVED:
+        return False
     for n in range(count):
         ground._post(down, point, which, n + 1)
         try:
@@ -334,6 +342,7 @@ def _real_click(x: float, y: float, button: str, count: int) -> None:
             Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, n + 1)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         time.sleep(0.06)
+    return True
 
 
 def click(x: float, y: float, *, pid: int | None = None, element: dict | None = None, inv: dict | None = None,
@@ -365,7 +374,8 @@ def _click(x: float, y: float, *, pid: int | None = None, element: dict | None =
                     _unseen(mine, pid, x, y) if mine.sent else None
             if done is None:
                 was = effect.pointer_at()
-                _real_click(x, y, button, count)
+                if _real_click(x, y, button, count) is False:
+                    return Result(REAL, REFUSED, THEIR_MOUSE)
                 if button != "right":
                     effect.give_pointer_back(was, (x, y))
                 done = Result(REAL, UNVERIFIABLE)
@@ -387,14 +397,16 @@ def _click(x: float, y: float, *, pid: int | None = None, element: dict | None =
         with Front(pid, keep=True) as front:
             if not front.ok:
                 return Result(REAL, REFUSED, front.why("to right-click it"))
-            _real_click(x, y, button, count)
+            if _real_click(x, y, button, count) is False:
+                return Result(REAL, REFUSED, THEIR_MOUSE)
         ground._learn(mine)
         return Result(REAL, UNVERIFIABLE, "the app came to the front")
     with Front(pid) as front:
         if not front.ok:
             return Result(REAL, REFUSED, front.why("to click it"))
         was = effect.pointer_at()
-        _real_click(x, y, button, count)
+        if _real_click(x, y, button, count) is False:
+            return Result(REAL, REFUSED, THEIR_MOUSE)
         time.sleep(0.05)
         effect.give_pointer_back(was, (x, y))
     ground._learn(mine)                     # Mint's pointer didn't reach this app: straight to this route next time

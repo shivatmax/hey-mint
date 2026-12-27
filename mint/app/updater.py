@@ -671,6 +671,22 @@ def _relaunch(app: Path, pids: list[int], opener: str = "/usr/bin/open") -> None
                     *map(str, pids)], stdin=subprocess.DEVNULL, start_new_session=True, timeout=10)
 
 
+BRIDGE = ("/usr/bin/caffeinate", "-d", "-i", "-s", "-t", "120")
+
+
+def _bridge_awake() -> None:
+    """Keep-awake ends with this Mint and goes on in the new one: the seconds between are covered, or a Mac nobody has touched for
+    an hour goes to sleep right then."""
+    try:
+        from mint.tools import mac
+        if mac.awake_left() is not None:
+            # (started through a shell that ends, as in _relaunch: quitting stops everything that is a child of Mint)
+            subprocess.run(["/bin/sh", "-c", 'nohup "$@" >/dev/null 2>&1 &', "sh", *BRIDGE], stdin=subprocess.DEVNULL,
+                           start_new_session=True, timeout=10)
+    except Exception as error:
+        log.info("keep awake over the update: %s", error)
+
+
 def _quit(seconds: float) -> None:
     from mint.app import power
     power.quit_later(seconds, reason="installing an update")
@@ -737,6 +753,7 @@ def _install_now(relaunch: bool, quit_after: float) -> str:
     _set("installed", f"Hey Mint {offer['version']} is installed; restarting.")
     log.info("update: %s -> %s installed at %s", before, offer["version"], app)
     if relaunch:
+        _bridge_awake()
         _relaunch(app, _pids())
         _quit(quit_after)
     return f"Updating to Hey Mint {offer['version']}. I'll be back in a few seconds."

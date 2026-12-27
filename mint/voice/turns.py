@@ -123,6 +123,7 @@ class ShortWords:
     LONGEST = 4.0       # seconds of speech: more than this is not a command
     LEAST = 0.25
     LEAD = 0.3          # kept from before the first loud frame: a word's soft beginning
+    PART = 1.2          # seconds of speech between two looks at what was said so far (`so_far`)
 
     def __init__(self) -> None:
         self.utterance = 0               # goes up with each one, so a late answer knows it is late
@@ -130,11 +131,20 @@ class ShortWords:
         self._size = 0
         self._voiced = self._quiet = 0.0
         self.speaking = self._long = False
+        self._parts = 0
 
     def reset(self) -> None:
         self._frames.clear()
         self._size, self._voiced, self._quiet = 0, 0.0, 0.0
         self.speaking = self._long = False
+        self._parts = 0
+
+    def so_far(self) -> bytes:
+        """The utterance up to now, every PART seconds while it goes on (b"" in between, and once it is too long)."""
+        if not self.speaking or self._quiet or self._long or self._size < (self._parts + 1) * self.PART * RATE_BYTES:
+            return b""
+        self._parts = int(self._size / (self.PART * RATE_BYTES))
+        return b"".join(self._frames)
 
     def skip(self) -> None:
         """The rest of what is being said now is not a command: its beginning was not heard ("don't" of "don't stop")."""

@@ -757,11 +757,20 @@ async def ask_for_click(result, name: str, args: dict, again, who: str = "Mint")
             if harness.asks_first(after) else after)
 
 
+def _said_to_update(name: str, args: dict, who: str) -> bool:
+    """"Update yourself" is the yes: nothing is lost, and Mint waits until it is idle. (Asked again on a card, nobody was there to
+    press it: 27 Dec, live.)"""
+    if name != "update" or who != "Mint":
+        return False
+    from mint.app import live, pending_work
+    return pending_work.asked_to_update(live.current_request())
+
+
 async def check(name: str, args: dict, who: str = "Mint") -> str:
     """'' to go ahead, else what to tell the model (the user said no, or didn't answer)."""
     _yes.set("")
     danger = assess(name, args)
-    if not wanted(danger):
+    if not wanted(danger) or _said_to_update(name, args, who):
         return ""
     import asyncio
     missing = await asyncio.to_thread(_nothing_there, name, args)

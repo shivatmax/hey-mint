@@ -1052,8 +1052,8 @@ click it to open the chat.
 - **The first time**, macOS may ask to let Hey Mint control System Events (Dock, menu bar) or Finder (file
   extensions, and the folders to open again). Bluetooth is not offered: macOS doesn't let Mint switch it.
 - **Keep awake** lasts until its time is up, you switch it off, you quit Mint, or the Mac restarts. When Mint itself restarts
-  (an update, a crash, *Restart Mint*), it goes on. Meanwhile Mint neither unloads nor
-  installs an update by itself (either would interrupt it).
+  (an update, a crash, *Restart Mint*), it goes on. Meanwhile Mint does not unload
+  (that would end it), but a downloaded update still goes in while nobody is at the Mac.
 - **Do Not Disturb:** macOS has no command or API for Focus, and on macOS 27 Control Center's menu
   bar icon has no accessible name. The first time you ask, Mint builds two one-action shortcuts ("Set
   Focus" on / off), signs them with `shortcuts sign` and opens them in Shortcuts: click **Add
@@ -1232,6 +1232,11 @@ click it to open the chat.
     own. Say what should be different while one runs ("make it Thursday instead") and it is read before the next
     step (`operate action=change`); nothing starts over. Several paused requests can wait for an answer at once: when
     it isn't clear which one a "yes" is for, Mint asks.
+  - **It gets ready while you speak:** with "Use apps by itself" on, the app you name starts behind your windows and the
+    site you name is looked up before your sentence is over. Nothing is clicked, typed or shown until you have finished,
+    and "don't", "later" or "wait" start nothing. Preference `start_early` (on).
+  - **Your hands come first:** click, type or scroll in the app Mint is working in, and it holds still, goes on 2.5 seconds
+    after your last touch and looks at what you changed first. In your other apps it works on behind you.
   - **Stop from any app:** press Escape twice quickly, or click Stop on the capsule. "Stop" by voice works as before; each
     also drops the requests that wait. While anything is running (screen work, a background job, speech), the menu bar
     menu starts with **Stop what I'm doing**, which ends all of it.

@@ -331,7 +331,7 @@ class GeminiLiveBrain:
     def _call(self, coro, seconds: float):
         if self._loop is None:
             self._loop = asyncio.new_event_loop()
-            threading.Thread(target=self._loop.run_forever, name="operator-live", daemon=True).start()
+            threading.Thread(target=_serve, args=(self._loop,), name="operator-live", daemon=True).start()
         future = asyncio.run_coroutine_threadsafe(asyncio.wait_for(coro, seconds), self._loop)
         try:
             return future.result(seconds + 3)
@@ -525,6 +525,13 @@ class GeminiLiveBrain:
         loop, self._loop = self._loop, None
         if loop is not None:
             loop.call_soon_threadsafe(loop.stop)
+
+
+def _serve(loop) -> None:
+    try:
+        loop.run_forever()
+    finally:
+        loop.close()                        # (its three open files would wait for the garbage collector)
 
 
 class _NoneLeft(Exception):

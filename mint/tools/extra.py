@@ -1157,6 +1157,9 @@ CONTEXT_WAIT = 3.0              # seconds a finished tool waits for its context 
 async def wrap(core, name: str, args: dict):
     """Run a tool with the hooks above. `core` is tools.py's own dispatch."""
     args = dict(args or {})
+    from mint.app import pending_work
+    if elsewhere := pending_work.wrong_place(name):
+        return elsewhere, None
     if name in HANDLERS:
         if name == "find_skill":
             _skill_asked["at"] = time.monotonic()

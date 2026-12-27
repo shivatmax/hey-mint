@@ -355,6 +355,14 @@ def test_keep_awake_with_a_time_goes_to_the_model(words):
     assert instant.match(words) is None
 
 
+def test_the_models_own_names_for_keep_awake(monkeypatch):
+    asked = []
+    monkeypatch.setattr(mac, "keep_awake", lambda *a, **k: asked.append(a) or "Keeping the Mac awake.")
+    for name in ("caffeine", "caffeinate", "keep_awake"):
+        assert not mac.tool({"control": name, "value": "on"}).startswith("FAILED"), name
+    assert len(asked) == 3
+
+
 def test_mint_stays_loaded_while_it_keeps_the_mac_awake(monkeypatch):
     from mint.agents.runtime import hub
     from mint.app.session import Mint
@@ -365,6 +373,66 @@ def test_mint_stays_loaded_while_it_keeps_the_mac_awake(monkeypatch):
     asked = []
     monkeypatch.setattr(mac, "awake_left", lambda: asked.append(1) or 12.0)
     assert Mint._can_unload(fake) is False and asked
+
+
+def _resting(monkeypatch, windows, idle, typed=None):
+    import AppKit
+
+    from mint.agents.runtime import hub
+    from mint.app import updater
+    from mint.app.session import Mint
+    from mint.knowledge import teach
+    from mint.screen import operator
+    from mint.tools import automations, meetings, screenrec, trackers, work
+    from mint.ui import tutor
+    from mint.ui.motion import motion
+    monkeypatch.setattr(hub, "runs", {})
+    for module, name in ((operator, "busy"), (work, "busy"), (automations, "keep_loaded"), (tutor, "keep_loaded"),
+                         (teach, "recording"), (meetings, "busy"), (screenrec, "busy"), (trackers, "busy")):
+        monkeypatch.setattr(module, name, lambda: False)
+    monkeypatch.setattr(motion, "_legs", [])
+    monkeypatch.setattr(motion, "_away", False)
+    monkeypatch.setattr(updater, "_idle_seconds", lambda: idle)
+    shown = [types.SimpleNamespace(isVisible=lambda: True, canBecomeKeyWindow=lambda: True, title=lambda t=t: t,
+                                   firstResponder=lambda: typed) for t in windows]
+    monkeypatch.setattr(AppKit, "NSApp", types.SimpleNamespace(windows=lambda: shown), raising=False)
+    mint = Mint.__new__(Mint)
+    mint.__dict__.update(asleep=True, _busy=False, _timers=[], _ringing=set(), enroller=None, _pending_text=[],
+                         _pending_wake=None, _ear_feeding=False, ui=None)
+    return mint
+
+
+def test_an_update_goes_in_while_the_mac_is_kept_awake(monkeypatch):
+    mint = _resting(monkeypatch, [], 700.0)
+    monkeypatch.setattr(mac, "awake_left", lambda: 0.0)                   # until told otherwise: the new Mint takes it up again
+    assert mint._can_unload() is False and mint._can_update() is True
+    mint._timers = [1]
+    assert mint._can_update() is False
+
+
+@pytest.mark.parametrize("windows,idle,goes", [
+    (["Mint Settings"], 2400.0, True), (["Mint Settings"], 700.0, False), (["Mint Settings", "Notes"], 2400.0, False),
+    (["Chat"], 2400.0, False)])
+def test_settings_left_open_does_not_hold_an_update_for_days(monkeypatch, windows, idle, goes):
+    mint = _resting(monkeypatch, windows, idle)
+    monkeypatch.setattr(mac, "awake_left", lambda: None)
+    assert mint._can_update() is goes and mint._can_unload() is False
+
+
+@pytest.mark.parametrize("name,typed,goes", [("Mint", "", True), ("Jarvis", "", True), ("Mint", "half a key", False)])
+def test_settings_left_open_under_another_name_or_half_typed(monkeypatch, name, typed, goes):
+    import AppKit
+
+    from mint.core import prefs
+    field = AppKit.NSTextView.alloc().initWithFrame_(((0, 0), (100, 20)))
+    field.setString_(typed)
+    mint = _resting(monkeypatch, [f"{name} Settings"], 2400.0, field)
+    monkeypatch.setattr(prefs, "name", lambda: name)
+    monkeypatch.setattr(mac, "awake_left", lambda: None)
+    assert mint._can_update() is goes
+    from mint.app import updater
+    monkeypatch.setattr(updater, "_idle_seconds", lambda: 4 * 3600.0)             # the cursor stood in a saved field, most likely
+    assert mint._can_update() is True
 
 
 # --- by voice ----------------------------------------------------------------------------------------------------------------

@@ -264,10 +264,12 @@ class Glance:
         # A browser that carries on where the user left off puts their last tabs into the first new window, beside Mint's:
         # closing that window asked "Close all tabs?" and hid every page from then on (27 Dec). A window with only
         # Mint's tab in it goes as a window (Brave 159 crashed when its last tab was closed).
-        back = f"\nset active tab index of w to {was}" if was else ""
+        # (Back to the user's tab only from Mint's own: a page that was opened meanwhile stays in front.)
+        seen = f"set mine to ((id of active tab of w) as text) is \"{tab}\"\n" if was else ""
+        back = f"\nif mine then set active tab index of w to {was}" if was else ""
         script = (f"set w to first window whose id is {window}\n"
                   f"if (count of tabs of w) is 1 and ((id of first tab of w) as text) is \"{tab}\" then\nclose w\nelse\n"
-                  f"close (first tab of w whose id is {tab}){back}\nend if")
+                  f"{seen}close (first tab of w whose id is {tab}){back}\nend if")
         harness._osascript(f'tell application "{self.name}"\n{script}\nend tell', 6)
 
     def __enter__(self) -> "Glance":

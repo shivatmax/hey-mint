@@ -595,7 +595,7 @@ def tool(args: dict) -> str:
     try:
         if control == "brightness":
             return brightness(value)
-        if control in ("keep_awake", "keepawake", "awake", "caffeinate"):
+        if control in ("keep_awake", "keepawake", "awake", "stay_awake", "caffeinate", "caffeine"):    # (the model's own names for it)
             return keep_awake(value or "on", float(args.get("minutes") or 0))
         if control == "focus":
             return focus(value or "on")

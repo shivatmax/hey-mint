@@ -272,6 +272,8 @@ DEFAULTS: dict = {
     # ... read on this Mac by the speech model used for dictation, sooner than Gemini's transcript has them. None =
     # when that model is downloaded and the Mac has 16 GB of memory or more; True = with less too; False = never.
     "quick_commands": None,
+    # While you still speak: the app you name is started behind your windows and the site you name is looked up (early.py).
+    "start_early": True,
     # A picture of the window in front goes to Gemini as you begin to speak, so questions about the screen are answered
     # sooner (seeing.py). Off until switched on.
     "see_while_talking": False,

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Mint gets ready while you speak.** With "Use apps by itself" on, "Open the Acme website on Brave, then..." already
+  starts Brave behind your windows and looks the site up before the sentence is over. Nothing is clicked, typed or shown
+  until you have finished, and "don't", "later" or "wait" start nothing.
+- **Your hands come first.** Click, type or scroll in the app Mint is working in and it holds still, goes on 2.5 seconds
+  after your last touch and looks at what you changed first. It no longer clicks with the real pointer while you are
+  moving it.
+- **Updates go in while the Mac is kept awake.** With "keep awake" on, or a Settings window left open, a downloaded update
+  never installed itself, not even with nobody at the Mac. Keep awake is on again in the new version.
+- **"Update yourself" does just that.** Mint could answer with the time, or search the web for its own version, and then ask
+  whether you really want it. It now uses its own updater at once and asks nothing you have just said.
+
 ## 1.14.0 (2026-12-27)
 
 - **Mint gets things done in apps and on websites with only a Gemini key.** Using apps by itself was slow, gave up and
