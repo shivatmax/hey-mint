@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.14.0 (2026-12-27)
+
 - **Mint gets things done in apps and on websites with only a Gemini key.** Using apps by itself was slow, gave up and
   sometimes said "done" when it wasn't. It now keeps one Gemini Live conversation open for the whole job and answers in
   about a second a step, where the ordinary free models took 6 to 60 seconds or were overloaded. "Set the hallway to 21
