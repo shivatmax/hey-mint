@@ -1204,3 +1204,21 @@ def test_a_yes_after_stop_buys_nothing(mint, how, pressed):
         await mint.inject_text("yes")
         assert (harness._risky("Place your order") == "") is pressed
     _run(mint, s)
+
+
+# --- the chat: which words belong to which reply (28 Dec) -----------------------------------------------------------
+
+def test_words_held_for_the_check_belong_to_the_reply_they_came_with(mint, monkeypatch):
+    """The turn ends while "was that for me?" is still open. Its words come out after that, and only then is the reply
+    complete: told before, the next reply went into the same bubble."""
+    async def verdict(_timeout):
+        mint.ui.assistant_said("It is noon.")
+    monkeypatch.setattr(mint, "_verdict_pending", lambda: True)
+    monkeypatch.setattr(mint, "_await_verdict", verdict)
+
+    async def s():
+        mint._heard, mint._seg = "what time is it", 0
+        await mint._handle(_msg(server_content=_content(turn_complete=True)))
+        order = [c[0] for c in mint.ui.method_calls if c[0] in ("assistant_said", "reply_done")]
+        assert order == ["assistant_said", "reply_done"]
+    _run(mint, s)

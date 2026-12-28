@@ -983,7 +983,7 @@ class GoogleBrain:
 
 
 class OwnModelBrain:
-    """A model the user picked for screen work (Settings ▸ Thinking brain ▸ Screen work), asked through providers.py:
+    """A model the user picked for screen work (Settings ▸ AI models & agents ▸ Who looks at your screen), asked through providers.py:
     any provider whose models see pictures, one on this Mac included. One request per step: the request, a recap of the
     steps so far, the newest screenshot, the element list."""
     name = "own-model"
@@ -4151,7 +4151,10 @@ _GUIDE_WORDS = re.compile(r"\b(show me how|teach me|walk me through|guide me|how
 
 def start(goal: str, confirm: str = "", report: bool = False, guide: bool = False, after: str = "") -> str:
     """Do `goal` on the screen, in the background. Another one running: this one waits its turn behind it."""
-    return _start(goal, confirm, report, guide, **({"after": after} if after else {}))[1]
+    run, said = _start(goal, confirm, report, guide, **({"after": after} if after else {}))
+    if run is None and said.startswith("NOT STARTED:"):
+        nudge.job(("refused", time.monotonic()), " ".join(str(goal or "").split()), "refused")
+    return said
 
 
 def hand_over(goal: str) -> tuple[Run | None, str]:
@@ -4284,6 +4287,8 @@ def _start(goal: str, confirm: str = "", report: bool = False, guide: bool = Fal
         if (_run is not None and _run.state == "running") or _queue:       # (the thread that is just ending goes on
             _queue.append(_waiting(run))                                      # with the line: _next)
             nudge.poke()
+            if on_end is None:
+                nudge.job((id(run), 0), _label(run), "queued")
             log.info("operator queued (%d waiting): %s", len(_queue), goal[:200])
             _trace(run, "queued", {"waiting": len(_queue)}, goal)
             return run, _in_line(run, "starts")
@@ -4304,6 +4309,8 @@ def _launch(run: Run, brain=None) -> None:
     turn = run.turn
     _run = run
     nudge.poke()                             # the island rests long: the capsule shows at once
+    if run.on_end is None:                   # (a background job's: the job has its own line)
+        nudge.job((id(run), turn), _label(run), "running")
     def go() -> None:
         _escape_stops(True, run)
         if brain is None and run.on_end is None:
@@ -4316,6 +4323,9 @@ def _launch(run: Run, brain=None) -> None:
                 else:
                     _loop(run, brain)
         finally:
+            if run.on_end is None:
+                nudge.job((id(run), turn), _label(run), "waiting" if run.turn != turn else        # (answered already)
+                          {"needs_user": "waiting", "running": "failed"}.get(run.state, run.state))
             try:
                 if run.turn == turn:         # (else: answered already, and going on in a thread of its own)
                     _escape_stops(False, run)

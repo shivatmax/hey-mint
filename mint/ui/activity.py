@@ -118,6 +118,8 @@ def phrase(name: str, args: dict) -> str:
             return "Opening Slack" + (f" · #{_quote(a['channel'], 28)}" if a.get("channel") else "")
         case "run_routine":
             return f"Running “{_quote(a.get('name', ''))}”"
+        case "operate":
+            return f"Working on it · {_quote(a['goal'], 60)}" if a.get("goal") else "Working on it"
         case "desktop":
             return _quote(str(a.get("goal", "Working on the screen")).capitalize(), 60)
         case "click_text":

@@ -105,22 +105,161 @@ def test_one_connect_control_per_plan_and_per_coding_app(fresh_prefs, monkeypatc
     words = _texts(doc)
     assert "Let them ask Mint" not in words
     assert words.count("Claude Code") == 1 and words.count("Codex") == 1
-    assert {"Claude plan", "ChatGPT plan", "Google AI Pro plan", "Claude Code", "Codex"} <= set(owners) | {"Codex"}
+    assert {"Claude plan", "ChatGPT plan", "Google AI Pro plan", "Claude Code", "Codex"} <= set(owners) | {"Codex"} | (
+        set(settings_models.PLAN_NAMES.values()) if plans is PLANS_SIGNED_IN else set())        # (connected: Details)
 
 
 def test_plans_and_coding_apps_are_two_groups_in_two_colours(fresh_prefs, monkeypatch, agy):
     doc = _models(monkeypatch, PLANS_SIGNED_OUT, dict(CODING, hooks=False)).doc
     words = _texts(doc)
-    assert words.index("Subscriptions") < words.index("Your coding apps")
+    assert words.index("Your own plan") < words.index("Your coding apps")
     assert settings_window.PLANS_TINT != settings_window.APPS_TINT
 
 
-def test_the_ai_page_opens_with_a_hero_card(fresh_prefs, monkeypatch, agy):
+def test_the_ai_page_opens_with_what_mint_runs_on(fresh_prefs, monkeypatch, agy):
     monkeypatch.setenv("GEMINI_API_KEY", "AIza" + "x" * 30)
     prefs.set("brain", "claude")
     doc = _models(monkeypatch, PLANS_SIGNED_IN, CODING).doc
     words = _texts(doc)
-    assert words[0].startswith("Mint thinks with"), words[:3]
+    assert words[0] == "What Mint runs on" and words.index("In use") < words.index("This Mac"), words[:8]
+
+
+# --- one choice on top: Gemini or this Mac ------------------------------------------------------------------------
+
+KEY = "AIza" + "x" * 30
+
+
+def _local(**more):
+    brain = {"id": "a", "name": "Small one", "size": 1, "blurb": "Quick.", "gb": 1.5, "mac": 8, "installed": True, "selected": True, "suits": True, "job": {}}
+    return {"supported": True, "here": False, "ready": True, "memory": 8, "voice": "", "web": "", "brains": [brain],
+            "setup": {"missing": [], "state": "", "done": 0, "total": 0, "error": ""},
+            "natural": {"ready": False, "size": 1, "job": {}, "partial": 0}, **more}
+
+
+MISSING = {"missing": ["The brain"], "state": "", "done": 0, "total": 2e9, "error": ""}
+
+
+@pytest.fixture
+def ai_page(fresh_prefs, monkeypatch, agy):
+    """build(local facts) -> (window, facts, page); a click's rebuild is not run."""
+    for n in ("", "_2", "_3", "_4", "_5"):
+        monkeypatch.delenv(f"GEMINI_API_KEY{n}", raising=False)
+
+    def build(**local):
+        facts = dict(MODELS, local=_local(**local))
+        monkeypatch.setattr(settings_window.SettingsWindow, "_facts_models", lambda self: facts)
+        monkeypatch.setattr(settings_window.SettingsWindow, "_facts_plans", lambda self: {**CODY_FACTS, **PLANS_SIGNED_OUT})
+        monkeypatch.setattr(settings_window.SettingsWindow, "_facts_coding", lambda self: dict(CODING))
+        monkeypatch.setattr(settings_window.AppHelper, "callAfter", lambda fn, *a: None)
+        monkeypatch.setattr(settings_window.AppHelper, "callLater", lambda *a: None)
+        win = _window()
+        return win, facts, _built(win, "models")
+    return build
+
+
+def _card(page, title):
+    return next(v for v in _views(page.doc) if isinstance(v, settings_window._SettingsTile) and v.item["title"] == title)
+
+
+def test_a_click_moves_mint_to_this_mac_and_back(ai_page, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    win, facts, page = ai_page()
+    assert _card(page, "Gemini").item["chip"][0] == "In use" and _card(page, "This Mac").item["chip"] is None
+    assert "Add or remove keys" in [_plain(b.title()) for b in _buttons(page.doc)] and "Models" not in _texts(page.doc)
+    _card(page, "This Mac").on_click(None)
+    assert prefs.get("runs_on") == "mac"
+    page = _built(win, "models")
+    assert _card(page, "This Mac").item["chip"][0] == "In use" and _card(page, "Gemini").item["chip"] is None
+    words = _texts(page.doc)
+    assert "Models" in words and words.count("API keys") == 1 and words.index("API keys") > words.index("More")
+    _card(page, "Gemini").on_click(None)
+    assert prefs.get("runs_on") == ""                            # Gemini while there is a key
+
+
+def test_what_is_not_ready_is_shown_first_and_changes_nothing(ai_page, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    win, _, page = ai_page(ready=False, setup=MISSING)
+    assert "2.0 GB" in _card(page, "This Mac").item["sub"]
+    _card(page, "This Mac").on_click(None)
+    page = _built(win, "models")
+    assert prefs.get("runs_on") == "" and _card(page, "Gemini").item["chip"][0] == "In use"
+    assert "One download first" in _texts(page.doc) and "Models" not in _texts(page.doc)
+    assert _texts(page.doc).count("API keys") == 1
+
+
+def test_models_here_can_be_reached_while_mint_runs_elsewhere_or_misses_one(ai_page, monkeypatch):
+    """To remove them, or to talk with the other one, without switching Mint or getting the missing one again."""
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    win, _, page = ai_page()
+    assert _texts(page.doc).index("Models on this Mac") > _texts(page.doc).index("More")
+    brain = _local()["brains"][0]
+    win, _, page = ai_page(ready=False, setup=MISSING, brains=[dict(brain, installed=False), dict(brain, id="b", name="Big one", selected=False)])
+    win._runs_picked = "mac"
+    words = _texts(_built(win, "models").doc)
+    assert "One download first" in words and "Big one." in words
+    _, _, page = ai_page(ready=False, setup=MISSING, brains=[dict(brain, installed=False)])
+    assert "Models on this Mac" not in _texts(page.doc)          # nothing here: nothing to say
+
+
+def test_a_link_to_the_gemini_key_goes_to_where_it_is_added(ai_page):
+    win, _, page = ai_page()
+    more = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSTextField) and str(v.stringValue()) == "More")
+    assert win._anchors["keys"] < more.convertPoint_toView_((0, 0), page.doc).y
+
+
+def test_the_first_key_moves_mint_from_this_mac_to_gemini(ai_page, monkeypatch):
+    prefs.set("runs_on", "mac")
+    win, _, page = ai_page(here=True)
+    _card(page, "Gemini").on_click(None)
+    assert prefs.get("runs_on") == "mac"                         # no key yet: it goes on here
+    page = _built(win, "models")
+    asked = []
+    monkeypatch.setattr(settings_models, "_ask_key", lambda *_a, **_k: asked.append(1))
+    add = next(b for b in _buttons(page.doc) if _plain(b.title()) == "Add key")
+    win._changed(add)                                            # cancelled: nothing changes
+    assert asked == [1] and prefs.get("runs_on") == "mac"
+    monkeypatch.setattr(settings_models, "_ask_key", lambda *_a, **_k: monkeypatch.setenv("GEMINI_API_KEY", KEY))
+    win._changed(add)
+    assert prefs.get("runs_on") == ""
+
+
+def test_a_mac_that_cannot_says_so_and_offers_no_click(ai_page):
+    _, _, page = ai_page(supported=False, ready=False)
+    assert _card(page, "This Mac").on_click is None and "Apple silicon" in _card(page, "This Mac").item["sub"]
+
+
+def test_long_jobs_name_what_mint_runs_on(ai_page, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    for local, first in (({}, "Gemini"), ({"here": True}, "This Mac")):
+        settings_window._FACTS_CACHE.clear()
+        _, _, page = ai_page(**local)
+        popup = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSPopUpButton) and "Claude plan" in map(str, v.itemTitles()))
+        assert str(popup.itemTitleAtIndex_(0)) == first
+
+
+@pytest.mark.parametrize("everything", [False, True])
+@pytest.mark.parametrize("here", [False, True])
+def test_every_place_that_is_linked_to_is_on_the_page(ai_page, monkeypatch, everything, here):
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    prefs.set("settings_advanced", everything)
+    win, _, _ = ai_page(here=here)
+    wanted = {anchor for anchor, page in settings_window.ANCHOR_PAGES.items() if page == "models"}
+    assert wanted <= set(win._anchors), wanted - set(win._anchors)
+
+
+def test_each_choose_button_opens_a_sheet_that_builds(ai_page, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    win, _, page = ai_page(here=True)
+    opened, real = [], settings_sheets.open_sheet
+    monkeypatch.setattr(settings_sheets, "open_sheet", lambda *a, **k: opened.append(real(*a, **{**k, "present": False})))
+    for button in [b for b in _buttons(page.doc) if _plain(b.title()) in ("Choose", "See and edit")]:
+        if _row_title_of(button) != "Voice":                     # (that one opens Voice > Speaking)
+            win._changed(button)
+    assert [s.title for s in opened] == ["Models on this Mac", "Astra", "What they may do, and when they pop up",
+                                         "When a model can't answer", "Who looks at your screen"]
+    for sheet in opened:
+        assert not any("couldn't be shown" in w for w in _texts(sheet.doc)), _texts(sheet.doc)
+    assert "Small one  ✓ in use" in _texts(opened[0].doc) and "Add an agent" in [_plain(b.title()) for b in _buttons(opened[1].doc)]
 
 
 # --- Essentials is truly shorter ----------------------------------------------------------------------------------
@@ -151,11 +290,11 @@ def test_every_section_title_has_a_coloured_symbol(fresh_prefs, monkeypatch, agy
                 (key, str(title.stringValue()))
 
 
-def test_without_a_gemini_key_the_hero_asks_for_it(fresh_prefs, monkeypatch, agy):
+def test_without_a_gemini_key_the_page_asks_for_it(fresh_prefs, monkeypatch, agy):
     for env in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY_4", "GEMINI_API_KEY_5"):
         monkeypatch.delenv(env, raising=False)
     doc = _models(monkeypatch, PLANS_SIGNED_OUT, CODING).doc
-    assert _texts(doc)[0] == "Add your Gemini key to start"
+    assert "Add your Gemini key" in _texts(doc) and "In use" not in _texts(doc)
     assert "Add key" in [_plain(b.title()) for b in _buttons(doc)]
 
 
@@ -260,10 +399,11 @@ def test_claude_codes_own_switches_stay_reachable_with_the_pop_ups_off(fresh_pre
     win = _window()
     page = settings_window._Page(win, settings_window._SettingsFlipped.alloc().initWithFrame_(
         AppKit.NSMakeRect(0, 0, 560, 10)), 540)
-    win._coding_section(page, {"here": {"claude": True}, "hooks": False, "statusline": True,
-                               "mcp": {"claude": True}})
+    page.section()
+    win._coding_option_rows(page, {"here": {"claude": True}, "hooks": False, "statusline": True, "mcp": {"claude": True}})
+    page.end()
     words = _texts(page.doc)
-    assert "Let it ask Mint" in words and "Its context size in the notch" in words
+    assert "Let Claude Code ask Mint" in words and "Claude Code's context size in the notch" in words
     assert "Send it back to fix failing tests" not in words          # that one needs the pop-ups (hooks)
 
 

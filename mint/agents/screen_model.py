@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""A model of the user's own for screen work (Settings ▸ Thinking brain ▸ Screen work).
+"""A model of the user's own for screen work (Settings ▸ AI models & agents ▸ Who looks at your screen).
 
 The screen operator asks it for each step through providers.py, like any agent model - but that one model only:
 never the agents' backup chain, which would send pictures of the screen to services the user didn't pick. Only when
@@ -196,7 +196,7 @@ def error(ref: str, words: str) -> ScreenModelError:
 
 def _blind_words(ref: str) -> str:
     return (f"{name(ref)} can't see pictures, and screen work needs a model that can. Pick another in Settings, "
-            "AI models & agents, Screen work.")
+            "AI models & agents, Who looks at your screen.")
 
 
 def _words(ref: str, problem: Exception) -> str:
@@ -240,7 +240,7 @@ def ask(ref: str, system: str, text: str, picture: str) -> str:
     provider, model = split(ref)
     if not provider:
         raise ScreenModelError(f"The model picked for screen work ({ref}) isn't set up any more. Pick another in "
-                               "Settings, AI models & agents, Screen work.")
+                               "Settings, AI models & agents, Who looks at your screen.")
     if problem := providers._problem(provider):
         raise error(ref, problem)
     if sees(ref, ask=True) is False:

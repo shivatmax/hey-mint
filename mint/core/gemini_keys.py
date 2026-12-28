@@ -105,7 +105,7 @@ def pick(use: str = "llm", model: str = "*") -> tuple[str, str]:
     """(env, key) to use now: the preferred key for `use` unless it is set aside; else the one free
     soonest. Raises KeyError when no key is set, Off when Mint runs on this Mac."""
     if off():
-        raise Off("Mint runs on this Mac, so Gemini isn't used. Change that in Settings, AI models & agents, Mint runs on.")
+        raise Off("Mint runs on this Mac, so Gemini isn't used. Change that in Settings, AI models & agents, What Mint runs on.")
     order = _order(use)
     if not order:
         raise KeyError("GEMINI_API_KEY")

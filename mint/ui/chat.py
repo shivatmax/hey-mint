@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 
 import AppKit
 import objc
@@ -29,6 +30,7 @@ W, H = 360, 470
 HEADER = 54
 INPUT = 56
 PAD = 12
+JUST_BEGAN = 8.0                # s: what Mint says this soon after a job began is "On it"
 MAX_ROWS = 400                  # rows kept in the window (older ones are dropped)
 
 
@@ -146,6 +148,7 @@ class ChatPanel:
         self._previous_app = None
         self._rows: list[dict] = []       # {kind, text, view, label, done}
         self._open_turn = {"user": False, "mint": False}
+        self._open_row: dict = {}         # who -> the bubble their words go into
 
     # --- construction -------------------------------------------------------------
 
@@ -472,27 +475,58 @@ class ChatPanel:
         def apply():
             if self.window is None:
                 return
-            last = self._rows[-1] if self._rows else None
-            if not new_turn and self._open_turn[who] and last is not None and last["kind"] == who:
-                last["text"] += text
-                self._layout(len(self._rows) - 1)
+            at = len(self._rows) - 1                       # the last line that isn't a job's: is it their open bubble?
+            while at >= 0 and (self._rows[at].get("job") or self._rows[at].get("aside")):
+                at -= 1
+            if not new_turn and self._open_turn[who] and at >= 0 and self._rows[at] is self._open_row.get(who):
+                self._rows[at]["text"] += text
+                self._layout(at)
+            elif who == "mint" and self._just_began():
+                # "On it." is said as the job starts: the words, then the job's line, then what came of it.
+                self._add(who, text.lstrip(), layout=False)
+                self._rows[-2:] = self._rows[:-3:-1]
+                self._open_row[who] = self._rows[-2]
+                self._layout(len(self._rows) - 2)
             else:
-                self._add(who, text.lstrip())
+                self._open_row[who] = self._add(who, text.lstrip())
             self._open_turn[who] = True
             self._open_turn["user" if who == "mint" else "mint"] = False
         AppHelper.callAfter(apply)
+
+    def _just_began(self) -> bool:
+        """Is the last line a job that runs, with nothing said by Mint since the user asked for it?"""
+        rows = self._rows
+        return (len(rows) > 1 and rows[-1]["kind"] == "action" and rows[-2]["kind"] != "mint"
+                and time.monotonic() - (rows[-1].get("job") or -JUST_BEGAN) < JUST_BEGAN)
+
+    def job(self, key, words: str, state: str) -> None:
+        """A job Mint works on by itself, as a line between the replies: running (nudge.on_job), then how it ended."""
+        words = " ".join(words.split())
+        words = words if len(words) <= 60 else words[:59] + "…"
+        if state == "running":
+            self.action(("job", key), f"Working on it · {words}", job=True)
+        elif state == "queued":
+            # (the words around it go on in their bubble: nothing has happened yet)
+            AppHelper.callAfter(lambda: self.window is not None and self._add("note", f"Next in line · {words}").update(aside=True))
+        elif state == "refused":
+            self.action(("job", key), f"Couldn't start · {words}")
+            self.action_done(("job", key), False)
+        else:
+            self.action_done(("job", key), state in ("done", "waiting"),
+                             {"done": "Worked on it", "waiting": "Paused, asks you", "stopped": "Stopped"}.get(state, "Couldn't finish")
+                             + f" · {words}")
 
     def boundary(self) -> None:
         def apply():
             self._open_turn = {"user": False, "mint": False}
         AppHelper.callAfter(apply)
 
-    def action(self, key, text: str) -> None:
+    def action(self, key, text: str, job: bool = False) -> None:
         def apply():
             if self.window is None:
                 return
             row = self._add("action", text)
-            row["key"] = key
+            row["key"], row["job"] = key, time.monotonic() if job else 0.0      # (when it began)
             self._open_turn = {"user": False, "mint": False}
         AppHelper.callAfter(apply)
 

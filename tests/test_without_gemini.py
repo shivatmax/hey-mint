@@ -173,21 +173,46 @@ class _Win:
         self.rows.append((label, words, []))
 
 
-def _section(facts):
+def _section(facts, build="rows"):
+    """The rows under the This Mac card - or, with "models", those of the sheet that lists every model."""
     from mint.ui import settings_local
     win, page = _Win(), SimpleNamespace(section=lambda *a, **k: None, end=lambda *a: None, text=lambda *a, **k: win.rows.append((a[0], "", [])))
-    settings_local.section(win, page, facts)
+    if build == "rows":
+        settings_local.rows(win, page, facts)
+    else:
+        for row in facts["brains"]:
+            settings_local._brain_row(win, page, row, facts)
+        settings_local._voice_rows(win, page, facts)
     return {label: (hint, buttons) for label, hint, buttons in win.rows}
 
 
 def test_settings_says_what_is_missing_and_how_far_it_is():
-    missing = _section(_facts(setup={"missing": ["The brain"], "state": "", "done": 0, "total": 2e9, "error": ""}))
-    assert missing["Get what it needs"] == ("The brain: 2.0 GB, once.", ["Download"])
+    missing = _section(_facts(here=False, setup={"missing": ["The brain"], "state": "", "done": 0, "total": 2e9, "error": ""}))
+    assert missing == {"One download first": ("The brain, 2.0 GB, once. Mint moves to this Mac when it is done.", ["Download"])}
     going = _section(_facts(setup={"missing": ["The brain"], "state": "downloading", "done": 5e8, "total": 2e9, "error": ""}))
-    assert going["Getting what it needs"] == ("25% of 2.0 GB", ["Cancel"])
+    assert going == {"Getting what it needs": ("25% of 2.0 GB.", ["Cancel"])}
     failed = _section(_facts(setup={"missing": ["The brain"], "state": "", "done": 0, "total": 2e9, "error": "no room"}))
-    assert failed["Get what it needs"][0].startswith("Download failed: no room.")
-    assert list(_section(_facts(supported=False))) == ["Running without Gemini needs a Mac with Apple silicon (M1 or later)."]
+    assert failed["One download first"][0].startswith("The download stopped: no room.")
+
+
+@pytest.mark.parametrize("memory, title, gets", [(8, "Short jobs on websites", ["molmoweb2-2b"]),
+                                                 (24, "Jobs in your apps and on websites", ["qwen3.5-4b", "molmoweb2-4b"])])
+def test_one_button_gets_the_models_for_jobs_that_suit_this_mac(monkeypatch, memory, title, gets):
+    from mint.ui import settings_local
+    facts = _facts(memory=memory)
+    for brain in facts["brains"]:
+        brain["suits"] = memory >= brain["mac"]
+    assert [b["id"] for b in settings_local._hands(facts)] == gets
+    hint, buttons = _section(facts)[title]
+    assert buttons == ["Add"] and settings_local.gb(sum(b["size"] for b in facts["brains"] if b["id"] in gets)) in hint
+    for brain in facts["brains"]:
+        brain["job"] = {"state": "downloading", "done": 1, "total": 4} if brain["id"] in gets else {}
+    assert _section(facts)[title][1] == ["Cancel"] and "25%" in _section(facts)[title][0]
+    for brain in facts["brains"]:
+        brain.update(job={}, installed=brain["id"] in gets or brain["selected"])
+    rows = _section(dict(facts, web=gets[-1]))
+    assert title not in rows                                    # all here: nothing left to ask
+    assert "Qwen 3.5 (2B) thinks" in rows["Models"][0] and "works on websites" in rows["Models"][0]
 
 
 def test_settings_offers_several_brains_and_voices():
@@ -195,9 +220,9 @@ def test_settings_offers_several_brains_and_voices():
     facts["brains"][0]["installed"] = facts["brains"][1]["installed"] = True
     facts["brains"][1]["suits"] = False
     facts["natural"]["ready"] = True
-    rows = _section(facts)
-    assert "Brain: Qwen 3.5 (2B)  ✓ in use" in rows and rows["Brain: Qwen 3.5 (4B)  ✓ for work in apps"][1] == ["Talk with it", "Remove"]
-    assert "Made for Macs with 16 GB or more; this one has 8." in rows["Brain: Qwen 3.5 (4B)  ✓ for work in apps"][0]
+    rows = _section(facts, "models")
+    assert "Qwen 3.5 (2B)  ✓ in use" in rows and rows["Qwen 3.5 (4B)  ✓ for work in apps"][1] == ["Talk with it", "Remove"]
+    assert "Made for Macs with 16 GB or more; this one has 8." in rows["Qwen 3.5 (4B)  ✓ for work in apps"][0]
     assert ".." not in "".join(hint for hint, _ in rows.values())
     assert rows["Voice"][1][:2] == ["", "mac"] and len(rows["Voice"][1]) == 12
 
@@ -205,9 +230,69 @@ def test_settings_offers_several_brains_and_voices():
 def test_settings_offers_website_models_that_are_not_for_talking():
     facts = _facts(web="molmoweb2-2b")
     next(b for b in facts["brains"] if b["id"] == "molmoweb2-2b")["installed"] = True
-    rows = _section(facts)
-    assert rows["For websites: MolmoWeb 2 (2B)  ✓ in use"][1] == ["Remove"]
-    assert rows["For websites: MolmoWeb 2 (4B)"][1] == ["Download"]
+    rows = _section(facts, "models")
+    assert rows["MolmoWeb 2 (2B)  ✓ in use"][1] == ["Remove"]
+    assert rows["MolmoWeb 2 (4B)"][1] == ["Download"]
+
+
+WIN = SimpleNamespace(window=None, page_key="models", refresh=lambda **_k: None)
+
+
+@pytest.fixture
+def moving(monkeypatch, kept):
+    """A download for this Mac: `state` is what local_live says of it. moving["watch"]() is the look-out that waits for its
+    end, with `state["then"]`, a list of what happens in each second."""
+    from mint.ui import settings_local
+    state = {"ready": False, "state": "downloading", "error": "", "then": []}
+    monkeypatch.setattr(local_live, "ready", lambda: state["ready"])
+    monkeypatch.setattr(local_live, "setup", lambda: {"missing": [], "done": 0, "total": 1, **state})
+    monkeypatch.setattr(local_live, "get", lambda told: None)
+    monkeypatch.setattr(local_live, "cancel", lambda: state.update(state=""))
+    monkeypatch.setattr(settings_local.AppHelper, "callAfter", lambda *_a: None)
+    monkeypatch.setattr(settings_local, "_move_here", [None])
+    monkeypatch.setattr(settings_local, "time", SimpleNamespace(sleep=lambda _s: state["then"].pop(0)(), monotonic=lambda: 0.0))
+    monkeypatch.setattr(settings_local.threading, "Thread", lambda target, args=(), **_k: SimpleNamespace(
+        start=lambda: state.update(watch=lambda: target(*args))))
+    settings_local._get(WIN)()
+    return state
+
+
+def test_mint_moves_here_when_the_download_is_done_and_not_before(moving, kept):
+    moving["then"] = [lambda: kept.update(early="runs_on" in kept), lambda: moving.update(state=""),      # (between two parts)
+                      lambda: moving.update(state="downloading"), lambda: moving.update(ready=True, state="")]
+    moving["watch"]()
+    assert kept["early"] is False and kept["runs_on"] == "mac" and not moving["then"]
+
+
+def test_picking_this_mac_again_while_it_downloads_counts(moving, kept):
+    """Whoever started the download: this page, its sheet, the welcome window, Dictation."""
+    from mint.ui import settings_local, settings_models
+    facts = {"local": {"ready": False, "here": False, "setup": {"state": "downloading"}}}
+    first = moving["watch"]
+    settings_models._pick(WIN, facts, "gemini")
+    assert settings_local._move_here == [None]
+    settings_models._pick(WIN, facts, "mac")
+    moving.update(ready=True, state="")
+    first()
+    assert "runs_on" not in kept                                 # that one no longer counts
+    moving["watch"]()
+    assert kept["runs_on"] == "mac" and settings_local._move_here == [None]
+
+
+@pytest.mark.parametrize("what", ["cancelled", "cancelled in the sheet", "picked Gemini", "failed"])
+def test_a_download_that_no_longer_counts_does_not_move_mint(moving, kept, what):
+    from mint.ui import settings_local
+    if what == "failed":
+        moving.update(state="", error="no room")
+    elif what == "cancelled in the sheet":
+        moving.update(state="")
+    else:
+        settings_local._cancel() if what == "cancelled" else settings_local.stay()
+    moving["then"] = [lambda: None] * 3
+    moving["watch"]()
+    moving.update(ready=True, state="", error="")                # the models come later, another way
+    moving["watch"]()
+    assert "runs_on" not in kept and settings_local._move_here == [None]
 
 
 @pytest.mark.parametrize("setup,chosen,words,button", [
@@ -476,8 +561,8 @@ def test_a_stopped_download_can_be_deleted(monkeypatch, tmp_path):
     facts = _facts()
     facts["brains"][0].update(installed=False, partial=1.2e9)
     facts["natural"].update(ready=False, partial=1000)
-    rows = _section(facts)
-    label = next(name for name in rows if name.startswith("Brain: Qwen 3.5 (2B)"))
+    rows = _section(facts, "models")
+    label = next(name for name in rows if name.startswith("Qwen 3.5 (2B)"))
     assert rows[label][1] == ["Resume", "Delete"] and "1.2 GB of it is here" in rows[label][0]
     assert rows["Natural voices"][1] == ["Resume", "Delete"]
     local_brain._archive().write_bytes(b"engine")        # (stopped after the engine had come, before it was unpacked)

@@ -299,13 +299,13 @@ def _subscriptions_card(doc):
     return label.superview()
 
 
-def test_each_subscription_row_offers_connect_or_disconnect(fresh_prefs, monkeypatch, agy):
+def test_each_plan_has_one_button_connect_or_details(fresh_prefs, monkeypatch, agy):
     _, page = _models_page(monkeypatch, PLANS_SIGNED_OUT)
     card = _subscriptions_card(page.doc)
-    assert _titles(card).count("Connect") == 3 and _titles(card).count("Details") == 3
+    assert _titles(card).count("Connect") == 3 and "Details" not in _titles(card)
     _, page = _models_page(monkeypatch, PLANS_SIGNED_IN)
     card = _subscriptions_card(page.doc)
-    assert _titles(card).count("Disconnect") == 3 and "Connect" not in _titles(card)
+    assert _titles(card).count("Details") == 3 and "Connect" not in _titles(card)     # (Disconnect is in there)
 
 
 def test_subscription_rows_say_connected_with_the_account(fresh_prefs, monkeypatch, agy):
@@ -366,19 +366,16 @@ def test_google_sheet_paste_box_prefills_and_never_submits_by_itself(fresh_prefs
 def test_brain_popup_offers_every_plan_and_says_which_are_not_connected(fresh_prefs, monkeypatch, agy):
     _, page = _models_page(monkeypatch, PLANS_SIGNED_OUT)
     popup = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSPopUpButton)
-                 and "Gemini (default)" in [str(t) for t in v.itemTitles()])
+                 and "Claude plan" in [str(t) for t in v.itemTitles()])
     titles = [str(t) for t in popup.itemTitles()]
-    assert len(titles) == 4 and titles[0] == "Gemini (default)"
+    assert len(titles) == 4 and titles[0] == "Gemini"
     assert any(t.startswith("Google AI Pro plan") for t in titles)
 
 
 def test_cody_problem_points_to_the_subscription_not_a_second_sign_in(fresh_prefs, monkeypatch, agy):
-    opened = []
-    monkeypatch.setattr(settings_models, "open_plan_sheet", lambda win, kind, present=True: opened.append(kind))
-    win, page = _models_page(monkeypatch, PLANS_SIGNED_OUT)
-    connect = _button(page.doc, "Connect Claude plan…")
-    win._changed(connect)
-    assert opened == ["claude"]
+    _, page = _models_page(monkeypatch, PLANS_SIGNED_OUT)
+    assert any("Needs your Claude plan: connect it above" in w for w in _texts(page.doc))
+    assert _titles(page.doc).count("Connect") == 4                 # the three plans, and Claude Code of the user's own
 
 
 def test_api_keys_are_compact_and_add_or_remove_opens_the_keys_sheet(fresh_prefs, monkeypatch, agy):
@@ -404,11 +401,11 @@ def test_keys_sheet_lists_every_provider_with_add_change_remove(fresh_prefs, mon
     assert "Change" in titles and "Remove" in titles and "Add key" in titles
 
 
-def test_backups_come_right_after_api_keys(fresh_prefs, monkeypatch, agy):
+def test_the_page_asks_one_thing_at_a_time_and_backups_come_last(fresh_prefs, monkeypatch, agy):
     _, page = _models_page(monkeypatch, PLANS_SIGNED_OUT)
     words = _texts(page.doc)
-    order = [w for w in words if w in ("API keys", "Backups", "Subscriptions", "Thinking brain", "Agents")]
-    assert order[:3] == ["API keys", "Backups", "Subscriptions"]
+    parts = ("What Mint runs on", "Your own plan", "Agents", "Your coding apps", "More", "When a model can't answer")
+    assert [w for w in words if w in parts] == list(parts)
 
 
 # --- nothing slow on the main thread ------------------------------------------------------------------------------

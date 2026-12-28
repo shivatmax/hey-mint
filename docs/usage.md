@@ -605,7 +605,7 @@ Tell Claude Code, Codex, Cursor or Claude Desktop "use Mint to ..." and it hands
 running, follows it and tells you how it really ended. **Off until you turn it on.**
 
 1. Settings ▸ General ▸ **Use apps by itself**: on.
-2. Settings ▸ AI models & agents ▸ Your coding apps ▸ **Let other AI apps use Mint**: on.
+2. Settings ▸ AI models & agents ▸ Your coding apps ▸ What they may do ▸ **Let other AI apps use Mint**: on.
 3. **Add Mint to Claude Code / Codex** there (Mint shows the command first), or for Cursor and Claude Desktop
    **Copy setup** and paste it into their MCP config. By hand: `python -m mint.tools.use_mcp --config` or
    `--desktop-config` (Mint's own Python).
@@ -1522,7 +1522,12 @@ Named background agents with their own colour, models and tools (`agents.json`):
 (long documents), **Cody** (builds sites and apps with Claude Code or OpenAI Codex, your pick). They start on OpenAI's
 GPT-6 Luna; you can give any agent other models, and make your own agents.
 
-### Models, providers and backups (Settings ▸ Models & agents)
+### Models, providers and backups (Settings ▸ AI models & agents)
+
+The page starts with one choice, **What Mint runs on**: *Gemini* or *This Mac*. Below it come **Your own plan** (Claude,
+ChatGPT or Google AI Pro, for the long jobs), **Agents**, **Your coding apps**, and **More** (what your plan does, what
+is tried when a model can't answer, who looks at your screen). API keys are under the Gemini card, or under More when
+Mint runs on this Mac.
 
 | Provider | Key | Models offered (plus the live list once the key works) |
 |---|---|---|
@@ -1542,7 +1547,7 @@ GPT-6 Luna; you can give any agent other models, and make your own agents.
 - **Each agent:** a model plus two backups (**Edit**), thinking none / low / medium, and
   whether it can use the web or make PDFs. **Add an agent** makes your own; your own agents
   can be removed, the built-in ones only edited.
-- **Backups for every agent:** up to three models tried after an agent's own. Then Gemini
+- **Backups for every agent** (More ▸ **When a model can't answer**): up to three models tried after an agent's own. Then Gemini
   3.5 Flash and Flash-Lite as the last resort (a switch).
 - **When a model can't answer,** the next one in the chain takes over, even mid-run with the
   conversation carried across:
@@ -1567,8 +1572,8 @@ GPT-6 Luna; you can give any agent other models, and make your own agents.
 #### Screen work with a model of your own
 
 When Mint uses apps by itself, something has to look at your screen and choose each step. By default that is **Same as
-thinking** (your thinking plan if it can, then Gemini). **Settings ▸ AI models & agents ▸ Thinking brain ▸ Screen
-work** lets you pick one model of your own instead: from a provider you have a key for, from your own endpoint, or
+thinking** (your thinking plan if it can, then Gemini). **Settings ▸ AI models & agents ▸ More ▸ Who looks
+at your screen** lets you pick one model of your own instead: from a provider you have a key for, from your own endpoint, or
 from Ollama on this Mac.
 
 - **It must see pictures.** Only models that can are listed. Where a server can't say (your own endpoint, an old
@@ -1589,7 +1594,7 @@ from Ollama on this Mac.
 
 ### Without a Gemini key: Mint on this Mac
 
-**Settings ▸ AI models & agents ▸ Without Gemini**, or **Run on this Mac** in the welcome window. Mint then listens, thinks
+**Settings ▸ AI models & agents ▸ What Mint runs on ▸ This Mac**, or **Run on this Mac** in the welcome window. Mint then listens, thinks
 and speaks with open models on your own Mac. It needs Apple silicon and one download: the brain, and a speech model if
 Mint Dictation has none yet.
 
@@ -1600,7 +1605,11 @@ Mint Dictation has none yet.
 | Voice | **Natural voices** (Supertonic 3): ten voices, 31 languages, 400 MB. **Your Mac's own voice**: nothing to download, and it takes over for the other languages |
 | Ears | The speech models of Mint Dictation (Settings ▸ Dictation): the best English one, or one with 32 languages |
 
-- **Mint runs on** has three settings: *Gemini, or this Mac without a key* (the default), *Gemini*, and *This Mac*.
+- **Two cards, one click:** *Gemini* and *This Mac*. The one Mint uses says *In use*. Click *This Mac* and press *Download*:
+  Mint moves there when the download is done, not before. Click *Gemini* to go back. If the last Gemini key is taken away,
+  Mint goes on with this Mac by itself.
+- **Under the card** there are two rows: the models (*Change* opens all of them, with the voice) and *Work in apps and on
+  websites*, where *Add* gets the ones that suit your Mac's memory.
 - **What it does:** opens apps, sites and files, answers questions, searches the web, tells the weather, reads and adds
   to your calendar, sets timers, reminders and notes, plays music, changes volume, dark mode and other switches, and
   answers questions about what is on your screen.
@@ -1617,9 +1626,9 @@ Mint Dictation has none yet.
 - **Speak again before it has answered:** "no, at six" corrects your request, "never mind" drops it, and a second request
   is done after the first. A pause in the middle of a sentence is fine.
 - **What goes online:** only what needs the web, such as a search, the weather or the site you open. Your voice, your
-  screen and your words to Mint do not. With *Mint runs on: This Mac*, Gemini and TypeSafe get nothing, even when a key is still saved.
+  screen and your words to Mint do not. With *This Mac* picked, Gemini and TypeSafe get nothing, even when a key is still saved.
   The exceptions are yours to make: a Claude, ChatGPT or Google AI plan you connected and picked for thinking gets what it
-  works on, a screen model of your own (*Your own models*) gets the pictures of the windows it works in, and agents you
+  works on, a screen model of your own (*Who looks at your screen*) gets the pictures of the windows it works in, and agents you
   start get what you give them, on the models you chose for them.
 - **Dictation too:** the speech model that Mint hears with is the one Mint Dictation uses, so with *Automatic* dictation
   then runs on your Mac as well.

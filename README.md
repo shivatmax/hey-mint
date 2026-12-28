@@ -200,8 +200,8 @@ Mint's switches to me, and tell me exactly which ones I need. When I have done t
 check it with a small job.
 ```
 
-Afterwards it can hand screen work to Hey Mint over MCP, once you turn on **Settings ▸ AI models & agents ▸ Let other AI
-apps use Mint**. It can't approve anything for you. [More](docs/usage.md#let-other-ai-apps-use-mint)
+Afterwards it can hand screen work to Hey Mint over MCP, once you turn on **Settings ▸ AI models & agents ▸ Your coding
+apps ▸ What they may do ▸ Let other AI apps use Mint**. It can't approve anything for you. [More](docs/usage.md#let-other-ai-apps-use-mint)
 
 </details>
 

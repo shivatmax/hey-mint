@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Screen work by a model of the user's own (Settings ▸ Thinking brain ▸ Screen work): any provider that can see,
+"""Screen work by a model of the user's own (Settings ▸ AI models & agents ▸ Who looks at your screen): any provider that can see,
 through providers.py. The network is faked at providers' one HTTP client, so the real request code runs and every
 address a picture goes to is recorded. The privacy promise: a model on this Mac that fails never hands the screen to
 an online service unless the user allowed it."""
@@ -369,7 +369,7 @@ def test_the_settings_rows_build(net, ref):
     win = sw.SettingsWindow({"audio_status": lambda: "ok"})
     win.target = sw._SettingsTarget.alloc().initWithOwner_(win)
     page = sw._Page(win, sw._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, width, 10)), width)
-    page.section("Thinking brain")
+    page.section("More")
     settings_models._screen_rows(win, page)
     page.end()
 
@@ -377,6 +377,6 @@ def test_the_settings_rows_build(net, ref):
         out = [str(view.stringValue())] if isinstance(view, AppKit.NSTextField) else []
         return out + [t for sub in view.subviews() for t in texts(sub)]
     words = " ".join(texts(page.doc))
-    assert "Screen work" in words
+    assert "Who looks at your screen" in words
     assert ("If it fails" in words) == bool(ref)
     assert ("stay on this Mac" in words) == (ref == LOCAL)

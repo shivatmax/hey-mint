@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Settings ▸ AI models & agents ▸ Without Gemini: where Mint runs, one button for everything that needs, and the
-choices - which brain, which voice (the ears are Mint Dictation's speech model).
+"""Settings ▸ AI models & agents ▸ What Mint runs on ▸ This Mac: one button for everything that needs, one for the models
+that work in apps and on websites, and a sheet to choose every model by hand (the ears are Mint Dictation's speech model).
 
 `facts` is read on Settings' reader thread; downloads tell the page about themselves (_moved, once a second at most).
 """
@@ -19,9 +19,9 @@ from mint.core import prefs
 
 log = logging.getLogger("mint.settings")
 
-WHERE = [("", "Gemini, or this Mac without a key"), ("gemini", "Gemini"), ("mac", "This Mac - free, private")]
 HELLO = "Hi, this is how I sound. What shall we do first?"
 _told = [0.0]
+_move_here: list = [None]    # not None: Mint moves to this Mac as soon as the download is done (the look-out that waits for it)
 
 
 def gb(size: float) -> str:
@@ -39,48 +39,160 @@ def facts() -> dict:
             "memory": local_brain.mac_gb(), "web": local_brain.for_web()}
 
 
-def section(win, page, facts: dict) -> None:
-    win._anchor(page, "local")
-    page.section("Without Gemini", icon=("laptopcomputer", (0.2, 0.72, 0.6)))
-    if not facts["supported"]:
-        page.text("Running without Gemini needs a Mac with Apple silicon (M1 or later).", size=12)
-        page.end()
+def rows(win, page, facts: dict) -> None:
+    """Under the This Mac card: only what is still to do or to choose, in the card that is open."""
+    if not setup_row(win, page, facts):
+        if facts["setup"]["state"] not in ("downloading", "verifying"):
+            kept_row(win, page, facts)                         # (another model may be here: talk with that one instead)
         return
-    win._row_popup(page, "runs_on", "Mint runs on", WHERE,
-                   "On this Mac: no key and no account. It listens, thinks and speaks here; only a web search or the "
-                   "weather goes out, and what you give to an agent, your own plan or your own models. It opens apps and sites, answers, sets timers and reminders. Long jobs go better with Gemini.", w=250)
-    _setup_row(win, page, facts)
-    if facts["here"] or prefs.get("runs_on") == "mac" or any(b["installed"] or b.get("partial") for b in facts["brains"]):
-        for row in facts["brains"]:
-            _brain_row(win, page, row, facts)
-        _voice_rows(win, page, facts)
-    page.end("The models are open ones, loaded while you talk to Mint and let go after. When memory gets short, they go first.")
+    _hands_row(win, page, facts)
+    win._row_buttons(page, "Models", [("Choose", 90, lambda: open_models(win))], hint=_models_words(facts))
+    if facts["here"] and prefs.assistant() and prefs.voice():
+        win._row_buttons(page, "Voice", [("▶ Listen", 90, lambda: listen(HELLO)),
+                                         ("Choose", 90, lambda: win.select("speaking"))],
+                         hint=dict(voices(True)).get(prefs.get("local_voice") or "", "The most natural one here") + ".")
 
 
-def _setup_row(win, page, facts: dict) -> None:
+def kept_row(win, page, facts: dict) -> None:
+    """Models that take up room here while Mint doesn't run on them: to pick or remove. No row when there are none."""
+    here = [b for b in facts["brains"] if b["installed"]]
+    natural = facts["natural"]
+    begun = natural.get("partial") or any(b.get("partial") for b in facts["brains"] if not b["installed"])
+    if here or natural["ready"] or begun:
+        words = ", ".join([b["name"] for b in here] + (["natural voices"] if natural["ready"] else []))
+        win._row_buttons(page, "Models on this Mac", [("Choose", 90, lambda: open_models(win))],
+                         hint=f"{words[:1].upper()}{words[1:]}." if words else "A download that was begun.")
+
+
+def setup_row(win, page, facts: dict) -> bool:
+    """The one download that running here needs, and how far it is. -> False while something is missing."""
     setup = facts["setup"]
     if setup["state"] in ("downloading", "verifying"):
         done = int(100 * setup["done"] / max(1, setup["total"]))
-        words = "Checking the download…" if setup["state"] == "verifying" else f"{done}% of {gb(setup['total'])}"
+        words = "Checking the download…" if setup["state"] == "verifying" else f"{done}% of {gb(setup['total'])}."
+        if _move_here[0]:
+            words += " Mint moves to this Mac by itself when it is done."
         win._row_buttons(page, "Getting what it needs", [("Cancel", 80, lambda: _then(win, _cancel))], words)
-    elif setup["missing"]:
-        failed = f"Download failed: {setup['error']}. " if setup["error"] else ""
-        win._row_buttons(page, "Get what it needs", [("Try again" if failed else "Download", 110, lambda: _then(win, _get(win)), True)],
-                         f"{failed}{' and '.join(setup['missing'])}: {gb(setup['total'])}, once.")
-    elif facts["here"]:
-        win._row_badge(page, "Ready", "On this Mac", "ok")
+        return False
+    if setup["missing"]:
+        failed = f"The download stopped: {setup['error']}. " if setup["error"] else ""
+        win._row_buttons(page, "One download first", [("Try again" if failed else "Download", 110,
+                                                       lambda: _then(win, _get(win)), True)],
+                         f"{failed}{' and '.join(setup['missing'])}, {gb(setup['total'])}, once."
+                         + ("" if facts["here"] else " Mint moves to this Mac when it is done."))
+        return False
+    return True
+
+
+def _hands(facts: dict) -> list[dict]:
+    """The models that do jobs in apps and on websites, the best ones for this Mac: [the one for apps, the one for
+    websites] (a Mac with 8 GB has only the second)."""
+    suits = [b for b in facts["brains"] if b["suits"]]
+    return [kind[-1] for kind in ([b for b in suits if b.get("apps")], [b for b in suits if b.get("web")]) if kind]
+
+
+def _hands_row(win, page, facts: dict) -> None:
+    """Jobs in apps and on websites need models of their own: one button gets those this Mac can run. No row once they
+    are here."""
+    from mint.core import local_brain
+    wanted = _hands(facts)
+    left = [b for b in wanted if not b["installed"]]
+    if not left:
+        return
+    title = "Jobs in your apps and on websites" if any(b.get("apps") for b in wanted) else "Short jobs on websites"
+    going = [b for b in left if b["job"].get("state") in ("downloading", "verifying")]
+    if going:
+        done, total = (sum(b["job"].get(key) or 0 for b in going) for key in ("done", "total"))
+        win._row_buttons(page, title, [("Cancel", 80, lambda: _then(win, lambda: [local_brain.cancel(b["id"]) for b in going]))],
+                         f"Downloading… {int(100 * done / max(1, total))}% of {gb(total)}.")
+        return
+    error = next((str(b["job"].get("error")) for b in left if b["job"].get("state") == "failed"), "")
+    win._row_buttons(page, title, [("Try again" if error else "Add", 90,
+                                    lambda: _then(win, lambda: [_fetch(win, b["id"]) for b in left]))],
+                     (f"The download stopped: {error}. " if error else "") + ("Mint finds the button and fills in the form by itself. "
+                                                                      if any(b.get("apps") for b in wanted) else "A few clicks at a time. ") +
+                     f"{gb(sum(b['size'] for b in left))} more, once.")
+
+
+def _models_words(facts: dict) -> str:
+    """Which model does what now."""
+    here = {b["id"]: b["name"] for b in facts["brains"] if b["installed"]}
+    words = [f"{b['name']} thinks" for b in facts["brains"] if b["selected"] and b["id"] in here]
+    apps = next((b["name"] for b in facts["brains"] if b.get("apps") and b["id"] in here), "")
+    if apps and f"{apps} thinks" not in words:
+        words.append(f"{apps} works in apps")
+    if facts.get("web") in here:
+        words.append(f"{here[facts['web']]} works on websites")
+    return (", ".join(words) + "." if words else "Which one thinks and which one works on websites.")
+
+
+def open_models(win, present: bool = True):
+    """Every model for this Mac: which one thinks, the ones for websites, the voices."""
+    from mint.ui import settings_sheets
+
+    def build(sheet, page) -> None:
+        got = sheet._facts("models")
+        if not got or not got[0]:
+            page.section()
+            page.text("One moment…" if got is None else got[1])
+            page.end()
+            return
+        facts = got[1]["local"]
+        page.section("Thinks and talks", icon=("brain.head.profile.fill", (0.2, 0.72, 0.6)))
+        for row in (b for b in facts["brains"] if not b.get("web")):
+            _brain_row(sheet, page, row, facts)
+        page.end()
+        page.section("Works on websites", icon=("globe", (0.2, 0.72, 0.6)))
+        for row in (b for b in facts["brains"] if b.get("web")):
+            _brain_row(sheet, page, row, facts)
+        page.end()
+        page.section("Voice", icon=("speaker.wave.2.fill", (0.2, 0.72, 0.6)))
+        _voice_rows(sheet, page, facts)
+        page.end("The models are open ones, loaded while you talk to Mint and let go after. When memory gets short, they go "
+                 "first.")
+    return settings_sheets.open_sheet(win, "Models on this Mac", build, width=640, present=present)
 
 
 def _get(win):
     def go() -> None:
         from mint.app import local_live
         local_live.get(lambda: _moved(win))
+        coming(win)
     return go
 
 
 def _cancel() -> None:
     from mint.app import local_live
+    stay()
     local_live.cancel()
+
+
+def stay() -> None:
+    """The user picked Gemini meanwhile: a download that is under way goes on, and Mint doesn't move when it is done."""
+    _move_here[0] = None
+
+
+def coming(win) -> None:
+    """This Mac was picked, and what it needs is on its way (from this page, its sheet, the welcome window or Dictation):
+    Mint moves when it is here."""
+    me = _move_here[0] = object()
+    threading.Thread(target=_arrive, args=(win, me), daemon=True, name="settings-move-here").start()
+
+
+def _arrive(win, me) -> None:
+    """Wait for the download that `me` looks out for; then Mint moves, unless it was cancelled, it failed, or the user
+    picked again."""
+    from mint.app import local_live
+    quiet = 0
+    while _move_here[0] is me and quiet < 2 and not local_live.ready():      # (2: one part is done, the next one begins)
+        time.sleep(1.0)
+        quiet = 0 if local_live.setup()["state"] in ("downloading", "verifying") else quiet + 1
+    if _move_here[0] is not me:
+        return
+    if local_live.ready():
+        prefs.set("runs_on", "mac")
+    _move_here[0] = None
+    AppHelper.callAfter(_redraw, win)
 
 
 def _brain_row(win, page, row: dict, facts: dict) -> None:
@@ -103,7 +215,7 @@ def _brain_row(win, page, row: dict, facts: dict) -> None:
             buttons.append(("Talk with it", 104, lambda: _then(win, lambda: prefs.set("local_brain", ident)), True))
         buttons.append(("Remove", 80, lambda: _remove(win, row["name"], row["size"], lambda: local_brain.remove(ident))))
     used = "  ✓ in use" if row["selected"] or ident == facts.get("web") else "  ✓ for work in apps" if row.get("apps") else ""
-    win._row_buttons(page, f"{'For websites' if row.get('web') else 'Brain'}: {row['name']}" + (used if row["installed"] else ""), buttons,
+    win._row_buttons(page, row["name"] + (used if row["installed"] else ""), buttons,
                      " ".join(bit if bit.endswith((".", "%")) else f"{bit}." for bit in bits))
 
 
@@ -127,7 +239,7 @@ def speaking(win, page, facts: dict) -> None:
     page.section("Voice", icon=("laptopcomputer", (0.2, 0.72, 0.6)))
     _voice_rows(win, page, facts)
     page.end("Mint runs on this Mac, so it speaks with a voice from here. Gemini's voices come back with Gemini: "
-             "AI models & agents ▸ Without Gemini.")
+             "AI models & agents ▸ What Mint runs on.")
 
 
 def _voice_rows(win, page, facts: dict) -> None:
@@ -194,7 +306,7 @@ def _then(win, work) -> None:
         try:
             work()
         except Exception:
-            log.exception("settings: without Gemini")
+            log.exception("settings: the models on this Mac")
         AppHelper.callAfter(_redraw, win)
     threading.Thread(target=run, daemon=True, name="settings-local").start()
 
@@ -209,5 +321,6 @@ def _moved(win) -> None:
 
 
 def _redraw(win) -> None:
+    win = getattr(win, "parent", None) or win              # (a button in the sheet: the page, and the sheet with it)
     if win.window is not None and win.page_key in ("models", "speaking"):
         win.refresh(keep_scroll=True)

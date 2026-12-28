@@ -186,7 +186,9 @@ def test_agent_rows_show_critter_faces_not_dots(fresh_prefs):
     agents = [{"name": "Astra", "role": "Research", "models": ["gemini/x"], "color": "#8B7CFF"},
               {"name": "Nova", "role": "Writes", "models": ["gemini/x"], "color": "#FF6B9A"}]
     facts = {"agents": agents, "pals": {"Astra": ("owl", (0.5, 0.5, 1.0))}}
-    settings_models._agents_section(win, page, facts)
+    page.section()
+    settings_models._agent_rows(win, page, facts, {})
+    page.end()
     texts = [str(v.stringValue()) for v in _views(column) if isinstance(v, AppKit.NSTextField)]
     assert "Astra" in texts and "Nova" in texts and not any(t.startswith("●") for t in texts)
     faces = [v for v in _views(column) if str(v.accessibilityLabel() or "") == "owl character"]

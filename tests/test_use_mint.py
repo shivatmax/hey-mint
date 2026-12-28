@@ -585,6 +585,8 @@ def settings_page(monkeypatch, tmp_path):
 def test_settings_switch_and_add_rows(settings_page):
     facts = {"here": {"claude": True, "codex": True}, "mcp": {"claude": False, "codex": False},
              "mcp_use": {"claude": False, "codex": False}}
+    assert "What they may do, and when they pop up" in settings_page(facts)      # one row, a sheet behind it
+    prefs.set("settings_advanced", True)                                         # (the sheet's rows, on the page itself)
     words = settings_page(facts)
     assert "Let other AI apps use Mint" in words and "Add Mint to Claude Code" not in words
     prefs.set("agents_use_mint", True)

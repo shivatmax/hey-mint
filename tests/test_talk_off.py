@@ -781,7 +781,7 @@ def test_no_key_is_asked_for_the_voice(fresh_prefs, monkeypatch):
     words = _texts(_built(_window(), "models").doc)
     assert not any("Mint's voice runs on it" in w for w in words) and any("Meeting notes are written with it" in w for w in words)
     prefs.set("assistant_on", True)
-    assert any("Required - Mint's voice" in w for w in _texts(_built(_window(), "models").doc))
+    assert any("Mint's voice runs on it" in w for w in _texts(_built(_window(), "models").doc))
 
 
 def test_the_app_pages_are_the_same_either_way(fresh_prefs):

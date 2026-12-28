@@ -429,6 +429,10 @@ def _looked_ahead(asked: str, words: str, working: str) -> dict:
     return begun if time.monotonic() - when < AHEAD else {}
 
 
+NO_SEARCH = ("the search service doesn't answer this Mac right now, which says nothing about the site. Search in the browser "
+             "yourself (goto a search site with the name in it), read what it lists and open the right one; no need to ask the user")
+
+
 def find(asked: str, words: str = "", working: str = "", look: bool = True) -> str:
     """A site or a page by its name, every way at the same time: what the user visited, their open tabs and the web,
     each with whether it answers now -> the text for the model. look: False = the web only (another app's request)."""
@@ -450,7 +454,7 @@ def find(asked: str, words: str = "", working: str = "", look: bool = True) -> s
             found = way.result(max(0.1, until - time.monotonic()))
         except Exception as error:
             log.info("find: %s: %s", title, str(error)[:120])
-            said.append(f"{title}: couldn't look")
+            said.append(f"{title}: " + (NO_SEARCH if title == "On the web" else "couldn't look"))
             continue
         said.append(f"{title}: {text(found, asked)}")
     pool.shutdown(wait=False)

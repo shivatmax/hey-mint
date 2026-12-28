@@ -287,19 +287,132 @@ def _codex_problem() -> str:
 
 
 def page(win, page, facts: dict) -> None:
-    """AI models & agents, in the order people need it: the keys, what happens when a model can't answer, the plans
-    you pay for (sign in once), which one thinks, Cody's engine, the other agents, and the coding apps' pop-ups. A hero
-    card on top says, at a glance, what thinks and what to do first."""
-    _hero(win, page, facts)
-    _keys_section(win, page, facts)
-    from mint.ui import settings_local
-    if facts.get("local"):
-        settings_local.section(win, page, facts["local"])
-    _backups_section(win, page, facts)
+    """AI models & agents, one question at a time: what Mint runs on (Gemini or this Mac, and under the picked one only what
+    it needs), which plan of the user's own does the thinking, the agents, the coding apps - and what few people ever
+    touch, one row each, under More."""
+    _runs_section(win, page, facts)
     win._anchor(page, "plans")
-    win._part(page, "plans", lambda p, f: _plans_part(win, p, f), "Subscriptions")
-    _agents_section(win, page, facts)
+    plans: dict = {}
+
+    def own_plan(p, f) -> None:
+        plans.update(f)
+        _plan_section(win, p, f, runs_on(facts) or _looking_at(win, facts))
+    win._part(page, "plans", own_plan, "Your own plan")
+    _agents_section(win, page, facts, plans)
     win._part(page, "coding", win._coding_section, "Your coding apps")
+    _more_card(win, page, facts)
+
+
+# --- what Mint runs on ------------------------------------------------------------------------------------------
+
+def runs_on(facts: dict) -> str:
+    """What answers now: "mac", "gemini", or "" (no key, and no models here)."""
+    from mint.core import gemini_keys
+    return "mac" if (facts.get("local") or {}).get("here") else "gemini" if gemini_keys.keys() else ""
+
+
+def _looking_at(win, facts: dict) -> str:
+    """Whose rows are under the two cards: what is in use - or the other one, picked but not ready yet (no key, nothing
+    downloaded)."""
+    now = runs_on(facts)
+    picked = win.__dict__.get("_runs_picked") or ""
+    if picked == now:
+        picked = win._runs_picked = ""
+    going = ((facts.get("local") or {}).get("setup") or {}).get("state")
+    return picked or now or ("mac" if going else "gemini")
+
+
+def _runs_section(win, page, facts: dict) -> None:
+    """The question everything else hangs on, as two cards: Gemini or this Mac. One click moves Mint there; the rows
+    below are the picked one's own."""
+    from mint.core import prefs
+    local = facts.get("local") or {}
+    now, view = runs_on(facts), _looking_at(win, facts)
+    win._anchor(page, "local")
+    page.section("What Mint runs on", icon=("cpu.fill", (0.55, 0.42, 0.95)))
+    win._drawn["runs_on"] = prefs.get("runs_on")               # moved by a finished download or by voice: drawn again
+    win._drawn["local_brain"] = prefs.get("local_brain")
+    from mint.ui import settings as sw
+    items = [{"title": "Gemini", "icon": "gemini", "chip": ("In use", "ok") if now == "gemini" else None, "on_click": lambda _t: _pick(win, facts, "gemini"),
+              "sub": "Google's AI, with a free key. Best for long jobs, research and many languages."},
+             {"title": "This Mac", "icon": sw._symbol_icon("laptopcomputer", (0.2, 0.72, 0.6)), "chip": _mac_chip(now, local),
+              "on_click": (lambda _t: _pick(win, facts, "mac")) if local.get("supported") else None,
+              "sub": _mac_words(local)}]
+    tiles = win._tiles(page, items, cols=2 if page.width >= 520 else 1, tile_h=84.0)
+    for tile, key, rgb in zip(tiles, ("gemini", "mac"), ((0.26, 0.52, 0.96), (0.2, 0.72, 0.6))):
+        if key == view:                                        # the picked one: its colour, all round
+            sw._tint(tile, rgb, 0.08, 0.9)
+            tile.layer().setBorderWidth_(2.0)
+        tile.setAccessibilityRole_(AppKit.NSAccessibilityRadioButtonRole)
+        tile.setAccessibilityValue_(key == now)
+    if view == "mac" and local.get("supported"):
+        from mint.ui import settings_local
+        settings_local.rows(win, page, local)
+        page.end("Only what you look up on the web or give to an agent goes out" + _besides() if now == "mac" else "")
+        return
+    _gemini_rows(win, page, facts)
+    page.end("Keys stay on this Mac, in a file only you can read.")
+
+
+def _mac_chip(now: str, local: dict):
+    setup = local.get("setup") or {}
+    if setup.get("state") in ("downloading", "verifying"):
+        return f"{int(100 * setup['done'] / max(1, setup['total']))}%", "info"
+    if now != "mac":
+        return None
+    return ("Not ready", "warn") if setup.get("missing") else ("In use", "ok")
+
+
+def _mac_words(local: dict) -> str:
+    if local and not local.get("supported"):
+        return "Needs a Mac with Apple silicon (M1 or later)."
+    from mint.ui.settings_local import gb
+    setup = local.get("setup") or {}
+    return ("Free and private, no key. Best for quick requests: open, answer, remind."
+            + (f" One download, {gb(setup['total'])}." if setup.get("missing") else ""))
+
+
+def _pick(win, facts: dict, where: str) -> None:
+    """A click on one of the two cards. What is ready is used from now on; what still needs a key or a download shows
+    that first, and Mint stays where it is."""
+    from mint.core import gemini_keys, prefs
+    from mint.ui import settings_local
+    local = facts.get("local") or {}
+    ready = bool(gemini_keys.keys()) if where == "gemini" else bool(local.get("ready"))
+    win._runs_picked = where
+    if where == "gemini":
+        settings_local.stay()
+    elif (local.get("setup") or {}).get("state") in ("downloading", "verifying"):
+        settings_local.coming(win)
+    if ready and runs_on(facts) != where:
+        # "" = Gemini while there is a key: it stays right when the key is taken away later.
+        prefs.set("runs_on", "mac" if where == "mac" else "")
+        if local:
+            facts["local"] = dict(local, here=where == "mac")        # shown at once; the fresh read says the same
+        print(f"  [settings: Mint runs on {'this Mac' if where == 'mac' else 'Gemini'}]", flush=True)
+    AppHelper.callAfter(lambda: win.refresh(keep_scroll=True))
+
+
+def _first_key(win) -> None:
+    """The first Gemini key, asked for under the Gemini card: with it, Mint runs on Gemini."""
+    from mint.core import gemini_keys, prefs
+    _ask_key(win, "GEMINI_API_KEY", "Gemini Key 1", required=True)
+    if gemini_keys.keys():
+        prefs.set("runs_on", "")
+        win.refresh(keep_scroll=True)
+
+
+def _gemini_rows(win, page, facts: dict) -> None:
+    from mint.core import gemini_keys, prefs
+    if gemini_keys.keys():
+        _keys_row(win, page, facts)
+        return
+    win._anchor(page, "keys")
+    for_what = ("Mint's voice runs on it" if prefs.voice() else "The chat runs on it") if prefs.assistant() else \
+        "Meeting notes are written with it"
+    win._row_buttons(page, "Add your Gemini key", [("Get one free", 110, lambda: _open("https://aistudio.google.com/apikey")),
+                                                   ("Add key", 90, lambda: _first_key(win), True)],
+                     hint=f"{for_what}. Make one at Google, then paste it here.")
 
 
 def _besides() -> str:
@@ -313,101 +426,28 @@ def _besides() -> str:
     return f", and {' and '.join(theirs)}." if theirs else "."
 
 
-def _hero(win, page, facts: dict) -> None:
-    """The top of the page: no Gemini key -> the one thing to do; else what thinks (and its model), who codes, and
-    how many keys. Reads prefs, the environment and the plans' facts already cached (nothing slow)."""
-    from mint.core import gemini_keys, prefs
-    from mint.ui import settings as sw
-    tint = sw.PAGE_TINTS["models"]
-    if not gemini_keys.keys() and not prefs.assistant():
-        return                                    # ("... and Mint can talk" is not what somebody who switched that off wants)
-    if (facts.get("local") or {}).get("here"):
-        win._hero(page, "Mint runs on this Mac", "No Gemini key needed. Only what you look up on the web or give to an agent goes out" + _besides()
-                  if facts["local"]["ready"] else "Get the models it needs, below.", tint, "laptopcomputer")
-        page.end()
-        return
-    if not gemini_keys.keys():
-        win._hero(page, "Add your Gemini key to start", "Mint's voice runs on it. It's free at "
-                  "aistudio.google.com/apikey. No key? Mint can run on this Mac instead: see Without Gemini.", tint, "key.fill",
-                  [("Add key", 100, lambda: _ask_key(win, "GEMINI_API_KEY", "Gemini Key 1", required=True), True)])
-        page.end()
-        return
-    brain = prefs.get("brain")
-    name = dict(BRAINS).get(brain, "Gemini (default)").replace(" (default)", "")
-    bits = []
-    if brain in MODEL_PREFS:
-        model = dict(_model_options(brain)).get(prefs.get(MODEL_PREFS[brain]) or "", "")
-        if model:
-            bits.append(model.split(" - ")[0].split(" (")[0])
-    cached = sw._FACTS_CACHE.get("plans")
-    plans = cached[1][1] if cached and cached[1][0] else {}
-    cody = plans.get("cody") or {}
-    if cody.get("engine") in registry.ENGINE_NAMES and not (plans.get("coder") or {}).get("off"):
-        bits.append(f"Cody codes with {registry.ENGINE_NAMES[cody['engine']]}")
-    keys = len(gemini_keys.keys()) + sum(1 for p in KEYED if os.environ.get(catalog.PROVIDERS[p]["env"], "").strip())
-    bits.append(f"{keys} API key{'s' if keys != 1 else ''}")
-    words = " · ".join(bits) + ". Gemini is the voice, and answers whenever " + \
-        ("the plan can't." if brain in PLAN_NAMES else "it's asked.")
-    win._hero(page, f"Mint thinks with {name}", words, tint, "brain.head.profile.fill")
-    page.end()
+# --- API keys: one row here, every key in the Keys sheet --------------------------------------------------------
 
-
-def _plans_part(win, page, facts: dict) -> None:
-    _subscriptions_section(win, page, facts)
-    _brain_section(win, page, facts)
-    _cody_section(win, page, facts)
-
-
-# --- API keys: compact here, every key in the Keys sheet ------------------------------------------------------
-
-def _badge_row(win, page, title: str, words: str, icon: str, tone: str = "ok", hint: str = "") -> None:
-    """A slim row: brand tile, name, and a small badge (the key's last four characters, Resting…)."""
-    from mint.ui import settings as sw
-    w = min(170.0, sw._text_width(words, 11, bold=True) + 22)
-    card, top, x, h = page.row(title, hint, height=0 if hint else 40, control_w=w, icon=icon)
-    sw._badge(card, words, x + w, top + h / 2, tone, max_w=w)
-
-
-def _masked(value: str) -> str:
-    return f"••••{value[-4:]}" if len(value) > 8 else "Set"
-
-
-def _keys_section(win, page, facts: dict) -> None:
-    """Every key that is set, one slim row each; Add or remove keys opens the Keys sheet. No Gemini key: one row
-    that asks for it (Mint's voice needs it)."""
-    from mint.core import gemini_keys, prefs
-    win._anchor(page, "keys")
-    win._anchor(page, "model_keys")
-    page.section("API keys")
+def _keys_words(facts: dict) -> str:
+    """What is set, in a line: "2 Gemini keys. Also OpenAI, TypeSafe." - and which Gemini key rests, and why."""
+    from mint.core import gemini_keys
+    have = [env for env, _ in gemini_keys.keys()]
+    also = ["TypeSafe"] if os.environ.get("TYPESAFE_API_KEY", "").strip() else []
+    also += [catalog.PROVIDERS[p]["label"] for p in KEYED if (facts.get("keys") or {}).get(p)]
+    also += ["Ollama"] if str((facts.get("settings") or {}).get("ollama_base") or "").strip() else []
+    also += [str(spec.get("label") or cid) for cid, spec in (facts.get("custom") or {}).items()]
+    first = f"{len(have)} Gemini keys" if len(have) > 1 else "Your Gemini key" if have else ""
+    words = f"{first} and {', '.join(also)}." if first and also else f"{first or ', '.join(also)}." if first or also else \
+        "None yet. OpenAI, Anthropic, TypeSafe and others, for your agents."
     status = facts.get("gemini_status") or {}
-    have = gemini_keys.keys()
-    if not have:
-        win._row_buttons(page, "Gemini key", [("Add key", 100, lambda: _ask_key(win, "GEMINI_API_KEY", "Gemini Key 1",
-                                                                                  required=True), True)],
-                         hint=(("Required - Mint's voice runs on it." if prefs.voice() else "Required - the chat runs on it.") if prefs.assistant() else "Meeting notes are written with it.")
-                         + " Free at aistudio.google.com/apikey.", icon="gemini")
-    for env, value in have:
-        first = env == "GEMINI_API_KEY"
-        resting = status.get(env, "")
-        _badge_row(win, page, f"Gemini {gemini_keys.label(env).lower()}" + (" · voice" if first else ""),
-                   "Resting" if resting else _masked(value), "gemini", "warn" if resting else "ok",
-                   hint=f"Resting now: {resting[:90]}" if resting else "")
-    typesafe = os.environ.get("TYPESAFE_API_KEY", "").strip()
-    if typesafe:
-        _badge_row(win, page, "TypeSafe (Jev)", _masked(typesafe), "typesafe")
-    for provider in KEYED:
-        value = str((facts.get("keys") or {}).get(provider) or "")
-        if value:
-            _badge_row(win, page, catalog.PROVIDERS[provider]["label"], _masked(value), provider)
-    ollama = str((facts.get("settings") or {}).get("ollama_base") or "").strip()
-    if ollama:
-        _badge_row(win, page, "Ollama (on this Mac)", "Address set", "ollama")
-    custom = facts.get("custom") or {}
-    if custom:
-        _badge_row(win, page, "Your endpoints", f"{len(custom)} added", "custom")
-    win._row_buttons(page, "", [("Add or remove keys", 160, lambda: open_keys_sheet(win), not have)],
-                     hint="Gemini, OpenAI, Anthropic, OpenRouter, Groq, xAI, TypeSafe, Ollama and your own endpoints.")
-    page.end("Keys stay on this Mac, in a file only you can read. Each provider bills you directly.")
+    return words + "".join(f"\nGemini {gemini_keys.label(env).lower()} is resting: {status[env][:90]}" for env in have if status.get(env))
+
+
+def _keys_row(win, page, facts: dict, first: bool = True) -> None:
+    if first:                                                  # (else "Add your Gemini key" is above: links go there)
+        win._anchor(page, "keys")
+    win._anchor(page, "model_keys")
+    win._row_buttons(page, "API keys", [("Add or remove keys", 160, lambda: open_keys_sheet(win))], hint=_keys_words(facts))
 
 
 def open_keys_sheet(win, present: bool = True):
@@ -431,25 +471,57 @@ def open_keys_sheet(win, present: bool = True):
     return settings_sheets.open_sheet(win, "API keys", build, width=780, present=present)   # room for 4 controls
 
 
-# --- backups --------------------------------------------------------------------------------------------------
+# --- More: what few people ever touch, one row each -------------------------------------------------------------
 
-def _backups_section(win, page, facts: dict) -> None:
-    """Right after the keys: what Mint tries when a model can't answer, and how several Gemini keys share the work
-    (the voice on key 1)."""
+def _fresh(owner, key: str, facts: dict) -> dict:
+    """The page's facts as they are now: a sheet that stays open is built again after each change. (Rows built right on the
+    page have the facts it was just built from: asking again would start another read.)"""
+    if getattr(owner, "parent", None) is None:
+        return facts
+    got = owner._facts(key)
+    return got[1] if got and got[0] else facts
+
+
+def _more_card(win, page, facts: dict) -> None:
+    from mint.core import gemini_keys, prefs
+    page.section("More", icon=("ellipsis.circle.fill", (0.45, 0.5, 0.62)))
+    view, local = _looking_at(win, facts), facts.get("local") or {}
+    if view == "mac" or not gemini_keys.keys():
+        _keys_row(win, page, facts, first=view == "mac")       # (else it is under the Gemini card)
+    if view != "mac" and local.get("supported"):
+        from mint.ui import settings_local
+        settings_local.kept_row(win, page, local)
+    brain = prefs.get("brain")
+    if brain in PLAN_NAMES:
+        win._row_popup(page, "claude_for", f"What your {PLAN_NAMES[brain]} does",
+                       [("everything", "Everything it can (recommended)"), ("long", "Long jobs only")], w=260,
+                       hint=("Audio, video" if brain == "claude" else "Audio, pictures") + " and quick steps are never its job.")
+    win._anchor(page, "backups")
+    chain = [str(m) for m in (facts.get("settings") or {}).get("fallbacks", [])]
+    win._more(page, "When a model can't answer", lambda p: _backup_rows(p.owner, p, _fresh(p.owner, "models", facts)), button="Choose",
+              hint=f"Then Mint tries {len(chain)} other{'' if len(chain) == 1 else 's'}." if chain else "Which one Mint tries next.")
+    own = screen_model.chosen()
+    win._more(page, "Who looks at your screen", lambda p: _screen_rows(p.owner, p), button="Choose",
+              hint=f"{screen_model.name(own)}, when Mint uses apps by itself." if own else
+              "The one that thinks, when Mint uses apps by itself.")
+    page.end()
+
+
+def _backup_rows(win, page, facts: dict) -> None:
+    """What Mint tries when a model can't answer, and how several Gemini keys share the work (the voice on key 1)."""
     from mint.core import gemini_keys
     data = facts.get("settings") or {}
     chain = [str(m) for m in data.get("fallbacks", [])]
-    win._anchor(page, "backups")
-    page.section("Backups")
     last = bool(data.get("gemini_last_resort", True))
     shown = " → ".join(chain + (["Gemini"] if last else [])) if (chain or last) else "Nothing - the request fails."
-    win._row_buttons(page, "When a model can't answer", [("Choose", 100, lambda: _choose_backups(win))],
+    win._row_buttons(page, "Backups", [("Choose", 100, lambda: _choose_backups(win))],
                      hint=f"Rate-limited, out of credit or down: tried in this order.\n{shown}")
     card, top, x, h = page.row("Gemini as the last resort", "After everything else, on your Gemini keys.",
                                control_w=38)
 
     def switch(on: bool) -> None:
         catalog.save_settings({"gemini_last_resort": on})
+        data["gemini_last_resort"] = on
         win.refresh(keep_scroll=True)
     win._switch(card, x, top + (h - 22) / 2, last, switch)
     if len(gemini_keys.keys()) > 1:
@@ -457,7 +529,6 @@ def _backups_section(win, page, facts: dict) -> None:
                        [("split", "Voice on key 1, the rest on the others"),
                         ("primary", "Key 1 first, the others as backup")],
                        hint="Either way each key covers for the others when it is rate-limited.", w=260)
-    page.end()
 
 
 # --- subscriptions: each plan signed in once -----------------------------------------------------------------
@@ -544,7 +615,7 @@ def _used_for(kind: str, facts: dict) -> list[str]:
     from mint.core import prefs
     used = []
     if prefs.get("brain") == kind:
-        used.append("Mint's thinking brain")
+        used.append("Mint's long jobs")
     cody = facts.get("cody") or {}
     coder = facts.get("coder") or {}
     if cody and ENGINE_PLAN.get(cody.get("engine")) == kind and not coder.get("off"):
@@ -552,40 +623,52 @@ def _used_for(kind: str, facts: dict) -> list[str]:
     return used
 
 
-def _subscriptions_section(win, page, facts: dict) -> None:
-    """One row per plan - Claude, ChatGPT, Google AI Pro - each signed in once, for everything here (the thinking
-    brain, Cody). Connect when signed out, Disconnect when signed in, Details for the model, limits and Test."""
+def _plan_section(win, page, facts: dict, where: str = "gemini") -> None:
+    """A plan the user already pays for can do the thinking: which one does (or Gemini, or this Mac), then one row per
+    plan with one button - Connect, or Details once it is connected (its model, limits, Test, Disconnect). `where`: what
+    Mint runs on, "mac" or "gemini"."""
+    from mint.core import prefs
     from mint.ui import settings as sw
-    page.section("Subscriptions", icon=("person.badge.key.fill", sw.PLANS_TINT))
+    base = "This Mac" if where == "mac" else "Gemini"
+    brain = prefs.get("brain")
+    states = {kind: plan_state(kind, facts.get(kind) or {}) for kind, *_ in PLANS}
+    options = [("gemini", base, ("laptopcomputer", (0.2, 0.72, 0.6)) if base == "This Mac" else ("sparkles", (0.4, 0.45, 0.98)),
+                "What Mint runs on")]
+    options += [(kind, title, None, "Connected" if states[kind]["connected"] else "Not connected") for kind, title, *_ in PLANS]
+    win._anchor(page, "brain")
+    page.section("Your own plan", icon=("person.badge.key.fill", sw.PLANS_TINT))
     sw._tint(page.card, sw.PLANS_TINT, 0.05, 0.25)          # Mint's own sign-ins: purple; your coding apps: orange
+    if brain in PLAN_NAMES and not states[brain]["connected"]:
+        hint = f"Your {PLAN_NAMES[brain]} isn't connected, so {base} does them for now."
+    elif brain in PLAN_NAMES:
+        hint = ("Mail, research, notes and other long jobs." if prefs.get("claude_for") == "long" else
+                "Mail, research, notes, and short thinking in the background.") + \
+            f" {base} does the rest, and steps in when the plan can't."
+    else:
+        hint = "Pay for one of these already? It can do them: mail, research, notes."
+    win._row_popup(page, "brain", "Long jobs are done by", options, w=200, on_change=lambda: _brain_changed(win), hint=hint)
     for kind, title, icon, app in PLANS:
-        state = plan_state(kind, facts.get(kind) or {})
+        state = states[kind]
         used = _used_for(kind, facts)
         hint = state["trouble"] or state["words"]
         if state["trouble"] and state["connected"]:
             hint = f"{state['words']}\n{state['trouble']}"
-        if used:
+        if used and state["connected"]:
             hint += f"\nUsed for: {', '.join(used)}"
         details = ("Details", 90, lambda k=kind: open_plan_sheet(win, k))
         if not state["available"]:
-            buttons = []
-        elif not state["installed"]:
-            buttons = [("Get it", 90, lambda k=kind: _open(GET_URLS[k])), details]
-        elif state.get("checking"):
-            buttons = [details]
-        elif state["pending"]:
-            buttons = [("Cancel", 90, lambda k=kind: plan_cancel(win, k)), ("Details", 90,
-                                                                          lambda k=kind: open_plan_sheet(win, k), True)]
-        elif state["connected"]:
-            buttons = [("Disconnect", 100, lambda k=kind: plan_disconnect(win, k)), details]
-        else:
-            buttons = [("Connect", 100, lambda k=kind: plan_connect(win, k), True), details]
-        if buttons:
-            win._row_buttons(page, title, buttons, hint=hint, icon=icon)
-        else:
             page.row(title, hint, icon=icon)
-    page.end("Mint signs in to each plan on its own, apart from the apps and your terminal. It never sees your "
-             "password; when a plan can't answer (signed out, over its limit), Gemini does.")
+            continue
+        if state.get("checking") or state["connected"]:
+            buttons = [details]
+        elif not state["installed"]:
+            buttons = [("Get it", 90, lambda k=kind: _open(GET_URLS[k]))]
+        elif state["pending"]:
+            buttons = [("Cancel", 90, lambda k=kind: plan_cancel(win, k)), (*details, True)]
+        else:
+            buttons = [("Connect", 90, lambda k=kind: plan_connect(win, k), brain == kind)]
+        win._row_buttons(page, title, buttons, hint=hint, icon=icon)
+    page.end("Mint signs in to a plan on its own, and never sees your password.")
 
 
 _reloads = [0, 0]            # [reads of the plans started, the newest one whose answer was shown]
@@ -870,7 +953,7 @@ def open_plan_sheet(win, kind: str, present: bool = True):
         page.section("Used for")
         cody_can = kind in ENGINE_PLAN.values()
         page.text(("Used as " + " and ".join(used) + ".") if used else
-                  ("Nothing yet. Pick it as the thinking brain" + (", or as Cody's engine," if cody_can else "")
+                  ("Nothing yet. Pick it for long jobs" + (", or as Cody's engine," if cody_can else "")
                    + " on the AI models & agents page."), size=12, alpha=0.7)
         page.end()
 
@@ -952,43 +1035,7 @@ def google_test() -> str:
     return f"Works - answered in {time.monotonic() - started:.1f} s"
 
 
-# --- the thinking brain -----------------------------------------------------------------------------------------
-
-BRAINS = [("gemini", "Gemini (default)"), ("claude", "Claude plan"), ("chatgpt", "ChatGPT plan"),
-          ("google", "Google AI Pro plan")]
-
-
-def _brain_section(win, page, facts: dict) -> None:
-    """Which one does Mint's thinking: Gemini, or one of the plans (each marked when it isn't connected). Its model is
-    chosen in the plan's sheet."""
-    from mint.core import prefs
-    brain = prefs.get("brain")
-    states = {kind: plan_state(kind, facts.get(kind) or {}) for kind, *_ in PLANS}
-    options = [("gemini", "Gemini (default)", ("sparkles", (0.4, 0.45, 0.98)), "Your Gemini key")]
-    for kind, title, *_ in PLANS:
-        st = states[kind]
-        options.append((kind, title, None, "Connected" if st["connected"] else "Not connected"))
-    win._anchor(page, "brain")
-    page.section("Thinking brain")
-    win._row_popup(page, "brain", "Mint thinks with", options, w=200, on_change=lambda: _brain_changed(win),
-                   hint="Long jobs - mail, research, meeting notes, drafts - run on it. Gemini stays the voice and "
-                        "answers whenever the plan can't.")
-    if brain in PLAN_NAMES:
-        st = states[brain]
-        name = PLAN_NAMES[brain]
-        if not st["connected"]:
-            win._row_buttons(page, f"Connect your {name} first", [(f"Connect {name}", 150,
-                                                                    lambda: open_plan_sheet(win, brain), True)],
-                             hint="Until then Gemini thinks.", icon=PLAN_ICONS[brain])
-        else:
-            model = dict(_model_options(brain)).get(prefs.get(MODEL_PREFS[brain]) or "", "")
-            win._row_popup(page, "claude_for", "Use it for",
-                           [("everything", "Everything it can (recommended)"), ("long", "Long jobs only")],
-                           hint=(f"Model: {model.split(' - ')[0].split(' (')[0]} - change it in {name} ▸ Details. "
-                                 if model else "") + ("Audio, video" if brain == "claude" else "Audio, pictures") + " and quick steps stay on Gemini.", w=260)
-    _screen_rows(win, page)
-    page.end()
-
+# --- who looks at the screen ------------------------------------------------------------------------------------
 
 _screen_tests: dict[str, str] = {}      # model -> what the last test said ("" = it works)
 
@@ -1000,10 +1047,10 @@ def _screen_rows(win, page) -> None:
     listed = screen_model.options()
     if ref and ref not in dict(listed):
         listed = [(ref, screen_model.name(ref))] + listed
-    win._row_popup(page, screen_model.PREF, "Screen work", [("", "Same as thinking")] + listed, w=240,
+    win._row_popup(page, screen_model.PREF, "Who looks at your screen", [("", "The one that thinks")] + listed, w=240,
                    on_change=lambda: _screen_changed(win),
-                   hint="Who looks at your screen when Mint uses apps by itself: the same as above, or a model of your "
-                        "own that can see pictures (add one under Keys, or with Ollama on this Mac).")
+                   hint="When Mint uses apps by itself: the one that thinks, or a model of your own that can see "
+                        "pictures (add one under API keys, or with Ollama on this Mac).")
     if not ref:
         return
     local = screen_model.is_local(ref)
@@ -1599,18 +1646,33 @@ BASE_TOOLS = ["write_file", "read_file", "list_files", "ask_user", "report_progr
 ENGINES = [("claude", "Claude Code"), ("codex", "Codex")]        # Cody's engine pop-up: the values, and what is shown
 
 
-def _agents_section(win, page, facts: dict) -> None:
-    """The agents other than Cody (it has its own section): each with its model, Edit (and Remove for your own);
-    Add an agent."""
+def _agents_section(win, page, facts: dict, plans: dict) -> None:
+    """Cody with its engine and switch, then the others: one row that names them and opens them all (their models, Edit,
+    Remove, a new one). `plans`: the plans' facts, {} until they are read (Cody comes with them)."""
+    win._anchor(page, "cody")
     page.section("Agents")
+    coder = plans.get("coder")
+    if coder:
+        _cody_rows(win, page, coder, plans, _face_icon(coder, (plans.get("pals") or {}).get(coder["name"])))
+    names = [str(a["name"]) for a in facts["agents"] if not registry.is_coder(a)]
+    listed = f"{', '.join(names[:-1])} and {names[-1]}" if len(names) > 1 else "".join(names) or "Your own agents"
+    win._more(page, listed if len(names) < 5 else f"{', '.join(names[:3])} and {len(names) - 3} more",
+              lambda p: _agent_rows(p.owner, p, facts, plans), button="See and edit",
+              hint="Research, small apps, long reads. Mint picks one by its job, or ask by name.")
+    page.end()
+
+
+def _agent_rows(win, page, facts: dict, plans: dict) -> None:
+    """Every agent: Cody's model, then each other one with its job, Edit (and Remove for your own); Add an agent."""
+    facts, plans = _fresh(win, "models", facts), _fresh(win, "plans", plans)
+    if plans.get("coder"):
+        _cody_model_row(win, page, plans["coder"], plans)
     for agent in facts["agents"]:
         if registry.is_coder(agent):
             continue
         models = agent.get("models") or []
-        detail = agent.get("role", "")
-        if win._advanced():                  # the models only with All settings (Edit shows them anyway)
-            detail += (f"\nModel: {models[0] if models else '?'}"
-                       + (f"  ·  backups: {', '.join(models[1:])}" if models[1:] else ""))
+        detail = agent.get("role", "") + (f"\nModel: {models[0] if models else '?'}"
+                                          + (f"  ·  backups: {', '.join(models[1:])}" if models[1:] else ""))
         buttons = [("Edit", 80, lambda a=agent["name"]: _edit_agent(win, a))]
         if agent["name"].lower() not in BUILT_IN:
             buttons.append(("Remove", 84, lambda a=agent["name"]: _remove_agent(win, a)))
@@ -1618,7 +1680,6 @@ def _agents_section(win, page, facts: dict) -> None:
         win._row_buttons(page, agent["name"], buttons, hint=detail, icon=face)
     win._row_buttons(page, "", [("Add an agent", 140, lambda: _edit_agent(win, None), True)],
                      hint="Your own agent: its job, how it should work, and which models it uses.")
-    page.end("Mint picks an agent by its role; you can also ask by name (\"ask Nova to…\").")
 
 
 def cody_models(engine: str, offered: dict | None = None, chosen: str = "") -> list[tuple[str, str]]:
@@ -1645,32 +1706,25 @@ def _engine_trouble(engine: str, problem: str) -> str:
     return problem.replace("The user needs to", "To use it,")
 
 
-def _cody_section(win, page, facts: dict) -> None:
-    """Cody, the coding agent: its engine - Claude Code (your Claude plan) or Codex (the ChatGPT app) - on/off, and
-    the engine's model. An engine that can't run says why; when it needs a plan connected, the button opens that
-    plan's sheet (no second sign-in row here)."""
-    agent = facts.get("coder")
-    if not agent:
-        return
-    win._anchor(page, "cody")
-    page.section("Cody, the coding agent", icon=("chevron.left.forwardslash.chevron.right", (0.85, 0.47, 0.34)))
-    _cody_rows(win, page, agent, facts, _face_icon(agent, (facts.get("pals") or {}).get(agent["name"])))
-    page.end("\"Ask Codex\" and \"ask Claude Code\" go to Cody.")
+def _cody_engine(facts: dict) -> tuple[dict, str, str, bool]:
+    """(what is known about Cody's engine, the engine, why it can't run or "", does it only need its plan connected)."""
+    info = facts.get("cody") or {"engine": "claude", "model": "auto", "problems": {"claude": "", "codex": ""}}
+    engine = info.get("engine") if info.get("engine") in registry.ENGINES else "claude"
+    problem = str((info.get("problems") or {}).get(engine) or "")
+    return info, engine, problem, bool(problem) and bool(re.search(r"isn't signed in|API account|signed in any more", problem))
 
 
 def _cody_rows(win, page, agent, facts: dict, face=None) -> None:
-    """Cody: the engine it works with and an on/off switch on its own row, the engine's model on the row below (Auto
-    = that engine's own default). An engine that can't run says why - with Connect for the plan it needs - and then
-    the model and the switch are off: Mint never offers Cody, and hands building work to Luna instead. The other
-    engine can still be picked."""
-    info = facts.get("cody") or {"engine": "claude", "model": "auto", "problems": {"claude": "", "codex": ""}}
-    engine = info.get("engine") if info.get("engine") in registry.ENGINES else "claude"
-    problems = info.get("problems") or {}
-    problem = str(problems.get(engine) or "")
-    name = registry.ENGINE_NAMES[engine]
+    """Cody: the engine it works with (Claude Code on the Claude plan, or Codex on the ChatGPT one) and an on/off switch.
+    An engine that can't run says why, and the switch is off: Mint never offers Cody then, and hands building work to
+    Luna instead. The other engine can still be picked."""
+    info, engine, problem, needs_plan = _cody_engine(facts)
     plan = ENGINE_PLAN.get(engine, "")
-    needs_plan = bool(problem) and bool(re.search(r"isn't signed in|API account|signed in any more", problem))
-    hint = agent.get("role", "") + (f"\n{_engine_trouble(engine, problem)}" if problem and not needs_plan else "")
+    hint = agent.get("role", "")
+    if needs_plan and plan:
+        hint += f"\nNeeds your {PLAN_NAMES[plan]}: connect it above, under Your own plan."
+    elif problem:
+        hint += f"\n{_engine_trouble(engine, problem)}"
     engine_w, switch_w = 130, 38
     card, top, x, h = page.row(agent["name"], hint, control_w=engine_w + 12 + switch_w, icon=face)
     picker = settings_art.popup(AppKit.NSMakeRect(x, top + (h - 26) / 2, engine_w, 26))
@@ -1692,12 +1746,19 @@ def _cody_rows(win, page, agent, facts: dict, face=None) -> None:
         registry.set_on(agent["name"], on)
         print(f"  [agents: {agent['name']} {'on' if on else 'off'}]", flush=True)
     switch = win._switch(card, x + engine_w + 12, top + (h - 22) / 2, not agent.get("off") and not problem, switched)
+    if problem:
+        switch.setEnabled_(False)
+        switch.setToolTip_(problem)
 
+
+def _cody_model_row(win, page, agent, facts: dict) -> None:
+    """The model Cody's engine runs on (Auto = that engine's own default)."""
+    info, engine, problem, _ = _cody_engine(facts)
     options = cody_models(engine, facts.get("codex_models") if engine == "codex" else None, info.get("model") or "auto")
     values = [v for v, _ in options]
     chosen = info.get("model") if info.get("model") in values else "auto"
-    card, top, x, h = page.row("Model", ("Auto follows the model you picked in Codex." if engine == "codex"
-                                         else "Auto is Claude Code's own choice."), control_w=240)
+    card, top, x, h = page.row(f"{agent['name']}'s model", ("Auto follows the model you picked in Codex." if engine == "codex"
+                                                            else "Auto is Claude Code's own choice."), control_w=240)
     popup = settings_art.popup(AppKit.NSMakeRect(x, top + (h - 26) / 2, 240, 26))
     for _, title in options:
         popup.addItemWithTitle_(title)
@@ -1709,18 +1770,9 @@ def _cody_rows(win, page, agent, facts: dict, face=None) -> None:
         print(f"  [agents: {agent['name']} runs on {model} ({engine})]", flush=True)
         win.refresh(keep_scroll=True)
     win._on(popup, picked)
-    popup.setToolTip_(f"The model {name} runs Mint's jobs on.")
+    popup.setToolTip_(f"The model {registry.ENGINE_NAMES[engine]} runs Mint's jobs on.")
     card.addSubview_(popup)
-    if problem:
-        switch.setEnabled_(False)
-        popup.setEnabled_(False)
-        switch.setToolTip_(problem)
-        if needs_plan and plan:
-            title = PLAN_NAMES[plan]
-            win._row_buttons(page, f"{name} needs your {title}", [(f"Connect {title}", 150,
-                                                                    lambda: open_plan_sheet(win, plan), True)],
-                             icon=PLAN_ICONS[plan], hint=_engine_trouble(engine, problem) + " Connect it once; "
-                             "the thinking brain uses the same sign-in.")
+    popup.setEnabled_(not problem)
 
 
 # --- critter faces ---------------------------------------------------------------------------------------
