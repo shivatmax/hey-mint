@@ -2902,7 +2902,7 @@ def transcribe(audio: bytes, suffix: str = ".oga") -> str:
     if llm.runs_here():                                  # Mint runs without Gemini: the speech model on this Mac
         from mint.voice import local_speech
         if not local_speech.ready():
-            raise RuntimeError("the speech model for this Mac isn't downloaded (Settings, AI models & agents, Without Gemini)")
+            raise RuntimeError("the speech model for this Mac isn't downloaded (Settings, AI models & agents, What Mint runs on)")
         return str(local_speech.transcribe(pcm, vocabulary=words[:60]).get("text") or "").strip()
     from google.genai import types
     hint = f" Words they use, spelled exactly: {', '.join(words[:60])}." if words else ""

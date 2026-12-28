@@ -215,10 +215,10 @@ def words(kind: str) -> str:
         if has_brain():                                  # (the notes are taken care of: it is about who listens)
             return (f"Mint runs on this Mac without Gemini. Download the voice model to write calls down here (free, {_size()})."
                     if kind == "either" else f"Mint runs on this Mac without Gemini, so Gemini can't write calls down. Set {WHERE} ▸ "
-                    "Transcribe with to this Mac, or set Mint runs on back to Gemini.")
+                    "Transcribe with to this Mac, or pick Gemini in Settings ▸ AI models & agents.")
         model = f" It also needs the voice model (free, {_size()})." if kind == "both" else ""
-        return (f"{OFF}. Connect a Claude, ChatGPT or Google AI plan, or set Settings ▸ AI models & agents ▸ Mint runs on "
-                f"back to Gemini.{model}")
+        return (f"{OFF}. Connect a Claude, ChatGPT or Google AI plan, or pick Gemini under Settings ▸ AI models & "
+                f"agents ▸ What Mint runs on.{model}")
     free = "The key is free at aistudio.google.com/apikey."
     if kind == "key":
         extra = (f" Want calls written down on this Mac instead of by Gemini? Download the voice model too ({_size()})."

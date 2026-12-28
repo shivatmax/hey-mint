@@ -493,6 +493,13 @@ Gemini computer use gets the list on every turn (positions 0-999, like its click
 functions: Google's documentation shows them only for the browser and mobile environments. An action Mint's hands don't
 have (holding a button or key, middle click) is answered with what to do instead.
 
+## The chat keeps the order things happened
+
+- A reply is one bubble. `session.py` says when it is complete (`ui.reply_done()` at the turn's end); the next words start a new bubble
+  (`hud._another_reply`), except the last words of the same sentence that arrive just after.
+- A job on the screen has one line that changes with it (`nudge.job`, sent by `operator._launch`): working on it, worked on it, paused,
+  stopped, couldn't finish. "On it." said just after the job began goes above its line, everything later below it.
+
 ## Voice off, with the notch and the chat
 
 The setting `voice_on` ("Voice", Settings ▸ General) is above the two quick buttons `mic` and `voice` (spoken replies). Code asks

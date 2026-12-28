@@ -260,11 +260,11 @@ def test_claude_test_shows_the_problem_without_asking_gemini(setup, monkeypatch)
 
 
 def test_settings_page_has_the_new_rows_and_model_text():
-    """Since the Settings redesign (6 Dec): the brain row, and each plan's sheet with its model and Test."""
-    source = (inspect.getsource(settings_models._brain_section) + inspect.getsource(settings_models.open_plan_sheet)
+    """What the chosen plan does, and each plan's sheet with its model and Test."""
+    source = (inspect.getsource(settings_models._more_card) + inspect.getsource(settings_models.open_plan_sheet)
               + inspect.getsource(settings_models._model_options))
-    for words in ("Use it for", "Everything it can (recommended)", "Long jobs only", "Sonnet 5.5 - smarter, slower",
-                  "uses your limits fastest", "Ready now?", "Gemini stays the voice"):
+    for words in ("Everything it can (recommended)", "Long jobs only", "Sonnet 5.5 - smarter, slower",
+                  "uses your limits fastest", "Ready now?"):
         assert words in source, words
     assert "claude_plan.problem" in inspect.getsource(settings_models._claude_facts)
 

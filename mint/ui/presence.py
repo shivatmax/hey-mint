@@ -590,6 +590,16 @@ class Presence:
         if self.hud is not None:
             self.hud.assistant_said(text, new_turn)
 
+    def reply_done(self) -> None:
+        """Mint's reply is complete: what it says next is another one (its own bubble)."""
+        if self.hud is not None:
+            self.hud.reply_done()
+
+    def job(self, key, words: str, state: str) -> None:
+        """A job Mint works on by itself started or ended (nudge.on_job): a line in the chat. Any thread."""
+        if self._chat() is not None:
+            self._chat().job(key, words, state)
+
     def action(self, text: str) -> None:
         if self.hud is not None:
             self.hud.action(text)

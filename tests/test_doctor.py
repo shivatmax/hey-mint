@@ -111,7 +111,7 @@ def test_statusline_check_talks_about_the_context_meter(monkeypatch):
     monkeypatch.setattr(agent_hooks, "statusline_installed", lambda: True)
     assert "usage limits" not in doctor.check_statusline()[1] and "context" in doctor.check_statusline()[1]
     monkeypatch.setattr(agent_hooks, "statusline_installed", lambda: False)
-    assert "Its usage limits" not in doctor.check_statusline()[2] and "Turn on" in doctor.check_statusline()[2]
+    assert "Its usage limits" not in doctor.check_statusline()[2] and "turn on" in doctor.check_statusline()[2]
 
 
 def test_the_google_check_uses_the_function_of_the_moment_it_was_asked(monkeypatch):

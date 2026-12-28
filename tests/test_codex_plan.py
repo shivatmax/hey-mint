@@ -808,11 +808,8 @@ def test_chatgpt_usage_is_grouped_apart_from_openai(monkeypatch, tmp_path):
 # --- Settings ------------------------------------------------------------------------------------------------------
 
 def test_the_thinking_choice_has_four_options_and_a_short_label_each():
-    assert [value for value, _ in settings_models.BRAINS] == ["gemini", "claude", "chatgpt", "google"]
-    assert [words for _, words in settings_models.BRAINS] == ["Gemini (default)", "Claude plan", "ChatGPT plan",
-                                                              "Google AI Pro plan"]
-    for words in [w for _, w in settings_models.BRAINS]:
-        assert len(words) <= 20
+    assert settings_models.PLAN_NAMES == {"claude": "Claude plan", "chatgpt": "ChatGPT plan", "google": "Google AI Pro plan"}
+    assert all(len(words) <= 20 for words in settings_models.PLAN_NAMES.values())
     assert list(codex_plan.MODELS)[0] == codex_plan.DEFAULT_MODEL == "gpt-6-luna"
 
 
@@ -878,21 +875,21 @@ STATES = {
 @pytest.mark.parametrize("chosen", ["gemini", "claude", "chatgpt"])
 @pytest.mark.parametrize("state", list(STATES))
 def test_subscriptions_and_brain_build_and_nothing_overlaps(brain, monkeypatch, state, chosen, width):
-    """Since the Settings redesign (6 Dec): one Subscriptions row per plan (Connect… / Disconnect / Get it…, and
-    Details…), then the Thinking brain pop-up."""
+    """Since the Settings redesign (6 Dec): one row per plan, with one button since 28 Dec
+    (Connect, Get it, or Details once connected), under the pop-up that says which one does the long jobs."""
     monkeypatch.setattr(settings_models, "_limits_in_background", lambda *a, **k: None)
     brain.set("brain", chosen)
     win = settings_window.SettingsWindow({"audio_status": lambda: "ok"})
     win.target = settings_window._SettingsTarget.alloc().initWithOwner_(win)
     page = settings_window._Page(win, settings_window._SettingsFlipped.alloc().initWithFrame_(
         AppKit.NSMakeRect(0, 0, width, 10)), width)
-    settings_models._plans_part(win, page, STATES[state])
+    settings_models._plan_section(win, page, STATES[state])
     words = _texts(page.doc)
-    assert "Subscriptions" in words and "Thinking brain" in words and "Mint thinks with" in words
+    assert "Your own plan" in words and "Long jobs are done by" in words
     assert words.count("Claude plan") == 1 and words.count("ChatGPT plan") == 1
     if state == "signed in":
         assert any(w.startswith("Connected · Plus") or w.startswith("Connected · Pro plan") for w in words), words
-        assert words.count("[Disconnect]") == 2
+        assert words.count("[Details]") == 2
     if state == "signed out":
         assert words.count("[Connect]") == 2
     if state == "not installed":
@@ -901,7 +898,7 @@ def test_subscriptions_and_brain_build_and_nothing_overlaps(brain, monkeypatch, 
         assert any("doesn't include Codex" in w for w in words)
     popups = [v for v in _walk(page.doc) if isinstance(v, AppKit.NSPopUpButton)]
     assert popups and [str(popups[0].itemTitleAtIndex_(i)) for i in range(popups[0].numberOfItems())][:3] \
-        == ["Gemini (default)", "Claude plan", "ChatGPT plan"]
+        == ["Gemini", "Claude plan", "ChatGPT plan"]
     for card in {v.superview() for v in _walk(page.doc) if isinstance(v, (AppKit.NSButton, AppKit.NSPopUpButton))}:
         controls = [v for v in card.subviews() if isinstance(v, (AppKit.NSButton, AppKit.NSPopUpButton))
                     and not v.isHidden() and v.frame().size.width > 30]

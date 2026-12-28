@@ -154,7 +154,7 @@ def check_models():
         from mint.core import local_brain
         if missing := local_live.missing():
             names = {"brain": "the brain", "ears": "the speech model"}
-            return BAD, f"{' and '.join(names[part] for part in missing)} not downloaded", "Settings ▸ AI models & agents ▸ Without Gemini"
+            return BAD, f"{' and '.join(names[part] for part in missing)} not downloaded", "Settings ▸ AI models & agents ▸ What Mint runs on"
         return OK, f"on this Mac: {(local_brain.entry(local_brain.selected()) or {}).get('name', '')}", ""
     models = [m for m in live_models.pool() if not str(m).startswith("_")]
     if not models:
@@ -321,7 +321,7 @@ def check_claude_hooks():
         return WARN, "Claude Code not found (~/.claude)", "only needed to follow Claude Code from the notch"
     if agent_hooks.installed():
         return OK, "hooks installed (approvals from the notch)", ""
-    return WARN, "hooks not installed", "Settings ▸ Models & agents ▸ Coding agents ▸ Claude Code ▸ Connect"
+    return WARN, "hooks not installed", "Settings ▸ AI models & agents ▸ Your coding apps ▸ Claude Code ▸ Connect"
 
 
 def check_statusline():
@@ -331,7 +331,7 @@ def check_statusline():
         return WARN, "this version of Mint has no status line", "update Mint"
     if installed():
         return OK, "Mint's status line installed (the context-size meter)", ""
-    return WARN, "not installed", "Settings ▸ Models & agents ▸ Coding agents ▸ Claude Code's status line ▸ Turn on"
+    return WARN, "not installed", "turn on Claude Code's context size in Settings ▸ AI models & agents ▸ Your coding apps ▸ What they may do"
 
 
 def check_codex():
@@ -357,7 +357,7 @@ def check_mcp():
         return OK, f"{' and '.join(on)} can ask Mint about their work (check_my_work)", ""
     return WARN, (f"connected to {', '.join(on)}; not to {', '.join(off)}" if on else
                   f"not connected to {' or '.join(off)}"), \
-        "optional: Settings ▸ Models & agents ▸ Coding agents (all settings) ▸ Let them ask Mint"
+        "optional: Settings ▸ AI models & agents ▸ Your coding apps ▸ What they may do"
 
 
 def check_downloads():
@@ -386,7 +386,7 @@ def check_downloads():
 def check_use():
     from mint.core import prefs
     if prefs.get("agents_use_mint") is not True:
-        return OK, "off (optional: Settings ▸ AI models & agents ▸ Let other AI apps use Mint)", ""
+        return OK, "off (optional: Settings ▸ AI models & agents ▸ Your coding apps ▸ What they may do)", ""
     if not prefs.get("operator_enabled"):
         return WARN, "on, but \"Use apps by itself\" is off", "turn it on in Settings ▸ General"
     return OK, "on: connected AI apps can hand Mint screen jobs", ""

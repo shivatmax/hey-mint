@@ -62,7 +62,10 @@ try:
     PALS = {k: v for k, v in PALS.items() if v}
 except Exception:
     PALS = {}
-MODELS = {"gemini_status": {}, "gemini_keys": 2, "keys": {"openai": os.environ["OPENAI_API_KEY"], "anthropic": "",
+LOCAL = {"supported": True, "here": False, "ready": False, "memory": 16, "voice": "", "web": "", "brains": [],
+         "setup": {"missing": ["the brain"], "state": "", "done": 0, "total": 2_700_000_000, "error": ""},
+         "natural": {"ready": False, "size": 400_000_000, "job": {}, "partial": 0}}
+MODELS = {"local": LOCAL, "gemini_status": {}, "gemini_keys": 2, "keys": {"openai": os.environ["OPENAI_API_KEY"], "anthropic": "",
           "openrouter": "", "groq": "", "xai": ""}, "custom": {}, "agents": AGENTS + [CODY], "pals": PALS,
           "settings": {"fallbacks": ["openrouter/deepseek/deepseek-r2"], "gemini_last_resort": True}}
 GOOGLE_ON = {"available": True, "installed": True, "pending": False, "login_note": "",
@@ -85,7 +88,7 @@ FACTS = {"general": lambda: {"login": True, "can_restart": True}, "perms_importa
          "perms_all": lambda: {"perms": dict(PERMS)}, "storage": lambda: {"folder": os.path.expanduser("~/Documents/Mint")},
          "models": lambda: dict(MODELS), "plans": lambda: dict(state["plans"]),
          "coding": lambda: {"here": {"claude": True, "codex": True}, "hooks": True, "statusline": False,
-                            "limits": {}, "mcp": {"claude": True, "codex": False}},
+                            "limits": {}, "mcp": {"claude": True, "codex": False}, "mcp_meetings": {}, "mcp_use": {}},
          "meetings": lambda: {"recent": [{"title": "Product sync", "when": "Today 10:00", "name": "demo-1"},
                                          {"title": "Design review", "when": "Yesterday 15:00", "name": "demo-2"}]}}
 for key, fn in FACTS.items():

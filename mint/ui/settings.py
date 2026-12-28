@@ -263,13 +263,13 @@ SEARCH = [
     ("general", "", "General ▸ Safety: ask before deleting", "guard safety ask before delete confirm"),
     ("models", "keys", "AI models & agents ▸ API keys", "api key keys gemini openai anthropic groq openrouter xai "
                                                         "typesafe jev ollama endpoint provider"),
-    ("models", "local", "AI models & agents ▸ Without Gemini", "without gemini local offline private this mac no key free "
+    ("models", "local", "AI models & agents ▸ What Mint runs on", "runs on without gemini local offline private this mac no key free "
                                                               "model brain voice qwen supertonic llama"),
     ("models", "backups", "AI models & agents ▸ Backups", "backup backups fallback last resort"),
-    ("models", "plans", "AI models & agents ▸ Subscriptions", "subscription plan claude chatgpt google ai pro "
+    ("models", "plans", "AI models & agents ▸ Your own plan", "subscriptions subscription plan claude chatgpt google ai pro "
                                                               "antigravity sign in connect disconnect codex"),
-    ("models", "brain", "AI models & agents ▸ Thinking brain", "thinking brain think model reasoning"),
-    ("models", "cody", "AI models & agents ▸ Cody, the coding agent", "cody coding agent claude code codex engine"),
+    ("models", "brain", "AI models & agents ▸ Long jobs", "long jobs thinking brain think model reasoning"),
+    ("models", "cody", "AI models & agents ▸ Agents ▸ Cody", "cody coding agent claude code codex engine"),
     ("models", "", "AI models & agents ▸ Agents", "agents agent astra luna sage helpers"),
     ("models", "claude_code", "AI models & agents ▸ Your coding apps",
      "coding apps terminal hooks notch pop-ups claude code codex"),
@@ -490,9 +490,8 @@ _FACTS_CACHE: dict = {}
 # "gap": h})] - its skeleton is drawn in that shape, so the real rows drop in without the page jumping.
 _SHAPES: dict = {}
 # Before a page was ever built: a rough shape (sections and how many rows).
-DEFAULT_SHAPES = {"general": [("Assistant", 4), ("Behaviour", 3)], "models": [("API keys", 3), ("Backups", 2),
-                  ("Subscriptions", 3), ("Thinking brain", 1)], "plans": [("Subscriptions", 3), ("Thinking brain", 1),
-                  ("Cody, the coding agent", 2)], "storage": [("Permissions", 9)], "perms_all": [("Permissions", 9)],
+DEFAULT_SHAPES = {"general": [("Assistant", 4), ("Behaviour", 3)], "models": [("What Mint runs on", 2),
+                  ("Your own plan", 4), ("Agents", 2)], "plans": [("Your own plan", 4)], "storage": [("Permissions", 9)], "perms_all": [("Permissions", 9)],
                   "connectors": [("Add a connector", 1), ("Connected", 4)], "coding": [("Your coding apps", 3)]}
 
 
@@ -2508,8 +2507,8 @@ class SettingsWindow:
 
     def _coding_section(self, page, facts: dict) -> None:
         """AI models & agents ▸ Your coding apps: the user's OWN Claude Code and Codex on this Mac (in Terminal or
-        their apps) - not Mint's sign-ins (those are Subscriptions, in another colour). One card per app with its one
-        Connect / Disconnect and everything else about that app inside it; then the options both share."""
+        their apps) - not Mint's sign-ins (those are Your own plan, in another colour). One row per app with its one
+        Connect / Disconnect; everything else about them is one row that opens a sheet."""
         here = facts.get("here") or {}
         mcp = facts.get("mcp") or {}
         self._mcp_state = dict(mcp)
@@ -2517,26 +2516,16 @@ class SettingsWindow:
         self._mcp_meetings_state = dict(meet)
         use = facts.get("mcp_use") or {}
         self._mcp_use_state = dict(use)
-        allowed = bool(prefs.get("agents_use_mint"))
         self._anchor(page, "claude_code")            # the setup guide's "connect Claude Code"
         if not prefs.assistant():
             self._coding_apps_resting(page, meet, facts)
             return
         page.section("Your coding apps", icon=("hammer.fill", APPS_TINT))
-        card, top, x, h = page.row("Let other AI apps use Mint", "Claude Code, Codex, Cursor or Claude Desktop can "
-                                   "ask it to do things on your screen. It still asks you before anything risky; "
-                                   "what it reads to do a job goes back to that app.", control_w=38)
-        self._switch(card, x, top + (h - 22) / 2, allowed, self._switch_use)
-        if allowed:
-            self._row_buttons(page, "Cursor or Claude Desktop", [("Copy setup", 110, self._copy_use_config)],
-                              hint="Paste it into Cursor's mcp.json or Claude Desktop's config file.")
         if not any(here.values()):
             page.row("Not on this Mac", "Neither Claude Code nor Codex is installed. Install one and Mint follows "
                      "it by itself.", icon=_symbol_icon("hammer.fill", APPS_TINT))
-            page.end()
-            return
-        _tint(page.card, APPS_TINT, 0.05, 0.25)
-        first = True
+        else:
+            _tint(page.card, APPS_TINT, 0.05, 0.25)
         if here.get("claude"):
             hooks = bool(facts.get("hooks"))
             self._agent_hooks_row = self._row_buttons(
@@ -2544,32 +2533,7 @@ class SettingsWindow:
                 ("Connected: allow, deny and answer its questions from the notch." if hooks else
                  "Your own Claude Code. Connect to allow, deny and answer its questions from the notch."),
                 icon="anthropic")
-            if "claude" in mcp:                 # each of these stays reachable with the pop-ups off, too
-                card, top, x, h = page.row("Let it ask Mint", "It can check its own work with Mint before it "
-                                           "says it is done (read-only).", control_w=38)
-                self._switch(card, x, top + (h - 22) / 2, bool(mcp["claude"]), lambda on: self._toggle_mcp("claude"))
-            if "claude" in meet:
-                card, top, x, h = page.row("Let it read my meetings", "Notes, action items and transcripts of the "
-                                           "meetings Mint recorded (read-only).", control_w=38)
-                self._switch(card, x, top + (h - 22) / 2, bool(meet["claude"]),
-                             lambda on: self._toggle_mcp("claude", meetings=True))
-            if "claude" in use and (allowed or use["claude"]):
-                card, top, x, h = page.row("Add Mint to Claude Code", "So \"use Mint to …\" works there.",
-                                           control_w=38)
-                self._switch(card, x, top + (h - 22) / 2, bool(use["claude"]),
-                             lambda on: self._toggle_mcp("claude", use=True))
-            if hooks or facts.get("statusline"):
-                card, top, x, h = page.row("Its context size in the notch", "Claude Code's status line passes each "
-                                           "session's context size to Mint.", control_w=38)
-                self._switch(card, x, top + (h - 22) / 2, bool(facts.get("statusline")), lambda on: self._toggle_limits())
-            if hooks:
-                self._row_switch(page, "agent_fix_loop", "Send it back to fix failing tests", "At most twice per request.")
-            first = False
         if here.get("codex"):
-            if not first:
-                page.end()
-                page.section()
-                _tint(page.card, APPS_TINT, 0.05, 0.25)
             if "codex" in mcp:
                 on = bool(mcp["codex"])
                 self._row_buttons(page, "Codex", [("Disconnect" if on else "Connect", 110,
@@ -2577,28 +2541,60 @@ class SettingsWindow:
                                   ("Connected: it can ask Mint to check its work. " if on else
                                    "Your own Codex. Mint already follows it (pop-ups when it asks or finishes); "
                                    "Connect also lets it ask Mint to check its work."), icon="openai")
-                if "codex" in meet:
-                    card, top, x, h = page.row("Let it read my meetings", "Notes, action items and transcripts of "
-                                               "the meetings Mint recorded (read-only).", control_w=38)
-                    self._switch(card, x, top + (h - 22) / 2, bool(meet["codex"]),
-                                 lambda on: self._toggle_mcp("codex", meetings=True))
-                if "codex" in use and (allowed or use["codex"]):
-                    card, top, x, h = page.row("Add Mint to Codex", "So \"use Mint to …\" works there.",
-                                               control_w=38)
-                    self._switch(card, x, top + (h - 22) / 2, bool(use["codex"]),
-                                 lambda on: self._toggle_mcp("codex", use=True))
             else:
                 self._row_badge(page, "Codex", "Followed", tone="ok",
                                 hint="Nothing to connect: Mint follows its sessions and pops up when it asks you "
                                      "something or finishes.", icon="openai", w=90)
+        self._more(page, "What they may do, and when they pop up", lambda p: p.owner._coding_option_rows(p, facts),
+                   hint="Use Mint, read your meetings, pop-ups in the notch.", button="Choose")
         page.end()
-        page.section("Coding app options", icon=("bell.badge.fill", APPS_TINT))
-        self._row_popup(page, "agent_alerts", "Notch pop-ups", AGENT_ALERTS,
-                        "Which moments pop up. The Agents tab shows everything.", w=170)
-        self._more(page, "More pop-up options", lambda p: self._agent_option_rows(p, facts),
-                   hint="Asks and finishes, live steps, Telegram, checking their work.")
-        page.end()
-        self._note_link(page, "Their usage limits are on the Usage page.", "Usage ▸", lambda: self.select("usage"))
+
+    def _coding_option_rows(self, page, facts: dict) -> None:
+        """Everything about the coding apps beyond connecting them. In a sheet `self` is the sheet: built from the facts as
+        they are now, with its own copy of what each app may do."""
+        if getattr(self, "parent", None) is not None:
+            got = self._facts("coding")
+            facts = got[1] if got and got[0] else facts
+        here = facts.get("here") or {}
+        mcp, meet, use = (facts.get(key) or {} for key in ("mcp", "mcp_meetings", "mcp_use"))
+        self._mcp_state, self._mcp_meetings_state, self._mcp_use_state = dict(mcp), dict(meet), dict(use)
+        allowed = bool(prefs.get("agents_use_mint"))
+        if any(here.values()):
+            self._row_popup(page, "agent_alerts", "Notch pop-ups", AGENT_ALERTS,
+                            "Which moments pop up. The Agents tab shows everything.", w=170)
+            self._agent_option_rows(page, facts)
+            page.end()
+            page.section("What they may do", icon=("hammer.fill", APPS_TINT))
+        card, top, x, h = page.row("Let other AI apps use Mint", "Claude Code, Codex, Cursor or Claude Desktop can "
+                                   "ask it to do things on your screen. It still asks you before anything risky; "
+                                   "what it reads to do a job goes back to that app.", control_w=38)
+        self._switch(card, x, top + (h - 22) / 2, allowed, self._switch_use)
+        if allowed:
+            self._row_buttons(page, "Cursor or Claude Desktop", [("Copy setup", 110, self._copy_use_config)],
+                              hint="Paste it into Cursor's mcp.json or Claude Desktop's config file.")
+
+        def switch(title: str, hint: str, on, handler) -> None:
+            card, top, x, h = page.row(title, hint, control_w=38)
+            self._switch(card, x, top + (h - 22) / 2, bool(on), handler)
+        for app, name in (("claude", "Claude Code"), ("codex", "Codex")):
+            if not here.get(app):
+                continue
+            if app == "claude" and app in mcp:      # each of these stays reachable with the pop-ups off, too
+                switch("Let Claude Code ask Mint", "It can check its own work with Mint before it says it is done "
+                       "(read-only).", mcp[app], lambda on: self._toggle_mcp("claude"))
+            if app in meet and (app == "claude" or app in mcp):
+                switch(f"Let {name} read my meetings", "Notes, action items and transcripts of the meetings Mint "
+                       "recorded (read-only).", meet[app], lambda on, app=app: self._toggle_mcp(app, meetings=True))
+            if app in use and (app == "claude" or app in mcp) and (allowed or use[app]):
+                switch(f"Add Mint to {name}", "So \"use Mint to …\" works there.", use[app],
+                       lambda on, app=app: self._toggle_mcp(app, use=True))
+        hooks = bool(facts.get("hooks"))
+        if here.get("claude"):
+            if hooks or facts.get("statusline"):
+                switch("Claude Code's context size in the notch", "Its status line passes each session's context size "
+                       "to Mint.", facts.get("statusline"), lambda on: self._toggle_limits())
+            if hooks:
+                self._row_switch(page, "agent_fix_loop", "Send it back to fix failing tests", "At most twice per request.")
 
     def _coding_apps_resting(self, page, meet: dict, facts: dict) -> None:
         """While Notch and chat is off: reading the meeting notes is all that works without it (a program of its own). What was
@@ -2647,9 +2643,9 @@ class SettingsWindow:
             else:
                 page.row("Claude Code · checking account…", "Checking…" if busy else "Refresh to check")
         if x and limits.get("claude_app"):
-            self._row_buttons(page, "Which account", [("Subscriptions", 120, lambda: self.select("models", anchor="plans"))],
+            self._row_buttons(page, "Which account", [("Your plans", 120, lambda: self.select("models", anchor="plans"))],
                               hint="These are the limits of the Claude Code you use in Terminal. Mint's own sign-in "
-                                   "to your plan is under AI models & agents ▸ Subscriptions.")
+                                   "to your plan is under AI models & agents ▸ Your own plan.")
         if limits.get("claude_app"):
             self._limit_meters(page, "claude", limits["claude_app"], "Claude app · your plan", app_block=True)
 
@@ -3983,7 +3979,7 @@ class SettingsWindow:
         return settings_models.facts()
 
     def _facts_plans(self) -> dict:
-        """AI models & agents ▸ Subscriptions, Thinking brain and Cody: each plan's sign-in. Answered at once from what the plan modules have cached (no command runs: `agy usage` alone took 8-25 s and
+        """AI models & agents ▸ Your own plan and Cody: each plan's sign-in. Answered at once from what the plan modules have cached (no command runs: `agy usage` alone took 8-25 s and
         the whole page waited for it); what is not known yet shows "Checking…" and a second read, in the background,
         fills it in - the page rebuilds when that arrives."""
         from mint.ui import settings_models
@@ -4653,7 +4649,7 @@ class SettingsWindow:
             page.section("Your subscriptions", icon=("person.badge.key.fill", PLANS_TINT))
             for name, kind, x in plans:
                 self._limit_meters(page, kind, x, name)
-            page.end("The limits of the accounts Mint is signed in to (AI models & agents ▸ Subscriptions).")
+            page.end("The limits of the accounts Mint is signed in to (AI models & agents ▸ Your own plan).")
         if facts.get("codex_limits"):                   # your own Codex (the ChatGPT app), as it last reported
             page.section("Codex", icon=("circle.hexagongrid.fill", (0.45, 0.5, 0.62)))
             self._limit_meters(page, "codex", facts["codex_limits"], "Codex · your plan")

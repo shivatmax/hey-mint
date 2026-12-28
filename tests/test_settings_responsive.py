@@ -68,9 +68,10 @@ BLOCKING = ("subprocess.", "shortcut_library.installed(", "user_shortcuts(", "co
     settings_window.SettingsWindow._calls_section, settings_window.SettingsWindow._apple_shortcuts_sections,
     settings_window.SettingsWindow._email_card, settings_window.SettingsWindow._looks_more_rows,
     settings_connectors.page, settings_models.page, settings_models._gemini_section,
-    settings_models._providers_section, settings_models._backups_section, settings_models._agents_section,
-    settings_models._keys_section, settings_models._plans_part, settings_models._subscriptions_section,
-    settings_models._brain_section, settings_models._cody_section, settings_window.SettingsWindow._coding_section,
+    settings_models._providers_section, settings_models._backup_rows, settings_models._agents_section,
+    settings_models._agent_rows, settings_models._keys_row, settings_models._runs_section, settings_models._plan_section,
+    settings_models._more_card, settings_models._cody_rows, settings_window.SettingsWindow._coding_section,
+    settings_window.SettingsWindow._coding_option_rows,
 ], ids=lambda f: f.__name__)
 def test_page_builders_do_not_call_slow_things(source):
     """What can block (a command, CoreAudio, another module's lock, files, the network) belongs in the
@@ -471,7 +472,8 @@ def test_notch_popups_row_leaves_its_label_and_hint_room(fresh_prefs, monkeypatc
     win = _window()
     facts = {"here": {"claude": True}, "hooks": True, "statusline": True, "limits": {}, "mcp": {}}
     page = settings_window._Page(win, _column(), 560)
-    win._coding_section(page, facts)
+    page.section()
+    win._coding_option_rows(page, facts)
     doc = page.doc
     popup = next(v for v in _views(doc) if isinstance(v, AppKit.NSPopUpButton) and v.numberOfItems() == 2
                  and str(v.itemTitleAtIndex_(1)) == "Every update")
@@ -497,18 +499,20 @@ def test_claude_blocks_name_the_account_and_say_when_it_is_unknown(fresh_prefs):
         "claude_app": {"week": 21.0, "at": now - 5 * 3600, "source": "app"}})
     words = _texts(page.doc)
     assert "Claude Code · Acme Co (Team plan)" in words and "Claude app · your plan" in words
-    assert any("AI models & agents ▸ Subscriptions" in w for w in words)   # plain words, no CLI command
+    assert any("AI models & agents ▸ Your own plan" in w for w in words)   # plain words, no CLI command
 
 
 def test_status_line_offer_row_can_turn_it_on_again(fresh_prefs):
-    """Since round 2 (6 Dec) the status line is a switch inside Claude Code's own card (Your coding apps)."""
+    """Since round 2 (6 Dec) the status line is a switch, among what the coding apps may do."""
     win = _window()
     page = settings_window._Page(win, _column(), 560)
-    win._coding_section(page, {"here": {"claude": True}, "hooks": True, "statusline": False, "mcp": {}})
-    doc = page.doc
-    assert "Its context size in the notch" in _texts(doc)
-    switch = [v for v in _views(doc) if isinstance(v, AppKit.NSSwitch)]
-    assert switch and all(s.state() == AppKit.NSControlStateValueOff for s in switch[:1])
+    page.section()
+    win._coding_option_rows(page, {"here": {"claude": True}, "hooks": True, "statusline": False, "mcp": {}})
+    label = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSTextField)
+                 and str(v.stringValue()) == "Claude Code's context size in the notch")
+    y = label.frame().origin.y
+    switch = min((v for v in label.superview().subviews() if isinstance(v, AppKit.NSSwitch)), key=lambda v: abs(v.frame().origin.y - y))
+    assert switch.state() == AppKit.NSControlStateValueOff
 
 
 def test_status_line_confirm_button_matches_the_offer_row(fresh_prefs, monkeypatch):
@@ -562,7 +566,11 @@ def _cody_page(facts, width=550):
     win = _window()
     win.refresh = lambda keep_scroll=False: None
     page = settings_window._Page(win, _column(), width)
-    settings_models._cody_section(win, page, dict(facts, coder=facts["agents"][0]))
+    facts = dict(facts, coder=facts["agents"][0])
+    page.section()
+    settings_models._cody_rows(win, page, facts["coder"], facts)         # on the page
+    settings_models._cody_model_row(win, page, facts["coder"], facts)    # in the agents' sheet
+    page.end()
     return win, page
 
 
@@ -645,17 +653,14 @@ def test_cody_row_fits_two_popups_and_the_switch(fresh_prefs, width, engine, cla
             assert label.frame().size.width >= 200
 
 
-def test_cody_row_says_why_an_engine_cant_run_and_offers_the_sign_in(fresh_prefs, monkeypatch):
+def test_cody_row_says_why_an_engine_cant_run(fresh_prefs, monkeypatch):
     """Since 6 Dec the button opens the Claude plan's sheet (one sign-in for the brain and Cody), not a second
     Sign in… row."""
     signed = []
     monkeypatch.setattr(settings_models, "open_plan_sheet", lambda win, kind, present=True: signed.append(kind))
     win, page = _cody_page(_cody_facts("claude", claude="Claude Code isn't signed in."))
     words = _texts(page.doc)
-    assert any("Claude Code isn't signed in" in w for w in words)
-    connect = next(b for b in _buttons(page.doc) if str(b.title()).startswith("Connect Claude plan"))
-    win._changed(connect)
-    assert signed == ["claude"]
+    assert any("Needs your Claude plan: connect it above" in w for w in words)      # its row is right there: one Connect
     switch = next(v for v in _views(page.doc) if isinstance(v, AppKit.NSSwitch))
     engine, model = _popups(page.doc)
     assert not switch.isEnabled() and not model.isEnabled()

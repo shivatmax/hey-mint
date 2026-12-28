@@ -242,24 +242,24 @@ def _perm_feature(kind: str, title: str, names: tuple, enables: str, need: str) 
 FEATURES: list[Feature] = [
     Feature("gemini_key", "Gemini key", ("gemini", "gemini key", "gemini api key", "google ai key", "ai studio",
                                          "api key", "second gemini key"),
-            "models", "keys", "Under API keys, click Add key next to Gemini key (or Add or remove keys) and "
+            "models", "keys", "Under What Mint runs on, pick Gemini, click Add key (or Add or remove keys) and "
                               "paste a free key from aistudio.google.com/apikey.",
-            "{name}'s voice and thinking - nothing works without it.", "add a Gemini key",
+            "{name}'s voice and thinking. Without one, {name} can run on this Mac instead: pick This Mac on the same page.", "add a Gemini key",
             _env(*_gemini_envs())),
     Feature("typesafe_key", "TypeSafe key", ("typesafe", "type safe", "jev", "typesafe key", "typesafe api key"),
-            "models", "keys", "Under API keys, click Add or remove keys, then Add key next to TypeSafe and "
+            "models", "keys", "Next to API keys, click Add or remove keys, then Add key next to TypeSafe and "
                               "paste a key from console.typesafe.ai/keys.",
             "Surer clicking and typing in any app, and quicker skill picks (optional).", "add a TypeSafe key",
             _env("TYPESAFE_API_KEY")),
     Feature("openai_key", "OpenAI key", ("openai", "open ai", "openai key", "openai api key", "chatgpt key",
                                          "gpt key", "chat gpt key"),
-            "models", "model_keys", "Under API keys, click Add or remove keys, then Add key next to OpenAI and "
+            "models", "model_keys", "Next to API keys, click Add or remove keys, then Add key next to OpenAI and "
                                     "paste a key from platform.openai.com/api-keys.",
             "Your agents can think with OpenAI's models (optional).", "add an OpenAI key", _env("OPENAI_API_KEY")),
     Feature("model_keys", "Other AI model keys", ("anthropic", "anthropic key", "claude key", "claude api key",
                                                   "groq", "openrouter", "open router", "xai", "grok",
                                                   "model key", "model provider", "other models", "ai models"),
-            "models", "model_keys", "Under API keys, click Add or remove keys, then Add key next to the one you "
+            "models", "model_keys", "Next to API keys, click Add or remove keys, then Add key next to the one you "
                                     "want and paste its key.",
             "Your agents can think with Claude, Groq, OpenRouter or xAI models (optional).",
             "add a model provider's key", _other_keys),

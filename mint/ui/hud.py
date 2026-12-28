@@ -254,6 +254,7 @@ class HUD:
         self._said = _Words()
         self._status = ""
         self._activity: dict | None = None
+        self._reply_over, self._reply_words = 0.0, ""       # when Mint's last reply was complete, and how it ended
         self._bubble_visible = False
         self._bubble_dirty = False
         self._bubble_moving = False
@@ -580,7 +581,27 @@ class HUD:
         if self._built:
             self.chat.said("user", text, new_turn)
 
+    def reply_done(self) -> None:
+        """The reply is complete. Words that come after it are another reply, with a bubble of its own."""
+        self._reply_over = time.monotonic()
+
+    def _another_reply(self, text: str) -> bool:
+        """Do these words begin another reply? A last word can come just after the reply was called complete ("...in
+        Brave" then "."): it belongs to it."""
+        over, so_far = self._reply_over, self._reply_words
+        if not text.strip():
+            return False
+        self._reply_words = text.rstrip()
+        if not over:
+            return False
+        if time.monotonic() - over < 1.0 and so_far and (text.strip() in ".!?…" or so_far[-1] not in ".!?…。？！।"):
+            return False
+        self._reply_over = 0.0
+        return True
+
     def assistant_said(self, text: str, new_turn: bool = False) -> None:
+        new_turn = self._another_reply(text) or new_turn
+
         def apply():
             if new_turn:
                 self._said.clear()
@@ -619,7 +640,7 @@ class HUD:
             self._touch()
             self._update_chat_status()
         AppHelper.callAfter(apply)
-        if self._built and name not in ("step_done",):
+        if self._built and name not in ("step_done", "operate"):      # (a job on the screen has a line while it runs: job())
             self.chat.action(key, activity.phrase(name, args))
 
     def activity_note(self, name: str, text: str, key: int | None = None) -> None:
@@ -647,7 +668,8 @@ class HUD:
             current = self._activity
             self._activity = None
             if current:
-                self._status = ("✓ " if ok else "✗ ") + current["text"]
+                # (a job on the screen has only begun: the notch and the chat follow it from here)
+                self._status = current["text"] if ok and current["name"] == "operate" else ("✓ " if ok else "✗ ") + current["text"]
                 self.chat.action_done(current["key"], ok)
             self.orb.finish_badge(ok)
             self._bubble_dirty = True

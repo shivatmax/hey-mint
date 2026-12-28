@@ -948,6 +948,7 @@ class Mint:
             self._said += said                  # (recorded when the turn is closed)
         elif said.strip():
             self._remember_reply(said)          # its turn ended under the keys: recorded here, or never
+            self.ui.reply_done()
 
     def _remember_reply(self, said: str, going_on: bool = False) -> None:
         """What Mint said in a turn: the next words are judged against it (a "yes" to its question), and it is in
@@ -3335,6 +3336,7 @@ class Mint:
                 if self._verdict_pending() and self._heard[self._seg:].strip():
                     self._start_addressee_check()
                     await self._await_verdict(3.5)
+                self.ui.reply_done()                     # (after its words that were held: they belong to it)
                 self._halted = False
                 self._check_goodbye()
                 if self._farewell_bytes >= 0:
@@ -5356,6 +5358,8 @@ class Mint:
             self._converse(True)            # always listening (no wake word): a conversation from the start
         from mint.agents import runtime as agent_hub
         agent_hub.hub.attach(self)          # sub-agents report to this session
+        from mint.core import nudge
+        nudge.on_job(self.ui.job)           # what the screen operator does by itself: a line in the chat
         from mint.knowledge import memory as membank
         from mint.tools import automations
         automations.start()                 # schedules and triggers (they report through the hub)
