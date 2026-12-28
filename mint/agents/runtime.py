@@ -285,7 +285,10 @@ class Hub:
                     cut = getattr(mint, "_reply_cut", None)
                     if cut is not None:
                         cut().asked()     # what Mint says about it is heard
-                    await session.send_realtime_input(text=str(message))
+                    # (The models on this Mac have no model that works out who speaks: a note says so itself.)
+                    note = pending_work.Report(message, getattr(message, "ok", None)) \
+                        if getattr(session, "local", False) is True else str(message)
+                    await session.send_realtime_input(text=note)
                     if succeeded(message):
                         from mint.app import autopilot
                         autopilot.acted("report")      # "I've saved it", reading this out, has work behind it

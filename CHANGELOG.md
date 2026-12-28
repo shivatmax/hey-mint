@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Mint runs without a Gemini key.** Choose *Run on this Mac* in the welcome window, or Settings ▸ AI models & agents ▸
+  *Without Gemini*. One download (about 2.7 GB) and Mint listens, thinks and speaks on your Mac: no key, no account, no
+  limits, and your voice and screen stay here. Only what has to go out does: a web search, the weather, a site you open.
+  It opens apps and sites, answers questions, reads your calendar, sets timers and reminders, looks at your screen, in
+  many languages. It is made for Macs with 8 GB: nothing is loaded until you talk, it is let go soon after, and it steps
+  aside when your other apps need the memory. Add a key later and Mint moves over to Gemini by itself.
+- **It works on websites by looking at them.** MolmoWeb 2, an open model made for this, sees the page and clicks, types and
+  scrolls like you do. In our test of twelve new jobs (book a class, report a sick child, change a delivery) the 4B model, for Macs
+  with 16 GB, got ten right. The 2B one also runs with 8 GB, but is only good for a few clicks: it got two.
+  Mint still asks before it sends, pays or deletes. Get it in Settings ▸ AI models & agents ▸ *Without Gemini*.
+- **Choose the brain and the voice.** Qwen 3.5 (2B) is the light one. Qwen 3.5 (4B) also does short jobs
+  inside your apps, step by step, and is for Macs with 16 GB. That part is early: check what it did. Voices: ten natural ones in 31 languages, or your Mac's own.
+  Gemini is still the better choice for long jobs and research.
 - **Mint gets ready while you speak.** With "Use apps by itself" on, "Open the Acme website on Brave, then..." already
   starts Brave behind your windows and looks the site up before the sentence is over. Nothing is clicked, typed or shown
   until you have finished, and "don't", "later" or "wait" start nothing.

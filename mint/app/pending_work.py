@@ -338,6 +338,11 @@ class Report(str):
         return message
 
 
+class Typed(str):
+    """What the user typed, which is theirs whatever it begins with ("(12+30)*2 is what?"). A note of Mint's own that
+    begins with a bracket is not."""
+
+
 def report(text: str, result=None) -> Report:
     """`text` to tell the model, flagged: `result` is True / False, or the result string to judge."""
     if isinstance(result, str):

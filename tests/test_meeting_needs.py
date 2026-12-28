@@ -698,3 +698,29 @@ def test_the_buttons_lead_to_what_is_missing(page, monkeypatch):
     for button in buttons:
         button[2]()
     assert went == ["speech", "key"]
+
+
+def test_a_key_that_is_not_used_writes_no_notes(mac, monkeypatch):
+    """"Mint runs on": This Mac, with a key still saved: a call was recorded, and its notes could never be written."""
+    from mint.core import local_brain
+    monkeypatch.setattr(local_brain, "supported", lambda: True)
+    monkeypatch.setenv(gemini_keys.ENVS[0], "a-key-for-a-test-0000000")
+    mac.model = True
+    assert meeting_needs.missing(fresh=True) == ""
+    mac.settings["runs_on"] = "mac"
+    assert meeting_needs.missing(fresh=True) == "key" and "without Gemini" in meeting_needs.short("key") \
+        and "add a" not in meeting_needs.words("key") and not meeting_needs.offers_key("key")
+    mac.settings["brain"] = "claude"
+    assert meeting_needs.missing(fresh=True) == ""
+
+
+def test_what_is_missing_is_named_though_gemini_is_left_out(mac, monkeypatch):
+    from mint.core import local_brain
+    monkeypatch.setattr(local_brain, "supported", lambda: True)
+    monkeypatch.setenv(gemini_keys.ENVS[0], "a-key-for-a-test-0000000")
+    mac.settings.update(runs_on="mac", brain="claude")
+    # the plan writes the notes: it is about who listens to the call
+    assert "small model" not in meeting_needs.words("key") and "Transcribe with" in meeting_needs.words("key")
+    assert "voice model" in meeting_needs.words("either") and "Gemini key" not in meeting_needs.words("either") + meeting_needs.short("either")
+    mac.settings["brain"] = "gemini"
+    assert "voice model" in meeting_needs.words("both")

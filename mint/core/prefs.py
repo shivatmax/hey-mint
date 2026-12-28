@@ -215,6 +215,12 @@ DEFAULTS: dict = {
     "fn_offer": {},             # the one-click fn / globe key offer: {"answer": "declined" or "done", "at": time} (fn_key.py)
     # Speech to text on this Mac (local_speech.py, Handy's engine). dictation_engine: "auto" (a downloaded model,
     # else Gemini), "local" or "gemini". speech_model: a local_speech.CATALOG id. speech_language: "auto" or a code.
+    # Mint without Gemini (mint/app/local_live.py). runs_on: "" (Gemini when there is a key, else this Mac), "mac" or
+    # "gemini". local_brain: a local_brain.CATALOG id. local_voice: "" (the best that is here), "mac",
+    # "mac:<voice id>" or "supertonic:F1".
+    "runs_on": "",
+    "local_brain": "",
+    "local_voice": "",
     "dictation_engine": "auto",
     "speech_model": "parakeet-unified-en-0.6b",
     "speech_language": "auto",

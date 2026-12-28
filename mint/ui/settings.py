@@ -245,7 +245,7 @@ ALIASES = {"your notch": "notch", "customize notch": "notch", "notch parts": "no
            "calls": "meetings", "ai": "models", "agents": "models", "subscriptions": "models", "plans": "models",
            "keys": "models", "api keys": "models", "coding": "models", "cody": "models"}
 # Parts of a page that moved to another page: select(page, anchor) goes where the anchor is now.
-ANCHOR_PAGES = {"keys": "models", "model_keys": "models", "plans": "models", "brain": "models",
+ANCHOR_PAGES = {"keys": "models", "local": "models", "model_keys": "models", "plans": "models", "brain": "models",
                 "claude_code": "models", "cody": "models", "backups": "models",
                 "google": "accounts", "meet": "accounts", "telegram": "accounts", "email": "accounts",
                 "meetings": "meetings", "meeting_rules": "meetings", "permissions": "storage",
@@ -263,6 +263,8 @@ SEARCH = [
     ("general", "", "General ▸ Safety: ask before deleting", "guard safety ask before delete confirm"),
     ("models", "keys", "AI models & agents ▸ API keys", "api key keys gemini openai anthropic groq openrouter xai "
                                                         "typesafe jev ollama endpoint provider"),
+    ("models", "local", "AI models & agents ▸ Without Gemini", "without gemini local offline private this mac no key free "
+                                                              "model brain voice qwen supertonic llama"),
     ("models", "backups", "AI models & agents ▸ Backups", "backup backups fallback last resort"),
     ("models", "plans", "AI models & agents ▸ Subscriptions", "subscription plan claude chatgpt google ai pro "
                                                               "antigravity sign in connect disconnect codex"),
@@ -2262,9 +2264,28 @@ class SettingsWindow:
         from mint.core import config
         catalog = voices.catalog()
         names = {v for v, _, _ in catalog} | {str(prefs.get("voice_name") or config.VOICE)}
-        return {"catalog": catalog, "labels": {v: voices.label(v) for v in names}, "default": config.VOICE}
+        from mint.app import local_live
+        from mint.ui import settings_local
+        return {"catalog": catalog, "labels": {v: voices.label(v) for v in names}, "default": config.VOICE,
+                "local": settings_local.facts() if local_live.chosen() else None}
 
     def _page_speaking(self, page, facts: dict) -> None:
+        if facts.get("local"):                           # Mint runs on this Mac: its voices, not Gemini's
+            from mint.ui import settings_local
+            settings_local.speaking(self, page, facts["local"])
+        else:
+            self._gemini_voice(page, facts)
+        page.section("Replies", icon=("text.bubble.fill", PAGE_TINTS["speaking"]))
+        self._row_switch(page, "voice", "Spoken replies", "Off: replies appear as text only.")
+        self._row_slider(page, "voice_loudness", "How loud", 0.0, 1.5,
+                         hint=f"{prefs.name()}'s voice alone. Two thirds of the way is its usual.")
+        self._row_language(page)
+        if not facts.get("local"):
+            self._rare(page, "Speaking style", SettingsWindow._speaking_more_rows,
+                       hint="Pace, mood or accent for every voice, and word-by-word captions.", button="Choose")
+        page.end()
+
+    def _gemini_voice(self, page, facts: dict) -> None:
         name = prefs.name()
         current = str(prefs.get("voice_name") or facts["default"])
         # The hero card: the voice Mint speaks with now, ▶ Listen, and the picker under it. Its words line says
@@ -2323,14 +2344,6 @@ class SettingsWindow:
             said = str(field.stringValue()) if field is not None else str(prefs.get("speaking_style") or "")
             voices.preview(voice, said.strip(), done)
         page.end("You can also say: “use a male voice”, “switch to Puck”, “talk slower”.")
-
-        page.section("Replies", icon=("text.bubble.fill", PAGE_TINTS["speaking"]))
-        self._row_switch(page, "voice", "Spoken replies", "Off: replies appear as text only.")
-        self._row_slider(page, "voice_loudness", "How loud", 0.0, 1.5, hint=f"{name}'s voice alone. Two thirds of the way is its usual.")
-        self._row_language(page)
-        self._rare(page, "Speaking style", SettingsWindow._speaking_more_rows,
-                   hint="Pace, mood or accent for every voice, and word-by-word captions.", button="Choose")
-        page.end()
 
     def _row_language(self, page) -> None:
         self._row_popup(page, "reply_language", "Answer in", LANGUAGES, w=250,
@@ -4345,6 +4358,8 @@ class SettingsWindow:
         out = []
         if needs == "signin":
             out.append(("Sign in", 100, lambda: self.select("models", anchor="plans")))
+        elif needs in ("key", "both") and not meeting_needs.offers_key(needs):     # (Mint runs without the key that is there)
+            out.append(("AI models & plans", 140, lambda: self.select("models", anchor="plans")))
         if meeting_needs.offers_model(needs) and needs != "key":
             out.append(("Get voice model", 130, lambda: self.select("speech")))
         if meeting_needs.offers_key(needs):

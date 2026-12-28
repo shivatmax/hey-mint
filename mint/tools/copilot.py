@@ -1230,8 +1230,8 @@ FAILS_TOLD = 3                  # this many pieces in a row
 
 
 def _local_only() -> bool:
-    from mint.core import prefs
-    return str(prefs.get("meeting_transcriber") or "auto") == "local"
+    from mint.core import gemini_keys, prefs
+    return str(prefs.get("meeting_transcriber") or "auto") == "local" or gemini_keys.off()
 
 
 def no_model() -> str:

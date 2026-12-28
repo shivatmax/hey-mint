@@ -148,7 +148,8 @@ ALLOW_SEARCH = os.environ.get("MINT_ALLOW_SEARCH", "").lower() in {"1", "true", 
 def preflight() -> list[str]:
     """Problems worth reporting before a session starts. Empty list means good to go."""
     problems = []
-    if not os.environ.get(API_KEY_ENV):
+    from mint.app import local_live
+    if not os.environ.get(API_KEY_ENV) and not local_live.chosen():
         problems.append(
             f"{API_KEY_ENV} is not set. Get a key at https://aistudio.google.com/apikey "
             f"and run: export {API_KEY_ENV}=..."

@@ -968,6 +968,9 @@ def gemini_reason(error) -> str:
     text = str(error)
     if kind in ("", "other"):
         kind = ""
+        from mint.core import gemini_keys
+        if isinstance(error, gemini_keys.Off):
+            return "Mint runs on this Mac: pick a speech model in Settings, Dictation"
         if isinstance(error, KeyError) and "GEMINI_API_KEY" in text:
             kind = "no_key"
         else:
@@ -1095,6 +1098,9 @@ def engine() -> str:
         return "gemini"
     if choice == "local":
         return "local"                  # chosen: never Gemini, even with no model yet (it says so instead)
+    from mint.core import gemini_keys
+    if gemini_keys.off():
+        return "local"                  # Mint runs without Gemini: so does dictation
     # Automatic: on this Mac when a model is there that speaks the language set (an English-only model
     # wrote Hindi as nonsense - audit, Dec 2026).
     return "local" if local_speech.ready() and local_speech.speaks(prefs.get("speech_language")) else "gemini"

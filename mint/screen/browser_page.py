@@ -72,6 +72,26 @@ def page_url(pid: int | None) -> str:
         return ""
 
 
+def page_box(pid: int | None) -> tuple[float, float, float, float] | None:
+    """Where the page itself is in the browser's window (screen points): without the tabs and the address bar."""
+    from mint.screen import axkit
+    try:
+        node = _web_area(pid) if browser_of(pid) is not None else None
+        box = axkit.frame(node) if node is not None else None
+        for _ in range(12):                  # a page longer than the window: only what the views around it let through
+            node = attr(node, "AXParent") if box else None
+            around = axkit.frame(node) if node is not None else None
+            if node is None or str(attr(node, "AXRole") or "") == "AXApplication":
+                break
+            if around and around[2] > 1 and around[3] > 1:
+                left, top = max(box[0], around[0]), max(box[1], around[1])
+                box = (left, top, min(box[0] + box[2], around[0] + around[2]) - left, min(box[1] + box[3], around[1] + around[3]) - top)
+        return box if box and box[2] > 0 and box[3] > 0 else None
+    except Exception:
+        log.debug("page box", exc_info=True)
+        return None
+
+
 def loading(pid: int | None) -> bool:
     """Is the browser's page still loading (its web area says so)? False when it isn't a browser or can't tell."""
     try:

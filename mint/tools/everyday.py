@@ -710,7 +710,7 @@ def calendar_events(days: int = 1) -> str:
     for event in events[:25]:
         begins = dt.datetime.fromtimestamp(event.startDate().timeIntervalSince1970())
         when = "all day" if event.isAllDay() else begins.strftime("%-I:%M %p")
-        day = "" if days == 1 else begins.strftime("%a ")
+        day = "" if days == 1 else begins.strftime("%a " if days <= 7 else "%a %-d %b ")      # (two Mondays in two weeks)
         place = f" at {event.location()}" if event.location() else ""
         lines.append(f"{day}{when}: {event.title()}{place}")
     return "; ".join(lines)

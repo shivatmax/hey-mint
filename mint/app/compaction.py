@@ -352,6 +352,9 @@ def busy_reason(mint, now: float | None = None) -> str:
         return "a tool is running"
     if getattr(mint, "meet", None) is not None:
         return "in a call"
+    session = getattr(mint, "session", None)
+    if getattr(session, "local", False) is True and session.answering():
+        return "the model on this Mac is answering"
     task = getattr(mint, "task", None)
     if task:
         try:

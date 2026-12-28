@@ -24,6 +24,7 @@ def quiet(monkeypatch, tmp_path):
     monkeypatch.delenv("GEMINI_API_KEY_2", raising=False)
     monkeypatch.setattr(doctor, "_verify", lambda key, timeout=doctor.NET_TIMEOUT: ("ok", ""))
     monkeypatch.setattr(doctor, "RUNTIMES", (("Mint", tmp_path / "Mint"), ("Hey Mint", tmp_path / "Hey Mint")))
+    monkeypatch.setattr(doctor, "_on_this_mac", lambda: False)          # (whatever this Mac has downloaded)
     return monkeypatch
 
 
@@ -200,3 +201,22 @@ def test_json_has_no_key_home_or_account_names(quiet, capsys):
     for secret in (FAKE, FAKE[-4:], "Acme Mail", "alex@example.com", str(doctor.HOME.parent / "alex"), str(doctor.HOME),
                    "secret text"):
         assert secret not in out, secret
+
+
+def test_without_gemini_the_saved_key_is_not_even_checked(quiet):
+    """"Mint runs on": This Mac. The check sent the key to Google, and without a key it showed a cross."""
+    from mint.app import local_live
+    from mint.core import gemini_keys
+    asked = []
+    quiet.setattr(doctor, "_verify", lambda key, timeout=0: asked.append(key) or ("ok", ""))
+    quiet.setattr(doctor, "_on_this_mac", lambda: True)
+    quiet.setattr(gemini_keys, "off", lambda: True)
+    mark, words, _hint = doctor.check_key()
+    assert (mark, asked) == (doctor.OK, []) and "not used" in words
+    quiet.delenv("GEMINI_API_KEY", raising=False)
+    quiet.setattr(gemini_keys, "off", lambda: False)
+    assert doctor.check_key()[0] == doctor.OK
+    quiet.setattr(local_live, "missing", lambda: ["brain", "ears"])
+    assert doctor.check_models()[0] == doctor.BAD and "the brain and the speech model" in doctor.check_models()[1]
+    quiet.setattr(local_live, "missing", lambda: [])
+    assert doctor.check_models()[0] == doctor.OK

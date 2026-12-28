@@ -202,6 +202,35 @@ def test_stop_drops_backlog(mint, how):
     _run(mint, s)
 
 
+@pytest.mark.parametrize("here, stopped", [(True, ["voice"]), (False, [])])
+def test_stop_after_a_question_nothing_came_back_to_yet(mint, here, stopped):
+    """On this Mac it is a sentence of its own. From Gemini it may be the end of "where is the bus stop"."""
+    async def s():
+        calls = []
+        mint.session.local, mint.session.answering, mint.session.hush = here, lambda: False, lambda *a: None
+
+        async def stop(source, read=False):
+            calls.append(source)
+        mint.stop_everything = stop
+        await mint._on_heard("Tell me about the French revolution and where the bus")
+        await mint._on_heard("stop")
+        assert calls == stopped
+    _run(mint, s)
+
+
+def test_two_sentences_read_on_this_mac_stay_apart(mint):
+    """They come whole, without Gemini's spaces: "what is the timeStop." was no stop."""
+    async def s():
+        mint.session.local, mint.session.answering, mint.session.hush = True, lambda: False, lambda: None
+        await mint._on_heard("Send a message to Alex")
+        await mint._on_heard("that I will be late")
+        assert mint._heard == "Send a message to Alex that I will be late"
+        mint.session.local = False
+        await mint._on_heard("r")                                # (a piece of a word, from Gemini)
+        assert mint._heard.endswith("later")
+    _run(mint, s)
+
+
 def test_a_typed_request_keeps_its_watch_when_side_talk_is_ignored(mint):
     async def s():
         mint._turn_open, mint._typed_turn, mint._voice_turn = True, True, False

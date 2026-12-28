@@ -18,7 +18,7 @@
 <body data-hello="Click a ▶ example and I&#x27;ll act it out." data-page="docs" data-doc="start" data-root="../">
 <header class="top"><div class="top-in"><a class="brand" href="../"><span class="dot"></span>Hey Mint</a>
 <nav aria-label="Site"><a href="../docs" class="on">Docs</a><a href="https://github.com/shivatmax/hey-mint">GitHub</a><a class="btn primary small" href="../docs/start">Install</a></nav></div></header>
-<div class="docs"><aside class="side"><input type="search" id="find" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><div class="hits" id="hits"></div><nav class="pages" aria-label="Docs pages"><h4>Docs</h4><a href="../docs">Overview</a><a href="start" class="cur" aria-current="page">Get started</a><a href="using">Using Hey Mint</a><a href="remote">From anywhere</a><a href="agents">Agents</a><a href="learning">Memory and learning</a><a href="personality">Personality and voices</a><a href="voice">Your voice</a><a href="safety">Safety and privacy</a><a href="settings">Settings and updates</a><a href="configuration">Configuration</a><a href="troubleshooting">Troubleshooting</a><a href="architecture">Architecture</a></nav><details class="onpage" open><summary>On this page</summary><nav aria-label="Sections on this page"><a href="#install">Install</a><a href="#talking">Talking to Hey Mint</a><a href="#orb">Reading the orb</a><a href="#notch">Notch mode</a><a href="#notch-scenes">Notch scenes: hello, errors, drops, progress, typing</a><a href="#shortcuts">Shortcuts and dictation</a><a href="#mint-lite">Mint Lite: the small helper</a></nav></details></aside><article><div class="doc-head"><div class="eyebrow">Docs · 1 of 12</div><h1>Get started</h1><p>Install Hey Mint, talk to it, read the orb, try notch mode, and learn the shortcuts and dictation.</p></div><section id="install" data-group="Start">
+<div class="docs"><aside class="side"><input type="search" id="find" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><div class="hits" id="hits"></div><nav class="pages" aria-label="Docs pages"><h4>Docs</h4><a href="../docs">Overview</a><a href="start" class="cur" aria-current="page">Get started</a><a href="using">Using Hey Mint</a><a href="remote">From anywhere</a><a href="agents">Agents</a><a href="learning">Memory and learning</a><a href="personality">Personality and voices</a><a href="voice">Your voice</a><a href="safety">Safety and privacy</a><a href="settings">Settings and updates</a><a href="configuration">Configuration</a><a href="troubleshooting">Troubleshooting</a><a href="architecture">Architecture</a></nav><details class="onpage" open><summary>On this page</summary><nav aria-label="Sections on this page"><a href="#install">Install</a><a href="#without-gemini">Without a Gemini key</a><a href="#talking">Talking to Hey Mint</a><a href="#orb">Reading the orb</a><a href="#notch">Notch mode</a><a href="#notch-scenes">Notch scenes: hello, errors, drops, progress, typing</a><a href="#shortcuts">Shortcuts and dictation</a><a href="#mint-lite">Mint Lite: the small helper</a></nav></details></aside><article><div class="doc-head"><div class="eyebrow">Docs · 1 of 12</div><h1>Get started</h1><p>Install Hey Mint, talk to it, read the orb, try notch mode, and learn the shortcuts and dictation.</p></div><section id="install" data-group="Start">
   <h2>Install</h2>
   <p class="lead">One download with everything inside: Python, libraries and models. Apple silicon Macs on macOS 14.2 or later.</p>
   <h3>One line in Terminal (the quickest)</h3>
@@ -56,6 +56,23 @@
 open ~/Applications/Mint.app</pre>
     <p>Developing Mint? See the <a href="https://github.com/shivatmax/hey-mint/blob/main/docs/development.md">developer handbook</a>.</p>
   </details>
+</section>
+
+<section id="without-gemini" data-group="Start">
+  <h2>Without a Gemini key</h2>
+  <p class="lead">Mint can listen, think and speak on your own Mac. No key, no account, no daily limit, and your voice and screen stay here.</p>
+  <ol class="steps">
+    <li>In the welcome window, on the <b>Connect</b> page, press <b>Run on this Mac</b>. Later: Settings ▸ AI models &amp; agents ▸ <b>Without Gemini</b> ▸ <b>Download</b>.</li>
+    <li>Wait for one download, about 2.7 GB. Then say “Hey Mint”.</li>
+  </ol>
+  <ul class="say"><li><q>open Notes</q></li><li><q>what's on my calendar tomorrow?</q></li><li><q>remind me to call Alex at five</q></li><li><q>what does this error mean?</q></li></ul>
+  <div class="table"><table><tr><th>Part</th><th>What you can choose</th></tr>
+    <tr><td>Brain</td><td><b>Qwen 3.5 (2B)</b>, light, for any Mac with Apple silicon. <b>Qwen 3.5 (4B)</b>, for Macs with 16 GB or more, also does short jobs inside your apps and websites (early: check the result)</td></tr>
+    <tr><td>Voice</td><td>Ten natural voices in 31 languages, or your Mac's own voice</td></tr>
+    <tr><td>Ears</td><td>The speech models of Mint Dictation</td></tr></table></div>
+  <p><strong>Light on your Mac.</strong> Nothing is loaded until you talk to Mint. It is let go soon after, and at once when your other apps need the memory.</p>
+  <p><strong>What still goes online:</strong> a web search, the weather, a site you open. A Claude, ChatGPT or Google AI plan gets what it works on, if you connected one and picked it for thinking. Nothing else.</p>
+  <p class="note"><strong>What Gemini does better:</strong> long jobs over several apps, research, long documents and videos. You can switch any time with <em>Mint runs on</em>, on the same page.</p>
 </section>
 
 <section id="talking" data-group="Start">

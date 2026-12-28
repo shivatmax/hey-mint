@@ -20,7 +20,7 @@ from mint.core import config
 SAY_NOTIFICATION = "local.mint.say"
 # Settings the voice session only reads when it connects: its voice and words, and which tools it has.
 RECONNECT_KEYS = ("voice_name", "speaking_style", "reply_language", "personality", "operator_enabled",
-                  "see_while_talking")
+                  "see_while_talking", "runs_on")
 LOG_DIR = Path.home() / "Library" / "Logs" / "Mint"
 
 

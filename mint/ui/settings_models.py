@@ -57,12 +57,13 @@ def facts() -> dict:
         _refreshed[0] = time.monotonic()
         catalog.refresh_lists()
         threading.Thread(target=screen_model.refresh, daemon=True, name="screen-models").start()
+    from mint.ui import settings_local
     screen_model.refresh(online=False)          # which local models see: asked of this Mac only
     return {"gemini_status": gemini_keys.status(), "gemini_keys": len(gemini_keys.keys()),
             "keys": {provider: catalog.key(provider) for provider in KEYED}, "settings": catalog.settings(),
             "custom": {cid: dict(spec, has_key=bool(catalog.key(cid)))
                        for cid, spec in catalog.custom_providers().items()},
-            "agents": registry.load(), "pals": _pals()}
+            "agents": registry.load(), "pals": _pals(), "local": settings_local.facts()}
 
 
 log = logging.getLogger("mint.settings")
@@ -291,11 +292,25 @@ def page(win, page, facts: dict) -> None:
     card on top says, at a glance, what thinks and what to do first."""
     _hero(win, page, facts)
     _keys_section(win, page, facts)
+    from mint.ui import settings_local
+    if facts.get("local"):
+        settings_local.section(win, page, facts["local"])
     _backups_section(win, page, facts)
     win._anchor(page, "plans")
     win._part(page, "plans", lambda p, f: _plans_part(win, p, f), "Subscriptions")
     _agents_section(win, page, facts)
     win._part(page, "coding", win._coding_section, "Your coding apps")
+
+
+def _besides() -> str:
+    """What else leaves this Mac, because the user connected it: a plan picked for thinking (also while it rests at its
+    limit, or does only the long jobs), a screen model of their own."""
+    from mint.agents import agy_plan, claude_plan, codex_plan
+    own = screen_model.chosen()
+    plan = any(p.enabled() for p in (claude_plan, codex_plan, agy_plan))
+    theirs = (["what your plan works on"] if plan else []) + \
+        (["the pictures your own screen model gets"] if own and not screen_model.is_local(own) else [])
+    return f", and {' and '.join(theirs)}." if theirs else "."
 
 
 def _hero(win, page, facts: dict) -> None:
@@ -306,9 +321,14 @@ def _hero(win, page, facts: dict) -> None:
     tint = sw.PAGE_TINTS["models"]
     if not gemini_keys.keys() and not prefs.assistant():
         return                                    # ("... and Mint can talk" is not what somebody who switched that off wants)
+    if (facts.get("local") or {}).get("here"):
+        win._hero(page, "Mint runs on this Mac", "No Gemini key needed. Only what you look up on the web or give to an agent goes out" + _besides()
+                  if facts["local"]["ready"] else "Get the models it needs, below.", tint, "laptopcomputer")
+        page.end()
+        return
     if not gemini_keys.keys():
         win._hero(page, "Add your Gemini key to start", "Mint's voice runs on it. It's free at "
-                  "aistudio.google.com/apikey - paste it here and Mint can talk.", tint, "key.fill",
+                  "aistudio.google.com/apikey. No key? Mint can run on this Mac instead: see Without Gemini.", tint, "key.fill",
                   [("Add key", 100, lambda: _ask_key(win, "GEMINI_API_KEY", "Gemini Key 1", required=True), True)])
         page.end()
         return

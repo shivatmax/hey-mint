@@ -39,6 +39,9 @@ def _api_key() -> str | None:
     blocks on a Keychain dialog. In testing that froze the caller for minutes. A
     voice assistant must never stall behind a dialog nobody asked for.
     """
+    from mint.core import gemini_keys
+    if gemini_keys.off():
+        return None                          # "Mint runs on": This Mac. Then no words go to TypeSafe either
     global _key
     if _key is None:
         _key = os.environ.get("TYPESAFE_API_KEY") or ""

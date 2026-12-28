@@ -317,3 +317,52 @@ def test_finished_requests_are_not_held(text):
 def test_answers_and_other_scripts_are_not_unfinished():
     assert listening.quick("the second one", "follow", "Which one should I open?") == "act"
     assert not listening.unfinished("आज यह वार करेगा। ठीक है।")
+
+
+# --- without Gemini and Jev: rules, then the small model on this Mac ---
+
+@pytest.mark.parametrize("text, said", [
+    ("mute the sound", ""), ("I need a reminder for Friday", ""), ("go back", ""), ("und in Hamburg", ""), ("and tomorrow", ""), ("okay so", ""), ("Mint, are you there", ""),
+    ("Vadodara", "Which city should I check? I need it for the forecast.")])
+def test_what_is_only_for_mint_needs_no_model(monkeypatch, text, said):
+    from mint.core import local_brain
+    monkeypatch.setattr(local_brain, "leaning", lambda *a: pytest.fail("asked the model"))
+    assert listening.heard_here(text, said, "")
+
+
+@pytest.mark.parametrize("text", [
+    "and he never came back", "und er kommt nicht", "Papa kab aayenge", "is dinner ready yet love", "I don't know what it is",
+    "c\u01a1m xong r\u1ed3i, ra \u0103n \u0111i", "can I put you on hold for a minute", "put the kettle on", "close the window, it's cold", "set the table", "she said she was going to",
+    "who won the match last night"])
+@pytest.mark.parametrize("leans", [2.0, -2.0])
+def test_the_small_model_says_whose_the_rest_is(monkeypatch, text, leans):
+    from mint.core import local_brain
+    asked = []
+    monkeypatch.setattr(local_brain, "leaning", lambda system, said, *_a: asked.append((system, said)) or leans)
+    assert listening.heard_here(text, "It is 21 degrees.", "the usual text") is (leans > 0)
+    assert asked[0][0] == "the usual text" and asked[0][1].endswith(f'"{text}" =>')
+
+
+def test_words_about_the_answer_get_the_benefit_of_the_doubt(monkeypatch):
+    from mint.core import local_brain
+    monkeypatch.setattr(local_brain, "leaning", lambda *_a: 0.0)
+    assert listening.heard_here("no the report is another one", "I opened the report.", "")
+    assert not listening.heard_here("no the report is another one", "It is 21 degrees.", "")
+
+
+def test_what_sounds_like_work_on_a_mac_gets_it_too(monkeypatch):
+    from mint.core import local_brain
+    monkeypatch.setattr(local_brain, "leaning", lambda *_a: 0.0)
+    assert listening.heard_here("open the letters", "", "") and listening.heard_here("close that window", "", "")
+    assert not listening.heard_here("close that door", "", "")
+
+
+def test_without_the_small_model_the_rules_decide(monkeypatch):
+    from mint.core import local_brain
+
+    def none(*_a):
+        raise local_brain.BrainError("not here")
+    monkeypatch.setattr(local_brain, "leaning", none)
+    assert listening.heard_here("that is not my file", "", "")
+    with pytest.raises(local_brain.BrainError):
+        listening.heard_here("Papa kab aayenge", "", "")

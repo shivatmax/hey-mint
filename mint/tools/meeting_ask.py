@@ -825,6 +825,25 @@ def _generate(prompt: str) -> str:
     return text
 
 
+def _here(question: str, sources: list[dict], today: dt.date | None) -> tuple[str, list[dict]]:
+    """Mint runs on this Mac: the user's own plan reads every source; without one, or when it fails, the model on this
+    Mac reads the best ones, as many as fit. -> (what it wrote, the sources it had)."""
+    from mint.core import llm
+    prompt = build_prompt(question, sources, today)
+    if llm.has_plan("meeting_ask"):
+        try:
+            return llm.think(prompt, kind="meeting_ask"), sources
+        except RuntimeError as error:                    # (the plan failed, and so did the model on this Mac)
+            if len(prompt) <= llm.HERE_LONGEST:
+                raise                                    # (not for its length: asking again changes nothing)
+            log.info("asking the model on this Mac: %s", str(error)[:120])
+    while len(prompt) > llm.HERE_LONGEST and len(sources) > 1:
+        sources = sources[:-1]
+        prompt = build_prompt(question, sources, today)
+    with llm._gemini_only("meeting_ask"):                    # (never the plan twice)
+        return llm.generate(prompt, kind="meeting_ask")[0], sources
+
+
 def ask(question: str, person: str | None = None, days: int | None = None, generate=None, embedder=None,
         today: dt.date | None = None) -> dict:
     """Answer from the recorded meetings. -> {"ok", "answer" (with [n]), "voice" (without), "citations", "sources"}.
@@ -836,7 +855,11 @@ def ask(question: str, person: str | None = None, days: int | None = None, gener
         return {"ok": False, "answer": "", "voice": "", "citations": [], "sources": [],
                 "why": "no recorded meeting covers that"}
     sources = make_sources(pieces)
-    raw = (generate or _generate)(build_prompt(question, sources, today))
+    from mint.core import llm
+    if generate is None and llm.runs_here():
+        raw, sources = _here(question, sources, today)
+    else:
+        raw = (generate or _generate)(build_prompt(question, sources, today))
     answer = tidy_citations((raw or "").strip(), sources)
     cites = citations_for(answer, sources)
     _last.clear()

@@ -85,6 +85,11 @@ class Endpoint:
         self._voiced = self._quiet = self._peak = self._age = 0.0
         self._low = self._last_low = None
 
+    def over(self) -> None:
+        """What was being said doesn't count any more; the room's noise stays known."""
+        self.speaking = self.loud = False
+        self._voiced = self._quiet = self._peak = 0.0
+
     def feed(self, level: float, seconds: float) -> str:
         """One frame's loudness (rms, 0-1). "start", "end" or ""."""
         self._age += seconds

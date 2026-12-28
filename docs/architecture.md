@@ -339,6 +339,102 @@ screen-model providers and both Gemini brains either give no partial text or one
   breaks off, changes or isn't valid runs nothing more, is not asked for again, and the model is told which steps ran.
   A new path that runs a step must keep this.
 
+## Without Gemini: everything on this Mac
+
+`mint/app/local_live.chosen()` decides (pref `runs_on`; with none set, no key and the models here). `session.py` talks to
+Gemini through one connection object. `LocalLive` is that object made of local parts, so the notch, the guard, history,
+stop and undo are the same code as with Gemini:
+
+```
+microphone -> end of speech (voice/turns) -> words (voice/local_speech) -> one action (core/local_brain + app/local_actions)
+           -> Mint's own tool, run by session.py -> what to say -> sound (voice/local_voice)
+```
+
+- **One short form instead of 160 tools.** A model this small says "I've opened it" and opens nothing. So it fills in one
+  JSON form with one of 16 actions (the engine lets it answer nothing else), and `local_actions` does the rest in code:
+  numbers, times and addresses are read from the user's own words, and the goal of a job is always what they said.
+- **Said to Mint, or in the room?** (`LocalLive._for_mint`, `listening.heard_here`) Decided before anything else is done
+  with a follow-up, so that talk in the room neither ends the answer being given nor gets one. Only words
+  that can't be meant for anybody else skip the model ("open ...", Mint's name, the answer to its question); for the
+  rest it says how far it leans to "said to me" (one letter and its probability, 0.3 s). Tried on 225 sentences in six
+  languages: about nine in ten requests kept, eight in ten others ignored. "Stop" never waits for this, and nothing is
+  done while newer words are still being read (5 s at most): they may be "no, the other one". It can't hear a tone of
+  voice: "no thanks" to somebody at the table ends an answer too. A sentence of
+  Mint's that a cough or talk in the room cut off goes on from there.
+- **Speaking again before it has answered** (`local_again.said_again`): "okay" changes nothing, "never mind" drops the
+  request, "no, at six" corrects it, "that I will be late" goes on from it, and anything else is done after it. Once
+  something was done or said, new words end it, as with Gemini. News (a timer, a job) spoken over is told again.
+- **Who works where** (`screen/local_web.Here`, one more brain for `operator._brains()`): on a website the page model, in
+  apps the list model. When one gives up on a website the other goes on from there, once, and is told what was done.
+  When the job names an app while a website is in front, the 4B model says where it begins (`BEGINS`).
+- **Work inside apps** (`screen/local_screen.LocalBrain`) uses no pictures: small talking
+  models point badly at them. One step goes like this:
+  1. `rows()` turns the window into lines and names each control as a person would: "press Hallway: more (+)", "press
+     Share (Old notes)", "press Desk light to turn it on". A bare sign gets the words of its own card or its own part of
+     the line. Every step starts with the same few words on purpose: the model picks a line word by word, and an unusual
+     first word is never picked.
+  2. The request is split once into parts ("the reply is on", "it is saved"). After each step the model says for each
+     part whether it is true; the job is done when all are. Before that is believed, it is asked whether a button that
+     would finish it ("Confirm booking", "Add to cart") is still there.
+  3. `possible()` takes out what makes no sense: a control that was used, a number's button that goes the wrong way, the
+     other rows once the named one was dealt with, the other days once Monday is chosen, extras nobody spoke of, and
+     anything that deletes, undoes or pays when they didn't ask for that.
+  4. The model picks one of the lines that are left. A box or menu that just opened is asked about by itself first.
+     "Nothing here fits" gets a second, shorter look: what the last step brought up, then the lines that speak of what is
+     missing. A number that was said of a thing ("two adults") is set by code, without the model.
+  5. Before a button that finishes ("Search", "Add to bag") it is asked whether a choice they named is still open. After
+     "Save" or "Send", four steps without progress end the job, and Mint says what it couldn't see.
+  6. Text that is already in a note or a document stays: new words go under it. Only "replace", "rewrite" or "change the
+     note to ..." puts them in its place, and a half-written message is replaced only after a yes.
+
+  Every step still goes through the operator's own checks. Only a brain marked `apps` in the catalog may do this.
+
+  How good is the list model? On the 52 practice jobs this was built with it gets all right, and that number says nothing: on two
+  sets of 12 jobs it had never seen (worded loosely, up to ten steps) it got 6 and 5 right, at about 2.5 seconds a step.
+  Short jobs mostly work, long ones often don't. Letting the model write a sentence of reasoning before each pick made it
+  worse (1 of 12) and slower. Measure a change on jobs you have not looked at.
+- **Work on websites** (`screen/local_web.PageBrain`): MolmoWeb 2 was trained for this one thing. It gets the picture of the
+  page (cut out of the window, at most 1280 px wide), says what it thinks and gives one step: click there, type, scroll. It
+  is asked in exactly the messages it was trained with.
+  - *What needs a yes.* Its steps go through the operator's checks like any brain's, which judge the name on a button. It
+    never marks a step as risky by itself, and a button can have no name or only say "Yes", so `_commits` looks at what it
+    thinks. When its words speak of paying, sending, deleting and the like (`_speaks`), the talking model is asked whether
+    this one press does that (`COMMITS`); without the 4B model, which is the better judge, the 2B one first says whether a
+    button of that name can commit anything (`BY_NAME`). When it can't tell, the user is asked. Return and the space bar count as a press,
+    except Return in a search box. On a checkout page, a button without a name (or one that only says "Yes") always needs a yes. A yes is for the page it
+    was given on: another address, title or picture around the place, and it is asked again. A yes or no with more in it ("yes, the red one") puts the step off;
+    the talking model says whether it changes the job (`CHANGES`, in `Here.decide`: never under the operator's lock).
+  - *When it is stuck.* The same step twice for nothing, or the same step from the same page for the third time (a switch
+    turned on, off, on), ends its turn, and so do 25 steps on one task. When its last words have a "not" in them, the
+    talking model judges whether that means "I couldn't" or is the answer ("they don't deliver to India").
+  - *How good is it?* See the table. The jobs take 2 to 11 steps, were written by somebody who didn't know
+    the code, and nothing was tuned on them. On eight easy jobs of a few clicks the 2B model got all
+    right. A "done"
+    is not always true: the 4B run had one.
+
+  | Works on the page first | 12 new jobs right | A job takes |
+  |---|---|---|
+  | The list model (Qwen 3.5 4B) | 4 | 31 s |
+  | MolmoWeb 2 (4B), then the list model | 10 | 51 s |
+  | MolmoWeb 2 (2B) alone, as on an 8 GB Mac | 2 | 38 s |
+- **The engine** is llama.cpp's `llama-server`, a helper process on 127.0.0.1 with a port and key made for that run. A
+  small shell holds the other end of a pipe from Mint and stops the engine when Mint ends, however it ends. One brain is
+  loaded at a time (on a website job a question to the talking model costs about 1 second to change over, and about 6 seconds back,
+  the next step included); its picture half is a file of its own, loaded only for a question with a picture.
+- **Memory.** Loaded on the first request, let go after `LINGER` seconds, at once when the system reports pressure, and
+  not loaded at all while it is very short (`TooTight`). Work nobody waits for (`llm.here`) does not load it on a small Mac.
+  Mint is several processes (the full one, Mint Lite, the notes helper): `engine.lock` in the models folder says who has a
+  model, and touching `engine.wanted` asks that one to let go when it is quiet (not in the middle of a job: `on_a_job`, `job_over`). Below `ROOMY` the second waits for it (at
+  most `OTHER_LETS_GO` seconds, then `TooTight`); from there on both may be loaded until the first is quiet. Memory
+  that gets short while a brain is loaded, and stays short, also ends the hearing and voice helpers of that process, after
+  `HELPERS_QUIET` seconds without work; without a brain they go by their own clocks.
+- **Files** are pinned by revision, size and sha256 (`core/download.py`), fetched only when the user asks.
+- **Plain Gemini requests** (`llm.gemini`) go to the same brain when Mint runs here. Sound, video and long documents
+  raise an error there, as when Gemini is down. A connected plan of the user's own (Claude, ChatGPT, Google AI) goes first.
+
+Adding a brain: an entry in `local_brain.CATALOG`. Give it `apps` only after it finishes whole jobs and stops by itself;
+the 2B model goes on pressing switches after the right one. One marked `web` only works on pages: Mint never talks with it.
+
 ## Who looks at the screen
 
 `operator._brains()` orders the models that decide screen steps. With prefs `screen_model` empty (the default): the

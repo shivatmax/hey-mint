@@ -69,6 +69,8 @@ def _forbidden_argv(args, shell=False):
         return " ".join(argv)[:160]
     if name in ("sh", "bash", "zsh") and "-c" in argv[i + 1:]:
         j = argv.index("-c", i + 1)
+        if j + 1 < len(argv) and argv[j + 1] == _brain_keeper():
+            return _forbidden_argv(argv[j + 3:]) if len(argv) > j + 3 else ""
         return _forbidden_argv(argv[j + 1], shell=True) if j + 1 < len(argv) else ""
     if name in FORBIDDEN:
         if name in _ONLY_WITH and not (set(argv[i + 1:]) & _ONLY_WITH[name]):
@@ -77,6 +79,13 @@ def _forbidden_argv(args, shell=False):
             return ""
         return " ".join(argv)[:160]
     return ""
+
+
+def _brain_keeper() -> str:
+    """The shell that ends the brain's engine with Mint (core/local_brain.py): this exact text, whose "kill $p" is the
+    one process it started itself. test_local_brain.py runs it for real, around a small script."""
+    import sys
+    return getattr(sys.modules.get("mint.core.local_brain"), "_KEEPER", "") or "\0"
 
 
 # Google Chrome started by a test (a headless one on local pages: test_webgoal, test_meet_call) runs with a profile of
