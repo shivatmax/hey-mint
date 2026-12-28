@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.15.0 (2026-12-28)
+
 - **Mint runs without a Gemini key.** Choose *Run on this Mac* in the welcome window, or Settings ▸ AI models & agents ▸
   *What Mint runs on* ▸ *This Mac*. One download (about 2.7 GB) and Mint listens, thinks and speaks on your Mac: no key, no account, no
   limits, and your voice and screen stay here. Only what has to go out does: a web search, the weather, a site you open.
