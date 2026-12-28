@@ -95,6 +95,19 @@ def test_no_card_for_what_they_just_asked_for(monkeypatch, words, who, level, as
     assert bool(asked) is asks
 
 
+@pytest.mark.parametrize("here", [True, False])
+def test_check_for_updates_and_install_them_needs_no_card_on_this_mac(monkeypatch, here):
+    from mint.app import local_actions
+    from mint.core import llm
+    asked, words = [], "check for updates and install them"
+    monkeypatch.setattr(live, "current_request", lambda *a, **k: words)
+    monkeypatch.setattr(llm, "runs_here", lambda: here)
+    monkeypatch.setattr(guard, "level", lambda: "delete")
+    monkeypatch.setattr(guard, "_ask_showing", lambda *a: asked.append(a) or True)
+    call, = local_actions.quick(words)
+    assert asyncio.run(guard.check(call.tool, call.args, who="Mint")) == "" and bool(asked) is not here
+
+
 @pytest.mark.parametrize("left,bridged", [(0.0, True), (None, False)])
 def test_the_mac_stays_awake_between_the_old_mint_and_the_new(monkeypatch, tmp_path, left, bridged):
     import os

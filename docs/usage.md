@@ -1612,7 +1612,7 @@ Mint Dictation has none yet.
   websites*, where *Add* gets the ones that suit your Mac's memory.
 - **What it does:** opens apps, sites and files, answers questions, searches the web, tells the weather, reads and adds
   to your calendar, sets timers, reminders and notes, plays music, changes volume, dark mode and other switches, and
-  answers questions about what is on your screen.
+  answers questions about what is on your screen. "Update yourself" and "are you up to date?" go to Mint's own updater.
 - **Work on websites** ("book the early yoga on Friday", "set the thermostat to 21 degrees") needs one of the MolmoWeb 2
   models and *Use apps by itself* (Qwen 3.5 (4B) can do it alone, but gets less right). It looks at the page like you do and says where to click, about 5 seconds a step.
   In our test of twelve new jobs of 2 to 11 steps the 4B model got ten right, the 2B model two: use the small one for

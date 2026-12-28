@@ -118,11 +118,12 @@ _ANY_UPDATE = re.compile(
     r"(?: and (?:install|get|download) (?:it|them))?(?: (?:please|now|today|for me))*\W*", re.I)
 # (then the end, or "now", "of Mint" ...: not "the latest version of macOS", "up to date on your emails")
 _NEWEST = (r"(?:up[ -]to[ -]date|(?:the )?(?:latest|newest|most recent)(?: (?:version|release|update|one))?)\b"
-           r"(?!\s+(?!(?:now|already|boss|anyway|again|available|there is|and|so|of me|of (?:hey )?mint)\b)\w)")
+           r"(?!\s+(?!(?:now|already|boss|anyway|again|available|there is|and|so|of me|of (?:hey )?mint)\b|v?\d)\w)")
 _WORDS = r"(?: (?:running|(?!\w+ing\b)\w+)){0,4} "              # ("I'm downloading the latest version" is no such claim)
 _I_AM_NEWEST = re.compile(rf"\b(?:i'm|i am|(?:hey )?mint is|my version is){_WORDS}{_NEWEST}", re.I)
-_NONE_NEWER = re.compile(rf"\byou(?:'re| are| have|'ve got){_WORDS}{_NEWEST}|"
-                         r"^\W*(?:(?:yes|yep|yeah|no|nope|already|all|still|everything(?:'s| is))\W+)*up[ -]to[ -]date\b(?! (?:on|with|about))|"
+_YOU_NEWEST = (rf"\byou(?:'re| are| have|'ve got){_WORDS}{_NEWEST}|"
+               r"^\W*(?:(?:yes|yep|yeah|no|nope|already|all|still|everything(?:'s| is))\W+)*up[ -]to[ -]date\b(?! (?:on|with|about))")
+_NONE_NEWER = re.compile(rf"{_YOU_NEWEST}|"
                          r"\b(?:no|not any|aren't any|isn't an?y?) (?:new(?:er)? |available )*(?:updates?|versions?|releases?)\b"
                          r"(?! (?:from|in|on|about|to|with)\b)", re.I)
 _UNSURE = re.compile(r"\b(?:if|whether|not sure|let me|not certain|don't know|i'll|once|when)\b", re.I)
@@ -146,39 +147,100 @@ _VERSION_ASKED = re.compile(
     rf"(?: (?:available|out|yet))*{_WHEN}|"
     rf"{_POLITELY}(?:check )?(?:what|which) version (?:of (?:hey )?mint )?(?:are you|is this|do i have|am i (?:on|running|using))(?: on| running)?{_WHEN}|"
     rf"(?:are you|is (?:hey )?mint) (?:already |still )?(?:up[ -]to[ -]date|updated|(?:on |running )*the (?:latest|newest) version){_WHEN}", re.I)
+# The same in other languages: do it, or only tell.
+_UPDATE_YOU = re.compile(r"(?:(?:aktualisiere?|update) dich|actual[ií]zate|mets[- ]toi à jour|aggiornati|atuali[zs]a?e?[- ](?:se|te)|"
+                         r"(?:apne aap|apne|khud) ko update (?:karo|kar(?: do| lo)?)|(?:खुद|अपने आप|अपने) को अपडेट (?:करो|कर लो|करें))"
+                         r"(?: (?:bitte|jetzt|por favor|ahora|maintenant|s'il te plaît|adesso|agora|abhi|अभी))*", re.I)
+_YOUR_VERSION = re.compile(r"[¿¡]?(?:(?:welche|was für eine) version (?:hast|bist) du|bist du (?:noch |schon )?(?:aktuell|auf dem neue?sten stand)|"
+                           r"qué versión (?:tienes|eres)|estás actualizad[oa]|quelle version (?:es|as)[- ]tu|(?:es[- ]tu|tu es) à jour|"
+                           r"che versione (?:sei|hai)|sei aggiornato|(?:tumhara|tera|aapka|apka) version (?:kya|kaun ?sa) hai|(?:तुम्हारा|आपका) वर्जन (?:क्या|कौन सा) है|"
+                           r"is (?:there )?a new(?:er)? (?:hey )?mint(?: (?:out|available|yet))*|what(?: is|'s) your (?:current )?version(?: number)?|(?:what|which) version do you have|do you have the (?:latest|newest) update|"
+                           r"(?:are there |do you have )?any (?:new )?updates for (?:you|(?:hey )?mint)(?: available)?)", re.I)
+_LOOK_FOR_ANY = re.compile(r"(?:(?:can|could|would|will) you |please |go |just )*(?:check|look|is there|are there)\b", re.I)
+_ANY_NEWS = re.compile(r"(?:(?:do you have|have you got|got) )?any (?:new |available )*updates?(?: available| out)?(?: (?:now|today|yet))*", re.I)
+# ... answered with "no updates" and no other words than these ("no updates yet, the job is still running" is about the job)
+_NO_MORE_THAN = frozenset("""a all already an and any anything are aren't at available boss can't checked currently date don't everything everything's
+    far fine for found good have haven't hey i i'm i've is isn't it it's just latest looks like me mint moment my new newer newest no nope not nothing
+    now of ok on out release releases right see set so sorry that the there there's these this time to today up update updates
+    version versions we yes yet you you're your""".split())
+_NOTHING_NEW = re.compile(r"\bup[ -]to[ -]date\b|(?:\b(?:no|not)|n't)\b.*\b(?:updates?|versions?|releases?)\b|"
+                          r"\b(?:latest|newest) (?:update|version|release)\b|\bnothing newer\b", re.I)
+_STILL_NONE = re.compile(r"\bstill (?=no (?:new |available )*updates?\b|(?:fully )?up[ -]to[ -]date\b|(?:on|have) the )|\brunning (?=the (?:latest|newest)\b)", re.I)
+_NEWEST_IS = re.compile(_YOU_NEWEST, re.I)
+_OTHER_MINT = re.compile(r"\b(?:linux mint|mint mobile)\b", re.I)
+# Mint saying it is the newest, or was updated.
+_CLAIMS = (re.compile(rf"\b(?:i'm|i am|(?:hey )?mint is|my version is)(?: (?:already|now|still|currently|fully|all|on|running|using|at))* {_NEWEST}", re.I),
+           re.compile(r"\bi(?:'ve| have)? (?:just |already |now )*updated myself\b|\b(?:latest|newest) version of (?:hey )?mint (?:is|was) ", re.I),
+           re.compile(r"^\W*(?:(?:ja|oui|sí|sì|sim|yes|haan)\W+)?(?:ich bin|je suis|(?:ya )?estoy|sono|estou)(?: \w+){0,3} (?:aktuell|auf dem neue?sten stand|à jour|"
+                      r"actualizad[oa]|aggiornat[oa]|atualizad[oa])\W*$", re.I))
+_A_VERSION = re.compile(r"\b(?:updat\w*|upgrad\w*|version\w*|versión|versione|versão|latest|newest|newer|up[ -]to[ -]date|outdated|current|"
+                        r"neue?ste\w*|aktuell\w*|aktualisier\w*|actuali[sz]\w*|actualíz\w*|à jour|aggiorn\w*|atuali[sz]\w*)\b|अपडेट|वर्जन|वर्ज़न", re.I)
+# "how do you say I'm up to date in French", "what do I reply": the words are for someone else
+_WORDS_WANTED = re.compile(r"\b(?:translat\w*|say|spell|mean|means|repl(?:y|ies)|respond|write|text|tell (?!me\b|us\b)|email|message|draft|sentence|"
+                           r"übersetz\w*|heißt|traduc\w*|tradui\w*|dit[- ]on|traduz\w*|anuvad)\b|अनुवाद", re.I)
 _UPDATE_HELD_BACK = re.compile(r"\b(?:do not|don't|not|no|nope|never|stop|cancel|wait|later|when|once|after|before|until|should|tonight|tomorrow)\b", re.I)
-_ONLY_POLITE = re.compile(r"(?:(?:please|thanks|thank you|thx|a lot|very much|boss|mint|now|right now|ok(?:ay)?) ?)+", re.I)
+_ONLY_POLITE = re.compile(r"(?:(?:please|thanks|thank you|thx|a lot|very much|boss|mint|now|right now|ok(?:ay)?|"
+                          r"bitte|jetzt|por favor|ahora|s'il (?:te|vous) plaît|maintenant|per favore|adesso|agora|kripya|abhi|कृपया|अभी) ?)+", re.I)
 _THE_UPDATE = re.compile(rf"{_POLITELY}(?:install|get|download|put in) (?:the|your) (?:(?:new|newest|latest|available) )*update{_WHEN}", re.I)
-_LEAD_IN = re.compile(r"^(?:(?:ok(?:ay)?|so|hey|hi|mint|boss|yes|if so)\W+)+", re.I)
+_LEAD_IN = re.compile(r"^(?:(?:ok(?:ay)?|so|hey|hi|mint|boss|yes|if so|bitte|por favor|per favore|s'il (?:te|vous) plaît|kripya|कृपया)(?:\W+|$))+", re.I)
 
 
 def _clauses(request: str) -> list[str]:
     asked = " ".join(str(request or "").replace("\u2019", "'").split())
     if not asked or len(asked) > 200:
         return []
-    parts = (_LEAD_IN.sub("", p.strip(" .!?") + " ").strip() for p in re.split(r"[,;.!?]+\s*|\band\b|\bthen\b", asked))
+    parts = (_LEAD_IN.sub("", p.strip(" .!?।") + " ").strip() for p in re.split(r"[,;.!?।]+\s*|\band\b|\bthen\b", asked))
     return [p for p in parts if p and not _ONLY_POLITE.fullmatch(p)]
 
 
 def about_own_version(request: str) -> bool:
     """One of the things asked is Hey Mint's own version or update, and nothing else is meant by it ("the mint version of the
     phone case", "update yourself on the weather")."""
-    return any(_UPDATE_SELF.fullmatch(c) or _VERSION_ASKED.fullmatch(c) or (m := _INSTALL_ONE.fullmatch(c)) and m["own"]
-               for c in _clauses(request))
+    return any(_own_clause(c) for c in _clauses(request))
 
 
-def asked_to_update(request: str) -> bool:
+def _own_clause(clause: str) -> bool:
+    return bool(any(kind.fullmatch(clause) for kind in (_UPDATE_SELF, _VERSION_ASKED, _UPDATE_YOU, _YOUR_VERSION))
+                or (m := _INSTALL_ONE.fullmatch(clause)) and m["own"])
+
+
+def only_own_version(request: str) -> bool:
+    """... and nothing else is asked with it ("add milk to my list and update Mint"). "Check for updates" alone is Mint's too."""
+    parts = _clauses(request)
+    return bool(about_own_version(request) or parts and _LOOK_FOR_ANY.match(parts[0]) and _ANY_UPDATE.fullmatch(parts[0])) and all(_own_clause(p) or any(k.fullmatch(p) for k in (_INSTALL_ONE, _INSTALL_IT, _ANY_UPDATE)) for p in parts)
+
+
+def says_newest(said: str, asked: str) -> bool:
+    """Asked about a version or an update: does Mint claim to be the newest, or to have been updated? (For a model that can't
+    have looked.) Not where the words were wanted for someone else ("translate: I am up to date"), nor in a quote."""
+    if not _A_VERSION.search(str(asked or "")) or _WORDS_WANTED.search(str(asked)) or _OTHER_MINT.search(str(asked)):
+        return False
+    parts = _clauses(asked)
+    whole = only_own_version(asked) or any(_ANY_UPDATE.fullmatch(p) for p in parts)
+    text = " ".join(str(said or "").split()).replace("\u2019", "'")
+    no_more = set(re.findall(r"[^\W_]+(?:'\w+)?", _STILL_NONE.sub("", text).lower())) <= _NO_MORE_THAN
+    text = re.sub(r'"[^"]*"|“[^”]*”|«[^»]*»', " ", text)
+    kinds = (*_CLAIMS, *((_NONE_NEWER,) if whole else ()))
+    if len(parts) == 1 and _ANY_NEWS.fullmatch(parts[0]):
+        kinds = (*_CLAIMS, _NEWEST_IS, *((_NOTHING_NEW,) if no_more else ()))
+    return any(m and "?" not in sentence and not _UNSURE.search(sentence[:m.start()]) for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text)
+               for m in (kind.search(sentence) for kind in kinds))
+
+
+def asked_to_update(request: str, any_is_mint: bool = False) -> bool:
     """The user's own words say to put Mint's update in, now, and nothing else: "update yourself", "check for a new version of
-    Mint and install it". In a longer request ("add to my list: buy milk, update mint") the words may be what is to be written."""
+    Mint and install it" (`any_is_mint`: "check for updates and install them" too). In a longer request ("add to my list: buy
+    milk, update mint") the words may be what is to be written."""
     parts = _clauses(request)
     if not parts or _UPDATE_HELD_BACK.search(str(request).replace("\u2019", "'")):
         return False
     if len(parts) == 1 and _THE_UPDATE.fullmatch(parts[0]):
         return True
-    kinds = (_UPDATE_SELF, _INSTALL_ONE, _INSTALL_IT, _VERSION_ASKED, _ANY_UPDATE)
+    kinds = (_UPDATE_SELF, _UPDATE_YOU, _INSTALL_ONE, _INSTALL_IT, _VERSION_ASKED, _ANY_UPDATE)
     if not all(any(k.fullmatch(p) for k in kinds) for p in parts):
         return False
-    return about_own_version(request) and any(k.fullmatch(p) for p in parts for k in kinds[:3])
+    ours = about_own_version(request) or any_is_mint and only_own_version(request)
+    return ours and any(k.fullmatch(p) for p in parts for k in kinds[:4])
 
 
 # "Update yourself now" was answered with the time and the battery; "check for a new version of Mint and install it" with a web

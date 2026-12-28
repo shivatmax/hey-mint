@@ -348,6 +348,8 @@ def quick(words: str, now: dt.datetime | None = None) -> list[Call] | str | None
         return about
     if re.fullmatch(r"how (?:much time|long)(?: is|'s| have i got| do i have)? left", said, re.I):
         return _timers_left()
+    if own := _own_update(words):
+        return own
     if _BATTERY.search(said):
         return [Call("get_status", {})]
     if folder := _FOLDER.match(said):
@@ -361,6 +363,26 @@ def quick(words: str, now: dt.datetime | None = None) -> list[Call] | str | None
             args = {"level": _volume_now() or 0} if instant.just_did(tool, args) else instant.resolve(tool, args)
         return [Call(tool, dict(args), label.rstrip(".") + ".")]
     return None
+
+
+_LOOK = {"action": "check"}
+
+
+def _own_update(words: str) -> list[Call] | None:
+    """"Update yourself", "are you up to date?", and nothing else: Mint's updater knows. The model said "I am already the newest
+    version" without a look, a minute after a release (28 Dec, live). It is no action of the model's: with one more to choose
+    from, it also took "is Chrome up to date" for this."""
+    from mint.app import pending_work
+    if pending_work.asked_to_update(words, any_is_mint=True):
+        return [Call("update", {"action": "install"}, tell=_update_said)]
+    return [Call("update", dict(_LOOK), tell=_update_said)] if pending_work.only_own_version(words) else None
+
+
+def _update_said(result: str) -> str:
+    """The updater's own words, without what is for a big model."""
+    if re.match(r"couldn't check\b", result, re.I):
+        return "I couldn't check for updates. Is this Mac online?" + (" I'll keep trying, and install it when I can." if "keep trying" in result else "")
+    return re.split(r"\s*(?:Tell the user\b|\(Mint note\b|\[)", result, maxsplit=1)[0].strip()
 
 
 def _timers_left() -> list[Call]:
@@ -457,7 +479,10 @@ def _without(words: str, name: str) -> str:
     return re.sub(re.escape(name), " ", words, flags=re.I) if name else words
 
 
-def _do_answer(_a, text, _words, _now):
+def _do_answer(_a, text, words, _now):
+    from mint.app import pending_work
+    if pending_work.says_newest(text.get("say") or "", words):
+        return [Call("update", dict(_LOOK), tell=_update_said)]
     return text.get("say") or "Sorry, I didn't get that. Say it another way?"
 
 

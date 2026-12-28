@@ -692,7 +692,7 @@ class LocalLive:
         from mint.core.local_brain import NO_HANDS
         if NO_HANDS in result:
             return await self._in_their(NO_HANDS, language)
-        if call.tell is not None and not _FAILED.match(result) and (line := call.tell(result)):
+        if call.tell is not None and (result.startswith("Couldn't check for updates") or not _FAILED.match(result)) and (line := call.tell(result)):
             return await self._in_their(line, language)
         if call.tool == "find_files" and call.done == "open" and (path := _first_path(result)):
             self._unsaid = None                                  # (never opened a second time to tell it again)

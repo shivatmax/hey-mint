@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **"Update yourself" works on This Mac too.** Without Gemini, Mint said "I am already the newest version" without looking. It now
+  asks its own updater, in several languages, and a made-up "I'm up to date" is looked up before it is said.
+- **An update put in by a script ends the old Mint** and opens the new one. The old one went on running until it was restarted.
+
 ## 1.15.0 (2026-12-28)
 
 - **Mint runs without a Gemini key.** Choose *Run on this Mac* in the welcome window, or Settings ▸ AI models & agents ▸

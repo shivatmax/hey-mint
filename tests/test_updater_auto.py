@@ -4,6 +4,7 @@
 installs by itself at the first moment Mint is idle - never mid-conversation or mid-task, and never twice.
 A failed download backs off and tries again without installing anything. Nothing here touches the network
 or the real app: the download, the install and the session are fakes."""
+import os
 import time
 import types
 from pathlib import Path
@@ -330,3 +331,50 @@ def test_a_dead_partial_download_ages_out_even_when_it_is_the_latest(up):
     latest = updater._load().get("latest")
     staged_there = (updater.CACHE / latest / updater.APP_NAME).is_dir()
     assert updater.sweep_stale(keep=latest if staged_there else "") == ["9.9.9"]
+
+
+# --- installed by a script, beside the Mint that runs (28 Dec: the app was new, the old Mint went on) ----------------
+
+def _processes(monkeypatch, app, launcher_children=()):
+    import subprocess
+    rows = [(400, 1, f"{app}/Contents/MacOS/Mint"), (401, 400, "/x/python"), (700, 1, "/Applications/Other.app/Contents/MacOS/Mint"), (300, 800, f"{app}/Contents/MacOS/Mint"), (800, 1, f"{app}/Contents/MacOS/Mint"),
+            *((pid, 800, "/x/python") for pid in launcher_children), (900, 1, "/bin/zsh")]
+    table = "\n".join(f"{pid:5} {parent:5} {os.getuid() + (pid in (400, 401)):5} {comm}" for pid, parent, comm in rows)
+    monkeypatch.setattr(updater.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, table, ""))
+
+
+def test_the_mint_that_runs_is_found_by_its_app(monkeypatch, tmp_path):
+    app = tmp_path / "Hey Mint.app"
+    _processes(monkeypatch, app, (801, 802))
+    monkeypatch.setattr(updater.os, "getpid", lambda: 901)
+    monkeypatch.setattr(updater.os, "getppid", lambda: 900)
+    assert updater._others(app) == ([800], [800, 300, 801, 802])       # (400: another user's)
+    assert updater._others(tmp_path / "Else.app") == ([], [])
+    monkeypatch.setattr(updater.os, "getpid", lambda: 801)       # part of it: it quits by itself, its launcher after it
+    monkeypatch.setattr(updater.os, "getppid", lambda: 800)
+    assert updater._others(app) == ([], [])
+
+
+def test_an_update_restarts_though_the_processes_cannot_be_listed(monkeypatch, tmp_path):
+    def slow(*_a, **_k):
+        raise updater.subprocess.TimeoutExpired("ps", 10)
+    monkeypatch.setattr(updater.subprocess, "run", slow)
+    assert updater._others(tmp_path / "Hey Mint.app") == ([], [])
+
+
+@pytest.mark.parametrize("beside", [True, False])
+def test_an_update_ends_the_old_mint_and_waits_for_it(up, monkeypatch, tmp_path, beside):
+    said = []
+    staged = tmp_path / "cache" / "9.9.9" / "Hey Mint.app"
+    staged.mkdir(parents=True)
+    monkeypatch.setattr(updater, "_staged", staged)
+    for name, value in {"verify": lambda *a: {}, "_swap": lambda new, app: tmp_path / "old", "_trash": lambda *a: None,
+                        "_others": lambda app: ([800], [800, 801]) if beside else ([], []), "_pids": lambda: [901],
+                        "_bridge_awake": lambda always=False: said.append(("awake", always)),
+                        "_relaunch": lambda app, pids: said.append(("open after", pids)),
+                        "_quit": lambda seconds: said.append("quit")}.items():
+        monkeypatch.setattr(updater, name, value)
+    monkeypatch.setattr(updater.os, "kill", lambda pid, sig: said.append(("stop", pid)))
+    updater._install_now(True, 6.0)
+    assert said == ([("awake", True), ("open after", [901, 800, 801]), ("stop", 800), "quit"] if beside else
+                    [("awake", False), ("open after", [901]), "quit"])

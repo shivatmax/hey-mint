@@ -763,7 +763,8 @@ def _said_to_update(name: str, args: dict, who: str) -> bool:
     if name != "update" or who != "Mint":
         return False
     from mint.app import live, pending_work
-    return pending_work.asked_to_update(live.current_request())
+    from mint.core import llm
+    return pending_work.asked_to_update(live.current_request(), any_is_mint=llm.runs_here())     # (as local_actions reads it)
 
 
 async def check(name: str, args: dict, who: str = "Mint") -> str:
