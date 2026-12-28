@@ -14,7 +14,7 @@
 <div class="cmd"><code>${onMac ? LINE : PAGE}</code><button type="button">Copy</button></div>` + (onMac ? `
 <ol><li>Open Terminal: press <kbd>⌘ Space</kbd>, type <b>Terminal</b>, press <kbd>Return</kbd>.</li>
 <li>Press <kbd>⌘ V</kbd>, then <kbd>Return</kbd>.</li>
-<li>Hey Mint opens. Add your free Gemini API key in its welcome window, then say “Hey Mint”.</li></ol>
+<li>Hey Mint opens. In its welcome window, add a free Gemini API key or press <b>Run on this Mac</b>. Then say “Hey Mint”.</li></ol>
 <p>It checks the download and puts Hey Mint in Applications. <a href="${PAGE}install.sh" target="_blank" rel="noopener">Read the script</a></p>
 <p>Rather not use Terminal? <a href="https://github.com/shivatmax/hey-mint/releases/latest" data-download>Download the app</a> and drag it to Applications. macOS then wants one extra yes: <b>Open Anyway</b> in Privacy &amp; Security.</p>`
     : '<p>Hey Mint needs a Mac with Apple silicon and macOS 14.2 or later. Open this address there.</p>');

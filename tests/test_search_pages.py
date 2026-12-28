@@ -81,7 +81,7 @@ def test_links_and_files_exist(name):
         assert not anchor or f'id="{anchor}"' in file.read_text(), url
 
 
-@pytest.mark.parametrize("name", [n for n in NAMES if n != "mint-apps"])
+@pytest.mark.parametrize("name", [n for n in NAMES if n not in ("mint-apps", "local-voice-assistant")])
 def test_comparisons_say_when_and_where_they_were_checked(name):
     page = built(name)
     note = re.search(r'<p class="src">(.*?)</p>', page, re.S).group(1)

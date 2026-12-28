@@ -1,0 +1,56 @@
+<!--{"full_title": "Local voice assistant for Mac, no API key: Hey Mint", "crumb": "Local voice assistant", "field": "rose",
+"need": "Free, with no key and no account.",
+"description": "A free, open-source voice assistant that runs on your Mac with local AI models. No API key, no account, no daily limit. Made for Macs with 8 GB of memory and up.",
+"h1": "A voice assistant that stays on your Mac.",
+"lead": "Hey Mint can listen, think and speak with open models on your own Mac. No API key, no account, no daily limit. Your voice and your screen stay with you."}-->
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>Ask it like anyone else.</h2>
+      <p class="body">Say “Hey Mint” and talk. It opens apps, sites and files, reads and adds to your calendar, sets timers and reminders, plays music, flips switches like dark mode, and answers questions about what's on your screen.</p>
+      <ul class="pg-say"><li>“What's on my calendar tomorrow?”</li><li>“Remind me to call Alex at five.”</li><li>“What does this error mean?”</li></ul></div>
+    {{video dictation | Dictation can run on the same speech model: hold fn, talk, let go.}}
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-steps"><h2>One download, then talk.</h2>
+    <ol><li><b>Install Hey Mint</b>Paste the line above into Terminal. Hey Mint opens by itself when it is done.</li><li><b>Press “Run on this Mac”</b>It's on the Connect page of the welcome window. The models are about 2.7 GB, once. It answers in your Mac's own voice; ten more natural ones are 400 MB extra.</li><li><b>Say “Hey Mint”</b>Later you can switch between This Mac and Gemini with one click in Settings ▸ AI models &amp; agents.</li></ol></div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2>This Mac, or Gemini.</h2>
+      <p class="body">Hey Mint runs on either. The small models keep everything at home and are good at everyday requests. Gemini is stronger when the job is long.</p></div>
+    <div class="cmp"><table><caption class="vh">Hey Mint on This Mac and on Gemini compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">On This Mac</th><th scope="col">With Gemini</th></tr></thead><tbody>
+      <tr><th scope="row">You need</th><td class="c1">One download, about 2.7 GB</td><td>A free API key from Google</td></tr>
+      <tr><th scope="row">Daily limit</th><td class="c1">None</td><td>Google's free limits, or you pay Google</td></tr>
+      <tr><th scope="row">Your voice and your screen</th><td class="c1">Stay on your Mac, unless you connect a plan or a screen model of your own</td><td>Go to Google once you wake it</td></tr>
+      <tr><th scope="row">Opens apps, answers, calendar, timers</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Answers about your screen</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Clicks and types on websites</th><td class="c1">With one more model and “Use apps by itself” turned on. In our test of 12 jobs the one for 16 GB got 10 right, the one for 8 GB got 2</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Works inside your apps</th><td class="c1">Short jobs, with 16 GB or more, the 4B model and “Use apps by itself” turned on. Early: check the result</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Long jobs in apps and on websites</th><td class="c1">With your own Claude or ChatGPT plan and “Use apps by itself” turned on</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Research, long documents, video</th><td class="c1">No, switch to Gemini for those</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Meeting notes</th><td class="c1">With your own Claude, ChatGPT or Google AI plan</td><td>{{yes}}</td></tr>
+    </tbody></table></div>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>With 8 GB</h2><p>Qwen 3.5 (2B) thinks, and takes about 1.6 GB of memory while it does. Nothing is loaded until you talk. It is let go soon after, and at once when macOS says memory is short, so your other apps keep theirs.</p></div>
+    <div class="pg-b"><h2>With 16 GB or more</h2><p>Qwen 3.5 (4B) also does short jobs inside your apps, step by step. MolmoWeb 2 (4B) looks at a web page and clicks and types like you do. Each is one more download of about 3.4 GB, and both need “Use apps by itself” turned on in Settings. Hey Mint asks before it sends, pays or deletes.</p></div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>Is there a voice assistant for Mac that needs no API key?<i aria-hidden="true"></i></summary><p>Hey Mint is one. Choose “Run on this Mac” and it uses open models on your own Mac: no key, no account and nothing to pay. The app is open source under GPL-3.0.</p></details>
+      <details><summary>Does it work offline?<i aria-hidden="true"></i></summary><p>The listening, thinking and speaking happen on your Mac once the models are there. What needs the web still needs it: a search, the weather, a site you open.</p></details>
+      <details><summary>Which models does it use?<i aria-hidden="true"></i></summary><p>Qwen 3.5 for thinking and for reading the screen, a speech model of Mint Dictation for hearing you, and Supertonic 3 or your Mac's own voice for speaking. MolmoWeb 2 is an extra for websites. You choose them in Settings ▸ AI models &amp; agents.</p></details>
+      <details><summary>Which languages does it speak?<i aria-hidden="true"></i></summary><p>The natural voices speak 31 languages, and your Mac's own voice takes over for others. For hearing you, choose the English speech model or the one with 32 languages.</p></details>
+      <details><summary>Can I use my own Ollama?<i aria-hidden="true"></i></summary><p>Yes, for work on the screen. The talking uses the models that Hey Mint downloads.</p></details>
+      <details><summary>Which Macs can run it?<i aria-hidden="true"></i></summary><p>Any Mac with Apple silicon and macOS 14.2 or later. 8 GB of memory is enough for the light model. <a href="docs#without-gemini">All the choices</a></p></details>
+    </div></div>
+</section>

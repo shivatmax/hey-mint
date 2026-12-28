@@ -100,6 +100,6 @@ jobs:
 
             That's once per Mac: new versions install themselves without asking. (Hey Mint is free; Apple only skips this question for developers who pay it a yearly fee.)
 
-            **Then** paste your free [Gemini API key](https://aistudio.google.com/apikey) in the welcome window, allow the Microphone, and turn on Hey Mint under **Accessibility** when asked.
+            **Then** paste a free [Gemini API key](https://aistudio.google.com/apikey) in the welcome window or press **Run on this Mac** (no key), allow the Microphone, and turn on Hey Mint under **Accessibility** when asked.
 
             Then say **“Hey Mint”**, or press ⌘J and type. The guide: https://hey-mint.pages.dev/

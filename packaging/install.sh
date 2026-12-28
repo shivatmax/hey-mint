@@ -217,11 +217,12 @@ ask_key() {
   if [[ -n "$have" ]]; then
     note "A Gemini key is already saved (••••${have: -4})."
   else
-    note "Mint talks through Google's Gemini, with your own API key (free: https://aistudio.google.com/apikey)."
+    note "Mint can talk through Google's Gemini, with your own API key (free: https://aistudio.google.com/apikey)."
+    note "No key? Press Enter, then choose \"Run on this Mac\" in the welcome window: open models, no account."
   fi
   for _ in 1 2 3; do
     if [[ -n "$have" ]]; then printf '  Paste a new Gemini API key (hidden), or Enter to keep it: '
-    else printf '  Paste your Gemini API key (hidden), or Enter to add it later: '; fi
+    else printf '  Paste your Gemini API key (hidden), or Enter to go on without one: '; fi
     hidden
     key="${REPLY//[[:space:]]/}"
     if [[ -z "$key" ]]; then
@@ -287,7 +288,7 @@ if (( ASK )); then
   ask_key
   ask_home
 else
-  note "Kept the defaults: the welcome window asks for the Gemini key and the rest."
+  note "Kept the defaults: the welcome window asks for a free Gemini key, or \"Run on this Mac\" with no key, and the rest."
 fi
 
 if [[ "${HEYMINT_NO_OPEN:-}" != "1" ]]; then

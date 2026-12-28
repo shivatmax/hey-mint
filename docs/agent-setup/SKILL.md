@@ -68,8 +68,9 @@ download the DMG some other way and don't use a mirror. `--yes` asks no question
 
 Don't try to do these for them, with scripts or by clicking:
 
-- Paste their Gemini API key into the welcome window (free at https://aistudio.google.com/apikey). Never ask them
-  to send you the key.
+- Paste their Gemini API key into the welcome window (free at https://aistudio.google.com/apikey), or press
+  **Run on this Mac** there, which needs no key (lighter work, a download of about 2.7 GB). Never ask them to send you
+  the key.
 - Allow **Microphone** (required), **Accessibility** (to click and type) and **Screen Recording** (to see the
   screen), in the welcome window or System Settings ▸ Privacy & Security. Automation, Calendars, Reminders and
   Files and Folders are asked for the first time they are needed.

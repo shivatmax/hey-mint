@@ -92,7 +92,12 @@ DOC_TITLES = {
     "architecture": "How Hey Mint works: the architecture of a Mac voice agent",
 }
 # The pages for what people search for: guide/src/pages/<name>.html -> /<name>.
-SEARCH_PAGES = ("skydive-alternative", "wispr-flow-alternative", "granola-alternative", "notch-app", "mint-apps")
+SEARCH_PAGES = ("skydive-alternative", "local-voice-assistant", "wispr-flow-alternative", "granola-alternative", "notch-app", "mint-apps")
+START = "pick a free Gemini key or “Run on this Mac”"      # (a page may have its own "need" and "start")
+# Who makes it: the same addresses in the footer (rel="me") and in the data search engines read.
+MAKER = {"@type": "Person", "name": "Shiv Awasthi", "url": "https://github.com/shivatmax",
+         "sameAs": ["https://github.com/shivatmax", "https://www.linkedin.com/in/shivawasthi/", "https://x.com/ShivAwasthi007"]}
+NEED = "Free, with a free Gemini API key or no key at all."
 # Old addresses (one page per topic) -> the section that content lives in now.
 MOVED = {"talking": "talking", "orb": "orb", "doing": "doing", "showing": "showing", "personality": "personality",
          "agents": "agents", "learning": "memory", "voice": "voice", "settings": "settings", "reference": "help"}
@@ -247,6 +252,7 @@ HEAD = """<!doctype html>
 <meta property="og:url" content="{url}"><meta property="og:image" content="{site}assets/og.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{og_alt}">
+<meta name="author" content="Shiv Awasthi"><meta name="twitter:creator" content="@ShivAwasthi007">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{full_title}">
 <meta name="twitter:description" content="{desc}"><meta name="twitter:image" content="{site}assets/og.png">
 <meta name="twitter:image:alt" content="{og_alt}">
@@ -279,6 +285,7 @@ if(t)d.dataset.theme=t;addEventListener('load',function(){{window.PageMint||d.cl
 <meta property="og:url" content="{url}"><meta property="og:image" content="{site}assets/og.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{og_alt}">
+<meta name="author" content="Shiv Awasthi"><meta name="twitter:creator" content="@ShivAwasthi007">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{full_title}">
 <meta name="twitter:description" content="{desc}"><meta name="twitter:image" content="{site}assets/og.png">
 <meta name="twitter:image:alt" content="{og_alt}">
@@ -311,6 +318,7 @@ LANDING_TAIL = """</main>
 <ul>{more}</ul>
 <p>The notch in Hey Mint grew out of <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch</a>, also GPL-3.0. Thank you. Skydive, ChatGPT, Claude, Gemini and the other names belong to their owners, who have nothing to do with this page.</p></div>
 <p class="seen"><a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" width="378" height="28" loading="lazy"></a></p>
+<p class="maker">Made by Shiv Awasthi <a rel="me author" href="https://www.linkedin.com/in/shivawasthi/" aria-label="Shiv Awasthi on LinkedIn">LinkedIn</a> <a rel="me author" href="https://github.com/shivatmax" aria-label="Shiv Awasthi on GitHub">GitHub</a> <a rel="me author" href="https://x.com/ShivAwasthi007" aria-label="Shiv Awasthi on X">X</a></p>
 <p class="copy">© 2026 shivatmax and the Hey Mint contributors</p></div></footer>
 <dialog class="cinema" data-cinema aria-label="The launch film"><button type="button" data-close>Close</button><video controls playsinline preload="none" poster="media/film.jpg" src="media/film.mp4?v=4"></video></dialog>
 <script src="assets/install.js"></script><script src="assets/landing.js"></script><script src="assets/critters.js"></script>
@@ -333,11 +341,11 @@ PAGE_HEAD = (LANDING_HEAD[:LANDING_HEAD.index("<script>")]
 <p class="pg-line">Install it: paste this into Terminal</p>
 <div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
 <div class="pg-get"><a class="btn dark" href="{download}" data-download>Or download it</a><a class="btn dark" href="{repo}">See the code</a></div>
-<p class="pg-need">Free, with a free Gemini API key. macOS 14.2+, Apple silicon.</p>
+<p class="pg-need">{need} macOS 14.2+, Apple silicon.</p>
 <div class="orb-slot"><span class="orb" aria-hidden="true">{orb}</span></div></div></section>
 """)
 PAGE_TAIL = """<section class="start" id="get"><div class="start-notch island"><div class="start-in">
-<div class="start-text"><h2>Say hey.</h2><p class="lead">Paste this line into Terminal, add your free Gemini API key, say “Hey Mint”.</p>
+<div class="start-text"><h2>Say hey.</h2><p class="lead">Paste this line into Terminal, {start}, say “Hey Mint”.</p>
 <div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
 <p class="line">Rather download it? Drag it to Applications. The first time, macOS wants one extra yes: <b>Open Anyway</b> in Privacy &amp; Security.</p></div>
 <div class="pg-end"><a class="btn" href="#get" data-install>Install on your Mac</a><a class="btn dark" href="docs/start">Read how to install it</a></div></div></div></section>
@@ -507,9 +515,10 @@ def main():
                  "applicationCategory": "UtilitiesApplication", "description": desc, "url": SITE,
                  "downloadUrl": DOWNLOAD, "image": SITE + "assets/og.png",
                  "license": "https://www.gnu.org/licenses/gpl-3.0.html", "codeRepository": REPO,
+                 "author": MAKER, "sameAs": [REPO, "https://www.producthunt.com/products/hey-mint"],
                  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
                  "keywords": "open-source Skydive alternative, voice agent, macOS, notch app, computer use, AI agent, dictation, "
-                             "meeting notes, Gemini Live, open source"})
+                             "meeting notes, Gemini Live, local AI, local LLM, on-device voice assistant, no API key, open source"})
     jsonld += faq_ld(body)
     page = LANDING_HEAD.format(full_title=html.escape(meta["full_title"]), desc=html.escape(desc), url=SITE, site=SITE,
                                jsonld=jsonld, og_alt=html.escape(OG_ALT), repo=REPO, download=DOWNLOAD)
@@ -524,9 +533,10 @@ def main():
         page = PAGE_HEAD.format(
             full_title=html.escape(meta["full_title"]), desc=html.escape(meta["description"]), url=url, site=SITE,
             jsonld=crumbs((NAME, SITE), (meta["crumb"], url)) + faq_ld(body), og_alt=html.escape(OG_ALT), repo=REPO,
-            download=DOWNLOAD, field=meta["field"], h1=html.escape(meta["h1"]), lead=html.escape(meta["lead"]), orb=ORB)
+            download=DOWNLOAD, field=meta["field"], h1=html.escape(meta["h1"]), lead=html.escape(meta["lead"]), orb=ORB,
+            need=meta.get("need", NEED))
         page += relink(body, 0, None, where)
-        page += PAGE_TAIL.format(repo=REPO, download=DOWNLOAD, letters=letters, more=more)
+        page += PAGE_TAIL.format(start=meta.get("start", START), repo=REPO, download=DOWNLOAD, letters=letters, more=more)
         (HERE / f"{slug}.html").write_text(page)
         written.append(f"{slug}.html")
 

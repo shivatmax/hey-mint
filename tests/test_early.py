@@ -78,6 +78,7 @@ def test_a_site_looked_up_early_is_not_looked_up_again(monkeypatch):
     page = [("Kettle World", "https://kettle.example/")]
     monkeypatch.setattr(browser_page, "_choose", lambda url, words, working: "brave" if "Brave" in f"{words}{working}" else "chrome")
     monkeypatch.setattr(browser_page, "running", lambda bundle: NS())
+    monkeypatch.setattr(ground, "running_app", lambda name: NS())                # (whether or not Brave runs on this Mac)
     monkeypatch.setattr(bh, "search", way("history", page))
     monkeypatch.setattr(bh, "_open_tabs", way("tabs", []))
     monkeypatch.setattr(bh, "_web", way("web", page))

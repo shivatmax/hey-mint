@@ -1639,7 +1639,7 @@ Mint Dictation has none yet.
   than one brain loaded, whatever Mint does in the background: the next one waits until the first is gone.
 - **Meeting notes:** the small model can't write notes of a whole call. Calls are recorded when your Claude, ChatGPT or
   Google AI plan is connected; otherwise Mint says before the call that it can't.
-- **What Gemini does better:** long jobs over several apps, research with sub-agents, long documents and video. Your own Claude, ChatGPT or Google AI plan still does the thinking for those when it is connected.
+- **What Gemini does better:** long jobs over several apps, research with sub-agents, long documents and video. Your own Claude or ChatGPT plan, when it is connected, still does the thinking for long jobs in apps and on websites. Meeting notes work with a Google AI plan too.
 - **Sharing a recording of a natural voice?** Its licence (OpenRAIL-M) asks you to say that the voice is made by a computer.
 
 ### Two Gemini keys
