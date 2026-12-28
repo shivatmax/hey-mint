@@ -102,7 +102,9 @@ def test_scenes_keep_their_styles_to_themselves():
 
 
 def test_it_says_what_is_free():
-    assert "free Gemini API key" in text(re.search(r'<section class="hero".*?</section>', PAGE, re.S).group())
+    hero = text(re.search(r'<section class="hero".*?</section>', PAGE, re.S).group())
+    assert "free Gemini API key" in hero and "no key at all" in hero
+    assert "always Gemini" not in PAGE                     # it also runs on open models on the Mac
     assert "https://aistudio.google.com/apikey" in PAGE
 
 
@@ -119,6 +121,7 @@ def test_the_page_understands_whole_words():
     assert "t-clip" in answer("does it remember what i copy? the clipboard")
     assert "I copied the line" in answer("copy the install command")
     assert "free Gemini API key" in answer("how much is it")
+    assert "no key" in answer("does it work offline") and "no key" in answer("can i use a local model")
     for request in ("open my desktop", "what happens tonight"):
         assert answer(request) == "", request
     assert "theme('dark')" in answer("lights off") and "theme('dark')" in answer("dark mode")
@@ -153,3 +156,10 @@ def test_only_add_ons_people_can_install_are_shown():
     table = (GUIDE.parent / "README.md").read_text().split("## Add-ons", 1)[1].split("\n## ", 1)[0]
     readme = set(re.findall(r"^\| \*\*(.+?)\*\*", table, re.M))
     assert page == readme and page and page <= real
+
+
+def test_the_maker_is_the_same_in_the_footer_and_for_search_engines():
+    app = next(d for d in map(json.loads, re.findall(r'<script type="application/ld\+json">(.*?)</script>', PAGE, re.S))
+               if d["@type"] == "SoftwareApplication")
+    assert set(re.findall(r'<a rel="me author" href="([^"]+)"', PAGE)) == set(app["author"]["sameAs"])
+    assert len(app["author"]["sameAs"]) == 3

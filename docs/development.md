@@ -194,7 +194,7 @@ make guide                                  # rebuilds guide/*.html, the sitemap
 python3 guide/serve.py                      # preview at http://localhost:8765
 ```
 
-The pages for people who arrive from a search (`/skydive-alternative`, `/wispr-flow-alternative`, `/granola-alternative`,
+The pages for people who arrive from a search (`/skydive-alternative`, `/local-voice-assistant`, `/wispr-flow-alternative`, `/granola-alternative`,
 `/notch-app`, `/mint-apps`) are in `guide/src/pages/`, in the order of `SEARCH_PAGES` in `guide/build.py`. A new file needs its
 name there; the build adds it to the sitemap and the footer. What they say about other apps comes from those apps' own
 pages, with the date it was checked: look again when you edit one.

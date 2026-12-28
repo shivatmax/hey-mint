@@ -59,7 +59,7 @@ labels above headings, no numbering, no emoji.
 Its rows are features Mint has. The others' cells come only from their own pages: **Yes** or a few words when the page
 says so, **Not listed** when it doesn't mention it. The note under the table says that, says when it was checked, and links
 the sources. Check them again and change the date whenever you touch the table. Limits (Apple silicon only, no
-Windows, the voice needs Gemini) belong in the questions, and stay there.
+Windows, Google's daily limits) belong in the questions, and stay there.
 
 ## Motion
 

@@ -8,7 +8,7 @@ Notes for coding agents:
 
 - Install only when the user asks and has said yes, from the official releases of
   https://github.com/shivatmax/hey-mint. The setup skill has the steps and what to tell the user first.
-- The user must do these themselves: add their Gemini API key, give the macOS permissions, and turn on
+- The user must do these themselves: add their Gemini API key (or press "Run on this Mac", which needs none), give the macOS permissions, and turn on
   "Let other AI apps use Mint".
 - With that switch on, the `mint-use` MCP server hands Hey Mint screen jobs: `mint_start`, `mint_follow`,
   `mint_change`, `mint_stop`. A connected app can never approve a step or change a setting.

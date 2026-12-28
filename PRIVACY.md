@@ -9,6 +9,10 @@ Project nothing about you or how you use it. What leaves your Mac goes straight 
 - **Asleep:** the wake word ("Hey Mint"), the voice lock and speaker checks run on your Mac. While Mint is
   asleep, no audio leaves it, except a dictation, a recording or a call Copilot listens to, when Gemini is
   the one writing it down (see the table).
+- **Everything you say and show Mint, when it runs on *This Mac*** (Settings ▸ AI models & agents ▸ *What Mint runs on*). Open
+  models on your Mac listen, think and speak, and Gemini gets nothing, even if a key is still saved. Where the
+  table below says Google Gemini API, nothing is sent there. What needs the web still goes out (searches, the weather, sites Mint opens),
+  and so does what you give to a plan, an agent or a screen model of your own.
 - **Speech to text, when your Mac does the writing.** Your Mac writes down dictation (Settings ▸ Mint apps ▸ Dictation ▸
   *Written down by*) and meetings (Settings ▸ Mint apps ▸ Dictation ▸ Storage and more ▸ *Meeting transcripts*) when the
   speech model marked *✓ in use* in Settings ▸ Mint apps ▸ Dictation is downloaded and the setting is *On this Mac*, or
@@ -85,4 +89,4 @@ The app is not part of this.
 Questions or concerns: open an issue, or contact the Maintainer through
 [github.com/shivatmax](https://github.com/shivatmax).
 
-*Last updated: 27 December 2026.*
+*Last updated: 28 December 2026.*

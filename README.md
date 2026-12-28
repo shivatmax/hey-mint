@@ -8,7 +8,8 @@
 
 ### The open-source alternative to OpenAI Skydive that lives in your MacBook's notch
 
-Say “Hey Mint”. It talks back, sees your screen, and clicks and types for you.
+Say “Hey Mint”. It talks back, sees your screen, and clicks and types for you.<br>
+Free, with a free Gemini key. Or with no key at all, on open models on your Mac, for lighter work.
 
 **Install it: paste this into Terminal** (Apple silicon, macOS 14.2 or later)
 
@@ -249,7 +250,7 @@ What is sent where: [PRIVACY.md](PRIVACY.md).
 <summary><b>Is there an open-source alternative to OpenAI Skydive?</b></summary>
 <br>
 Yes, Hey Mint is one: a GPL-3.0 Mac app that hears you, sees your screen, and clicks and types in your apps. It runs on
-your own AI key or plan. It is an independent project, not made by or connected with OpenAI.
+your own AI key or plan, or on open models on your Mac with no key. It is an independent project, not made by or connected with OpenAI.
 </details>
 
 <details>
@@ -305,8 +306,13 @@ only.
 <details>
 <summary><b>Does it work offline, or with local models?</b></summary>
 <br>
-The voice is Gemini Live, so it needs the internet. Background agents and screen work can use a model on your Mac through
-Ollama. The wake word runs on your Mac, and with a downloaded speech model, so does dictation.
+With local models, yes: press <b>Run on this Mac</b> in the welcome window, or choose <i>This Mac</i> in Settings ▸ AI models &amp; agents. After one download of
+about 2.7 GB, Hey Mint hears you and thinks with open models and answers in your Mac's own voice, with no API key and no account.
+(Ten more natural voices are 400 MB extra.) Your voice and your screen stay on your Mac, unless you connect a plan or a screen model of your own. It is made
+for Macs with 8 GB and up. Only what needs the web goes online, such as a search, the weather or a site you open. Clicking and typing
+needs <i>Use apps by itself</i> turned on and one more model: for websites on any Mac, for apps on one with 16 GB. Gemini is still
+better at that, at long jobs and at research, and you can switch between the two with one click.
+<a href="https://hey-mint.pages.dev/local-voice-assistant">What works on your Mac alone</a>
 </details>
 
 <details>
@@ -333,7 +339,10 @@ plays the animations without a key. How it is built: [architecture](docs/archite
 GPL, with its notices ([NOTICE](NOTICE)). The name, logo and orb character are [trademarks](TRADEMARKS.md), so forks need
 their own. For a closed-source product, ask about a [commercial licence](https://github.com/shivatmax).
 
-<sub>Built with [Gemini Live](https://ai.google.dev/), [openWakeWord](https://github.com/dscripka/openWakeWord),
+Made by **Shiv Awasthi**: [LinkedIn](https://www.linkedin.com/in/shivawasthi/) · [GitHub](https://github.com/shivatmax) · [X](https://x.com/ShivAwasthi007)
+
+<sub>Built with [Gemini Live](https://ai.google.dev/), [Qwen](https://github.com/QwenLM) and
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (on your Mac), [openWakeWord](https://github.com/dscripka/openWakeWord),
 [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker) via
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [PyObjC](https://pyobjc.readthedocs.io/),
 and Apple's Accessibility, Vision and Core Animation frameworks. Hey Mint is an independent

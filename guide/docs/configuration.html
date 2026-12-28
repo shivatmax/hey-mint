@@ -8,6 +8,7 @@
 <meta property="og:url" content="https://hey-mint.pages.dev/docs/configuration"><meta property="og:image" content="https://hey-mint.pages.dev/assets/og.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
+<meta name="author" content="Shiv Awasthi"><meta name="twitter:creator" content="@ShivAwasthi007">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Configuration: every Hey Mint setting and its default">
 <meta name="twitter:description" content="Every setting with its default and what it does, the files Hey Mint keeps them in, and the environment variables for keys and models."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/og.png">
 <meta name="twitter:image:alt" content="“Your notch woke up”, written in a giant black notch on mint green, with Hey Mint&#x27;s round face peeking out below it and four coloured tabs hanging beside it.">
@@ -331,7 +332,7 @@
   <p class="lead">Put these in <code>.env</code> (see <a href="#config-files">Where settings live</a>), one <code>NAME=value</code> per line. Values already set in the environment win. Restart Mint after a change.</p>
   <h3>Keys</h3>
   <div class="table"><table><tr><th>Variable</th><th>Default</th><th>What it's for</th></tr>
-    <tr id="env-gemini-api-key"><td><code>GEMINI_API_KEY</code></td><td><i>not set</i></td><td>Required: Mint's voice and most of its work. Free at <a href="https://aistudio.google.com/apikey">Google AI Studio</a>.</td></tr>
+    <tr id="env-gemini-api-key"><td><code>GEMINI_API_KEY</code></td><td><i>not set</i></td><td>Mint's voice and most of its work, unless Mint <a href="start#without-gemini">runs on this Mac</a>. Free at <a href="https://aistudio.google.com/apikey">Google AI Studio</a>.</td></tr>
     <tr id="env-gemini-api-key-2"><td><code>GEMINI_API_KEY_2</code></td><td><i>not set</i></td><td>Optional extra Gemini keys - <code>GEMINI_API_KEY_2</code> to <code>GEMINI_API_KEY_5</code>, added in Settings ▸ AI models &amp; agents ▸ API keys ▸ <em>Add or remove keys</em>: Google's limits are per key, so each adds its own, and each key covers for the others.</td></tr>
     <tr id="env-openai-api-key"><td><code>OPENAI_API_KEY</code></td><td><i>not set</i></td><td>Agents on OpenAI models.</td></tr>
     <tr id="env-anthropic-api-key"><td><code>ANTHROPIC_API_KEY</code></td><td><i>not set</i></td><td>Agents on Claude models.</td></tr>
