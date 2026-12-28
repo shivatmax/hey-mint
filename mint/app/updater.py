@@ -44,6 +44,7 @@ import platform
 import plistlib
 import re
 import shutil
+import signal
 import ssl
 import subprocess
 import sys
@@ -674,12 +675,12 @@ def _relaunch(app: Path, pids: list[int], opener: str = "/usr/bin/open") -> None
 BRIDGE = ("/usr/bin/caffeinate", "-d", "-i", "-s", "-t", "120")
 
 
-def _bridge_awake() -> None:
+def _bridge_awake(always: bool = False) -> None:
     """Keep-awake ends with this Mint and goes on in the new one: the seconds between are covered, or a Mac nobody has touched for
     an hour goes to sleep right then."""
     try:
         from mint.tools import mac
-        if mac.awake_left() is not None:
+        if always or mac.awake_left() is not None:          # (always: another Mint's keep-awake isn't known here)
             # (started through a shell that ends, as in _relaunch: quitting stops everything that is a child of Mint)
             subprocess.run(["/bin/sh", "-c", 'nohup "$@" >/dev/null 2>&1 &', "sh", *BRIDGE], stdin=subprocess.DEVNULL,
                            start_new_session=True, timeout=10)
@@ -696,6 +697,22 @@ def _pids() -> list[int]:
     """This process, and Mint Ear (the launcher) when it started us: the new app opens after both are gone."""
     from mint.app import ear
     return [os.getpid()] + ([os.getppid()] if ear.managed() and os.getppid() > 1 else [])
+
+
+def _others(app: Path) -> tuple[list[int], list[int]]:
+    """When this process isn't part of the Mint that runs (a script that installs the update): (that Mint's launcher, all
+    its processes), else ([], []). Left running, the old Mint went on for as long as nobody restarted it (28 Dec)."""
+    try:
+        table = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,uid=,comm="], capture_output=True, text=True, timeout=10).stdout
+        split = (line.split(None, 3) for line in table.splitlines())
+        rows = [(int(row[0]), int(row[1]), row[3]) for row in split if len(row) == 4 and int(row[2]) == os.getuid()]    # (not another user's)
+    except Exception as error:                    # (the new app is in place by now: it still has to restart)
+        log.warning("update: running apps not listed: %s", error)
+        return [], []
+    ours = {pid: parent for pid, parent, comm in rows if comm == f"{app}/Contents/MacOS/Mint"}
+    launchers = [pid for pid, parent in ours.items() if parent not in ours]              # (its helper that listens is the same program)
+    family = launchers + [pid for pid, parent, _comm in rows if parent in launchers]
+    return ([], []) if {os.getpid(), os.getppid()} & set(family) else (launchers, family)
 
 
 def install_now(relaunch: bool = True, quit_after: float = 6.0) -> str:
@@ -753,8 +770,12 @@ def _install_now(relaunch: bool, quit_after: float) -> str:
     _set("installed", f"Hey Mint {offer['version']} is installed; restarting.")
     log.info("update: %s -> %s installed at %s", before, offer["version"], app)
     if relaunch:
-        _bridge_awake()
-        _relaunch(app, _pids())
+        launchers, others = _others(app)
+        _bridge_awake(bool(launchers))
+        _relaunch(app, _pids() + others)
+        for launcher in launchers:
+            with contextlib.suppress(OSError):
+                os.kill(launcher, signal.SIGTERM)     # (it stops what it started, as for `make dev-install`)
         _quit(quit_after)
     return f"Updating to Hey Mint {offer['version']}. I'll be back in a few seconds."
 

@@ -353,6 +353,8 @@ microphone -> end of speech (voice/turns) -> words (voice/local_speech) -> one a
 - **One short form instead of 160 tools.** A model this small says "I've opened it" and opens nothing. So it fills in one
   JSON form with one of 16 actions (the engine lets it answer nothing else), and `local_actions` does the rest in code:
   numbers, times and addresses are read from the user's own words, and the goal of a job is always what they said.
+  Mint's own version is not among them: `_own_update` sends such a request to the updater, and an answer that claims to be the newest
+  is replaced by a look (`pending_work.says_newest`). As a 17th action it made the 2B model take "is Chrome up to date" for it.
 - **Said to Mint, or in the room?** (`LocalLive._for_mint`, `listening.heard_here`) Decided before anything else is done
   with a follow-up, so that talk in the room neither ends the answer being given nor gets one. Only words
   that can't be meant for anybody else skip the model ("open ...", Mint's name, the answer to its question); for the

@@ -461,3 +461,87 @@ def test_three_requests_in_one_sentence():
                                             ("set a timer for 5 minutes and one more", 5)])
 def test_a_corrected_length_in_words(words, minutes):
     assert [call.args for call in la._new_timers(words)] == [{"minutes": float(minutes)}]
+
+
+# --- Mint's own version: the updater knows, the model doesn't (28 Dec) ----------------------------------------------
+
+@pytest.mark.parametrize("words, action", [
+    ("Update yourself to the newest version now", "install"), ("check for a new version of Mint and install it", "install"),
+    ("are you up to date?", "check"), ("what version are you", "check"), ("Mint, any updates for you?", "check"),
+    ("is a newer Mint out", "check"), ("aktualisiere dich bitte", "install"), ("mets-toi à jour", "install"),
+    ("Hey Mint, aktualisiere dich", "install"), ("Hey Mint, bist du aktuell?", "check"), ("Hey Mint, any updates for you?", "check"),
+    ("¿qué versión tienes?", "check"), ("khud ko update karo", "install"), ("खुद को अपडेट करो", "install"),
+    ("Aktualisiere dich, bitte.", "install"), ("Actualízate, por favor.", "install"), ("Mets-toi à jour, s'il te plaît.", "install"),
+    ("Aggiornati, per favore.", "install"), ("खुद को अपडेट करो।", "install"), ("आपका वर्जन क्या है।", "check"),
+    ("check for updates", "check"), ("is there an update?", "check"), ("Mint, are there any new updates", "check"), ("what's your version", "check"),
+    ("which version do you have?", "check"), ("check for updates and install it", "install"), ("is there an update? install it", "install"),
+    ("bitte aktualisiere dich", "install"), ("por favor actualízate", "install"), ("kripya khud ko update karo", "install")])
+def test_its_own_version_is_looked_up(words, action):
+    call, = la.quick(words)
+    assert (call.tool, call.args) == ("update", {"action": action})
+
+
+@pytest.mark.parametrize("words", [
+    "update my shopping list with milk", "update me on the news", "what version of macOS do I have", "is Chrome up to date",
+    "update all my apps", "is my Mac up to date", "any updates on the match", "get the latest version of Firefox", "what's new",
+    "don't update yourself", "write a note: buy milk and update Mint", "add milk to my list and update Mint",
+    "remind me to call Sam, then update yourself", "open Safari and what version are you", "what's the weather, and is Mint up to date",
+    "do you have any updates for Mint Mobile", "any updates?", "check for updates to my order", "check for updates and add milk to my list",
+    "what's the latest version of Linux Mint"])
+def test_other_updates_are_not_mints_own(words):
+    got = la.quick(words)
+    assert got is None or isinstance(got, str) or got[0].tool != "update"
+
+
+@pytest.mark.parametrize("say, looks", [
+    ("I am already the newest version.", True), ("I have updated myself.", True), ("Je suis à jour.", True), ("Ja, ich bin aktuell.", True),
+    ("The latest version of Mint is 1.2.0.", True), ("Chrome is up to date.", False), ("I'm fine, thanks!", False),
+    ("I'm up to date, Boss!", True), ("I am already on the latest version, 1.15.", True), ("I'm running the latest version 1.15.", True),
+    ("I'm sure Chrome is the latest version.", False), ("I am not sure Safari is up to date.", False), ("I'm happy your phone is up to date.", False),
+    ("The latest version of Mint Mobile costs $15.", False), ("In French you say: je suis à jour.", False), ("I'm not up to date.", False),
+    ("I'm up to date on your emails.", False), ("I have updated your list.", False), ("The latest version of macOS is 27.", False)])
+def test_a_model_that_says_mint_is_the_newest_is_not_believed(say, looks):
+    got = la.steps({"do": "answer", "say": say}, "so you have the newest version, right")
+    assert (got[0].tool, got[0].args) == ("update", {"action": "check"}) if looks else got == say
+
+
+@pytest.mark.parametrize("words, say", [
+    ("How do you say 'I'm up to date' in French?", "Je suis à jour."), ("translate i am up to date into German", "Ich bin aktuell."),
+    ("how do I reply that I have the newest version of my app", "I'm on the latest version."),
+    ("what should I text my boss, I finished all my emails", "Text him: I am all up to date."), ("how are you with the news today", "I'm up to date."),
+    ("what's the latest version of Linux Mint", "The latest version of Mint is 22.1."), ("any updates on the match", "No new updates, it's still 1-1."),
+    ("any updates?", "No updates yet, the job is still running."), ("any updates?", "No updates so far; Sam hasn't replied."),
+    ("do you have any updates", "Still downloading your video, no new updates."), ("any updates?", "No new updates. The job is still running."),
+    ("any updates?", "No updates from Sam."), ("any updates?", "There are no updates on your order."), ("any updates?", "I haven't checked yet."),
+    *(("any updates?", say) for say in (
+        "Not yet, it's still running.", "No, not yet.", "No updates yet, it's still running.", "Nothing yet, I'm still on it.", "No, still running, Boss.",
+        "No, you have nothing on today.", "Nothing new, you're all set for today.", "I have not checked yet.", "The latest is that it's still running.",
+        'No, "Build the deck" is still running.', "No, it isn't done yet.", "Still no updates, it's still running.", "It's running the latest report.", "Nothing new.", "Not right now.")),
+    ("what does the update window show", 'It shows "Mint is up to date".')])
+def test_words_wanted_for_something_else_stay(words, say):
+    assert la.steps({"do": "answer", "say": say}, words) == say
+
+
+@pytest.mark.parametrize("words, say", [
+    *(("any updates?", say) for say in (
+        "I'm on the latest version.", "I am up to date.", "You're on the latest version.", "No, I'm already on the newest version.",
+        "Hey Mint is up to date.", "Nope, I'm up to date!", "No updates. You're up to date.", "No new updates, I'm on the latest version.",
+        "No updates are available.", "There aren't any new updates.", "No, there isn't a new update.", "No updates.", "No updates found.", "I don't see any updates.", "I haven't found any updates.", "You're on the latest.", "You have the latest, Boss.", "Currently running the latest version.",
+        "Still no updates.", "There are still no updates.", "There's nothing newer.", "No updates yet.", "No new versions.", "There are no updates available for Hey Mint.",
+        "No, there are no updates. Everything is fine.", "No updates are available at this moment.", "I checked and there are no updates.",
+        "No, there's no newer version.", "No updates, Boss. You're all set.")),
+    ("any updates?", "Everything is up to date."), ("any new updates", "No, there are no updates available."),
+                                        ("get the latest version", "You are on the latest version."), ("so what version are you now, tell me", "I'm up to date.")])
+def test_no_updates_without_a_look_is_not_believed(words, say):
+    got, = la.steps({"do": "answer", "say": say}, words)
+    assert (got.tool, got.args) == ("update", {"action": "check"})
+
+
+def test_only_what_the_updater_says_is_told():
+    call, = la.quick("update yourself")
+    assert call.tell('Downloading Hey Mint 9.9.9; it installs itself as soon as Mint is idle. Tell the user in one short line - e.g. "x".') \
+        == "Downloading Hey Mint 9.9.9; it installs itself as soon as Mint is idle."
+    assert call.tell("Couldn't check for updates: <urlopen error [Errno 8] nodename>") == "I couldn't check for updates. Is this Mac online?"
+    assert call.tell("Couldn't check for updates: <urlopen error> I'll keep trying; it installs itself once it's downloaded and Mint is idle.") \
+        == "I couldn't check for updates. Is this Mac online? I'll keep trying, and install it when I can."
+    assert call.tell("Hey Mint 9.9.9 is the newest version.") == "Hey Mint 9.9.9 is the newest version."

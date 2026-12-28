@@ -231,6 +231,19 @@ def test_what_they_type_is_theirs_whatever_it_begins_with(parts):
     _run(work)
 
 
+def test_an_update_check_that_failed_is_not_put_in_words_by_the_model(parts):
+    async def work():
+        async with ll.LocalLive() as s:
+            await s.send_realtime_input(text="are you up to date?")
+            tools, words, _, _ = await _turn(s, {"update": "Couldn't check for updates: <urlopen error [Errno 8] no name>"})
+            assert tools == [("update", {"action": "check"})] and not parts.asked
+            assert words == "I couldn't check for updates. Is this Mac online?"
+            parts.answers = [{"say": "The update took too long."}]
+            await s.send_realtime_input(text="update yourself")
+            assert (await _turn(s, {"update": "FAILED: it took too long."}))[1] == "The update took too long."
+    _run(work)
+
+
 def test_a_call_begins_once_and_how_it_went_is_told(parts):
     from mint.app import meet_call
 
