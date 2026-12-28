@@ -77,26 +77,33 @@ def generate(contents, models: list[str] | None = None, json_mode: bool = False,
                     budget = max(2.0, float(budget) - (time.monotonic() - started))
         except Exception as error:
             log.info("generate %s on Claude: %s; Gemini instead", kind or "", str(error)[:160])
-    return gemini(contents, models, json_mode, config_extra, budget, hurry=bool(kind) and kind.startswith(HURRY))
+    before = getattr(_local, "kind", "")
+    _local.kind = kind or before
+    try:
+        return gemini(contents, models, json_mode, config_extra, budget, hurry=bool(kind) and kind.startswith(HURRY))
+    finally:
+        _local.kind = before
 
 
 _local = threading.local()
 
 
 @contextlib.contextmanager
-def _gemini_only():
+def _gemini_only(kind: str = ""):
     """Inside: generate() goes straight to Gemini (think()'s backup after Claude already failed - never twice)."""
-    _local.gemini_only = True
+    _local.gemini_only, _local.kind = True, kind
     try:
         yield
     finally:
-        _local.gemini_only = False
+        _local.gemini_only, _local.kind = False, ""
 
 
 def gemini(contents, models: list[str] | None = None, json_mode: bool = False,
            config_extra: dict | None = None, budget: float | None = None, hurry: bool = False) -> tuple[str, str]:
     """Gemini only: the first model in `models` that answers -> (text, model). Gives up (RuntimeError) once
     `budget` seconds (BUDGET) are spent; each request is capped at CALL_TIMEOUT and at what is left of the budget."""
+    if runs_here():
+        return here(contents, json_mode, config_extra), "on this Mac"
     from google.genai import types
     models = models or LITE
     last = None
@@ -147,6 +154,48 @@ def gemini(contents, models: list[str] | None = None, json_mode: bool = False,
                 break
             time.sleep(3)
     raise RuntimeError(f"no Gemini model answered: {str(last)[:160]}")
+
+
+def runs_here() -> bool:
+    """Mint runs without Gemini (local_live.py): plain requests go to the model on this Mac too."""
+    try:
+        from mint.app import local_live
+        return local_live.chosen()
+    except Exception:
+        return False
+
+
+def has_plan(kind: str = "operator review") -> bool:
+    """Does one of the user's own plans (Claude, ChatGPT, Google AI Pro) think for Mint now?"""
+    return claude_thinks(kind) or chatgpt_thinks(kind) or google_thinks(kind)
+
+
+# What the user sits and waits for: worth loading the model on a Mac with little memory.
+WAITED = ("meeting_ask", "rewrite", "history recall")
+HERE_LONGEST = 9000      # characters the model on this Mac reads in one request (its context is 4096 tokens)
+
+
+def here(contents, json_mode: bool = False, config_extra: dict | None = None) -> str:
+    """gemini(), on this Mac: text and at most one picture. RuntimeError for what it can't do (sound, video, a long
+    document), and for work nobody waits for on a Mac with little memory: the model is not loaded just for that."""
+    from mint.core import local_brain
+    words, picture = [], None
+    for part in contents if isinstance(contents, (list, tuple)) else [contents]:
+        inline = getattr(part, "inline_data", None)
+        data = bytes(part) if isinstance(part, (bytes, bytearray)) else getattr(inline, "data", None)
+        kind = str(getattr(inline, "mime_type", "") or "")
+        if data is not None:
+            if picture is not None or kind.startswith(("audio", "video", "application")):
+                raise RuntimeError("the model on this Mac can't read that")
+            picture = data
+        else:
+            words.append(part if isinstance(part, str) else str(getattr(part, "text", "") or ""))
+    text = "\n\n".join(w for w in words if w)
+    if config_extra or len(text) > HERE_LONGEST:
+        raise RuntimeError("that is too much for the model on this Mac")
+    if getattr(_local, "kind", "") not in WAITED and not local_brain.may_think():
+        raise RuntimeError("the Mac's memory is kept for your apps")
+    return local_brain.ask("", text + (JSON_NOTE if json_mode else ""), picture=picture, most=max(900, min(1800, len(text) // 3)))
 
 
 SLOW_FIRST = 20.0      # s: the first try at a text / picture answer (Lite answers in 1-5 s when the key is healthy)
@@ -446,7 +495,7 @@ def think(prompt: str, models: list[str] | None = None, *, json: bool = False, s
     contents = f"{system}\n\n{prompt}" if system else prompt
     if json:
         try:
-            with _gemini_only():
+            with _gemini_only(kind):
                 text, model = generate(contents, models, json_mode=True, budget=budget)
         except Exception as error:
             if errors:
@@ -454,6 +503,6 @@ def think(prompt: str, models: list[str] | None = None, *, json: bool = False, s
             log.info("think %s: %s", kind or "", str(error)[:160])
             return done(None, "")
         return done(_json_rescue(text), model)
-    with _gemini_only():
+    with _gemini_only(kind):
         text, model = generate(contents, models, budget=budget)
     return done(text, model)

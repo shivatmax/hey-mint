@@ -131,6 +131,9 @@ review before redistributing a build:
 | PyObjC, NumPy, Pillow, mss, onnxruntime, PyAudio, kaldi-native-fbank | Runtime libraries | `requirements.txt` |
 | transcribe.cpp / `transcribe-cpp` (MIT, by the Handy authors, built on ggml) | Speech to text on this Mac | `requirements.txt` |
 | Speech models from Handy's catalog (huggingface.co/handy-computer): NVIDIA Parakeet (CC-BY-4.0), NVIDIA Nemotron and Sortformer (NVIDIA Open Model License), Qwen3-ASR and Whisper (Apache-2.0), Silero VAD (MIT) | Optional local transcription; downloaded only when you choose one in Settings ▸ Dictation | Hugging Face, at the pinned revision |
+| llama.cpp (MIT, by the ggml authors) | Runs the brain when Mint works without Gemini; downloaded only when you choose that | github.com/ggml-org/llama.cpp releases, at a pinned build |
+| Qwen 3.5 2B and 4B (Apache-2.0, by the Qwen team, Alibaba Cloud), in GGUF form | The optional brain on this Mac; downloaded only when you choose one | Hugging Face, at the pinned revision |
+| Supertonic 3 (OpenRAIL-M, by Supertone) | Optional natural voices on this Mac; downloaded only when you choose them. Its licence has use restrictions and asks that generated speech is disclosed as such | Hugging Face, at the pinned revision |
 | yt-dlp (Unlicense) | Fetching web videos and their captions for `watch_video` | `requirements.txt` |
 | openpyxl (MIT) | Writing .xlsx files for `make_spreadsheet` | `requirements.txt` |
 | parakeet-mlx (Apache-2.0), optional | On-device transcription for `watch_video`, when installed | `pip install parakeet-mlx` |

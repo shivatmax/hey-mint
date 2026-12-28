@@ -62,6 +62,8 @@ macOS asks for **Microphone** first. Grant **Accessibility** from the menu bar i
 **Calendars**, **Reminders** and **Files and Folders** are asked for the first time
 a tool needs them.
 
+No key? On the **Connect** page press **Run on this Mac** instead: see [Without a Gemini key](#without-a-gemini-key-mint-on-this-mac).
+
 Keys live in `.env` (mode 600): `GEMINI_API_KEY`, `TYPESAFE_API_KEY` (Jev), and
 optionally `OPENAI_API_KEY` / `OPENROUTER_API_KEY` (sub-agents) and `EXA_API_KEY`
 / `TAVILY_API_KEY` (better web search; without them DuckDuckGo is used, free).
@@ -1585,6 +1587,52 @@ from Ollama on this Mac.
   at least 8,000 tokens (its context length setting).
 - A change applies from the next request; one already under way keeps its model (a paused one moves to yours).
 
+### Without a Gemini key: Mint on this Mac
+
+**Settings ▸ AI models & agents ▸ Without Gemini**, or **Run on this Mac** in the welcome window. Mint then listens, thinks
+and speaks with open models on your own Mac. It needs Apple silicon and one download: the brain, and a speech model if
+Mint Dictation has none yet.
+
+| Part | Choices |
+|---|---|
+| Brain | **Qwen 3.5 (2B)**: 1.9 GB to download, about 1.6 GB of memory while it thinks, for any Mac. **Qwen 3.5 (4B)**: 3.4 GB, about 3.4 GB of memory, for Macs with 16 GB or more; it also works inside apps |
+| For websites | **MolmoWeb 2 (2B)**: 1.9 GB to download, about 2.6 GB of memory while it works, for any Mac. **MolmoWeb 2 (4B)**: 3.4 GB, about 4.3 GB of memory, for Macs with 16 GB or more; gets more right. Not needed for talking, or for opening a site |
+| Voice | **Natural voices** (Supertonic 3): ten voices, 31 languages, 400 MB. **Your Mac's own voice**: nothing to download, and it takes over for the other languages |
+| Ears | The speech models of Mint Dictation (Settings ▸ Dictation): the best English one, or one with 32 languages |
+
+- **Mint runs on** has three settings: *Gemini, or this Mac without a key* (the default), *Gemini*, and *This Mac*.
+- **What it does:** opens apps, sites and files, answers questions, searches the web, tells the weather, reads and adds
+  to your calendar, sets timers, reminders and notes, plays music, changes volume, dark mode and other switches, and
+  answers questions about what is on your screen.
+- **Work on websites** ("book the early yoga on Friday", "set the thermostat to 21 degrees") needs one of the MolmoWeb 2
+  models and *Use apps by itself* (Qwen 3.5 (4B) can do it alone, but gets less right). It looks at the page like you do and says where to click, about 5 seconds a step.
+  In our test of twelve new jobs of 2 to 11 steps the 4B model got ten right, the 2B model two: use the small one for
+  short jobs of a few clicks, and have a look at the result. Before it sends, pays or deletes something Mint asks you. It never types a password.
+- **Work inside apps** ("reply to Sam: yes, I got it") needs Qwen 3.5 (4B) and *Use apps by
+  itself*. Mint reads the window as text and the model picks the next button from a list, about 2 to 3 seconds a step.
+  This is early: one or two things in one app mostly work, but in our tests only about half of the longer, new jobs came
+  out right. So have a look at the result, and use Gemini or your own plan for long ones. Without that model Mint says
+  that it needs it, and does nothing. What a note already says stays: "add milk to my note" goes under it. Before Mint
+  replaces something half written, it asks.
+- **Speak again before it has answered:** "no, at six" corrects your request, "never mind" drops it, and a second request
+  is done after the first. A pause in the middle of a sentence is fine.
+- **What goes online:** only what needs the web, such as a search, the weather or the site you open. Your voice, your
+  screen and your words to Mint do not. With *Mint runs on: This Mac*, Gemini and TypeSafe get nothing, even when a key is still saved.
+  The exceptions are yours to make: a Claude, ChatGPT or Google AI plan you connected and picked for thinking gets what it
+  works on, a screen model of your own (*Your own models*) gets the pictures of the windows it works in, and agents you
+  start get what you give them, on the models you chose for them.
+- **Dictation too:** the speech model that Mint hears with is the one Mint Dictation uses, so with *Automatic* dictation
+  then runs on your Mac as well.
+- **Memory:** on a Mac with 8 GB nothing is loaded until you talk to Mint or ask it for something (with 16 GB or more,
+  small background work may load the brain too, while memory is free). The brain is let go 45 seconds after the last question (5 minutes
+  on a Mac with 16 GB or more), and at once when macOS says memory is short; if it stays short, the hearing and the voice
+  follow after half a minute of quiet. While memory is very short Mint says so instead of slowing your other apps down. Below 16 GB there is never more
+  than one brain loaded, whatever Mint does in the background: the next one waits until the first is gone.
+- **Meeting notes:** the small model can't write notes of a whole call. Calls are recorded when your Claude, ChatGPT or
+  Google AI plan is connected; otherwise Mint says before the call that it can't.
+- **What Gemini does better:** long jobs over several apps, research with sub-agents, long documents and video. Your own Claude, ChatGPT or Google AI plan still does the thinking for those when it is connected.
+- **Sharing a recording of a natural voice?** Its licence (OpenRAIL-M) asks you to say that the voice is made by a computer.
+
 ### Two Gemini keys
 
 Add **Key 2** under Gemini and each key covers for the other. By default the voice runs on key 1
@@ -1748,7 +1796,8 @@ and if anything hangs Mint exits anyway after 15 seconds.
   so it needs the internet once. If that file is ever missing while the lock is on (a new Mac), Mint fetches it
   and ignores live speech until it has it; hold to talk still works.
 - **Talking to someone else?** Jev classifies follow-ups as said to Mint or to
-  someone in the room; the second kind is ignored.
+  someone in the room; the second kind is ignored. When Mint runs on this Mac, the small model here decides. It
+  sometimes takes a remark for a request: say "stop", or shorten *Keep listening after a reply* in Settings.
 - **English and Hindi** (Hinglish included); names from `custom.json` are given to
   the transcriber as vocabulary, and corrections ("no, I said on-call") are
   remembered.

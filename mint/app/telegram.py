@@ -2893,14 +2893,18 @@ def to_pcm(audio: bytes, suffix: str = ".oga") -> bytes:
 
 def transcribe(audio: bytes, suffix: str = ".oga") -> str:
     """Word for word, through the same fast Gemini models dictation hears with. '' when nothing was said."""
-    from google.genai import types
-
     from mint.core import llm, prefs
     from mint.voice import dictation
     pcm = to_pcm(audio, suffix)
     if not dictation._spoken(pcm):
         return ""
     words = [w.strip() for w in str(prefs.get("dictation_words") or "").split(",") if w.strip()]
+    if llm.runs_here():                                  # Mint runs without Gemini: the speech model on this Mac
+        from mint.voice import local_speech
+        if not local_speech.ready():
+            raise RuntimeError("the speech model for this Mac isn't downloaded (Settings, AI models & agents, Without Gemini)")
+        return str(local_speech.transcribe(pcm, vocabulary=words[:60]).get("text") or "").strip()
+    from google.genai import types
     hint = f" Words they use, spelled exactly: {', '.join(words[:60])}." if words else ""
     heard, _ = llm.generate([types.Part.from_bytes(data=dictation._wav(pcm), mime_type="audio/wav"),
                              "This is a voice message to a computer assistant. Transcribe it word for word. "

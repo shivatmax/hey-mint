@@ -7,6 +7,8 @@ import threading
 import time
 import types
 
+import pytest
+
 from mint.app import session
 from mint.voice import listening
 
@@ -106,3 +108,31 @@ def test_a_long_hold_that_recorded_nothing_at_all_says_the_microphone_did_not_st
         asyncio.run(m.hold_to_talk(False))
         assert ("microphone did not start" in " ".join(m.printed)) is told
         assert bool(lines) is told
+
+
+@pytest.mark.parametrize("answering, since, stays", [(True, 20, True), (True, 200, False), (False, 20, False)])
+def test_mint_stays_awake_while_the_model_on_this_mac_thinks(answering, since, stays):
+    """It may think longer than the window is open; one that hangs doesn't keep Mint awake for ever."""
+    m = _mint()
+    slept = []
+    m.go_to_sleep = slept.append
+    m.session = types.SimpleNamespace(local=True, answering=lambda: answering)
+    m._held_clip, m._ptt, m._busy = None, False, False
+    m._voice_turn = m._turn_open = False
+    m.audio = types.SimpleNamespace(muted=False, playing=False)
+    m.audio_in = types.SimpleNamespace(empty=lambda: True)
+    m.asleep, m.paused, m.hands_free, m.task = False, False, True, None
+    m._held, m._answer_task, m._last_voice = [], None, 0.0
+    m._server_at = m._tools_at = time.monotonic() - since
+    m._window = listening.Window(follow_up=1.0)
+    m._window.woke(time.monotonic() - 60)
+    looks = []
+
+    async def nap():
+        looks.append(1)
+        if len(looks) > 2:
+            raise asyncio.CancelledError
+    m._idle_nap = nap
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(m._idle_loop(0.0))
+    assert (slept == []) is stays

@@ -45,6 +45,8 @@ def has_key() -> bool:
     """A Gemini key is set. The file is read too: a key added (or removed) in Settings while Mint Lite runs is in the file only,
     Lite's own environment is from when it started. The notes worker it starts reads the file."""
     from mint.core import config, gemini_keys
+    if gemini_keys.off():
+        return False                     # "Mint runs on": This Mac. The key is there and is not used
     here = dict(gemini_keys.keys())
     there = _file_keys()
     if there:
@@ -167,7 +169,23 @@ def missing(fresh: bool = False, ask: bool = False) -> str:
     return kind
 
 
+def _kept_off() -> bool:
+    """There is a key, and the user chose to run Mint without it: saying "add a key" would be wrong."""
+    from mint.core import gemini_keys
+    return bool(gemini_keys.keys()) and gemini_keys.off()
+
+
+OFF = "Mint runs on this Mac without Gemini, and the small model can't write notes of a whole call"
+
+
+_NO_GEMINI = "calls are written down by Gemini, and Mint runs without it. Change Transcribe with"
+
+
 def short(kind: str) -> str:
+    if kind in ("key", "both", "signin", "either") and _kept_off():
+        if has_brain():
+            return "Can't record yet: " + ("get the voice model" if kind == "either" else _NO_GEMINI + f" in {WHERE}") + "."
+        return f"Can't record yet: {OFF}. Connect your AI plan, or let Mint use Gemini."
     what = {"key": "add a free Gemini key", "model": "download the voice model",
             "both": "add a Gemini key and the voice model", "either": "get the voice model or a Gemini key",
             "signin": "sign in to your AI plan or add a Gemini key"}.get(kind)
@@ -189,10 +207,18 @@ def offers_model(kind: str) -> bool:
 
 
 def offers_key(kind: str) -> bool:
-    return kind in ("key", "both", "either", "signin")
+    return kind in ("key", "both", "either", "signin") and not _kept_off()
 
 
 def words(kind: str) -> str:
+    if kind in ("key", "both", "signin", "either") and _kept_off():
+        if has_brain():                                  # (the notes are taken care of: it is about who listens)
+            return (f"Mint runs on this Mac without Gemini. Download the voice model to write calls down here (free, {_size()})."
+                    if kind == "either" else f"Mint runs on this Mac without Gemini, so Gemini can't write calls down. Set {WHERE} ▸ "
+                    "Transcribe with to this Mac, or set Mint runs on back to Gemini.")
+        model = f" It also needs the voice model (free, {_size()})." if kind == "both" else ""
+        return (f"{OFF}. Connect a Claude, ChatGPT or Google AI plan, or set Settings ▸ AI models & agents ▸ Mint runs on "
+                f"back to Gemini.{model}")
     free = "The key is free at aistudio.google.com/apikey."
     if kind == "key":
         extra = (f" Want calls written down on this Mac instead of by Gemini? Download the voice model too ({_size()})."

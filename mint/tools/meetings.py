@@ -1849,14 +1849,14 @@ def local_transcriber() -> bool:
     from mint.core import prefs
     from mint.voice import local_speech, speech_text
     choice = str(prefs.get("meeting_transcriber") or "auto")
-    if choice == "local":
+    if _local_only():
         return True                     # chosen: the call audio never goes to Gemini
     return choice == "auto" and local_speech.ready() and local_speech.speaks(prefs.get("speech_language"))
 
 
 def _local_only() -> bool:
-    from mint.core import prefs
-    return str(prefs.get("meeting_transcriber") or "auto") == "local"
+    from mint.core import gemini_keys, prefs
+    return str(prefs.get("meeting_transcriber") or "auto") == "local" or gemini_keys.off()
 
 
 WINDOW = 20.0          # local meetings: speech is sent in stretches of at most this many seconds, cut at pauses

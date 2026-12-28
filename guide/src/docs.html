@@ -49,6 +49,24 @@ open ~/Applications/Mint.app</pre>
   </details>
 </section>
 
+<section id="without-gemini" data-group="Start">
+  <h2>Without a Gemini key</h2>
+  <p class="lead">Mint can listen, think and speak on your own Mac. No key, no account, no daily limit, and your voice and screen stay here.</p>
+  <ol class="steps">
+    <li>In the welcome window, on the <b>Connect</b> page, press <b>Run on this Mac</b>. Later: Settings ▸ AI models &amp; agents ▸ <b>Without Gemini</b> ▸ <b>Download</b>.</li>
+    <li>Wait for one download, about 2.7 GB. Then say “Hey Mint”.</li>
+  </ol>
+  <ul class="say"><li><q>open Notes</q></li><li><q>what's on my calendar tomorrow?</q></li><li><q>remind me to call Alex at five</q></li><li><q>what does this error mean?</q></li></ul>
+  <div class="table"><table><tr><th>Part</th><th>What you can choose</th></tr>
+    <tr><td>Brain</td><td><b>Qwen 3.5 (2B)</b>, light, for any Mac with Apple silicon. <b>Qwen 3.5 (4B)</b>, for Macs with 16 GB or more, also does short jobs inside your apps (early: check the result)</td></tr>
+    <tr><td>For websites</td><td><b>MolmoWeb 2</b> looks at the page and clicks and types for you: <b>2B</b> for any Mac, <b>4B</b> for 16 GB or more, which gets more right. It asks before it sends, pays or deletes</td></tr>
+    <tr><td>Voice</td><td>Ten natural voices in 31 languages, or your Mac's own voice</td></tr>
+    <tr><td>Ears</td><td>The speech models of Mint Dictation</td></tr></table></div>
+  <p><strong>Light on your Mac.</strong> On a Mac with 8 GB nothing is loaded until you talk to Mint. It is let go soon after, and at once when your other apps need the memory.</p>
+  <p><strong>What still goes online:</strong> a web search, the weather, a site you open. A Claude, ChatGPT or Google AI plan gets what it works on, if you connected one and picked it for thinking. A screen model of your own gets the windows it works in, and your agents get what you give them. Nothing else.</p>
+  <p class="note"><strong>What Gemini does better:</strong> long jobs over several apps, research, long documents and videos. You can switch any time with <em>Mint runs on</em>, on the same page.</p>
+</section>
+
 <section id="talking" data-group="Start">
   <h2>Talking to Hey Mint</h2>
   <p class="lead">Say “Hey Mint”, then ask. Your words and Mint's reply appear as captions beside the orb. Right after it answers you can follow up without the wake word for a few seconds; then it goes back to waiting for “Hey Mint”.</p>
@@ -1021,7 +1039,8 @@ open ~/Applications/Mint.app</pre>
   <h3 id="settings-models">AI models &amp; agents, top to bottom</h3>
   {{shot settings-models 560 | Settings ▸ AI models &amp; agents: a summary on top (what thinks, who codes), one slim row per key, then Backups. (Demo keys.)}}
   <ol class="steps">
-    <li><b>API keys:</b> one slim row for each key that is set (Gemini, OpenAI, Anthropic, OpenRouter, Groq, xAI, TypeSafe, Ollama and your own endpoints), showing only its last four characters. <em>Add or remove keys</em> opens a sheet with every key, with Change, Remove and Test. Gemini is required: Mint's voice runs on it.</li>
+    <li><b>API keys:</b> one slim row for each key that is set (Gemini, OpenAI, Anthropic, OpenRouter, Groq, xAI, TypeSafe, Ollama and your own endpoints), showing only its last four characters. <em>Add or remove keys</em> opens a sheet with every key, with Change, Remove and Test. Mint's voice runs on Gemini, unless it <a href="#without-gemini">runs on this Mac</a>.</li>
+    <li><b>Without Gemini:</b> where Mint runs, one button for the download, the brain and the voice. See <a href="#without-gemini">Without a Gemini key</a>.</li>
     <li><b>Backups:</b> what Mint tries when a model can't answer (rate-limited, out of credit or down), in order, with Gemini as the last resort. With several Gemini keys you also choose whether the voice stays on key 1.</li>
     <li><b>Subscriptions:</b> Claude, ChatGPT and Google AI Pro, each with <em>Connect</em> or <em>Disconnect</em> and a <em>Details</em> sheet. See <a href="#think-with-claude">Thinking</a>.</li>
     <li><b>Mint thinks with:</b> Gemini, or one of those plans.</li>

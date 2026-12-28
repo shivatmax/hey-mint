@@ -87,9 +87,25 @@ def _benched(env: str, model: str) -> float:
     return until if until > now else 0.0
 
 
+class Off(RuntimeError):
+    """There may be a key, but the user chose that Mint runs on this Mac."""
+
+
+def off() -> bool:
+    """Did the user choose to run Mint without Gemini ("Mint runs on": This Mac)? Then nothing goes to Google, key or
+    no key: every call below asks this first."""
+    from mint.core import prefs
+    if prefs.get("runs_on") != "mac":
+        return False
+    from mint.app import local_live
+    return local_live.chosen()
+
+
 def pick(use: str = "llm", model: str = "*") -> tuple[str, str]:
     """(env, key) to use now: the preferred key for `use` unless it is set aside; else the one free
-    soonest. Raises KeyError when no key is set."""
+    soonest. Raises KeyError when no key is set, Off when Mint runs on this Mac."""
+    if off():
+        raise Off("Mint runs on this Mac, so Gemini isn't used. Change that in Settings, AI models & agents, Mint runs on.")
     order = _order(use)
     if not order:
         raise KeyError("GEMINI_API_KEY")

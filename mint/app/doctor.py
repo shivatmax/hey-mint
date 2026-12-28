@@ -114,6 +114,8 @@ def _verify(key: str, timeout: float = NET_TIMEOUT) -> tuple[str, str]:
 def check_key():
     from mint.core import gemini_keys
     have = gemini_keys.keys()
+    if gemini_keys.off() or (not have and not _resting() and _on_this_mac()):         # (then not even this check asks Google)
+        return OK, "not needed, Mint runs on this Mac" + ("; the saved one is not used" if have else ""), ""
     if not have and _resting():
         return WARN, "not set (only meeting notes, and dictation without its own model, need it)", "Settings ▸ AI models & agents"
     if not have:
@@ -140,8 +142,20 @@ def check_key():
 
 # --- voice models ----------------------------------------------------------------------------------------
 
+def _on_this_mac() -> bool:
+    from mint.app import local_live
+    return local_live.chosen()
+
+
 def check_models():
     from mint.voice import live_models
+    if _on_this_mac():
+        from mint.app import local_live
+        from mint.core import local_brain
+        if missing := local_live.missing():
+            names = {"brain": "the brain", "ears": "the speech model"}
+            return BAD, f"{' and '.join(names[part] for part in missing)} not downloaded", "Settings ▸ AI models & agents ▸ Without Gemini"
+        return OK, f"on this Mac: {(local_brain.entry(local_brain.selected()) or {}).get('name', '')}", ""
     models = [m for m in live_models.pool() if not str(m).startswith("_")]
     if not models:
         return BAD, "no voice models in the pool", "clear voice_models in Settings ▸ the settings file"

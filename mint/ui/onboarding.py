@@ -627,6 +627,7 @@ class Onboarding:
         self.window = None
         self.page = 0
         self.view = None                 # the current page's view
+        self.local_words, self._local_at = None, 0.0      # the "run on this Mac" card, when it was last told of a download
         self.orbs: list = []             # (Orb, host view)
         self.fields: dict = {}
         self.boxes: dict = {}
@@ -771,7 +772,7 @@ class Onboarding:
             for segment in self.segments:
                 segment.setOpacity_(0.0)
         label = {"permissions": "Continue", "tour": "Done" if self.tour_only else "Finish tour"}.get(name, "Continue")
-        if name == "connect" and not self._has_key():
+        if name == "connect" and not self._has_brain():
             label = "Skip for now"
         if name == "jev" and not os.environ.get(JEV_ENV):
             label = "Skip"
@@ -1166,7 +1167,11 @@ class Onboarding:
         items.append(self.key_status)
         if self._has_key():
             self._key_said("ok", "Connected. Your Gemini key is set.")
-        # Beside it: what to know, briefly.
+        # Beside it: the way without a key, or what to know, briefly.
+        from mint.core import local_brain
+        if local_brain.supported() and (not self._has_key() or prefs.get("runs_on") == "mac"):
+            items.append((self._local_card(page), 0.18, 0.94))
+            return items
         card = self._card(page, 620, 196, 280, 300, radius=22)
         self._tile(card, "lock.fill", (0.22, 0.49, 1.0), 24, 24, size=38)
         self._label(card, "Good to know", 24, 76, 232, size=15, weight=AppKit.NSFontWeightSemibold)
@@ -1184,6 +1189,72 @@ class Onboarding:
             ny += used + 14
         items.append((card, 0.18, 0.94))
         return items
+
+    def _local_card(self, page):
+        """No key: Mint runs on this Mac instead, with one button."""
+        card = self._card(page, 620, 196, 280, 330, radius=22)
+        self._tile(card, "laptopcomputer", (0.2, 0.72, 0.6), 24, 24, size=38)
+        self._label(card, "No key? Run on this Mac", 24, 76, 232, size=15, weight=AppKit.NSFontWeightSemibold)
+        self._label(card, "Free and private: I listen, think and speak right here. I open apps and sites, answer, and set "
+                          "timers and reminders.", 24, 102, 232, size=13, rgb=DIM, lines=4, h=72)
+        self._label(card, "With Gemini I know more, and do longer jobs.", 24, 178, 232, size=13, rgb=DIM, lines=2, h=36)
+        self.local_words = self._label(card, "", 24, 224, 232, size=12, rgb=DIM, lines=2, h=32)
+        self.local_button = self._pill(card, "", 24, 268, 232, 42, self._run_here, primary=False, size=14)
+        self._local_paint()
+        return card
+
+    def _run_here(self) -> None:
+        """The card's one button: use this Mac and fetch what that needs, or stop fetching."""
+        from mint.app import local_live
+        if local_live.setup()["state"] in ("downloading", "verifying"):
+            threading.Thread(target=self._local_do, args=(local_live.cancel, ""), name="onboarding-local", daemon=True).start()
+        elif local_live.ready() and prefs.get("runs_on") == "mac":
+            if self._has_key():               # "Use Gemini": back to the key that is here
+                threading.Thread(target=self._local_do, args=(lambda: None, ""), name="onboarding-local", daemon=True).start()
+        else:
+            threading.Thread(target=self._local_do, args=(lambda: local_live.get(self._local_told), "mac"),
+                             name="onboarding-local", daemon=True).start()
+
+    def _local_do(self, work, runs_on: str) -> None:
+        try:
+            prefs.set("runs_on", runs_on)
+            work()
+        except Exception:
+            log.exception("onboarding: running on this Mac")
+        AppHelper.callAfter(self._local_moved)
+
+    def _local_told(self) -> None:
+        """A download moved on (its own thread; many times a second)."""
+        from mint.app import local_live
+        if local_live.setup()["state"] in ("downloading", "verifying") and time.monotonic() - self._local_at < 0.5:
+            return
+        self._local_at = time.monotonic()
+        AppHelper.callAfter(self._local_moved)
+
+    def _local_moved(self) -> None:
+        if self.view is None or PAGES[self.page] != "connect" or getattr(self, "local_words", None) is None:
+            return
+        self._local_paint()
+        self._paint_chrome(animated=False)
+
+    def _local_paint(self) -> None:
+        from mint.app import local_live
+        from mint.ui.settings_local import gb
+        setup, chosen = local_live.setup(), prefs.get("runs_on") == "mac"
+        if setup["state"] == "verifying":
+            words, button = "Checking the download…", "Cancel"
+        elif setup["state"] == "downloading":
+            words = f"Downloading… {int(100 * setup['done'] / max(1, setup['total']))}%. You can go on meanwhile."
+            button = "Cancel"
+        elif setup["missing"]:
+            words = f"The download stopped: {setup['error']}" if setup["error"] else f"One download, {gb(setup['total'])}."
+            button = "Try again" if setup["error"] else "Run on this Mac"
+        else:
+            words, button = ("✓  Ready. No key needed.", "Use Gemini" if self._has_key() else "Using this Mac") if chosen else ("Everything it needs is here.", "Run on this Mac")
+        self.local_words.setStringValue_(words)
+        self.local_words.setTextColor_(_ns(OK if words.startswith("✓") else DIM))
+        self.local_button.label.setStringValue_(button)
+        self._center(self.local_button)
 
     # jev: the optional TypeSafe key
 
@@ -1334,6 +1405,13 @@ class Onboarding:
     def _has_key() -> bool:
         return bool(os.environ.get(config.API_KEY_ENV))
 
+    def _has_brain(self) -> bool:
+        """Something to think with: a Gemini key, or this Mac, with its models here or on their way."""
+        from mint.app import local_live
+        if prefs.get("runs_on") == "mac" or not self._has_key():
+            return local_live.chosen() and (local_live.ready() or bool(local_live.setup()["state"]))
+        return True
+
     def _open_studio(self) -> None:
         AppKit.NSWorkspace.sharedWorkspace().openURL_(AppKit.NSURL.URLWithString_(STUDIO))
         self._key_said("info", "AI Studio is open in your browser. Create a key, copy it, then press Paste.")
@@ -1386,6 +1464,8 @@ class Onboarding:
                     from mint.core import gemini_keys, llm
                     gemini_keys._bench.clear()
                     llm._client_cache = None
+                    if prefs.get("runs_on") == "mac":       # (they first took this Mac, and now connect Gemini)
+                        prefs.set("runs_on", "")
                 except Exception as error:
                     verdict, words = "bad", f"Couldn't save it: {error}"
             AppHelper.callAfter(self._key_checked, verdict, words)
@@ -1396,6 +1476,7 @@ class Onboarding:
             return
         if verdict == "ok":
             self._key_said("ok", "Connected. I can hear and talk now.")
+            self._local_moved()
             for orb, _host in self.orbs:
                 orb.celebrate()
         elif verdict == "offline":
@@ -1913,10 +1994,10 @@ class Onboarding:
 
     def _apps_tries(self, page) -> list:
         words = f"✓  It's on. Try {'saying' if prefs.voice() else 'typing'} one of these to me:"
-        if not self._has_key():
+        if not self._has_brain():
             words = "It's on. Add your Gemini key first (the Connect page), then " + prefs.ask_word() + " one of these:"
         items = [self._label(page, words, 80, 214, W - 160, size=16, weight=AppKit.NSFontWeightSemibold, rgb=OK
-                             if self._has_key() else INK)]
+                             if self._has_brain() else INK)]
         for i, (symbol, say, hint) in enumerate(APP_TRIES):
             card = self._card(page, 80 + i * 278, 256, 264, 190, radius=20)
             self._tile(card, symbol, (BLUE, ORANGE, VIOLET)[i], 20, 20, size=38)
@@ -2454,8 +2535,8 @@ class Onboarding:
     def _still_off(self) -> tuple[list, bool]:
         """What is not ready: [(name, what that means, the page that fixes it)], and whether Mint can't work at all."""
         off, blocked = [], False
-        if not self._has_key():
-            off.append(("Gemini key", "I can't think or speak without it.", "connect"))
+        if not self._has_brain():
+            off.append(("Gemini key", "I can't think or speak without it, or without a download that runs on this Mac.", "connect"))
             blocked = True
         from mint.core import permissions
         for kind, _symbol, _rgb, title, why, required in PERMISSIONS:
@@ -2587,6 +2668,8 @@ class Onboarding:
                 try:
                     from mint.agents import catalog
                     catalog.write_key(config.API_KEY_ENV, typed)
+                    if prefs.get("runs_on") == "mac":
+                        prefs.set("runs_on", "")
                 except Exception:
                     log.exception("saving the Gemini key")
         elif name == "jev" and self.fields.get("jev_key") is not None:

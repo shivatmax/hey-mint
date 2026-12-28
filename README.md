@@ -137,18 +137,19 @@ it is reviewed and merged, everyone can install it. **[Make your first one in fi
 | Music, calendar and files in the notch | ✅ | – | ✅ |
 | Dictation, meeting notes, clipboard | ✅ | – | – |
 | Open source | ✅ | – | ✅ |
-| AI models | Gemini, Claude, ChatGPT, Ollama | OpenAI | – |
-| Price | Free, with your own AI key | ChatGPT Pro or Business Premium | Free |
+| AI models | Gemini, Claude, ChatGPT, Ollama, or models on your Mac | OpenAI | – |
+| Price | Free, with your own AI key or without one | ChatGPT Pro or Business Premium | Free |
 
 <sub>Checked on 22 December 2026 on [OpenAI's page](https://openai.com/index/meet-skydive/) and in
 [Boring Notch's README](https://github.com/TheBoredTeam/boring.notch); “–” means not offered or not mentioned there.
-ChatGPT Pro has Skydive outside the EEA, UK and Switzerland only. Skydive also runs on Windows, and Boring Notch also shows volume and brightness. Hey Mint's voice is always Google's Gemini
-Live; the other models do the thinking, the long jobs and the screen work.</sub>
+ChatGPT Pro has Skydive outside the EEA, UK and Switzerland only. Skydive also runs on Windows, and Boring Notch also shows volume and brightness. Hey Mint's voice is Google's Gemini
+Live, or an open model on your Mac; the other models do the thinking, the long jobs and the screen work.</sub>
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 14.2 or later, and a free
-[Gemini key](https://aistudio.google.com/apikey) (Google's free limits apply).
+You need a Mac with Apple silicon and macOS 14.2 or later. For the brain, take a free
+[Gemini key](https://aistudio.google.com/apikey) (Google's free limits apply), or press *Run on this Mac* for open models
+that need no key and no account.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash
@@ -254,7 +255,8 @@ your own AI key or plan. It is an independent project, not made by or connected 
 <details>
 <summary><b>Is it free?</b></summary>
 <br>
-The app is. The AI runs on your own Gemini key, which has a free tier with Google's limits. Other keys, or a Claude or
+The app is. The AI runs on your own Gemini key, which has a free tier with Google's limits, or on open models on your own
+Mac, with no key and no limits (lighter work; Gemini is better at long jobs). Other keys, or a Claude or
 ChatGPT plan you already pay for, are optional.
 </details>
 

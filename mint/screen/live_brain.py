@@ -153,7 +153,7 @@ def candidates() -> list[tuple[str, str, str]]:
     (unless they all are)."""
     from mint.core import gemini_keys
     from mint.voice import live_models
-    keys = gemini_keys.keys()
+    keys = [] if gemini_keys.off() else gemini_keys.keys()
     try:
         voice = str(live_models.choose()).removeprefix("models/")
     except Exception:

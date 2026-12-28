@@ -252,6 +252,11 @@ def unfinished(text: str, mint_said: str = "") -> bool:
     return not [w for w in words if w not in _FILLERS]          # "okay so", "um", "hey"
 
 
+def only_fillers(text: str) -> bool:
+    """"okay so", "um": no word that says anything (letters of other scripts do)."""
+    return _latin(text) and not [w for w in _words(text) if w not in _FILLERS]
+
+
 def scrap(text: str) -> bool:
     """One stray word that is no command, question or answer ("ma'am", "Friday", "hammering")."""
     words = _words(text)
@@ -384,3 +389,55 @@ def ask_jev(text: str, kind: str, mint_said: str = "", voice: str = "normal", na
     except (TypeError, ValueError):
         return None
     return (None if chosen == "none" else chosen), probability, confidence
+
+
+# --- without Gemini and Jev: the small model on this Mac ----------------------------------------------------------
+
+# Said to a computer and hardly ever to a person: "mute ...", "scroll ...".
+_ONLY_MINT = {"quit", "pause", "resume", "search", "mute", "unmute", "scroll", "click", "translate", "summarize", "summarise",
+              "remind", "schedule", "launch", "minimize", "minimise", "maximize", "rename", "download", "install", "undo", "redo"}
+_ONLY_THERE = re.compile(r"\b(?:reminder|timer|screenshot|calendar|kalender|calendario|calendrier)\b|^\W*go back\W*$", re.I)
+# ... and what is said to Mint more often than not: "open", "set the table", "close the window".
+_MOSTLY_MINT = {"open", "play", "skip", "find", "show", "set", "turn", "switch", "select", "create", "type", "copy", "paste",
+                "increase", "decrease", "raise", "lower"}
+_MAYBE_THERE = re.compile(r"\b(?:window|tab|alarm|volume|battery|browser|folder|file)\b", re.I)
+# "and in Rome", "und morgen?": short, and it goes on from what Mint just said.
+_AND_THERE = re.compile(r"^\W*(?:and|und|et|y|e|aur)\s+(?!(?:he|she|they|we|i|you|your|then|er|sie|wir|ich|du|il|elle|on|je|toi|tu|tum|aap)\b)\S+(?:\s+\S+){0,2}\W*$", re.I)
+_WHOSE = [
+    ("turn it down a bit", "A"), ("I told her we would be there by eight", "B"), ("und morgen?", "A"),
+    ("have you seen my glasses, love", "B"), ("no, the blue one", "A"), ("this week on the show, we go to Peru", "B"),
+    ("Musik kholo", "A"), ("Kinder, essen ist fertig", "B"), ("when does the sun set", "A"),
+    ("he really thinks he can win", "B"), ("pon la radio", "A"), ("bhai tu kal aa raha hai na", "B"),
+    ("the first link", "A"), ("can I put you on hold for a minute", "B"), ("ferme cet onglet", "A"),
+    ("on a mangé chez ma soeur", "B"), ("can you make that shorter", "A"), ("close the door behind you", "B"),
+    ("what's the capital of Peru", "A"), ("did you lock the car", "B"), ("that on Monday at ten", "A"),
+    ("what did your teacher say", "B"), ("I'd like to see last week's files", "A"), ("that's just what he's like", "B")]
+_WHOSE_TEXT = (
+    "Another task, no JSON. The microphone also hears people talking to each other, calls, radio and films. Say who a "
+    "sentence was said to. A: you (open, play, look up, set, answer something, or a reply to what you said). B: another "
+    "person, or it is from a call, radio or film.\n" + "\n".join(f'"{said}" => {who}' for said, who in _WHOSE))
+SURE = 0.5            # how far the model has to lean towards "said to you" (tried on 225 sentences in six languages:
+                      # nine in ten requests kept, eight in ten others dropped),
+LIKELY = -0.5         # ... and when the words are about Mint's reply or sound like work on a Mac
+
+
+def heard_here(text: str, mint_said: str, system: str, name: str = "Mint") -> bool:
+    """Was a follow-up said to Mint? For when it runs without Gemini: words that can't be meant for anybody else, then
+    the small model (about 0.3 s). `system`: the text it already has in mind, so that the request after this one is not
+    slower. Blocking. Raises BrainError when the model can't say and the rules don't know either."""
+    words = _words(text)
+    own = [w for w in words if w not in _FILLERS]
+    if addressed(text, name) or only_fillers(text) or (own and own[0] in _ONLY_MINT) or _AND_THERE.match(text) or \
+            (len(words) <= 8 and _ONLY_THERE.search(text)):
+        return True                               # ("okay so": the rest of it is still to come)
+    if mint_asked(mint_said) and words and (words[0] in _ANSWERS or len(words) <= 3) and len(words) <= 8:
+        return True                               # the answer to Mint's own question
+    from mint.core import local_brain
+    try:
+        leans = local_brain.leaning(system, f'{_WHOSE_TEXT}\n"{text}" =>', "A", "B")
+    except local_brain.BrainError:
+        if quick(text, "follow", mint_said, name) is not None or fallback("follow", text, mint_said) == "act":
+            return True
+        raise
+    likely = mint_asked(mint_said) or echoes(text, mint_said) or (own and own[0] in _MOSTLY_MINT) or _MAYBE_THERE.search(text)
+    return leans >= (LIKELY if likely else SURE)

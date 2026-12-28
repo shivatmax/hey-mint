@@ -128,6 +128,7 @@ _ground_off_until = 0.0      # monotonic: grounding answered 429 (no quota / ent
 GROUND_OFF = 600.0           # seconds to skip grounding after a 429 with no retry-after
 GROUND_TIMEOUT = 3.5         # a grounded answer normally takes 1-3 s; the rest of TIMEOUT is for the fallback
 FALLBACK_BUDGET = 6.0        # seconds for search + page reads + summary
+HERE_BUDGET = 14.0           # ... when a model on this Mac makes the answer
 PAGES = 3
 
 
@@ -148,6 +149,10 @@ def _summarise(question: str, material: str, deadline: float) -> str:
     left = deadline - time.monotonic()
     if left <= 1.0:
         raise TimeoutError("no time left to summarise")
+    if llm.runs_here():
+        from mint.core import local_brain
+        return _clean(local_brain.ask("", SUMMARISE.format(today=_today(), question=question, material=material[:6500]),
+                                      most=160, timeout=max(left, 8.0)))
     from google.genai import types
     reply = _generate(
         deadline, model=llm.LITE[0],
@@ -223,15 +228,17 @@ def web_answer(question: str) -> str:
     question = " ".join(str(question or "").split())[:500]
     if not question:
         return "FAILED: no question."
-    deadline = time.monotonic() + TIMEOUT       # ONE budget for the whole call: grounded, then the fallback
-    if time.monotonic() >= _ground_off_until:
+    from mint.core import llm
+    here = llm.runs_here()                      # (a model on this Mac reads the pages: slower, and no Google grounding)
+    deadline = time.monotonic() + (HERE_BUDGET if here else TIMEOUT)     # ONE budget for the whole call
+    if not here and time.monotonic() >= _ground_off_until:
         try:
             text, sources = _ask(question, time.monotonic() + min(GROUND_TIMEOUT, TIMEOUT))
             return text + (f" (Sources: {', '.join(sources)}.)" if sources else "")
         except Exception as error:
             log.info("web_answer grounded: %s", str(error)[:120])
             _grounding_failed(error)
-    left = min(FALLBACK_BUDGET, deadline - time.monotonic())
+    left = min(HERE_BUDGET if here else FALLBACK_BUDGET, deadline - time.monotonic())
     text, down = "", False
     try:
         text = _search_and_read(question, left) if left >= 1.5 else ""

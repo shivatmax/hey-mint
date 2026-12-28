@@ -2500,9 +2500,13 @@ def _brains() -> list:
     A model picked for screen work goes before all of them, and alone unless the user let them take over: their screen
     pictures go nowhere they didn't choose."""
     from mint.agents import screen_model
+    from mint.core import llm
     own = [OwnModelBrain] if screen_model.chosen() else []
     if own and not screen_model.may_fall_back():
         return own
+    here = llm.runs_here()                    # no Gemini: the model on this Mac takes its place, after the user's own plan
+    if here:
+        from mint.screen.local_web import Here
     chosen = ""
     try:
         from mint.core import prefs
@@ -2516,7 +2520,15 @@ def _brains() -> list:
         chain.append(ChatGPTBrain)
     elif chosen == "google" and _google_ready():
         chain.append(GoogleBrain)
-    return own + chain + [GeminiLiveBrain, GeminiBrain]
+    return own + chain + ([Here] if here else [GeminiLiveBrain, GeminiBrain])
+
+
+def _no_brain_here() -> str:
+    """Why no screen job can start at all when Mint runs on this Mac: none of its models for that is here ("" = it can)."""
+    from mint.core import llm, local_brain
+    if not llm.runs_here() or local_brain.for_apps() or local_brain.for_web() or _brains()[0].name != "this Mac":
+        return ""
+    return local_brain.NO_HANDS
 
 
 def _stay_here(brain, run: "Run"):
@@ -2730,6 +2742,10 @@ def _review_text(a: dict, shot: Shot) -> str:
     return _risk_text(a, shot)
 
 
+_COOKIES = re.compile(r"\bcookies?\b", re.I)
+_BANNER = re.compile(r"(?:yes,? |i )?(?:accept|allow)(?: all| only)?(?: necessary| needed| essential| additional)?(?: cookies)?(?: (?:and|&) (?:close|continue))?", re.I)
+
+
 def _review(a: dict, shot: Shot, run: "Run") -> set[str]:
     """A step whose label sounds like committing something (SUSPECT_WORDS) - but not a known risky word - is shown
     to a reviewer model with its context. Irreversible, or no clear answer -> the step needs the user's OK (the
@@ -2742,6 +2758,12 @@ def _review(a: dict, shot: Shot, run: "Run") -> set[str]:
     hits = {m.lower() for m in SUSPECT_WORDS.findall(text)}
     if not hits:
         return set()
+    from mint.core import llm
+    if llm.runs_here() and not llm.has_plan():       # (a small model is no judge of what can be undone: the user is asked)
+        if kind == "click" and _BANNER.fullmatch(text.strip()) and _COOKIES.search(str(a.get("thought") or "")) and (
+                _COOKIES.search(text) or any(_COOKIES.search(str(e.get("label") or "")) for *_, e in shot.elements if isinstance(e, dict))):
+            return set()                             # (the banner on every other website)
+        return {sorted(hits)[0]}
     asked = outside.request(run.goal, run.source) if run.source else run.goal
     prompt = (f"The user's request: {asked}\nApp: {shot.app or '?'} - window \"{shot.title or ''}\"\n"
               f"The step: {kind} on \"{text[:300]}\"\nWhat the assistant thinks: {str(a.get('thought') or '')[:300]}")
@@ -3040,7 +3062,8 @@ def _step_key(a: dict, shot: Shot) -> str:
     if not said.strip():                     # nothing named: the place itself (20 px cells) tells steps apart
         try:
             sx, sy, _ = _point(shot, a)
-            where = f"@{round(sx / 20)},{round(sy / 20)}"
+            # (on a website the same place is another button on another page)
+            where = f"@{round(sx / 20)},{round(sy / 20)}{' ' + re.split(r'[?#]', shot.url)[0] if shot.url else ''}"
         except (ValueError, KeyError):
             where = "@?"
     if str(a.get("action") or "").lower() == "steps":       # a batch is exactly the steps it holds
@@ -3457,6 +3480,9 @@ def _loop(run: Run, brain=None) -> None:
                 step_key = _step_key(a, shot)
                 if run.inbox or run.app_inbox:                     # changed while it was deciding (see _take_changes)
                     run.approved_step = None
+                if getattr(brain, "stale_yes", False) and run.approved_step and not all(
+                        str(w).startswith("work in ") for w in run.approved_step[0]):
+                    run.approved_step = None                       # the page they said yes to is another one by now
                 if not _approved(run, words, step_key):
                     run.state = "needs_user"
                     run.parked = "risk"
@@ -3914,6 +3940,9 @@ def _prune_logs(parent: Path, keep: int = 30) -> None:
 
 
 def _write_report(run: Run) -> None:
+    import sys
+    if here := sys.modules.get("mint.core.local_brain"):         # (never loaded for somebody with Gemini)
+        here.job_over()
     lines = [f"# {run.goal}" + (f"  (asked by {run.source})" if run.source else ""), "", f"Result: **{run.state}** - {run.answer}", "",
              f"Brain: {run.brain_name} · {run.step} steps · {time.monotonic() - run.started:.0f} s", "", "## Steps", ""]
     lines += [f"- {s}" for s in run.steps]
@@ -3932,8 +3961,9 @@ def _write_report(run: Run) -> None:
 def _plain_error(error: Exception) -> str:
     """What stopped it, in words for the user (the log has the real error)."""
     from mint.agents.screen_model import ScreenModelError
+    from mint.core.local_brain import BrainError
     text = str(error)
-    if isinstance(error, ScreenModelError):           # said plainly already
+    if isinstance(error, (ScreenModelError, BrainError)):           # said plainly already
         return text
     kind = str(getattr(error, "kind", "") or "")
     plan = {"ClaudeError": "Claude", "CodexError": "ChatGPT", "AgyError": "Google AI Pro"}.get(type(error).__name__)
@@ -4209,6 +4239,8 @@ def _start(goal: str, confirm: str = "", report: bool = False, guide: bool = Fal
     if not fastinput.has_accessibility():
         return None, ("NOT STARTED: I need Accessibility permission to use the pointer and keyboard (System Settings ▸ "
                       "Privacy).")
+    if nobody := _no_brain_here():
+        return None, f"NOT STARTED: {nobody}"
     with _lock:
         same = next((r for r in ([_run] if _run is not None and _run.state == "running" else [])
                      + [q["run"] for q in _queue] if _same(r.goal, goal) and not r.source), None)
