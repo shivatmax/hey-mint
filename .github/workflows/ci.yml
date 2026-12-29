@@ -46,6 +46,8 @@ jobs:
         run: swiftc -O launcher/recorder/*.swift launcher/ear/PlainMic.swift -o /tmp/MintRecorder -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/recorder/Info.plist
       - name: Build the screen recorder
         run: swiftc -O launcher/screenrec/*.swift -o /tmp/MintScreen -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/screenrec/Info.plist
+      - name: Build the opener (the icons of Mint apps in Applications)
+        run: swiftc -O launcher/opener/main.swift -o /tmp/MintOpener
       - name: Check and build the Mint apps
         run: python scripts/mint_apps.py build
       - name: Lint (syntax errors, undefined names)

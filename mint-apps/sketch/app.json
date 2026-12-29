@@ -25,6 +25,7 @@
   "credits": "Ideas: macshot, by sw33tLie, and its fork Markclip",
   "needs": ["screen", "accessibility"],
   "run": "MintSketch",
+  "mac_app": "window",
   "commands": [
     {"key": "go", "title": "Sketch on what I just copied or picked"},
     {"key": "snap", "title": "Take a picture of the screen and sketch on it"},

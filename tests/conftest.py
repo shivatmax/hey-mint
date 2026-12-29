@@ -527,6 +527,7 @@ def _no_addon_downloads(tmp_path, monkeypatch):
             yield
             return
     monkeypatch.setenv("MINT_EXTRAS_DIR", str(tmp_path / "extras"))
+    monkeypatch.setenv("MINT_MAC_APPS_DIR", str(tmp_path / "Applications"))      # (never an icon in the real Applications)
     monkeypatch.setenv("MINT_APPS_DIR", str(tmp_path / "mint-apps"))      # (nor the user's Mint apps, nor their list)
     monkeypatch.setattr("mint.tools.mint_apps._looked", [float("inf")])
     monkeypatch.setattr(extras, "ensure", lambda pack, say=None: False)

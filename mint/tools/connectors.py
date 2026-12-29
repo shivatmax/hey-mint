@@ -87,6 +87,9 @@ def _info(app: Path) -> dict | None:
             "schemes": schemes}
 
 
+MINT_ICONS = "io.github.shivatmax.heymint.open."         # an icon that opens a Mint app (mac_apps.BUNDLE): not an app of its own
+
+
 def _web_app(bundle_id: str) -> bool:
     """A browser's web-app shim (~/Applications/Chrome Apps.localized/…): not an app of its own."""
     return bool(re.match(r"(com\.google\.Chrome|com\.brave\.Browser|com\.microsoft\.edgemac|com\.apple\.Safari)"
@@ -111,7 +114,7 @@ def installed_apps(fresh: bool = False) -> dict[str, dict]:
                 entry.name.startswith(".") else [])
             for app in apps:
                 info = _info(app)
-                if info and _web_app(info["bundle_id"]):
+                if info and (_web_app(info["bundle_id"]) or info["bundle_id"].startswith(MINT_ICONS)):
                     continue
                 if info and info["bundle_id"] not in found:
                     found[info["bundle_id"]] = info

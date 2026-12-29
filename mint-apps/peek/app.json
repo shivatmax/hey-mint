@@ -23,6 +23,7 @@
   "author": "Hey Mint",
   "needs": ["accessibility", "screen"],
   "run": "MintPeek",
+  "mac_app": "switch",
   "commands": [
     {"key": "switch", "title": "Show all windows"},
     {"key": "switch_app", "title": "Show this app's windows"}

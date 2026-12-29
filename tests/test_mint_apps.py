@@ -1311,7 +1311,7 @@ def test_networks_need_a_readme_and_become_part_of_the_app(monkeypatch, tmp_path
     folder = tmp_path / "mint-apps" / "tally"
     (folder / "Sources").mkdir(parents=True)
     (folder / "Sources" / "main.swift").write_text("// SPDX-License-Identifier: GPL-3.0-or-later\n")
-    (folder / "app.json").write_text(json.dumps(said(kind="mac")))
+    (folder / "app.json").write_text(json.dumps(said(kind="mac", mac_app=False)))
     monkeypatch.setattr(tool, "ROOT", tmp_path)
     monkeypatch.setattr(tool, "APPS", tmp_path / "mint-apps")
     assert tool.problems("tally") == []

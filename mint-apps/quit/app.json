@@ -22,6 +22,7 @@
   "author": "Hey Mint",
   "needs": ["accessibility"],
   "run": "MintQuit",
+  "mac_app": "settings",
   "commands": [],
   "widget": [
     {"switch": "red", "title": "Red button", "symbol": "xmark.circle"},

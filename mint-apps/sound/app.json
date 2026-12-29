@@ -27,6 +27,7 @@
   "needs": [],
   "voice": true,
   "run": "MintSound",
+  "mac_app": "open",
   "commands": [
     {"key": "open", "title": "Show the volumes"},
     {"key": "quieter", "title": "This app quieter"},

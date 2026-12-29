@@ -120,6 +120,13 @@ class Scene:
         layer.setCornerRadius_(min(radius, w / 2, h / 2))
         layer.setBackgroundColor_(Quartz.CGColorCreateSRGB(*fill))
 
+    def settle(self) -> None:
+        """As it is under the pointer, at once and without a screen: the picture of an icon (mac_icons.py)."""
+        for layer, _rest, hover in self.moves:
+            self._place(layer, hover)
+        for layer, _rest, hover, _after in self.lines:
+            self._trace(layer, hover)
+
     def play(self, on: bool, still: bool = False) -> None:
         """`still`: at once, as it is in the end (a picture on a page)."""
         from mint.ui import kinetics
@@ -767,6 +774,8 @@ def page(owner, page) -> None:
         owner._row_switch(page, mint_apps.AUTO, "Update apps automatically",
                           "New versions go in while you're away from the Mac. Each app's page has a switch of its own too.") \
             .setAccessibilityLabel_("Update apps automatically")
+        owner._anchor(page, "mac_apps")
+        icons_row(owner, page)
         page.end()
     if state.view == "here":
         return
@@ -871,10 +880,87 @@ def part_remove(owner, page, key: str) -> None:
     page.row(f"{title} {app.version}", "Comes with Mint, and gets its new versions with Mint's updates.")
     if app.news:
         page.row("What's new", "\n".join(app.news))
+    icon_rows(owner, page, key, key)
     owner._row_buttons(page, f"Remove {title}", [("Remove", 90, gone)],
                        hint="macOS didn't let its own window dragging be put back, so it is still here. Try again in a moment."
                        if key in parts.refused and prefs.get("window_drag") else "You can install it again any time, with what you chose here.")
     page.end()
+
+
+# --- as Mac apps (tools/mac_apps.py) ---------------------------------------------------------------------------------------------
+
+ICON_HINT = "Gets its own icon in Applications. Open it with ⌘Space, or drag it to the Dock or the desktop."
+
+
+_wanted: dict[str, bool] = {}            # {id: the last choice}: on, and off again while its icon is still being drawn
+_icons_lock = threading.Lock()
+
+
+def _icons(owner, change: dict, *pages) -> None:
+    """Make ({id: True}) or remove ({id: False}) icons, behind the page; then draw it anew."""
+    from mint.tools import mac_apps
+    from mint.ui import mac_icons
+    names = {ident: name for ident, name in mac_apps.shown().items() if ident in change}
+    _wanted.update(change)
+
+    def one(ident: str, name: str) -> None:
+        with _icons_lock:                        # (one at a time, and each does what is wanted by now)
+            try:
+                if _wanted[ident]:
+                    if mac_apps.where(ident, name) is None:
+                        mac_apps.add(ident, name, mac_icons.icns(ident))
+                else:
+                    mac_apps.remove(ident, name)
+            except mac_apps.Refused:
+                pass                             # (kept in errors: the page shows it)
+            except Exception:                    # (the others still get theirs)
+                _sw.log.warning("the icon of %s", ident, exc_info=True)
+                mac_apps.failed(ident, "Mint couldn't draw its icon. Try again")
+
+    def work() -> None:
+        for ident, name in names.items():
+            one(ident, name)
+        _sw.AppHelper.callAfter(_again, owner, *pages)
+    threading.Thread(target=work, daemon=True, name="mint-mac-apps").start()
+
+
+def icon_rows(owner, page, ident: str, key: str) -> None:
+    """On an app's page (`key`): its icon in Applications, on or off."""
+    from mint.tools import mac_apps
+    name = mac_apps.shown().get(ident)
+    if name is None:
+        return
+    there = mac_apps.where(ident, name)
+    if there is None and not mac_apps.possible():
+        return
+    failed = mac_apps.trouble(ident, there is not None)
+    card, top, x, h = page.row("Show as a Mac app", f"{failed}." if failed else ICON_HINT, control_w=38)
+    owner._switch(card, x, top + (h - 22) / 2, there is not None, lambda on: _icons(owner, {ident: on}, key)) \
+        .setAccessibilityLabel_("Show as a Mac app")
+    if there is not None:
+        def show() -> None:
+            AppKit.NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_([AppKit.NSURL.fileURLWithPath_(str(there))])
+        owner._row_buttons(page, f"{there.stem} is in {there.parent.name}", [("Show in Finder", 120, show)])
+
+
+def icons_row(owner, page) -> None:
+    """On the Mint apps page: all of them at once."""
+    from mint.tools import mac_apps
+    offered, names = mac_apps.offered(), mac_apps.shown()
+    have = {ident for ident, name in names.items() if mac_apps.where(ident, name) is not None}
+    if not names or not have and not mac_apps.possible():
+        return
+    buttons = []                                 # (each for all of them: the other one may still be at it)
+    if offered.keys() - have and mac_apps.possible():
+        buttons.append(("Add all", 80, lambda: _icons(owner, dict.fromkeys(offered, True), "mint_apps")))
+    if have:
+        buttons.append(("Take all away", 110, lambda: _icons(owner, dict.fromkeys(names, False), "mint_apps")))
+    failed = [f"\n{name}: {why}." for ident, name in names.items() if (why := mac_apps.trouble(ident, ident in have))]
+    made = owner._row_buttons(page, "Show as Mac apps", buttons,
+                              hint="An icon in Applications for each app, to open it with ⌘Space or from the Dock."
+                              + (f" {len(have)} of {len(names)} have one." if have else "") + "".join(failed))
+    for button, (words, *_rest) in zip(made, buttons):
+        button.setAccessibilityLabel_(f"{words}: Show as Mac apps")
 
 
 # --- the apps that are added ------------------------------------------------------------------------------------------------
@@ -1117,6 +1203,7 @@ def _about(owner, page, app) -> None:
                 mint_apps.remove(app.id)
                 _sw.AppHelper.callAfter(_again, owner, "mint_apps")
             threading.Thread(target=work, daemon=True, name="mint-app-remove").start()
+        icon_rows(owner, page, app.id, owner.page_key)
         owner._row_buttons(page, "Remove it from this Mac", [("Remove", 90, gone)],
                            hint="Its settings and what you made in it go too. You can install it again any time.")
     page.end(app.privacy if app.folder is not None else "")

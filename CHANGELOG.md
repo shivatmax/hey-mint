@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Use your Mint apps like Mac apps.** Turn on *Show as a Mac app* on an app's page (Settings ▸ Mint apps) and it gets its own icon in
+  Applications. Open Mint Studio with ⌘Space, or keep it in the Dock or on the desktop. *Add all* on the Mint apps page does it for every app at
+  once. It is off until you want it and takes no memory. All Mint apps have it, except the clipboard.
+- **For makers of Mint apps:** `mac_app` in `app.json` says what the icon opens. [How it works](mint-apps/README.md#let-people-use-it-as-a-mac-app).
 - **Mint sees small buttons and small print in your apps.** From the second look on, Gemini got the screenshot as a
   thumbnail and clicked beside small buttons. It now gets every screenshot whole. On drawn practice screens, five clicks a job,
   2 of 15 jobs worked before and 14 of 15 do now, just as fast.

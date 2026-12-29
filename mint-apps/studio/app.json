@@ -29,6 +29,7 @@
   "uses": ["microphone"],
   "asks": {"camera": "Your face, in the videos you record. They stay on your Mac."},
   "run": "MintStudio",
+  "mac_app": "window",
   "commands": [
     {"key": "window", "title": "Open Mint Studio"},
     {"key": "record", "title": "Record the screen, or stop"},

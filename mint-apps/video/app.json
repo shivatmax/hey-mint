@@ -25,6 +25,7 @@
   "credits": "The engine is HandBrake (handbrake.fr), by the HandBrake Team, GPL-2.0. It is fetched from its makers and run unchanged. Mint Video is not made or endorsed by them.",
   "needs": [],
   "run": "MintVideo",
+  "mac_app": "window",
   "commands": [
     {"key": "go", "title": "Convert the videos picked in Finder"},
     {"key": "now", "title": "Convert them at once, as the last time"},

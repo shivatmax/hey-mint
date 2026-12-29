@@ -297,6 +297,14 @@ The four that come with Hey Mint (Dictation, Clipboard, Files and Meetings) can 
 </details>
 
 <details>
+<summary><b>Can I open a Mint app like a normal Mac app?</b></summary>
+<br>
+Yes. Turn on <b>Show as a Mac app</b> on its page (Settings ▸ Mint apps) and Mint Studio, for example, gets its own icon in Applications: open it
+with ⌘Space, or keep it in the Dock or on the desktop. It works for every Mint app but the clipboard, and it takes no memory. If you make
+an app, one line in its <code>app.json</code> allows it: <a href="mint-apps/README.md#let-people-use-it-as-a-mac-app">how</a>.
+</details>
+
+<details>
 <summary><b>Does it work without a notch, or on Windows, Linux or Intel Macs?</b></summary>
 <br>
 Without a notch, yes: Hey Mint floats as an orb, or draws a notch at the top of the screen. The app is for Apple silicon Macs

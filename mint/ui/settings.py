@@ -320,6 +320,7 @@ SEARCH = [
                                                                                  "screen memory remember see my screen while I talk"),
     ("usage", "", "Usage", "usage tokens limits cost"),
     ("help", "", "Updates & Help", "update updates version help log report"),
+    ("mint_apps", "mac_apps", "Mint apps ▸ Show as Mac apps", "mac apps icon icons applications folder dock desktop spotlight launchpad shortcut open separate"),
     ("mint_apps", "apps_auto", "Mint apps ▸ Update apps automatically", "update updates apps automatic automatically version"),
 ]
 # Pages with rows that only "All settings" shows: they get the Essentials | All settings switch at the top.

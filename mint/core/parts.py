@@ -89,9 +89,7 @@ def add(key: str) -> None:
     _set(key, True)
 
 
-def remove(key: str) -> bool:
-    """Gone from Mint; what was chosen is remembered for another time. -> False: macOS didn't let its own dragging to an edge
-    be put back, so all stays as it is (try again)."""
+def _remove(key: str) -> bool:
     if key not in OPTIONAL and key not in SWITCHED or not has(key):
         return True
     if key in SWITCHED:
@@ -113,6 +111,18 @@ def remove(key: str) -> bool:
         prefs.set("notch_open_to", "auto")
     _set(key, False)
     refused.discard(key)
+    return True
+
+
+def remove(key: str) -> bool:
+    """Gone from Mint; what was chosen is remembered for another time. -> False: macOS didn't let its own dragging to an edge
+    be put back, so all stays as it is (try again)."""
+    here = has(key)
+    if not _remove(key):
+        return False
+    if here and key in {**OPTIONAL, **SWITCHED}:
+        from mint.tools import mac_apps
+        mac_apps.forget(key, title(key))             # (its icon in Applications, if it has one)
     return True
 
 

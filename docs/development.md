@@ -103,13 +103,15 @@ is a JSON file in `mint/widgets/ready/`.
 does ([mint/drops/README.md](../mint/drops/README.md)). `tests/test_notch_drop.py` tries every folder there by itself.
 
 **One of Mint's own apps** (Clipboard, Dictation, Files, Meetings, Windows, Switches) has a version in `mint/core/own_apps.py`. When you
-change what people see of it, raise that version and say what is new in `news`, in plain words: Settings shows both.
+change what people see of it, raise that version and say what is new in `news`, in plain words: Settings shows both. `mac_app` there is what
+its icon in Applications opens (`lite_apps.Service.open`).
 
 **A Mint app people add.** A small app that not everyone needs (or that needs much of its own) goes in `mint-apps/<id>`, not in
 `mint/`: an `app.json` and Swift sources, following [mint-apps/README.md](../mint-apps/README.md). `make try-app APP=<id>`
 builds it and puts it in the installed Mint (which has to be new enough to know added apps); `scripts/mint_apps.py check`
 says what is missing. Merging to `main` publishes it: `.github/workflows/mint-apps.yml` builds and signs the apps whose
-`version` went up and puts them on the release named `mint-apps`. Nothing else is needed, no new Mint. Checks of
+`version` went up and puts them on the release named `mint-apps`. `mac_app` in its `app.json` says whether people can have its icon
+in Applications, and what that opens. Nothing else is needed, no new Mint. Checks of
 an app's own (`mint-apps/<id>/Tests`) run with `python scripts/mint_apps.py test`, also in `make test`.
 Two apps have a second, slower check with real videos, by hand:
 `tests/video_app.sh` and `tests/studio_app.sh` (both need ffmpeg).

@@ -42,7 +42,7 @@ first `desktop` goal, so it shares Mint's Accessibility permission, and it quits
 It reads the front app's Accessibility tree, lets Jev choose each action, performs it and
 checks the result, step by step until the goal is met.
 
-**MintScreen** (`launcher/screenrec`) records the screen, one window or a rectangle with
+**MintOpener** (`launcher/opener`) is the program in the icons of Mint apps in Applications. **MintScreen** (`launcher/screenrec`) records the screen, one window or a rectangle with
 ScreenCaptureKit into an H.264 .mp4 (optionally with the Mac's sound and the microphone as AAC
 tracks), leaving Mint's own orb out. `mint.tools.screenrec` shows a window or an area as a box
 first and records only after you confirm it.
@@ -670,6 +670,15 @@ An app's kind (`mint_apps.KINDS`) is in its `app.json` or in `own_apps`; for one
 replaced after 3 minutes without input, with nothing being recorded, and only if its program has no child process (a job it
 started), asked before the download and again before the swap. A failure waits 1, 4, then 12 hours; a version with a new permission is left for the Update button. Settings:
 `mint_apps_auto_update`, and `auto` per app. Nothing runs, and nothing is asked for on a timer, when no app is added.
+
+**Mint apps as Mac apps** (`mint.tools.mac_apps`). "Show as a Mac app" on an app's page makes a bundle in `/Applications` (or
+`~/Applications` for who may not write there): `Info.plist` with `MintApp: <id>`, the picture of the app's tile (`mint.ui.mac_icons`) and a copy of
+`MintOpener` (`launcher/opener`, shipped in Hey Mint.app), signed ad hoc on the spot. Opened, it asks Mint Lite (`open_app` over `lite.sock`; it
+starts Hey Mint first if nobody answers), and ends. What opens is decided in `lite_apps.Service.open`, so old icons keep working. No setting
+remembers them: what is on the disk counts, found by name or, when it was moved, by bundle id. Only a bundle with that mark is ever removed, and a copy where
+Mint can't write (a disk image, a backup) doesn't count. Which apps offer it
+is `mac_app` in `app.json` and in `own_apps`; the list's word counts instead for the version that is here, and for one that doesn't say.
+An app that keeps stopping, like one that is off, shows its page when its icon is opened.
 
 **Mint Peek** (`mint-apps/peek`) hears of the Dock through one Accessibility observer (the Dock's selected item changes under
 the pointer) and takes window pictures from the window server when a panel opens. A timer runs only while a panel is open, or
