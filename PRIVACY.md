@@ -68,6 +68,8 @@ may use your data to improve their models. Paid tiers usually don't.
 [Cloudflare Web Analytics](https://www.cloudflare.com/web-analytics/): which pages, the country, the page people came
 from, the browser, system and kind of device, and how fast pages load. It sets no cookies, and the Project sees totals,
 not who you are. Some pages load their fonts from Google, and the download button asks GitHub for the latest version.
+The small badges at the bottom are pictures from opensourcealternatives.to, macappindex.com and trymacapps.com, which see
+your IP address when you scroll down to them.
 The app is not part of this.
 
 ## You are in control

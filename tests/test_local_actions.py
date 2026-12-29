@@ -177,7 +177,8 @@ def test_a_bare_number_after_the_hours_is_minutes(words, minutes):
 @pytest.mark.parametrize("words, when", [
     ("tonight at 12", (29, 0, 0)), ("tonight at 12:30", (29, 0, 30)), ("tomorrow night at 12", (30, 0, 0)), ("tonight at 1", (29, 1, 0)),
     ("tonight at 9", (28, 21, 0)), ("tomorrow at noon", (29, 12, 0)), ("at 12 noon tomorrow", (29, 12, 0)), ("at midnight", (29, 0, 0))])
-def test_twelve_at_night_is_midnight(words, when):
+def test_twelve_at_night_is_midnight(monkeypatch, words, when):
+    monkeypatch.setattr(la, "_system_date", lambda _words: None)     # it goes by today's date, not by the one below
     assert la.when_in(words, dt.datetime(2026, 12, 28, 15, 0)) == dt.datetime(2026, 12, when[0], when[1], when[2])
 
 
