@@ -49,6 +49,7 @@ You need a Mac with Apple silicon, Xcode (or its Command Line Tools), Hey Mint i
   "author": "Alex",
   "needs": [],
   "run": "MintHello",
+  "mac_app": "hello",
   "commands": [{"key": "hello", "title": "Say hello"}],
   "widget": [
     {"command": "hello", "title": "Hello", "symbol": "hand.wave.fill"},
@@ -113,6 +114,30 @@ were made, and a `LICENSES.txt` (free ones only). They are compiled into the app
 
 **5. Open a pull request.** `python scripts/mint_apps.py check` tells you first if something is missing.
 
+## Let people use it as a Mac app
+
+One line in `app.json` lets everyone put your app in Applications with its own icon, like any other app:
+
+```json
+"mac_app": "hello"
+```
+
+It names the command that opening the icon gives: for an app with a window, the one that shows it. `"settings"` opens your app's page in
+Mint instead, for an app with nothing to show. `false` means that it has no icon. You have to say one of the three; `check` asks for it.
+
+You only allow it. Each person decides: your app's page gets a switch, **Show as a Mac app**, which is off until they turn it on. Then Mint
+puts "Mint Hello" in Applications. It opens with ⌘Space, and can be dragged to the Dock or the desktop. There is nothing to build:
+
+- The icon is your tile's picture from `mint/ui/settings_apps.py` (`ADDED_SCENES`). Without one it is the first letter of your app's name on
+  your `tint`. (Apple doesn't allow SF Symbols in app icons.)
+- It is no second copy of your app. It asks Mint to give your command and ends, so it takes no memory. Mint isn't running: it starts first.
+- While your app is switched off, or when it keeps stopping, the icon opens its page. When your app is removed, the icon goes too.
+- Your command comes with empty `keys`, as by voice, and the app that was in front stays in front, as with a shortcut.
+- Changing this line needs no new version: Mint reads it from the list as well. (A command that is itself new comes
+  with your app's next version.) After `false`, people can still take an icon away that they already have.
+
+The apps that come with Mint say the same in `mint/core/own_apps.py` (`mac_app`).
+
 ## What `app.json` can say
 
 | Key | |
@@ -132,6 +157,7 @@ were made, and a `LICENSES.txt` (free ones only). They are compiled into the app
 | `asks` | `{"camera": "…"}`: what macOS says when it asks for the camera, in a sentence of up to 120 letters. Without it: that nothing is kept or sent |
 | `run` | The program's name |
 | `commands` | What it can be asked to do: by a shortcut, or by voice ("Mint, *say hello* with Mint Hello"). One with `takes` ("the app and a number, such as: set Spotify 30") gets those words in `asked`, and what you return is said back; from Mint 1.13.0 |
+| `mac_app` | The command its icon in Applications gives, `"settings"` for its page, or `false`: see [above](#let-people-use-it-as-a-mac-app). A command with `takes` can't be one |
 | `voice` | `true`: your app is told how loud Mint speaks (`mint.voice`, `changed(voice:)`) and may change it (`mint.speak`). For an app about sound; from Mint 1.13.0 |
 | `widget` | Your app's [widget in the notch](../mint/widgets/README.md): up to 8 buttons, each a `command` or a `switch` of yours with a `title` of one or two short words (14 characters at most) and a `symbol`. The most useful first: the usual size shows four, the smallest one. Mint draws it in your `tint`. Without it Mint shortens the names of your commands |
 | `settings` | Sections with rows: `switch` (true or false), `choice` (`options`: `[value, words]` pairs), `shortcut` (gives a `command`), `button` (a `label`, gives a `command`), `apps` (a list of apps the user picks: bundle identifiers; from Mint 1.8.0, so say `"mint": "1.8.0"`) |

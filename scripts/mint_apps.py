@@ -34,6 +34,7 @@ from mint.tools import mint_apps  # noqa: E402
 APPS, BUILD, DIST = ROOT / "mint-apps", ROOT / "build" / "mint-apps", ROOT / "dist" / "mint-apps"
 KIT = "kit"
 FOR_LIST = ("file", "sha256", "size")
+ONLY_FOR_LIST = ("kind", "mac_app")
 RUNTIME = Path.home() / "Library" / "Application Support" / "Hey Mint"
 
 
@@ -68,6 +69,8 @@ def problems(ident: str) -> list[str]:
         found.append("app.json: text, features and words are needed (its page and search show them)")
     if data.get("kind") not in tuple(mint_apps.KINDS):
         found.append(f"app.json: kind is one of {', '.join(mint_apps.KINDS)}")
+    if "mac_app" not in data:
+        found.append('app.json: mac_app is missing: the command its icon in Applications gives, "settings" for its page, or false for no icon')
     sources = sorted(p for part in ("Sources", "Tests") for p in place.glob(f"{part}/**/*.swift"))
     if not (place / "Sources" / "main.swift").is_file():
         found.append("Sources/main.swift is missing")
@@ -186,6 +189,15 @@ def number(version) -> tuple:
     return tuple(int(part) for part in re.findall(r"\d+", str(version)))
 
 
+def for_list(data: dict, before: dict) -> dict:
+    """What the list says anew about a version that is already out."""
+    said = {key: data[key] for key in ONLY_FOR_LIST if key in data}
+    if said.get("mac_app") not in (None, False, "settings", *(row["key"] for row in before.get("commands", []) if not row.get("takes"))):
+        print(f"{data['id']}: mac_app is a command that {before['version']} hasn't got; it comes with the next version", file=sys.stderr)
+        del said["mac_app"]
+    return said
+
+
 def publish(old: dict) -> Path:
     """The zips that are new and the list of all of them."""
     shutil.rmtree(DIST, ignore_errors=True)
@@ -198,8 +210,8 @@ def publish(old: dict) -> Path:
             continue
         before = out.get(ident)
         if before and number(before.get("version")) >= number(data["version"]):      # (higher: an old run, started again)
-            same = before.get("version") == data["version"]           # (its kind is only for the list: no new version needed)
-            rows.append({**before, "kind": data["kind"]} if same else before)
+            same = before.get("version") == data["version"]           # (these are read from the list too: no new version needed)
+            rows.append({**before, **for_list(data, before)} if same else before)
             continue
         bundle = build(ident)
         file = f"{ident}-{data['version']}.zip"

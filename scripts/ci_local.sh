@@ -36,12 +36,13 @@ step "No tracked file that .gitignore marks as local-only"
 ignored="$(git ls-files -ci --exclude-standard)"
 [[ -z "$ignored" ]] || { echo "$ignored"; fail "ignored files tracked"; }
 
-step "Swift builds (screen-control engine, meeting recorder, screen recorder)"
+step "Swift builds (screen-control engine, meeting recorder, screen recorder, opener)"
 (cd launcher/engine && swift build -c release >/tmp/mint-ci-engine.log 2>&1) || fail "engine build (/tmp/mint-ci-engine.log)"
 swiftc -O launcher/recorder/*.swift launcher/ear/PlainMic.swift -o /tmp/MintRecorder -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
   -Xlinker launcher/recorder/Info.plist || fail "recorder build"
 swiftc -O launcher/screenrec/*.swift -o /tmp/MintScreen -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
   -Xlinker launcher/screenrec/Info.plist || fail "screen recorder build"
+swiftc -O launcher/opener/main.swift -o /tmp/MintOpener || fail "opener build"
 step "Mint apps (check and build)"
 .venv/bin/python scripts/mint_apps.py build || fail "Mint apps"
 

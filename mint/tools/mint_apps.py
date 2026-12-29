@@ -130,6 +130,7 @@ class App:
     kind: str = ""                           # one of KINDS ("" = it doesn't say, or one that a newer Mint knows)
     takes: tuple = ()                        # ((command, the words it takes by voice), ...)
     voice: bool = False                      # it is told how loud Mint speaks, and may change it
+    mac_app: str | None = None               # what its icon in Applications opens: a command, "settings" (its page), "" = it has none, None = it doesn't say
 
     @property
     def rows(self) -> tuple:
@@ -203,6 +204,17 @@ def _part_of_widget(item, commands, switches) -> Part:
     return Part(key, _text(item, "title", 14), _text(item, "symbol", 60), switch)
 
 
+def _mac_app(data: dict, commands: list) -> str | None:
+    if "mac_app" not in data:
+        return None
+    value = data["mac_app"]
+    if value is False:
+        return ""
+    if not isinstance(value, str) or value not in (*commands, "settings"):
+        raise ValueError('mac_app: one of its commands (without words to say), "settings" for its page, or false')
+    return value
+
+
 def parse(data, folder: Path | None = None) -> App:
     """app.json (or its copy in the list) as an App. ValueError says what is wrong with it."""
     if not isinstance(data, dict):
@@ -256,14 +268,19 @@ def parse(data, folder: Path | None = None) -> App:
                api, folder, file if isinstance(file, str) else "", sha256 if isinstance(sha256, str) else "",
                size if isinstance(size, int) and not isinstance(size, bool) else 0,
                _text(data, "words", 240, need=False), data["kind"] if data.get("kind") in tuple(KINDS) else "",
-               tuple(takes), data.get("voice") is True)
+               tuple(takes), data.get("voice") is True, _mac_app(data, [key for key in names if key not in dict(takes)]))
+
+
+def _maker_tries(app: App) -> bool:
+    """Its maker's own build (scripts/mint_apps.py try)."""
+    return app.folder is not None and _chosen().get(app.id, {}).get("trying") is True
 
 
 def why_not(app: App) -> str:
     """Why it can't run here ("" = it can)."""
     from mint import __version__
     from mint.app.updater import parse_version
-    trying = app.folder is not None and _chosen().get(app.id, {}).get("trying") is True     # (its maker's: scripts/mint_apps.py try)
+    trying = _maker_tries(app)
     if app.api > API or (parse_version(app.mint) > parse_version(__version__) and not trying):
         return "Update Mint first"
     if parse_version(app.macos) > parse_version(platform.mac_ver()[0] or "99"):
@@ -317,7 +334,7 @@ def _meant_for_later(item) -> App | None:
     try:
         return parse(item)
     except ValueError:
-        return parse({**item, "needs": [], "settings": []})
+        return parse({key: value for key, value in item.items() if key not in ("needs", "settings", "mac_app")})
 
 
 def _parse_index(raw: bytes) -> dict[str, App]:
@@ -375,6 +392,17 @@ def kind_of(ident: str) -> str:
     """What it says itself, else what the list says (one that was installed before apps said it)."""
     here, listed = get(ident), catalogue().get(ident)
     return (here.kind if here is not None else "") or (listed.kind if listed is not None else "")
+
+
+def mac_app(app: App) -> str:
+    """What its icon in Applications opens (tools/mac_apps.py), "" = it has none. The list knows it for one that was installed before
+    apps said it, and may say it anew for the version that is here."""
+    says, listed = app.mac_app, catalogue().get(app.id)
+    if listed is not None and listed.mac_app is not None and (says is None or listed.version == app.version and not _maker_tries(app)):
+        says = listed.mac_app
+    if not says:
+        return ""
+    return says if says in dict(app.commands) else "settings"
 
 
 def no_answer() -> bool:
@@ -754,6 +782,10 @@ def _remove(ident: str) -> None:
         prefs.update("mint_apps", lambda value: {k: v for k, v in _clean(value).items() if k != ident})
     errors.pop(ident, None)
     from mint.app import lite_client
+    from mint.tools import mac_apps
+    here = get(ident)
+    known = here or catalogue().get(ident)       # (a damaged one can't say its name)
+    mac_apps.forget(ident, known.name if known is not None else f"Mint {ident.title()}")
     for _ in range(35):                      # its program ends first, so that it doesn't write into a folder that goes
         lite = lite_client.request("mint_apps", 1.0)
         now = (lite.get("apps") or {}).get(ident) or {}

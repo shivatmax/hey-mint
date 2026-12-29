@@ -782,6 +782,12 @@ click it to open the chat.
   ones you have, or only the ones you can add, and the menu beside it only one kind: Windows & desktop, Files & clipboard, Voice &
   calls, Pictures & video, or Mac controls. It stays that way while you look at an app and come back; click the Mint apps card in the
   sidebar to see all of them again.
+- **Use one as a Mac app:** turn on **Show as a Mac app** at the bottom of its page, and it gets its own icon in Applications. Find it
+  with ⌘Space, or drag it to the Dock or the desktop. A click opens the app: the window of Mint Studio, Clean, Video, Compress or
+  Sketch, your meeting notes, the files card, the volumes, a screenshot. One without a window opens its page in Settings, and so does one that is
+  switched off. If Hey Mint isn't running, it starts first. **Show as Mac apps ▸ Add all** on the Mint apps page does it for all of them, and
+  **Take all away** removes them. The icon takes about half a megabyte and no memory. You can throw it away like any app; the Mint app stays. When
+  you remove the Mint app, its icon goes too. Not for the clipboard, which opens with its shortcut.
 - **Pin an app** (the **Pin** button at the top of its page, or the pin on its tile): it gets a row of its own in the Settings sidebar,
   under the pages, and opens with one click. Works for Dictation, Meetings and every other app on your Mac; Pinned takes it out.
 - **Mint Windows and Mint Switches are optional:** Settings ▸ Mint apps ▸ Get more ▸ **Install** (or say "install Mint Windows"),

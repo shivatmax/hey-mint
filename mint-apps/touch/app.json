@@ -23,6 +23,7 @@
   "author": "Hey Mint",
   "needs": ["accessibility"],
   "run": "MintTouch",
+  "mac_app": "open",
   "commands": [
     {"key": "open", "title": "Choose what each place does"},
     {"key": "teach", "title": "Teach it my taps on the screen's frame"}

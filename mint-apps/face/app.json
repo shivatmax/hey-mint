@@ -23,6 +23,7 @@
   "author": "Hey Mint",
   "needs": ["accessibility", "camera"],
   "run": "MintFace",
+  "mac_app": "window",
   "commands": [
     {"key": "window", "title": "Add or change faces"},
     {"key": "camera", "title": "Allow the camera"},

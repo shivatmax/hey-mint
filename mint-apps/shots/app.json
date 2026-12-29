@@ -26,6 +26,7 @@
   "author": "Hey Mint",
   "needs": ["screen", "accessibility"],
   "run": "MintShots",
+  "mac_app": "take",
   "commands": [
     {"key": "take", "title": "Take a screenshot"},
     {"key": "screen", "title": "Take a picture of the whole screen"},

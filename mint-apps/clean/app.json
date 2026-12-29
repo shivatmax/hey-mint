@@ -24,6 +24,7 @@
   "author": "Hey Mint",
   "needs": [],
   "run": "MintClean",
+  "mac_app": "open",
   "commands": [
     {"key": "open", "title": "Open Mint Clean"},
     {"key": "quick", "title": "Clean up quickly"},

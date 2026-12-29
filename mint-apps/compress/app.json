@@ -23,6 +23,7 @@
   "author": "Hey Mint",
   "needs": [],
   "run": "MintCompress",
+  "mac_app": "window",
   "commands": [
     {"key": "go", "title": "Compress or open what is picked in Finder"},
     {"key": "now", "title": "Compress it at once, without asking"},

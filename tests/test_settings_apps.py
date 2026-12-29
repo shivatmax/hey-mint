@@ -473,7 +473,7 @@ def shown(fresh_prefs, monkeypatch, agy):  # noqa: F811
     _fake_facts(monkeypatch)
     monkeypatch.setattr(settings.SettingsWindow, "_front", lambda self: None)
     monkeypatch.setattr(settings.SettingsWindow, "_perm_watch", lambda self, gen: None)
-    added = {f"a{n}": SimpleNamespace(id=f"a{n}", name=f"Mint A{n}", symbol="sparkles", tint=(0.4, 0.5, 0.9), about="", words="")
+    added = {f"a{n}": SimpleNamespace(id=f"a{n}", name=f"Mint A{n}", symbol="sparkles", tint=(0.4, 0.5, 0.9), about="", words="", mac_app="")
              for n in range(20)}
     monkeypatch.setattr(mint_apps, "installed", lambda: added)
     monkeypatch.setattr(mint_apps, "more", list)

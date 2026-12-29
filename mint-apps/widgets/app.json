@@ -23,6 +23,7 @@
   "author": "Hey Mint",
   "needs": ["calendar"],
   "run": "MintWidgets",
+  "mac_app": "gallery",
   "commands": [
     {"key": "gallery", "title": "Add widgets"},
     {"key": "theme", "title": "Change the theme of the widgets"},

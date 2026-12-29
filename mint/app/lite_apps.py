@@ -31,6 +31,8 @@ GROUP = "mint_apps"
 RESTARTS = (1.0, 5.0, 20.0)                  # s before each new start
 CALM = 600.0                                 # s without a crash: the count starts anew
 QUIT_WAIT = 1.5                              # s an app has to end by itself
+OPEN_WAIT = 10.0                             # s an app that is opened from its icon has to start (less than MintOpener waits)
+WAIT = "it is starting"
 ANSWER_WAIT = 2.0                            # s for the answer to a command with words
 LINE_MAX, LOG_MAX = 20_000, 200              # characters a line, lines of its log kept in ours per run
 
@@ -339,6 +341,29 @@ class Service:
             return "it can't do that"
         return "" if now.send({"type": "do", "command": command, "keys": keys}) else "it doesn't answer"
 
+    def open(self, ident: str) -> str:
+        """Its icon in Applications was clicked (tools/mac_apps.py; main thread). One that is off, keeps stopping or is no longer
+        here shows its page in Settings. -> "" it opens, WAIT: its program is just starting, else why it couldn't."""
+        from mint.core import own_apps, parts
+        from mint.tools import file_ops, mint_apps
+        if ident in own_apps.APPS:
+            what = own_apps.APPS[ident].mac_app if parts.on(ident) else ""
+            if what == "notes":
+                from mint.ui import meeting_notes_window
+                meeting_notes_window.open_notes()
+            elif what == "files":
+                file_ops.hotkey_all()
+            else:
+                file_ops.open_settings(ident)
+            return ""
+        app = mint_apps.get(ident)
+        command = mint_apps.mac_app(app) if app is not None else ""
+        if command not in dict(app.commands if app is not None else ()) or not mint_apps.is_on(ident) or mint_apps.why_not(app) \
+                or ident in self.given_up:           # (its page says that it keeps stopping, and has "Start again")
+            file_ops.open_settings(f"app:{ident}")
+            return ""
+        return self.do(ident, command) if ident in self.running else WAIT
+
     def ask(self, ident: str, command: str, words: str) -> dict:
         """A command that takes words; waits for what the app says it did. Never on the main thread."""
         number, done, answer = next(self._numbers), threading.Event(), {}
@@ -367,7 +392,7 @@ class Service:
     # --- requests (a socket thread) ---------------------------------------------------------------------------------------------------
 
     def handlers(self) -> dict:
-        return {"mint_apps": self._status, "mint_app": self._do, "mint_app_again": self._again}
+        return {"mint_apps": self._status, "mint_app": self._do, "mint_app_again": self._again, "open_app": self._open}
 
     def _status(self, request: dict) -> dict:
         apps = {ident: {"pid": now.process.pid, "ready": now.ready, "text": now.words, "needs": list(now.needs),
@@ -393,6 +418,32 @@ class Service:
         if not done.wait(2.0):
             return {"ok": False, "error": "no answer"}
         return {"ok": not answer["error"], "error": answer["error"]}
+
+    def _open(self, request: dict) -> dict:
+        """Asked by MintOpener (launcher/opener), which waits 15 s: also while Mint is still starting."""
+        ident, until = str(request.get("id") or ""), time.monotonic() + OPEN_WAIT
+        while True:
+            done, answer = threading.Event(), {}
+
+            def job(done=done, answer=answer) -> None:
+                if answer.get("late"):       # (it was told that nothing opened)
+                    return
+                try:
+                    answer["error"] = self.open(ident)
+                finally:
+                    done.set()
+            self.main(job)
+            if not done.wait(max(0.1, until - time.monotonic())):
+                answer["late"] = True
+                return {"ok": False, "error": "no answer"}
+            error = answer.get("error", "it didn't open")
+            if error != WAIT:
+                return {"ok": not error, "error": error}
+            if time.monotonic() > until:
+                from mint.tools import file_ops
+                self.main(lambda: file_ops.open_settings(f"app:{ident}"))      # (it says there why it doesn't start)
+                return {"ok": True}
+            time.sleep(0.2)
 
     def _again(self, request: dict) -> dict:
         self.main(lambda: self.again(str(request.get("id") or "")))

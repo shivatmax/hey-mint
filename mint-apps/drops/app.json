@@ -23,6 +23,7 @@
   "credits": "The idea of copies that hang from the top of the screen: Tendedero, by Alejandro Buján",
   "needs": ["accessibility"],
   "run": "MintDrops",
+  "mac_app": "open",
   "commands": [
     {"key": "open", "title": "Show what was just copied"},
     {"key": "clear", "title": "Forget what was just copied"}

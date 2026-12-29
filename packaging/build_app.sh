@@ -206,6 +206,8 @@ xcrun swiftc -O -target "arm64-apple-macos$MIN_MACOS" launcher/recorder/*.swift 
 echo "Building the screen recorder…"
 xcrun swiftc -O -target "arm64-apple-macos$MIN_MACOS" launcher/screenrec/*.swift -o "$APP/Contents/MacOS/MintScreen" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker launcher/screenrec/Info.plist
+# The program in the icons of Mint apps in Applications (launcher/opener; mint/tools/mac_apps.py copies it).
+xcrun swiftc -O -target "arm64-apple-macos$MIN_MACOS" launcher/opener/main.swift -o "$APP/Contents/MacOS/MintOpener"
 PYTHONPYCACHEPREFIX="$ROOT/build/pycache" "$PY" launcher/make_icon.py "$RES/Mint.icns" >/dev/null
 BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -290,6 +292,7 @@ done < <(find "$RES" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \)
 codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintengine" "$APP/Contents/MacOS/MintEngine"
 codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintrecorder" "$APP/Contents/MacOS/MintRecorder"
 codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintscreen" "$APP/Contents/MacOS/MintScreen"
+codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintopener" "$APP/Contents/MacOS/MintOpener"
 codesign "${sign_flags[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 # What macOS keys the permissions on: the same line in every release means they carry over.
