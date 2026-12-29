@@ -121,9 +121,28 @@ def _MSS():
     return (getattr(mss, "MSS", None) or mss.mss)()
 
 
+_left_out = False               # the last picture was made without a password app's window
+
+
+def _without_password_apps(image, area: dict):
+    """The same picture made without the windows of password apps -> (picture, was one left out)."""
+    import Quartz
+
+    from mint.screen import capture, keep_out
+    rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
+    hidden = keep_out.private_windows(rows)
+    if not hidden:
+        return image, False
+    ids = [number for r in rows if (number := int(r.get("kCGWindowNumber", 0))) not in hidden]
+    made = capture._cg(ids, (area["left"], area["top"], area["width"], area["height"]))
+    if made is None:
+        raise RuntimeError("a password app is open, and no picture could be taken without it")
+    return made, True
+
+
 def grab_screen(display: int = 0) -> dict[str, str]:
     """Capture a display and return an inline image part for the Live API."""
-    global _last_area, _looks
+    global _last_area, _looks, _left_out
     import PIL.Image
     with _MSS() as sct:
         monitors = sct.monitors
@@ -134,6 +153,7 @@ def grab_screen(display: int = 0) -> dict[str, str]:
         shot = sct.grab(monitors[index])
         image = PIL.Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
+    image, _left_out = _without_password_apps(image, _last_area)
     if blind_to_others(image, _last_area):
         _last_area = None
         raise Blind()

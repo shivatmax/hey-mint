@@ -20,7 +20,10 @@ import time
 import ApplicationServices
 import Quartz
 
-# Virtual key codes, the same ones the Swift side uses.
+from mint.tools import keyboard_layout
+
+# Virtual key codes, the same ones the Swift side uses. The letters, digits and signs are US positions: only
+# used when the user's keyboard layout can't be read (keyboard_layout.py).
 KEYS = {
     "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
     "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126,
@@ -42,6 +45,12 @@ MODIFIERS = {
     "shift": Quartz.kCGEventFlagMaskShift,
     "function": Quartz.kCGEventFlagMaskSecondaryFn, "fn": Quartz.kCGEventFlagMaskSecondaryFn,
 }
+
+
+# The names above that stand for a character: its key is wherever the current layout has it.
+_CHARS = {name: name for name in KEYS if len(name) == 1}
+_CHARS.update({"comma": ",", "period": ".", "slash": "/", "minus": "-", "equal": "=", "grave": "`",
+               "leftbracket": "[", "rightbracket": "]", "plus": "+"})
 
 
 def has_accessibility() -> bool:
@@ -127,15 +136,27 @@ def press_key(key: str, modifiers: list[str] | None = None, times: int = 1,
         done = type_unicode(key.strip() * times, pid)
         return f"Pressed {key.strip()}" + (f" {times} times" if times > 1 else "") if done == times else \
             f"NOT ALL PRESSED: {done} of {times}"
-    if name not in KEYS:
-        return f"Unknown key '{key}'. Known keys include return, escape, tab, arrows, letters and digits."
-    code = KEYS[name]
     flags = 0
     for modifier in modifiers or []:
         found = MODIFIERS.get(modifier.strip().lower())
         if found is None:
             return f"Unknown modifier '{modifier}'. Use command, control, option, shift or fn."
         flags |= found
+    code = KEYS.get(name)
+    char = _CHARS.get(name) or (name if len(name) == 1 and name.isprintable() and not name.isspace() else "")
+    if char:
+        command = bool(flags & MODIFIERS["command"])
+        where = keyboard_layout.find(char, command=command, held=command or bool(flags & MODIFIERS["control"]))
+        if where == keyboard_layout.NO_KEY:
+            return f"Cannot press '{char}': this keyboard layout has no plain key for it, so nothing was pressed."
+        if where is None and command and keyboard_layout.no_answer:
+            return f"Cannot press '{char}': the keyboard layout can't be read right now, so nothing was pressed. Try again."
+        if where is not None:
+            code = where[0]
+            for extra in where[1]:
+                flags |= MODIFIERS[extra]
+    if code is None:
+        return f"Unknown key '{key}'. Known keys include return, escape, tab, arrows, letters and digits."
 
     times = max(1, min(int(times), 50))
     for _ in range(times):
@@ -272,11 +293,59 @@ def why_stopped() -> str:
     return getattr(_stop, "reason", "")
 
 
+# Apps of their own (not web pages) where Return sends the message.
+_SEND_ON_RETURN = ("com.apple.mobilesms", "com.apple.ichat", "com.apple.mail", "net.whatsapp.whatsapp",
+                   "ru.keepcoder.telegram", "org.telegram.desktop", "com.tdesktop.telegram", "jp.naver.line.mac",
+                   "com.tencent.xinwechat", "com.tencent.qq", "com.kakao.kakaotalkmac", "com.viber.osx",
+                   "us.zoom.xos", "com.electron.lark", "com.alibaba.dingtalkmac", "org.whispersystems.signal-desktop",
+                   "com.hnc.discord", "com.tinyspeck.slackmacgap", "com.microsoft.teams")
+
+
+def _return_may_send(pid: int | None) -> bool:
+    """Could a Return in app `pid` send or submit what is there? Web pages, Chromium/Electron apps and chat or
+    mail apps. Not terminals, native text fields and documents."""
+    try:
+        from mint.screen import effect, hands, terminals
+        if not pid or terminals.is_terminal(pid):
+            return False
+        app = hands.app_of(pid)
+        bundle = getattr(app, "bundleIdentifier", None)
+        if callable(bundle) and str(bundle() or "").lower().startswith(_SEND_ON_RETURN):
+            return True
+        if effect.LIVE.chromium(pid):
+            return True
+        focused = _focused(pid)
+        return focused is not None and effect.in_web_area(focused)
+    except Exception:
+        return False
+
+
+def _paste(text: str, pid: int, watch: TypingWatch) -> int:
+    """All of `text` as one paste, the clipboard put back after. -> how many characters went in."""
+    if stop_asked():
+        return 0
+    _stop.reason = watch.moved()
+    if _stop.reason:
+        return 0
+    import AppKit
+
+    from mint.tools import everyday
+    with everyday._Clipboard() as clip:
+        clip.board.clearContents()
+        clip.board.setString_forType_(text, AppKit.NSPasteboardTypeString)
+        said = press_key("v", ["command"], pid=pid)
+        time.sleep(0.15)
+    watch.stepped()
+    return len(text) if said.startswith("Pressed") else 0
+
+
 def type_unicode(text: str, pid: int | None = None, gap: float = UNICODE_GAP,
                  watch: TypingWatch | None = None) -> int:
     """Type `text` as key events that carry the characters themselves (any language, any layout; the
     clipboard is not touched). They go only to one process: `pid`, else the app in front when typing began.
-    Return/Tab are real keys. Stops if the focus leaves where it began (why_stopped()).
+    Return/Tab are real keys. Except: several lines where Return may send (_return_may_send) are pasted in one
+    piece (Shift+Return would submit a web form and move up a spreadsheet; a paste does neither). Stops if the focus
+    leaves where it began (why_stopped()).
     -> how many characters were sent (fewer also if the user said stop)."""
     _stop.reason = ""
     if not has_accessibility():
@@ -284,7 +353,10 @@ def type_unicode(text: str, pid: int | None = None, gap: float = UNICODE_GAP,
     pid = pid or _front_pid()
     watch = watch or TypingWatch(pid)
     sent = 0
-    for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if "\n" in text.rstrip("\n") and _return_may_send(pid):      # (one line and a line break at its end: that Return is meant)
+        return _paste(text, pid, watch)
+    for ch in text:
         if stop_asked():
             break
         _stop.reason = watch.moved(now=sent == 0)

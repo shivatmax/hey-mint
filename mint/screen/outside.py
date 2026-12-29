@@ -2,16 +2,15 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """What the operator does differently for a job another AI app asked for (Run.source; app/use_server.py).
 
-Its words are not the user's: the model is told so, nothing remembered about the user goes into it, password apps
-are never looked at, and the steps that could run a command or change settings need the user's click even when
-no risky word is in them (the app that asked may have no such power of its own, or be following someone else's
-text)."""
+Its words are not the user's: the model is told so, nothing remembered about the user goes into it, and the steps
+that could run a command or change settings need the user's click even when no risky word is in them (the app that
+asked may have no such power of its own, or be following someone else's text)."""
 
 from __future__ import annotations
 
 import re
 
-_PASSWORDS = re.compile(r"1password|bitwarden|dashlane|lastpass|keepass|keeper|nordpass|proton pass|enpass|"
+_PASSWORDS = re.compile(r"1password|bitwarden|dashlane|lastpass|keepass|\bkeeper\b|nordpass|proton pass|enpass|"
                         r"keychain access|^passwords$", re.I)
 _COMMANDS = re.compile(r"^(terminal|iterm2?|warp|ghostty|kitty|alacritty|wezterm|hyper|tabby|script editor|"
                        r"automator|shortcuts)$", re.I)
@@ -33,7 +32,6 @@ _SYSTEM_IDS = ("com.apple.systempreferences", "com.apple.systemsettings")
 _SYSTEM = re.compile(r"^(system settings|system preferences)$", re.I)
 _SETTINGS_FILE = re.compile(r"settings\.json|config\.toml|(^|[\s/])\.env\b|\.claude\.json|mcp\.json", re.I)
 _ACTS = {"click", "drag", "type", "key", "menu", "select"}
-PASSWORD_APP = "I don't look into a password app for another app. Do that part yourself."
 
 
 def request(goal: str, source: str) -> str:
@@ -54,6 +52,19 @@ def _is(name: str, bundle: str, names, ids: tuple) -> bool:
 
 def private(app: str, bundle: str = "") -> bool:
     return _is(str(app or "").strip(), bundle, _PASSWORDS, _PASSWORD_IDS)
+
+
+def terminal(app: str, bundle: str = "") -> bool:
+    return _is(str(app or "").strip(), bundle, _COMMANDS, _COMMAND_IDS)
+
+
+def settings_app(app: str, bundle: str = "") -> bool:
+    return _is(str(app or "").strip(), bundle, _SYSTEM, _SYSTEM_IDS)
+
+
+def returns(a: dict) -> bool:
+    """Does this step press Return?"""
+    return _returns(str(a.get("action") or "").lower(), a)
 
 
 def _returns(kind: str, a: dict) -> bool:

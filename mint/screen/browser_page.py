@@ -144,6 +144,19 @@ def focused_field(pid: int | None) -> tuple[str, str]:
         return "", ""
 
 
+def focused_text(pid: int | None) -> str:
+    """All the text of the control that has the cursor (a terminal's whole screen), never a password. '' = can't be read."""
+    try:
+        from mint.screen import axkit
+        control = axkit.focused_element(pid) if pid else None
+        if control is None or "AXSecureTextField" in (attr(control, "AXRole"), attr(control, "AXSubrole")):
+            return ""
+        return str(attr(control, "AXValue") or "")
+    except Exception:
+        log.debug("focused text", exc_info=True)
+        return ""
+
+
 def mail_page(url: str) -> bool:
     """A webmail page, where "Reply" opens a draft (Gmail's chat rooms are not one)."""
     parts = urllib.parse.urlsplit(url or "")

@@ -419,7 +419,8 @@ def _redact_line(line: str) -> str:
     line = _mask_codes(line)
     for regex, kind in ((_LABEL, "label"), (_NAMED, "named")):
         pos = 0
-        for _ in range(50):                       # bounded: a line of labels can't loop for long
+        for _ in range(500):                      # bounded: a line of labels can't loop for long (a log's
+                                                  # one-line JSON can hold hundreds)
             m = regex.search(line, pos)
             if not m:
                 break

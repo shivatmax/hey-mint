@@ -413,13 +413,23 @@ def _times(args: dict):
     return 1 if guard.only()[0] else args.get("times", 1)
 
 
+def _password_prompt(key: str = "", modifiers=None) -> str:
+    """Why nothing is typed: the app in front is a terminal that waits for a password ('' = it is not). `key`: only this
+    key, which matters when it puts characters in (Escape and Control-C still work)."""
+    from mint.screen import hands, terminals
+    held = modifiers if isinstance(modifiers, (list, tuple)) else str(modifiers or "").replace("+", " ").split()
+    if key and not hands._puts_text(key, [str(m).lower() for m in held]):
+        return ""
+    return f"NOT TYPED: {terminals.ASKING}." if terminals.asking_password(hands.front_pid()) else ""
+
+
 _SYNC = {
     "open_app": lambda a: macos.open_app(a["name"]),
     "open_url": lambda a: page_check.doubt(a["url"]) or page_check.opened(a["url"],
                                                                                 macos.open_url(a["url"], a.get("browser", ""))),
     "open_folder": lambda a: macos.open_folder(a["name"]),
     "scroll": lambda a: fastinput.scroll(a.get("direction", "down"), a.get("amount", 3)),
-    "press_key": lambda a: __import__("mint.tools.harness", fromlist=["harness"]).key_refusal(str(a["key"]), a.get("modifiers")) or \
+    "press_key": lambda a: _password_prompt(str(a["key"]), a.get("modifiers")) or __import__("mint.tools.harness", fromlist=["harness"]).key_refusal(str(a["key"]), a.get("modifiers")) or \
         fastinput.press_key(a["key"], a.get("modifiers"), _times(a)),
     "set_volume": lambda a: fastinput.set_volume(a["level"]),
     "media_key": lambda a: fastinput.media_key(a["action"]),
@@ -429,7 +439,7 @@ _SYNC = {
     "write_clipboard": lambda a: macos.write_clipboard(a["text"]),
     "quit_app": lambda a: macos.quit_app(a["name"]),
     "run_shell": lambda a: macos.run_shell(a["command"]),
-    "type_text": lambda a: skills.type_text(a["text"], bool(a.get("press_return", False))),
+    "type_text": lambda a: _password_prompt() or skills.type_text(a["text"], bool(a.get("press_return", False))),
     "get_selected_text": lambda a: skills.get_selected_text(),
     "get_status": lambda a: skills.get_status(),
     "notify": lambda a: skills.notify(a["title"], a.get("message", "")),
@@ -475,6 +485,9 @@ def _screen_words(limit: int = 45) -> str:
         import AppKit
         front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         area = vision._last_area
+        from mint.screen import keep_out
+        if front is not None and keep_out.private_pid(int(front.processIdentifier())):
+            return f"\n[In front: a password app, left out of the picture. {keep_out.NOT_READ}]"
         try:
             # That window alone: never Mint's own notch ("Clicking 'BotFather'") or another window's words.
             mine, _, window = ocr.read_window(front)
@@ -654,7 +667,8 @@ async def dispatch(name: str, args: dict) -> tuple[str, dict | None]:
     Returns the text result and, for `look`, an image part to send alongside it.
     """
     global _last_open
-    log.info("tool %s %s", name, args)
+    from mint.core import logsafe
+    log.info("tool %s %s", name, logsafe.call(args)[0])
 
     if name in _SCREEN_ACTIONS:
         wait = _SETTLE - (time.monotonic() - _last_open)
@@ -702,6 +716,9 @@ async def dispatch(name: str, args: dict) -> tuple[str, dict | None]:
                 "Screen Recording permission to the terminal running Mint."
             ), None
         words = await asyncio.to_thread(_screen_words)
+        if vision._left_out:
+            from mint.screen import keep_out
+            words += f"\n[{keep_out.LEFT_OUT}]"
         return ("The screenshot was just sent to you as a video frame. Find what the user wants; to click words "
                 "you see, use click_text with those words; for a thing with no words, click_at with its name as "
                 "target (and its rough 0-1000 x, y as a hint)." + words), frame

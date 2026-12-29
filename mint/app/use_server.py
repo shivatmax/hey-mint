@@ -261,7 +261,8 @@ def _start(token: str, source: str, task) -> dict:
         gone = job.final or token not in _leases
     if gone:                                 # the app left (or stopped it) while it was starting
         operator.stop_run(run)
-    log.info("job %s for %s: %s", job.id, source, run.goal[:200])
+    from mint.core import logsafe
+    log.info("job %s for %s: %s", job.id, source, logsafe.text(run.goal, 200))
     return _view(job)
 
 

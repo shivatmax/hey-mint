@@ -270,6 +270,14 @@ def _private_agent_history(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _a_us_keyboard(monkeypatch):
+    """Key codes come from the keyboard layout: a test never reads this Mac's (the US table is used instead)."""
+    from mint.tools import keyboard_layout
+    monkeypatch.setattr(keyboard_layout, "_read", lambda: None)
+    monkeypatch.setattr(keyboard_layout, "_last", None)
+
+
+@pytest.fixture(autouse=True)
 def _no_live_codex(monkeypatch):
     """Usage limits: never start the real `codex app-server` from a test (and no reading left from another test)."""
     try:

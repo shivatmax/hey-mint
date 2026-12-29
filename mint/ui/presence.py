@@ -682,6 +682,8 @@ def run_cocoa(build) -> None:
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
     _edit_keys(app)
     build()
+    from mint.tools import keyboard_layout
+    keyboard_layout.prime()
     AppHelper.runEventLoop(installInterrupt=True)
 
 

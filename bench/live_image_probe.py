@@ -3,10 +3,11 @@
 """How should the `look` picture reach a Live voice model, and does the model take non-blocking tools?
 
 Opens real Live sessions (needs a Gemini key; nothing is played or recorded) with a fake `look` tool and drawn
-pictures - never a screenshot. Two ways of sending the picture:
+pictures - never a screenshot. Three ways of sending the picture:
 
     frame   send_realtime_input(video=...) and then the tool response (what Mint did before)
-    parts   the JPEG inside FunctionResponse.parts
+    parts   the JPEG inside FunctionResponse.parts (read as a thumbnail: small print is lost, bench/live_sight_probe.py)
+    turn    the response first, asking for no answer, then the JPEG as a user turn
 
 "fresh" asks once; "stale" first shows a picture with another word, then asks again about a new one - the case
 where a late frame makes the model answer from the old picture. Silence is streamed as the microphone would be.
@@ -43,13 +44,15 @@ WORDS = ("LANTERN", "PEBBLE", "WALRUS", "COMPASS", "ORCHARD", "VIOLIN", "GLACIER
          "KETTLE", "LOBSTER", "MAGNET", "NOODLE", "OYSTER", "PARROT", "QUARRY", "RAINBOW", "SPINACH",
          "TRACTOR", "UMBRELLA", "VOLCANO", "WINDMILL")
 SYSTEM = ("You are a voice assistant on a Mac. You cannot see the screen unless you call the look tool. When asked "
-          "about the screen, call look, then answer in one short sentence with the big word written on the screen.")
+          "about the screen, call look, then answer in one short sentence with the word written in the white box on the screen.")
 TOOL_RESULT = "Screenshot of the front window attached."
+TURN_NOTE = "(The screenshot you asked for with look. Answer what the user asked.)"
 TURN_WAIT = 30.0
+SIZE = 120                                    # px of the word's letters (--size)
 
 
-def picture(word: str, seed: int) -> bytes:
-    """A window-sized picture: filler shapes and grey "text" lines, one big readable word."""
+def picture(word: str, seed: int, size: int = 120) -> bytes:
+    """A window-sized picture: filler shapes and grey "text" lines, one big readable word (`size`: letters in px)."""
     from PIL import Image, ImageDraw, ImageFont
 
     rng = random.Random(seed)
@@ -65,7 +68,7 @@ def picture(word: str, seed: int) -> bytes:
     draw.ellipse([350, 320, 430, 400], fill=(220, 70, 60))
     draw.rectangle([1010, 500, 1090, 580], fill=(50, 110, 220))
     draw.polygon([(1050, 315), (1095, 395), (1005, 395)], fill=(60, 170, 90))
-    font = ImageFont.load_default(size=120)
+    font = ImageFont.load_default(size=size)
     box = draw.textbbox((0, 0), word, font=font)
     draw.text((720 - (box[2] - box[0]) / 2, 450 - (box[3] + box[1]) / 2), word, font=font, fill=(20, 20, 30))
     buffer = io.BytesIO()
@@ -175,6 +178,12 @@ async def send_picture(session, way: str, call, jpeg: bytes) -> None:
     from google.genai import types
 
     reply = types.FunctionResponse(id=call.id, name=call.name, response={"result": TOOL_RESULT})
+    if way == "turn":                         # the result, which asks for no answer, and then the picture as a turn
+        reply.scheduling = types.FunctionResponseScheduling.SILENT
+        await session.send_tool_response(function_responses=[reply])
+        await session.send_client_content(turns=types.Content(role="user", parts=[
+            types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), types.Part(text=TURN_NOTE)]), turn_complete=True)
+        return
     if way == "parts":
         reply.parts = [types.FunctionResponsePart(
             inline_data=types.FunctionResponseBlob(mime_type="image/jpeg", data=jpeg))]
@@ -241,15 +250,15 @@ async def trial(model: str, way: str, case: str, number: int, spoken: bool) -> d
             try:
                 if case == "stale":
                     stage = "first look"
-                    before = await turn(session, reader, mic, way, "What is the big word on my screen?",
-                                        picture(old, number), spoken)
+                    before = await turn(session, reader, mic, way, "What is the word in the white box on my screen?",
+                                        picture(old, number, SIZE), spoken)
                     out["old_right"] = word_in(old, before["said"])
                     await asyncio.sleep(1.5)
-                    ask = "The screen has changed. Look again: what is the big word now?"
+                    ask = "The screen has changed. Look again: what is the word in the box now?"
                 else:
-                    ask = "What is the big word on my screen?"
+                    ask = "What is the word in the white box on my screen?"
                 stage = "look"
-                result = await turn(session, reader, mic, way, ask, picture(new, number + 1000), spoken)
+                result = await turn(session, reader, mic, way, ask, picture(new, number + 1000, SIZE), spoken)
                 out.update(result, right=word_in(new, result["said"]),
                            stale=case == "stale" and word_in(old, result["said"]))
             finally:
@@ -274,7 +283,7 @@ async def pictures(args) -> list[dict]:
     for model in args.models:
         for case in args.cases:
             for number in range(args.trials):
-                for way in ("frame", "parts") if number % 2 == 0 else ("parts", "frame"):
+                for way in args.ways if number % 2 == 0 else args.ways[::-1]:
                     row = await bounded(trial(model, way, case, number, args.spoken),
                                         {"model": model, "way": way, "case": case})
                     rows.append(row)
@@ -283,7 +292,7 @@ async def pictures(args) -> list[dict]:
     print("\n| model | way | case | trials | right | old word | no call | errors | median s | worst s |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for model in args.models:
-        for way in ("frame", "parts"):
+        for way in args.ways:
             for case in args.cases:
                 got = [r for r in rows if (r["model"], r["way"], r["case"]) == (model, way, case)]
                 times = [r["first"] for r in got if r["first"]]
@@ -381,11 +390,14 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=12)
     parser.add_argument("--models", nargs="+", default=[mint_config.MODEL, mint_config.FALLBACK_MODEL])
     parser.add_argument("--cases", nargs="+", default=["fresh", "stale"], choices=("fresh", "stale"))
+    parser.add_argument("--ways", nargs="+", default=["frame", "parts", "turn"], choices=("frame", "parts", "turn"))
+    parser.add_argument("--size", type=int, default=SIZE, help="px of the word's letters: 14 is a window's small print")
     parser.add_argument("--pause", type=float, default=2.0, help="seconds between sessions (per-minute limits)")
     parser.add_argument("--spoken", action="store_true", help="ask by voice (synthesised, not played)")
     parser.add_argument("--env-file", help="read GEMINI_API_KEY* from this file")
     parser.add_argument("--json", help="write every trial to this file")
     args = parser.parse_args()
+    globals()["SIZE"] = args.size
     if args.env_file:
         load_env(args.env_file)
     from mint.core import gemini_keys

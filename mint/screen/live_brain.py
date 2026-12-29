@@ -75,7 +75,7 @@ read / had open", and when a site is down (then look for the thing they want, by
 - select {element, text}: selects exactly those words in a text (then "cmd+b" makes them bold, "type" replaces them)
 - reveal {text} (scrolls a named control into view), zoom {x, y, factor}
 - wait {seconds}: something is loading.
-- verify {text, gone}: is that text in the app now?
+- verify {text, gone, state}: is that text in the app now? For a checkbox, a switch or a choice: its name, and state "on" or "off".
 - look_desktop {}, arrange_desktop {by, keep}
 
 Rules:
@@ -109,7 +109,7 @@ _STEP_FIELDS = {"element": "STRING", "x": "NUMBER", "y": "NUMBER", "to_element":
                 "to_y": "NUMBER", "times": "INTEGER", "clicks": "INTEGER", "button": "STRING", "text": "STRING",
                 "enter": "BOOLEAN", "at": "STRING", "keys": "STRING", "direction": "STRING", "amount": "INTEGER",
                 "path": "STRING", "app": "STRING", "name": "STRING", "url": "STRING", "find": "STRING",
-                "seconds": "NUMBER", "factor": "NUMBER", "gone": "BOOLEAN", "by": "STRING", "keep": "BOOLEAN"}
+                "seconds": "NUMBER", "factor": "NUMBER", "gone": "BOOLEAN", "state": "STRING", "by": "STRING", "keep": "BOOLEAN"}
 ACTIONS = ("click", "type", "key", "scroll", "move", "drag", "menu", "open_app", "goto", "find", "search", "page_text",
            "select", "reveal", "zoom", "wait", "verify", "look_desktop", "arrange_desktop")
 
@@ -398,19 +398,18 @@ class GeminiLiveBrain:
 
     async def _turn(self, text: str, picture: bytes, note: str) -> list:
         from google.genai import types
+        shown = text
         if self.pending:
-            answers = []
-            for n, call in enumerate(self.pending):
-                first = n == 0
-                answers.append(types.FunctionResponse(
-                    id=call.id, name=call.name,
-                    response={"result": note or "done", "screen": text} if first else {"result": "see the first one"},
-                    parts=[types.FunctionResponsePart(inline_data=types.FunctionResponseBlob(
-                        mime_type="image/jpeg", data=picture))] if first else None))
-            await self._session.send_tool_response(function_responses=answers)
-        else:
-            await self._session.send_client_content(turns=types.Content(role="user", parts=[
-                types.Part.from_bytes(data=picture, mime_type="image/jpeg"), types.Part(text=text)]), turn_complete=True)
+            # The result first, asking for no answer yet, and then the screenshot as a turn of its own. Inside the result
+            # the model gets it as a thumbnail: from the second screenshot on it clicked 20-70 px beside small buttons
+            # (0 of 12 hit; 14 of 14 this way) and misread small print (bench/live_sight_probe.py, 30 Dec).
+            await self._session.send_tool_response(function_responses=[types.FunctionResponse(
+                id=call.id, name=call.name, scheduling=types.FunctionResponseScheduling.SILENT,
+                response={"result": note or "done", "screen": text} if n == 0 else {"result": "see the first one"})
+                for n, call in enumerate(self.pending)])
+            shown = "The screenshot after that."
+        await self._session.send_client_content(turns=types.Content(role="user", parts=[
+            types.Part.from_bytes(data=picture, mime_type="image/jpeg"), types.Part(text=shown)]), turn_complete=True)
         calls = await self._answer()
         for _ in range(2):
             if calls:

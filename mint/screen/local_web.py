@@ -24,6 +24,7 @@ import logging
 import re
 from collections import Counter
 
+from mint.core import clock
 from mint.screen.local_screen import LocalBrain, address_in, app_to_open, wish_of
 
 log = logging.getLogger("mint.screen.local_web")
@@ -299,7 +300,8 @@ class PageBrain:
                 self.turns[0] = (self.turns[0][0].replace(before, wish, 1), self.turns[0][1])
             return f"Current URL: {where}\n{self.told}{news}\n{NEXT}"
         done = [did for did in (_did(line) for line in self.history[-8:]) if did]
-        return f"On {where}: {wish}" + (f"\nAlready done, not to be done again: {'; '.join(done)}." if done else "")
+        date = clock.if_needed(wish)
+        return f"On {where}: {wish}" + (f"\n{date}" if date else "") + (f"\nAlready done, not to be done again: {'; '.join(done)}." if done else "")
 
     def _messages(self, now: str) -> list[dict]:
         letters, kept = 0, len(self.turns)        # the task with its first step stays; what is left out is the middle

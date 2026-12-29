@@ -29,7 +29,7 @@ import numpy as np
 from google import genai
 from google.genai import types
 
-from mint.core import config
+from mint.core import config, logsafe
 from mint.tools import everyday as skills
 from mint.tools import registry as tools
 from mint.voice import listening, turns
@@ -359,6 +359,8 @@ def _messaging_front() -> bool:
     except Exception:
         return True
 
+STOP_SETTLE = 0.8            # s with no more words before a stop word of another language counts (_hear_stop)
+
 TRACE = os.path.expanduser("~/Library/Logs/Mint/tools.log")
 TRACE_MAX = 4_000_000        # bytes: past this tools.log moves to tools.log.1 (the one before is dropped), like mint.log
 TRACE_BACKUPS = 1            # ...so at most ~8 MB of it on disk
@@ -372,7 +374,8 @@ def _trace(name: str, args: dict, result: str) -> None:
         os.makedirs(os.path.dirname(TRACE), exist_ok=True)
         from mint.core import untrusted
         result = untrusted.without("found", result)          # (which pages the user visited is kept nowhere)
-        shown = json.dumps(args, ensure_ascii=False, default=str)[:600]
+        shown, secrets = logsafe.call(args, 600)             # keys and passwords are masked (logsafe.py)
+        result = logsafe.text(result, 8000, secrets)
         with _trace_lock:
             if os.path.exists(TRACE) and os.path.getsize(TRACE) > TRACE_MAX:
                 for i in range(TRACE_BACKUPS, 0, -1):
@@ -380,7 +383,7 @@ def _trace(name: str, args: dict, result: str) -> None:
                     os.replace(older, f"{TRACE}.{i}")
             fd = os.open(TRACE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # it holds whole results: owner only
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
-                fh.write(f"==== {time.strftime('%Y-%m-%d %H:%M:%S')} {name} {shown}\n{str(result)[:8000]}\n")
+                fh.write(f"==== {time.strftime('%Y-%m-%d %H:%M:%S')} {name} {shown}\n{result}\n")
     except Exception:
         log.debug("tool trace failed", exc_info=True)
 
@@ -1055,6 +1058,35 @@ class Mint:
         task.add_done_callback(tasks.discard)
         return task
 
+    async def _hear_stop(self, said: str, chunk: str) -> None:
+        """A "stop" in the words so far. (From the models on this Mac a chunk is a whole sentence: "stop" is one,
+        whatever was asked just before it.)"""
+        from mint.app import control
+        from mint.core import prefs
+        phrases, local = prefs.get("stop_words"), self._on_this_mac()
+        if not self._stop_armed:
+            return
+        if control.is_stop(said, phrases, more=local) or (local and control.is_stop(chunk, phrases)):
+            await self._stop_heard()
+        elif control.is_stop(said, phrases):
+            # "Para" may be all of it, or the start of "para mañana": stop only if nothing follows.
+            self._spawn(self._stop_unless_more(self._last_chunk_at, self._stop_epoch))
+
+    async def _stop_unless_more(self, at: float, epoch: int) -> None:
+        await asyncio.sleep(STOP_SETTLE)
+        if self._last_chunk_at == at and self._stop_epoch == epoch and self._stop_armed:
+            await self._stop_heard()
+
+    async def _stop_heard(self) -> None:
+        self._stop_armed = False
+        stopped_at, had_call = self.__dict__.get("_ears_stop", (-10.0, False))
+        if time.monotonic() - stopped_at > 4.0:
+            await self.stop_everything("voice", read=True)
+        elif not had_call:                   # already stopped (_quick_check): only the model's answer to the word
+            self._unanswered = ""            # itself is still to be dropped. (Of a call: "Stopped by you" is said.)
+            self._disarm_watches()
+            self._cut_reply(awaiting=False)
+
     # --- the reply that was cut off (turns.ReplyCut) ------------------------------------------------------------
 
     def _reply_cut(self) -> turns.ReplyCut:
@@ -1587,7 +1619,8 @@ class Mint:
         self._state(self._idle_state())
 
     def _print(self, text: str) -> None:
-        print(f"  {time.strftime('%H:%M:%S')} {text}", flush=True)
+        # (what was heard, typed or returned: keys masked)
+        print(f"  {time.strftime('%H:%M:%S')} {logsafe.text(text)}", flush=True)
 
     # --- microphone routing ----------------------------------------------------
 
@@ -1923,6 +1956,10 @@ class Mint:
                 or epoch != self._stop_epoch or time.monotonic() - ended > 1.5:
             return
         if len(words.split()) <= 3 and control.is_stop(words, prefs.get("stop_words")):
+            if utterance is not None and not control.is_stop(words, prefs.get("stop_words"), more=False):
+                await asyncio.sleep(STOP_SETTLE)              # ("para", a breath, "mañana a las nueve")
+                if utterance != ears.utterance or self.asleep or epoch != self._stop_epoch:
+                    return
             self._print(f"[heard on this Mac: {words}]")
             self._ears_stop = (time.monotonic(), bool(self._batch))
             await self.stop_everything("voice")
@@ -3487,7 +3524,8 @@ class Mint:
             # "stop" or a yes/no for the guard said right after it still counts.
             if guard.current() is not None:
                 guard.heard(chunk, spoken=True)
-            if control.is_stop(chunk, prefs.get("stop_words")):
+            # (A piece in the middle of an utterance: the other languages' whole-utterance words only from this Mac.)
+            if control.is_stop(chunk, prefs.get("stop_words"), more=self._on_this_mac()):
                 await self.stop_everything("voice", read=True)
             return
         self._dropping = False
@@ -3541,17 +3579,7 @@ class Mint:
             if self.loop is not None:
                 self._ready_for(said)
         self._last_voice = time.monotonic()
-        # (From the models on this Mac a chunk is a whole sentence: "stop" is one, whatever was asked just before it.)
-        if self._stop_armed and (control.is_stop(said, prefs.get("stop_words")) or (
-                self._on_this_mac() and control.is_stop(chunk, prefs.get("stop_words")))):
-            self._stop_armed = False
-            stopped_at, had_call = self.__dict__.get("_ears_stop", (-10.0, False))
-            if now - stopped_at > 4.0:
-                await self.stop_everything("voice", read=True)
-            elif not had_call:                   # already stopped (_quick_check): only the model's answer to the word
-                self._unanswered = ""            # itself is still to be dropped. (Of a call: "Stopped by you" is said.)
-                self._disarm_watches()
-                self._cut_reply(awaiting=False)
+        await self._hear_stop(said, chunk)
 
     async def compact(self, source: str = "button") -> str:
         """Like /compact: a Flash model summarises the conversation, and a new
@@ -4277,7 +4305,7 @@ class Mint:
         if verdict == "act":
             self._count_new_request()
             if how and how != "rule":
-                log.info("for me (%s, %.2fs): %s", how, took, text[:80])
+                log.info("for me (%s, %.2fs): %s", how, took, logsafe.text(text, 80))
             if not (self._suppress_turn or self._hush or self._mute):
                 for chunk in held:
                     self._play_reply(chunk)
@@ -4401,7 +4429,8 @@ class Mint:
             self._decide(listening.fallback(kind, text, self._last_said, working), "no Jev", took, text)
             return
         option, probability, confidence = pick
-        log.info("addressee %s p=%.2f c=%.2f in %.2fs (%s): %s", option, probability, confidence, took, kind, text)
+        log.info("addressee %s p=%.2f c=%.2f in %.2fs (%s): %s", option, probability, confidence, took, kind,
+                 logsafe.text(text, 200))
         self._decide(listening.judge(kind, option, probability, self._last_said, text, working),
                      f"{option or 'none'} {probability:.2f}{' working' if working else ''}", took, text)
 
@@ -4647,7 +4676,7 @@ class Mint:
                     self._started_turn = True               # this turn began work that is not finished (pending_work)
                 result = tool_diet.fit(name, result)        # a huge result: head + tail, the rest in a file
                 self.__dict__.setdefault("_turn_hops", []).append((name, time.monotonic() - hop_started))
-                self._print(f"[{name}] {result[:160]}")
+                self._print(f"[{name}] {logsafe.text(result, 160, logsafe.call(args)[1])}")
                 _trace(name if name == function.name else f"{name} (use_tool)", args, result)
                 from mint.app import telegram
                 from mint.core import recent
@@ -5569,6 +5598,22 @@ class Mint:
         if self._picture_refused(message):
             return                              # reconnect at once, same model
         why = _outage_caption(message)
+        from mint.core import llm
+        if llm.location_blocked(message):
+            # Not a fault of the model or its settings: none is set aside, and the tries are far apart. (Counted
+            # here: a connection that opens before the refusal would start `attempt` over.)
+            now = time.monotonic()
+            last, tries = self.__dict__.get("_elsewhere", (0.0, 0))
+            tries = tries if now - last < 1800 else 0
+            delay = _ELSEWHERE_WAITS[min(tries, len(_ELSEWHERE_WAITS) - 1)]
+            self._elsewhere = (now, tries + 1)
+            self._resume_handle = None
+            self._state("offline", why)
+            self._tell_outage(why)
+            log.warning("Gemini is not offered here (%s); trying again in %ss", _short_error(message), delay)
+            from mint.app import local_live
+            await self._count_down(delay, why, until=local_live.chosen)
+            return
         if attempt == 1 and _routine_drop(message):
             # Google's hourly end of a connection, or one blip: reconnect at once without alarming anyone.
             # Only a second failure in a row is an outage worth a caption and a spoken word.
@@ -5685,9 +5730,9 @@ class Mint:
             except Exception:
                 log.debug("could not say the outage", exc_info=True)
 
-    async def _count_down(self, delay: float, why: str) -> None:
+    async def _count_down(self, delay: float, why: str, until=None) -> None:
         """Wait before reconnecting, with the time left in the caption instead of silence. Something new from the
-        user (held or typed) ends the wait: it was thrown away when the wait outlasted HELD_FOR."""
+        user (held or typed) ends the wait: it was thrown away when the wait outlasted HELD_FOR. So does `until()`."""
         def asked():
             return getattr(self, "_held_clip", None), len(getattr(self, "_pending_text", None) or ())
         clip, typed = asked()
@@ -5695,7 +5740,7 @@ class Mint:
         end = time.monotonic() + delay
         while (left := end - time.monotonic()) > 0:
             now_clip, now_typed = asked()
-            if (now_clip is not None and now_clip is not clip) or now_typed > typed:
+            if (now_clip is not None and now_clip is not clip) or now_typed > typed or (until is not None and until()):
                 break
             seconds = max(1, round(left))
             line = f"{why} - trying again in {seconds} second{'' if seconds == 1 else 's'}."
@@ -6269,10 +6314,17 @@ def _network_fault(message: str) -> bool:
     return _outage_caption(message).startswith("No connection")
 
 
+# Waits between tries while Gemini is not offered here: slow, but they may be travelling or turn on a VPN.
+_ELSEWHERE_WAITS = (30, 60, 120, 300)
+
+
 def _routine_drop(message: str) -> bool:
     """A connection that ended the ordinary way - Google's time limit, a going-away close, a network blip -
     rather than a refused key, quota or bad settings."""
     lowered = " ".join(str(message).split()).lower()
+    from mint.core import llm
+    if llm.location_blocked(lowered):
+        return False
     if any(word in lowered for word in ("api key", "permission_denied", "quota", "resource_exhausted", "429",
                                         "1007", "invalid argument", "suspended")):
         return False
@@ -6303,6 +6355,9 @@ _OUTAGES = (
 
 
 def _outage_caption(message: str) -> str:
+    from mint.core import llm
+    if llm.location_blocked(message):
+        return llm.location_words()
     lowered = f" {' '.join(str(message).split()).lower()}"
     for words, caption in _OUTAGES:
         if any(word in lowered for word in words):

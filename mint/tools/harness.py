@@ -4472,8 +4472,10 @@ def _browser(args: dict) -> str:
             from mint.screen.ground import bring_forward
             from mint.tools.fastinput import press_key
             bring_forward(app, 2.0)
-            press_key({"back": "[", "forward": "]", "reload": "r"}[action], ["command"])
-            ok, output = True, ""
+            output = press_key({"back": "[", "forward": "]", "reload": "r"}[action], ["command"])
+            if not output.startswith("Pressed") and action != "reload":        # (no key for it on a German keyboard)
+                output = press_key({"back": "left", "forward": "right"}[action], ["command"])
+            ok = output.startswith("Pressed")
         if not ok:
             return f"FAILED: {output[:200]}"
         if action != "reload":

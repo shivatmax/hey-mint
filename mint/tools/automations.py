@@ -1039,7 +1039,8 @@ def _run(auto: dict, detail: str = "") -> None:
         except Exception as error:
             log.exception("automation %s failed", auto.get("name"))
             ok, result = False, f"failed: {type(error).__name__}: {error}"
-        log.info("automation %s: %s", auto.get("name"), str(result)[:160])
+        from mint.core import logsafe
+        log.info("automation %s: %s", auto.get("name"), logsafe.text(result, 160))
         _settle(auto, ok, result)
     finally:
         _running.discard(auto["id"])

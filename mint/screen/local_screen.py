@@ -23,6 +23,8 @@ import logging
 import re
 from collections import Counter
 
+from mint.core import clock
+
 log = logging.getLogger("mint.screen.local_screen")
 
 RULES = """You work in one app for the user, one step at a time. You get what the user asked, the steps already done, \
@@ -714,7 +716,8 @@ class LocalBrain:
                 return self._stuck(shot)
             self.waited += 1
             return {"action": "wait", "seconds": 1, "thought": "Waiting for the window"}
-        text = [f"The user asked: {wish}", "", f"The app: {_short(shot.app, 40)}"
+        date = clock.if_needed(wish)
+        text = [f"The user asked: {wish}", *([date] if date else []), "", f"The app: {_short(shot.app, 40)}"
                 + (f", window \"{_short(shot.title, 80)}\"" if shot.title else ""), "The screen:"]
         open_steps = set(steps)
         shown = [(r.step if r.step in open_steps else r.text) + (f" - {r.state}" if r.state else "") for r in seen]
@@ -994,7 +997,8 @@ class LocalBrain:
     def _text_for(self, wish: str, field: Row, others: list[Row]) -> str:
         """What goes in a field. The whole request is never that: asked again, once, with that said."""
         from mint.core import local_brain
-        question = f"The user asked: {wish}\n" + "".join(f"Filled in already: {o.text}, {o.state}\n" for o in others[:6]) \
+        date = clock.if_needed(wish)
+        question = f"The user asked: {wish}\n" + (f"{date}\n" if date else "") + "".join(f"Filled in already: {o.text}, {o.state}\n" for o in others[:6]) \
             + f"The field: {field.text}"
         text = ""
         for more in ("", "\nNot the whole request: only the words for this field."):

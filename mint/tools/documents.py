@@ -116,6 +116,9 @@ def read_window(max_chars: int = 12000, time_limit: float = 4.0, with_links: boo
              AppKit.NSWorkspace.sharedWorkspace().frontmostApplication())        # operator's app, maybe behind)
     if front is None:
         return "FAILED: no app is in front."
+    from mint.screen import keep_out
+    if keep_out.private_pid(int(front.processIdentifier())):
+        return f"FAILED: {keep_out.NOT_READ}"
     app = AX.AXUIElementCreateApplication(front.processIdentifier())
     # Chromium and Electron build their accessibility tree only when asked.
     AX.AXUIElementSetAttributeValue(app, "AXManualAccessibility", True)

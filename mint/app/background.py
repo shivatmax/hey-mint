@@ -780,7 +780,9 @@ def _log_step(run, name: str, args: dict, result: str) -> None:
     """A job's step in the log and the tool trace, like the conversation's own (and in jobs.json, by its kind)."""
     from mint.app import job_store
     job_store.step(run.id, name.replace("_", " "), "failed" if _MISSED.match(result.strip()) else "done")
-    print(f"  [{run.id} · {name}] {' '.join(result.split())[:160]}", flush=True)
+    from mint.core import logsafe
+    said = logsafe.text(result, 300, logsafe.call(args)[1])
+    print(f"  [{run.id} · {name}] {' '.join(said.split())[:160]}", flush=True)
     try:
         from mint.app.session import _trace
         _trace(f"{run.id}:{name}", args, result)
