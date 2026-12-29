@@ -46,8 +46,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mint.core import nudge
-from mint.screen import outside, repeat
+from mint.core import clock, logsafe, nudge
+from mint.screen import keep_out, outside, repeat, risk_words
 from mint.screen.live_brain import GeminiLiveBrain
 
 log = logging.getLogger("mint.screen.operator")
@@ -73,7 +73,7 @@ RISKY_WORDS = re.compile(r"\b(delete|remove|erase|trash|bin|send|submit|buy|pay|
 SUSPECT_WORDS = re.compile(r"\b(confirm|place|book|reserve|approve|accept|decline|sign|deploy|push|upload|archive|"
                            r"block|report|forward|invite|apply|cancel|leave|join|unfollow|follow|enrol+|register|"
                            r"proceed|finish|complete|continue to|check[- ]?out(?=\W*$|\W+\d| (?:now|with|as|securely)\b)|"
-                           r"(?:make|to) payment|authori[sz]e|grant|allow|renew|upgrade|downgrade)\b",
+                           r"(?:make|to) payment|authori[sz]e|grant|allow|agree|renew|upgrade|downgrade)\b",
                            re.I)
 # Anything hesitant in the user's answer means it is not a yes: no, not, don't/won't/shouldn't/can't..., never,
 # cancel, wait, actually, hold on.
@@ -320,14 +320,13 @@ def _display_of(box) -> int | None:
     return None
 
 
-def _blind_card(box):
+def _blind_card(box, why: str = "This window hasn't drawn yet (it is on another desktop)."):
     """A plain grey picture of the window's size saying there is no picture (the element list still works)."""
     import PIL.Image
     import PIL.ImageDraw
     w, h = max(200, int(box[2])), max(150, int(box[3]))
     card = PIL.Image.new("RGB", (w, h), (236, 236, 236))
-    PIL.ImageDraw.Draw(card).text((20, 20), "This window hasn't drawn yet (it is on another desktop).\n"
-                                            "Work from the list of its elements.", fill=(60, 60, 60))
+    PIL.ImageDraw.Draw(card).text((20, 20), f"{why}\nWork from the list of its elements.", fill=(60, 60, 60))
     return card
 
 
@@ -362,7 +361,7 @@ def capture(display: int | None = None, desktop_only: bool = False, pid: int | N
 
     from mint.screen import capture as cap
     mine = _own_pids()
-    ids, alone, main, away, main_id, blind = None, False, None, False, 0, False
+    ids, alone, main, away, main_id, blind, rows = None, False, None, False, 0, False, None
     no_window_for = 0
     if pid and not desktop_only:
         ids, main = app_windows(int(pid))
@@ -387,6 +386,8 @@ def capture(display: int | None = None, desktop_only: bool = False, pid: int | N
         rows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly,
                                                  Quartz.kCGNullWindowID) or []
         ids = [int(r["kCGWindowNumber"]) for r in rows if r.get("kCGWindowOwnerPID") not in mine]
+    hidden = keep_out.private_windows(rows or []) if not desktop_only else set()
+    ids = [i for i in ids if i not in hidden]
     image = None
     if away:
         # Its window is on another Space (behind a full-screen app, another desktop): that window by itself, asked
@@ -422,6 +423,9 @@ def capture(display: int | None = None, desktop_only: bool = False, pid: int | N
             area, blind = main, True
         if image is None:
             raise RuntimeError(f"couldn't take a picture of {pid}'s window")
+    if image is None and hidden:                        # (the plain screen would show the password app)
+        image = _blind_card(area, "No picture could be taken without a password app in it.")
+        blind = True
     if image is None:                                   # fallback: the plain screen (Mint's windows may show)
         from mint.screen import vision
         with vision._MSS() as sct:
@@ -445,6 +449,9 @@ def capture(display: int | None = None, desktop_only: bool = False, pid: int | N
     _shots += 1
     app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(int(pid)) if alone else \
         AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    in_front_only = not alone and app is not None and keep_out.private_pid(app.processIdentifier())
+    if in_front_only:                       # a password app that happens to be in front: not pictured, not read
+        app = None
     shot = Shot(_shots, image, (area[0], area[1]), area[2] / image.width, image.size, index,
                 "the Desktop (windows hidden in this picture)" if desktop_only
                 else app.localizedName() if app is not None else "")
@@ -456,6 +463,8 @@ def capture(display: int | None = None, desktop_only: bool = False, pid: int | N
         named = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(no_window_for)
         shot.app = (named.localizedName() if named is not None else "") or shot.app
         shot.title = "[no window open - open one first: a menu action (File > New ...) or open_app]"
+    if in_front_only and not desktop_only and not no_window_for:
+        shot.title = "[a password app is in front; it is left out - open_app the app you need]"
     if blind:
         shot.title = (shot.title or "") + " [no picture: its window hasn't drawn yet - work from the element list]"
     _keep_last(shot)
@@ -490,6 +499,8 @@ def read_elements(shot: Shot, about: str = "", previous: set | None = None) -> N
     """The window's named, usable elements of the app in the picture, placed on the shot (ground.inventory; best
     effort). More than MAX_ELEMENTS: the ones that matter most for `about` (the task, the last thought) are kept,
     listed in reading order. `previous`: (role, label) pairs of the last step's list - the rest are marked new."""
+    if not shot.pid:                       # (no app of its own: what is in front may be a password app)
+        return
     try:
         from mint.screen import ground, hands
         app = hands.app_of(shot.pid)
@@ -710,8 +721,8 @@ watched / read / had open", and when a site is down
   replace it, or format it)
 - reveal {text | element} - scrolls a control into view (a list row, a setting further down), by its label
 - zoom {x, y | element, factor: 2-4} - the next picture is a sharp close-up there (small icons, fine print)
-- verify {text, gone: false} - does that text show in the app now (or is it gone)? Answers CHECKED: yes/no/unsure.
-  Use it to check a result before done.
+- verify {text, gone: false, state: "on"|"off"} - does that text show in the app now (or is it gone)? For a checkbox,
+  a switch or a choice, its name and state. Answers CHECKED: yes/no/unsure. Use it to check a result before done.
 - steps {steps: [{action...}, ...]} - up to 8 simple actions in a row (click, type, key, scroll, wait, menu,
   verify) when you're sure of each, e.g. click a field, type, press Return, verify. It stops at the first one that
   fails or verifies no. Element ids all refer to the latest list. For example:
@@ -1544,6 +1555,21 @@ def _not_over_theirs(a: dict, kind: str, shot: Shot) -> None:
         run.own_page = True                            # what is in it from here on is Mint's own
 
 
+def _not_for_macos(a: dict, kind: str, shot: Shot) -> None:
+    """macOS's own questions (a permission, their password) are for the user alone."""
+    if kind in ("click", "drag"):
+        for prefix in ("", "to_") if kind == "drag" else ("",):
+            x, y, _ = _point(shot, a, prefix)
+            if keep_out.macos_asks(x, y):
+                raise ValueError(keep_out.THEIR_ANSWER)
+    elif kind in ("type", "key"):
+        from mint.screen import hands
+        front = hands.app_of(hands.front_pid())        # Return goes to the box when it has the keyboard
+        name = str(front.executableURL().lastPathComponent() or "") if front is not None and front.executableURL() else ""
+        if keep_out.asker(name):
+            raise ValueError(keep_out.THEIR_ANSWER)
+
+
 def _label_of(a: dict, shot: Shot) -> str:
     try:
         return str(_point(shot, a)[2] or "")
@@ -1661,6 +1687,8 @@ def act(a: dict, shot: Shot) -> str:
                                  f"use goto {{url: {address[:200]}}}")
     if kind in ("type", "key", "menu", "click"):
         _not_over_theirs(a, kind, shot)
+    if kind in _INPUT:
+        _not_for_macos(a, kind, shot)
     if kind == "click":
         x, y, label = _point(shot, a)
         element = _element_of(shot, a, sx=x, sy=y)
@@ -1992,6 +2020,63 @@ def _typed(wanted: str, words, value: str) -> bool:
     return bool(words.search(value)) or (len(value) >= 20 and wanted.startswith(value))
 
 
+_STATES = {"on": True, "checked": True, "ticked": True, "selected": True, "true": True, "enabled": True,
+           "off": False, "unchecked": False, "unticked": False, "not selected": False, "false": False, "disabled": False}
+
+
+def _state_of(a: dict, shot: Shot, wanted: str, quoted: str) -> str:
+    """The answer when `wanted` names a checkbox, a switch or a choice: its name shows whether it is on or not, so
+    that alone is no yes. '' = it names none, or the text is enough here."""
+    asked = _STATES.get(" ".join(str(a.get("state") if a.get("state") is not None else "").lower().split()))
+    all_of_them = (shot.inv or {}).get("elements") or []
+    controls = [e for e in all_of_them if _norm(_plain_numbers(e.get("label"))) == wanted
+                and (e.get("checked") is not None or (asked is not None and e.get("selected")))]
+    if any(e.get("checked") is not None for e in controls):     # (the chosen row in the sidebar is no switch of that name)
+        controls = [e for e in controls if e.get("checked") is not None]
+    elif outside.settings_app(shot.app, _bundle(shot.pid)):
+        controls = []
+    if not controls:
+        return ""
+    are = {True if e.get("checked") is True or (e.get("checked") is None and e.get("selected")) else
+           False if e.get("checked") is False else None for e in controls}
+    if len(are) > 1 or None in are:
+        return "" if asked is None else (f"CHECKED: unsure - “{quoted}” is " + (
+            "on in one place and off in another" if None not in are else "neither on nor off") + ": look at the picture")
+    now = are.pop()
+    said = "on" if now else "off"
+    if asked is not None:
+        return f"CHECKED: yes - “{quoted}” is {said}" if now == asked else f"CHECKED: no - “{quoted}” is {said} now"
+    if now:
+        return ""
+    ticks = all(e.get("role") == "AXCheckBox" and e.get("subrole") not in ("AXSwitch", "AXToggle") for e in controls)
+    if ticks and not (_run is not None and wanted in _run.pressed) and not outside.settings_app(shot.app, _bundle(shot.pid)):
+        return ""                                  # (a to-do that is there and not done yet: it is there)
+    words = _whole(wanted)
+    if any(words.search(_norm(_plain_numbers(t))) for e in all_of_them if e not in controls and e.get("role") != "AXStaticText"
+           for t in (e.get("label"), e.get("value")) if t):
+        return ""                                  # (a tab that isn't chosen, and the thing itself)
+    return (f"CHECKED: unsure - “{quoted}” shows, but it is off now. If on or off is what matters, check that: verify "
+            "with state \"on\" or \"off\"")
+
+
+def _only_typed(shot: Shot, wanted: str, words, quoted: str) -> str:
+    """Words this job typed into a search box or the address bar and didn't send: they show, and nothing was found yet."""
+    if _run is None or not words.search(_norm(_plain_numbers(_run.typed))):
+        return ""
+    elements = (shot.inv or {}).get("elements") or []
+    at = next((e for e in elements if e.get("focused") and _typed(wanted, words, _plain_numbers(e.get("value")))), None)
+    if at is None:
+        return ""
+    if at.get("subrole") != "AXSearchField" and at.get("role") != "AXSearchField":
+        from mint.screen import browser_page
+        if not _BROWSERS.search(str(shot.app or "")) or browser_page.focused_field(shot.pid)[0] not in ("search", "address"):
+            return ""
+    if any(words.search(_norm(_plain_numbers(t))) for e in elements if e is not at
+           for t in (e.get("label"), e.get("value")) if t):
+        return ""
+    return f"CHECKED: unsure - “{quoted}” is only typed in the search box: press Return, then check what it found"
+
+
 def _verify(a: dict, shot: Shot) -> str:
     """Is `text` showing in the app now (or gone, with gone=true)? The accessibility tree first, the picture's text
     second. -> CHECKED: yes/no ... (a "no" is an answer, not a failed action)."""
@@ -2019,6 +2104,10 @@ def _verify(a: dict, shot: Shot) -> str:
         # the text is in the field still being typed, and the app's data couldn't be asked: not a yes
         return (f"CHECKED: unsure - “{quoted}” is still in the field being typed in {shot.app}, and {shot.app} "
                 "couldn't be asked whether it is saved")
+    if not gone:
+        told = _state_of(a, shot, wanted, quoted) or _only_typed(shot, wanted, words, quoted)
+        if told:
+            return told
     where = ""
     if any(words.search(_norm(_plain_numbers(t))) for t in _shown_texts(shot)):
         where = "in the app's controls"
@@ -2029,6 +2118,8 @@ def _verify(a: dict, shot: Shot) -> str:
     shown = bool(where)
     if gone:
         return f"CHECKED: yes - “{quoted}” is gone" if not shown else f"CHECKED: no - “{quoted}” still shows ({where})"
+    if shown and str(a.get("state") or "").strip():
+        return f"CHECKED: unsure - “{quoted}” shows, but whether it is on or off can't be read: look at the picture"
     return f"CHECKED: yes - “{quoted}” shows ({where})" if shown else \
         f"CHECKED: no - “{quoted}” doesn't show in {shot.app or 'the app'} now"
 
@@ -2066,7 +2157,27 @@ def _do_step(sub: dict, shot: Shot, run: "Run", n: int) -> str:
         except Exception:
             log.debug("look again for verify", exc_info=True)
             on = shot
-    return act(sub, on)
+    return _done(run, sub, on)
+
+
+def _done(run: "Run", a: dict, shot: Shot) -> str:
+    """Do one action, and keep what the next ones are judged by: what is typed and not sent yet, which switches were
+    pressed."""
+    kind = str(a.get("action") or "").lower()
+    result = act(a, shot)
+    if not result.startswith("NOT"):
+        run.typed = _typed_after(run.typed, a, outside.terminal(shot.app, _bundle(shot.pid)))[-2000:]
+        if kind == "click":
+            try:
+                x, y, _ = _point(shot, a)
+                element = _element_of(shot, a, sx=x, sy=y) or {}
+            except (ValueError, KeyError):
+                element = {}
+            if element.get("checked") is not None:
+                run.pressed.add(_norm(element.get("label") or ""))
+    elif kind == "type":                        # (some of it may be there)
+        run.typed = (run.typed + str(a.get("text") or ""))[-2000:]
+    return result
 
 
 _STEP_ENDS = ("NOT", "STOPPED", "CHECKED: no", "CHECKED: unsure")     # a result that ends the batch
@@ -2408,6 +2519,8 @@ class Run:
     own_tab: dict = field(default_factory=dict)      # the browser tab goto opened for this run
     asked: str = ""                                  # the user's own words behind the goal, when they were just said
     after: str = ""                                  # a finished request these words followed ("make it 22")
+    typed: str = ""                                  # typed and not sent, searched for or left yet (_typed_after)
+    pressed: set = field(default_factory=set)        # names of the checkboxes and switches it pressed
     said_in: int = 0                                 # the user's turn (live.turn) it was started or last changed in
     own_page: bool = False                           # it opened the new document it was asked for (_not_over_theirs)
     told_new: bool = False                           # ... and was told once that the open one isn't it
@@ -2611,7 +2724,14 @@ def _pressed_already(run: "Run", a: dict, shot: Shot, recent: list, told: bool =
         x, y, label = _point(shot, first)
     except (ValueError, KeyError):                     # it is gone: doing the step says so
         return ""
-    label = label or str((_element_of(shot, first, sx=x, sy=y) or {}).get("label") or "")
+    element = _element_of(shot, first, sx=x, sy=y) or {}
+    label = label or str(element.get("label") or "")
+    if isinstance(element.get("checked"), bool) and element.get("role") != "AXRadioButton" and _times(first, shot) == 1:
+        if told:
+            run.pressed_twice.add(sig)
+        now, other = ("on", "off") if element["checked"] else ("off", "on")
+        return (f"“{label or 'that'}” was the last thing pressed, and it is {now} now. Pressing it again would turn it back {other}. "
+                f"If {now} is what they want, go on; if not, do this step again now.")
     if not _FINISHES.fullmatch(" ".join(label.split())):
         return ""
     if told:
@@ -2743,7 +2863,7 @@ def _review_text(a: dict, shot: Shot) -> str:
 
 
 _COOKIES = re.compile(r"\bcookies?\b", re.I)
-_BANNER = re.compile(r"(?:yes,? |i )?(?:accept|allow)(?: all| only)?(?: necessary| needed| essential| additional)?(?: cookies)?(?: (?:and|&) (?:close|continue))?", re.I)
+_BANNER = re.compile(r"(?:yes,? |i )?(?:accept|allow|agree)(?: all| only)?(?: necessary| needed| essential| additional)?(?: cookies)?(?: (?:and|&) (?:close|continue))?", re.I)
 
 
 def _review(a: dict, shot: Shot, run: "Run") -> set[str]:
@@ -2828,10 +2948,69 @@ def _step_words(a: dict, shot: Shot, run: "Run", first: bool = True) -> set[str]
     if run.source:
         words |= outside.needs_ok(a, shot.app, shot.title, run.apps_ok, lambda step: _acts_in(step, shot))
     risky = _risk_words(a, shot, first)
+    for sub in _parts(a):
+        risky |= _privacy_words(sub, shot)
     if str(a.get("action") or "").lower() == "goto":
         from mint.screen import browser_page
         risky |= browser_page.url_risk(_address(a), _users_words(run))
     return words | risky | (set() if risky else _review(a, shot, run))
+
+
+def _privacy_words(a: dict, shot: Shot) -> set[str]:
+    """A switch under Privacy & Security decides what other apps may see: the user's OK for that very one."""
+    kind = str(a.get("action") or "").lower()
+    if kind == "key" and _presses_return(a, kind):       # (Space on the switch that has the focus)
+        element = next((f[4] for f in shot.elements if isinstance(f[4], dict) and f[4].get("focused")), None)
+    elif kind == "click":
+        try:
+            x, y, _ = _point(shot, a)
+        except (ValueError, KeyError):
+            return set()
+        element = _element_of(shot, a, sx=x, sy=y)
+    else:
+        return set()
+    return keep_out.privacy_switch(element, shot.app, _bundle(shot.pid), shot.title) if (element or {}).get("checked") is not None else set()
+
+
+def _command_words(a: dict, shot: Shot, before: str = "") -> set[str]:
+    """Return in a terminal, on a command that deletes or changes the system: the user's OK. `before`: typed there by
+    the steps before it (a terminal that can't be read is told by that)."""
+    if not outside.returns(a) or not outside.terminal(shot.app, _bundle(shot.pid)):
+        return set()
+    text = str(a.get("text") or "") if str(a.get("action") or "").lower() == "type" else ""
+    from mint.screen import browser_page            # (what stands there counts too: a recalled line, a name filled in by Tab)
+    there = keep_out.command_line(browser_page.focused_text(shot.pid)) if shot.pid else ""
+    why = next(filter(None, map(keep_out.command_danger, (before + text, there + text))), "")
+    return {f"run a command that {why}"} if why else set()
+
+
+def _other_language(a: dict, shot: Shot, kind: str) -> set[str]:
+    """The risky words of a button, a menu command or (for Return) an open dialog's buttons that isn't in English."""
+    if kind == "click":
+        try:
+            x, y, label = _point(shot, a)
+        except (ValueError, KeyError):
+            return set()
+        element = _element_of(shot, a, sx=x, sy=y) or {}
+        if str(element.get("role") or "AXButton") not in _PRESSED_ROLES:       # (a row or a text with that word in it)
+            return set()
+        said = [str(element.get("label") or label or "")]
+    elif kind == "menu":
+        said = re.split(r"\s*(?:>|›|->)\s*", str(a.get("path") or ""))[-1:]
+    elif kind in ("key", "type") and _presses_return(a, kind):
+        said = _enter_words(shot, chat=False)
+    else:
+        return set()
+    return {word for label in said for word in risk_words.risky(label)}
+
+
+_PRESSED_ROLES = {"AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem", "AXImage"}
+
+
+def _presses_return(a: dict, kind: str) -> bool:
+    if kind == "type":
+        return bool(a.get("enter")) or bool(re.search(r"[\r\n]", str(a.get("text") or "")))
+    return bool(re.search(r"return|enter|space", str(a.get("keys") or ""), re.I))
 
 
 def _enter_field(a: dict, shot: Shot) -> tuple[str, str]:
@@ -2886,16 +3065,36 @@ def _opens_draft(a: dict, shot: Shot) -> bool:
 def _risk_words(a: dict, shot: Shot, first: bool = True) -> set[str]:
     if str(a.get("action") or "").lower() == "steps":
         words: set[str] = set()
+        typed = _run.typed if _run is not None else ""
         for n, sub in enumerate(a.get("steps") or []):
             if isinstance(sub, dict):              # later in a batch the cursor may be anywhere: ask as ever
-                words |= _risk_words_one(sub, shot, first=first and not n)
+                words |= _risk_words_one(sub, shot, first=first and not n, typed=typed)
+                typed = _typed_after(typed, sub, outside.terminal(shot.app, _bundle(shot.pid)))
         if a.get("risky") and not words:
             words.add("risky")
         return words
-    return _risk_words_one(a, shot, first)
+    return _risk_words_one(a, shot, first, typed=_run.typed if _run is not None else "")
 
 
-def _risk_words_one(a: dict, shot: Shot, first: bool = True) -> set[str]:
+def _typed_after(before: str, a: dict, terminal: bool = False) -> str:
+    """What stands typed and not sent yet, after this step. A terminal's line stays through a click, Tab and the arrows."""
+    kind = str(a.get("action") or "").lower()
+    if kind == "type":
+        if outside.returns(a):
+            return ""
+        replaces = not terminal and (a.get("clear") or str(a.get("at") or "").lower() == "all" or "click_x" in a)
+        return ("" if replaces else before) + str(a.get("text") or "")
+    if terminal and kind == "click":
+        return before
+    if terminal and kind == "key" and not outside.returns(a):
+        keys = {_KEY_ALIASES.get(k, k) for k in re.split(r"[+\s]+", str(a.get("keys") or "").lower()) if k}
+        if keys & {"up", "down"} or ("control" in keys and keys & {"c", "u", "p", "n", "r", "d"}):
+            return ""                                           # another line, or none
+        return before + (" " if keys == {"space"} else "")
+    return "" if kind in ("click", "key", "menu", "goto", "open_app", "drag", "select") else before
+
+
+def _risk_words_one(a: dict, shot: Shot, first: bool = True, typed: str = "") -> set[str]:
     """What an action would really do, in risky words. Empty = harmless."""
     kind = str(a.get("action") or "").lower()
     a.pop("_field", None)
@@ -2906,6 +3105,9 @@ def _risk_words_one(a: dict, shot: Shot, first: bool = True) -> set[str]:
     words = {m.lower().replace("minimise", "minimize") for m in RISKY_WORDS.findall(text)}
     if kind not in ("click", "drag", "menu", "type", "key"):
         words = set()
+    if not words and not field:
+        words |= _other_language(a, shot, kind)
+    words |= _command_words(a, shot, typed)
     if "reply" in words and first and _opens_draft(a, shot):
         words.discard("reply")
     if field:
@@ -3018,7 +3220,8 @@ def _ask_words(a: dict, shot: Shot, thought: str = "") -> str:
             from mint.screen import browser_history
             return f"open the address {browser_history.hidden_again(_address(step))} (it could send data there)"
         if kind == "key":
-            return f"press {str(step.get('keys') or '')[:40]}"
+            line = " ".join(_run.typed.split()) if _run is not None and outside.returns(step) and outside.terminal(shot.app) else ""
+            return f"press {str(step.get('keys') or '')[:40]}" + (f" to run “{line}”" if line else "")
         if kind == "type":
             text = " ".join(re.sub(r"\r\n|[\r\n]", " ⏎ ", str(step.get("text") or "").strip("\r\n")).split())
             return f"type “{text}”" + (" and press Return" if step.get("enter") else "")     # all of it: it is what
@@ -3255,7 +3458,7 @@ def _loop(run: Run, brain=None) -> None:
         hands.reset()
     if brain is None and run.replay:
         brain = repeat.brain(run, _brain)
-    brain = brain or _brain(_goal_with_memory(run) + _in_their_words(run) + (GUIDE_NOTE if run.guide else ""))
+    brain = brain or _brain(_goal_with_memory(run) + _in_their_words(run) + _today() + (GUIDE_NOTE if run.guide else ""))
     brain = _stay_here(brain, run)
     if run.trail is None and repeat.enabled():
         run.trail = repeat.Trail()
@@ -3292,6 +3495,9 @@ def _loop(run: Run, brain=None) -> None:
                     return
             if not _wait_for_their_hands(run, generation):
                 continue                                # (stopped: said at the top)
+            if keep_out.private_pid(run.target_pid):
+                run.state, run.answer = "failed", keep_out.NOT_READ
+                return
             run.doing = "looking"
             took, clock = {"settle": settled}, time.monotonic()
             settled = 0.0
@@ -3304,10 +3510,10 @@ def _loop(run: Run, brain=None) -> None:
                 took["settle"] += time.monotonic() - clock
             else:
                 took["look"] = time.monotonic() - clock
-            clock = time.monotonic()
-            if run.source and outside.private(shot.app, _bundle(shot.pid)):
-                run.state, run.answer = "failed", outside.PASSWORD_APP
+            if outside.private(shot.app, _bundle(shot.pid)):       # (it came up while the picture was taken)
+                run.state, run.answer = "failed", keep_out.NOT_READ
                 return
+            clock = time.monotonic()
             if not desktop_next:
                 read_elements(shot, about=f"{run.goal} {last_thought}", previous=seen)
                 seen = element_keys(shot) if not zoom_next else seen
@@ -3352,7 +3558,7 @@ def _loop(run: Run, brain=None) -> None:
                     while True:
                         make = fallbacks.pop(0)
                         try:
-                            brain = make(_whole_goal(run) + _in_their_words(run))
+                            brain = make(_whole_goal(run) + _in_their_words(run) + _today())
                             break
                         except Exception as problem:     # can't even start: the one after it
                             log.info("operator: %s didn't start (%s)", getattr(make, "name", "?"), problem)
@@ -3530,7 +3736,7 @@ def _loop(run: Run, brain=None) -> None:
                             run.state, run.answer = "stopped", _stopped_words(run)
                             return
                         clock = time.monotonic()                # (the wait for its turn isn't the step's)
-                        result = _act_steps(a, shot, run, generation) if kind == "steps" else act(a, shot)
+                        result = _act_steps(a, shot, run, generation) if kind == "steps" else _done(run, a, shot)
                     desktop_next = kind == "look_desktop" or (kind == "arrange_desktop" and not result.startswith("NOT"))
                     if kind == "zoom":
                         zoom_next = (*_point(shot, a)[:2], float(a.get("factor") or 2.5))
@@ -3574,7 +3780,7 @@ def _loop(run: Run, brain=None) -> None:
                 "looked for it in the history, the tabs and the web" if kind == "find" and not failed else result.split("<untrusted_content")[0])
             run.steps.append(line)
             brain.record(line)
-            log.info("operator %s", line[:300])
+            log.info("operator %s", logsafe.text(line, 300))
             _trace(run, f"step {n}", {"action": kind, "took": _timed(n, took)}, line)
             if rest and not _stopped(run, generation):
                 # A step that needs their OK ended the early running: what is left is asked about, as a batch is.
@@ -3828,6 +4034,10 @@ def _whole_goal(run: Run) -> str:
     return goal + "".join(f"\n(The user added later: {c})" for c in run.changes) + run.handed
 
 
+def _today() -> str:
+    return f"\n({clock.today()})"
+
+
 def _in_their_words(run: Run) -> str:
     """What the user said, for the brain: the goal is the voice model's wording, and "the episode that I have watched"
     became "the latest watched episode" (27 Dec: the history was never looked at)."""
@@ -3946,7 +4156,7 @@ def _write_report(run: Run) -> None:
     lines = [f"# {run.goal}" + (f"  (asked by {run.source})" if run.source else ""), "", f"Result: **{run.state}** - {run.answer}", "",
              f"Brain: {run.brain_name} · {run.step} steps · {time.monotonic() - run.started:.0f} s", "", "## Steps", ""]
     lines += [f"- {s}" for s in run.steps]
-    log.info("operator finished: %s after %d steps: %s", run.state, run.step, run.answer[:300])
+    log.info("operator finished: %s after %d steps: %s", run.state, run.step, logsafe.text(run.answer, 300))
     _trace(run, "result", {"state": run.state, "steps": run.step}, "\n".join(lines))
     folder = _report_folder(run)
     if folder is None:
@@ -4289,10 +4499,10 @@ def _start(goal: str, confirm: str = "", report: bool = False, guide: bool = Fal
             nudge.poke()
             if on_end is None:
                 nudge.job((id(run), 0), _label(run), "queued")
-            log.info("operator queued (%d waiting): %s", len(_queue), goal[:200])
+            log.info("operator queued (%d waiting): %s", len(_queue), logsafe.text(goal, 200))
             _trace(run, "queued", {"waiting": len(_queue)}, goal)
             return run, _in_line(run, "starts")
-        log.info("operator started: %s", goal[:200])
+        log.info("operator started: %s", logsafe.text(goal, 200))
         _trace(run, "start", {"report": bool(report)}, goal)
         _launch(run)
     from mint.app import pending_work
@@ -4380,7 +4590,7 @@ def _next() -> None:
                 from mint.screen import hands
                 if run.target_pid and hands.app_of(run.target_pid) is None:
                     run.target_pid = _first_target(run.goal)       # that app quit while it waited
-                log.info("operator started (from the line): %s", run.goal[:200])
+                log.info("operator started (from the line): %s", logsafe.text(run.goal, 200))
                 _trace(run, "start", {"queued": True}, run.goal)
                 _launch(run)
             if run.state == "running":
@@ -4436,7 +4646,7 @@ def change(text: str, goal: str = "") -> str:
             from mint.app import control
             control.resume()                     # a new request from the user: an earlier "stop" doesn't count
             _go_on(dict(parked, why="change"), "")
-    log.info("operator: changed %s: %s", which, text[:200])
+    log.info("operator: changed %s: %s", which, logsafe.text(text, 200))
     return (f"PASSED ON: the operator reads \"{text[:120]}\" before its next step of \"{which}\". It is not finished; you "
             "will be told how it ends.")
 
@@ -4775,7 +4985,7 @@ def _resume(parked: dict, answer: str) -> str:
             brain.record(f"The user answered: {answer}")
         except Exception:
             log.debug("record answer", exc_info=True)
-    log.info("operator resumed: %s", run.goal[:200])
+    log.info("operator resumed: %s", logsafe.text(run.goal, 200))
     _trace(run, "resume", {"why": why}, answer)
     _launch(run, brain)
     from mint.app import pending_work
@@ -5153,7 +5363,7 @@ def _first_target(goal: str = "") -> int | None:
     if named:
         return named
     pid = hands.front_pid()
-    return pid if pid and pid not in _own_pids() else None
+    return pid if pid and pid not in _own_pids() and not keep_out.private_pid(pid) else None
 
 
 def _follow(run: Run, kind: str, acted_at: float, result: str = "", front_before: int | None = None) -> None:
@@ -5167,11 +5377,12 @@ def _follow(run: Run, kind: str, acted_at: float, result: str = "", front_before
         now = None                                    # the front didn't change during Mint's step: nothing to follow
     if not now or now == run.target_pid or now in _own_pids():
         if run.target_pid and hands.app_of(run.target_pid) is None:     # the app quit: the one in front now
-            front = hands.front_pid()
-            run.target_pid = front if front and front not in _own_pids() else None
+            run.target_pid = _first_target()
         return
     user_idle = focus_guard._hands_idle()
     mint_did = "came to the front" in result or hands.REAL in result
+    if keep_out.private_pid(now):
+        return                                        # (it came up by itself: the job stays where it is)
     if mint_did or user_idle >= time.monotonic() - acted_at - 0.05:
         log.info("operator: now working in %s", getattr(hands.app_of(now), "localizedName", lambda: "?")())
         run.target_pid = now

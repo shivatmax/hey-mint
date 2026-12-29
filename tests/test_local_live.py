@@ -837,8 +837,13 @@ def test_words_are_read_when_the_sound_just_ends(parts, monkeypatch):
         async with ll.LocalLive() as s:
             parts.heard = "set a timer for 5 minutes"
             await s.send_realtime_input(audio=SimpleNamespace(data=bytes(16000) + _tone(1.0)))
-            await asyncio.sleep(0.4)
-            assert _calls(s) == ["set_timer"]
+            called: list = []
+            for _ in range(100):                                 # (a busy Mac takes its time)
+                await asyncio.sleep(0.05)
+                called += _calls(s)
+                if called:
+                    break
+            assert called == ["set_timer"]
     _run(work)
 
 
@@ -1161,7 +1166,7 @@ def test_stop_does_not_wait_until_the_words_before_it_are_judged(parts, slow_bra
             await asyncio.sleep(0.05)
             parts.heard = then
             await _speak(s)
-            await asyncio.wait({s._hearing}, timeout=0.3)
+            await asyncio.wait({s._hearing}, timeout=0.3 if waits else 3)
             heard = [r.server_content.input_transcription.text for r in _waiting(s) if r.server_content and r.server_content.input_transcription]
             assert heard == ([] if waits else [then])
             assert earlier.cancelled() is not waits

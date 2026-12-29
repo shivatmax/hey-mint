@@ -75,7 +75,7 @@ optionally `OPENAI_API_KEY` / `OPENROUTER_API_KEY` (sub-agents) and `EXA_API_KEY
 | Wake it | "Hey Mint", or click the orb, or ⌘J and type |
 | Talk over it | Just start talking; it stops and listens (echo cancellation keeps its own voice out). The reply you cut off stays cut off |
 | Hold to talk | Hold fn+⌃, talk, let go - no "Hey Mint" needed |
-| Stop everything | "stop", "cancel", "never mind", "hold on", or in Hindi "ruko", "ruk jao", "bas karo", "rehne do" said on their own; or ■ in the chat |
+| Stop everything | "stop", "cancel", "never mind", "hold on", in Hindi "ruko", "ruk jao", "bas karo", "rehne do", or the word for it in the other languages Mint speaks ("para", "arrête", "stopp", "стоп", "止めて"...) said on their own; or ■ in the chat |
 | Send it to sleep | "bye", "that's all", "good night"; it also sleeps after 12 quiet seconds |
 | Type instead | ⌘J opens the chat; typing never opens the microphone |
 | From another AI app | "use Mint to …" (see *Let other AI apps use Mint*; off until you turn it on) |
@@ -456,7 +456,10 @@ A limit that would delete something now says how many and asks first. Pinned cli
 
 ### Guards on every tool call
 
-- **Password fields:** typing into a secure text field is refused; you type passwords.
+- **Password fields:** typing into a secure text field is refused, and so is typing into a terminal that asks for a
+  password; you type passwords.
+- **Password apps** (1Password, Bitwarden, Passwords, Keychain Access and others): their windows are left out of every picture
+  Mint takes for an AI, and their text is not read. Do that part yourself.
 - **Loops:** the third identical call with the identical result, or four failures
   in a row, adds a `[Loop warning]` to the result telling Mint to change approach
   (menu, browser, scroll_to, look) or tell you what is in the way. Scrolling,
@@ -1266,6 +1269,9 @@ click it to open the chat.
     something older in its place.
   - **Another desktop:** nothing can reach a window there from behind, and while you are in a full-screen app macOS opens new windows
     on another desktop. Mint asks before switching; a yes holds for 30 minutes, "stop" takes it back.
+  - **Always yours:** Mint never answers a question from macOS itself (a permission, your password), and asks before it presses a switch
+    under Privacy & Security or runs a terminal command that deletes files or changes the system. Buttons that delete, send or buy
+    are known in 18 other languages.
   - **An approval names the real step** (the button, menu, keys or text, and the app), not the model's description.
   - **One more look before a click** (`mint/screen/stale.py`, about 10-25 ms): if the control moved, the click goes where
     it is now; if something else is there, nothing is clicked and the operator looks again.

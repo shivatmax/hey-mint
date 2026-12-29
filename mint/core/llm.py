@@ -36,6 +36,24 @@ _busy: dict[str, float] = {}      # model -> monotonic time it may be tried agai
 _client_lock = __import__("threading").Lock()
 
 
+def location_blocked(error) -> bool:
+    """Google's "User location is not supported for the API use": no model, key or setting changes it."""
+    return "location is not supported" in " ".join(str(error).split()).lower()
+
+
+def location_words() -> str:
+    """The same in plain words, with what can be done on this Mac (Settings' own names)."""
+    words = "Gemini isn't offered where you are"
+    try:
+        from mint.core import local_brain
+        if local_brain.supported():
+            words += (". Mint can run on this Mac instead - Settings ▸ AI models & agents ▸ What Mint runs on ▸ "
+                      "This Mac")
+    except Exception:
+        log.debug("can Mint run here", exc_info=True)
+    return words
+
+
 def client():
     """One shared client, made once: threads making it at the same moment closed each other's
     connection ("client has been closed")."""
@@ -140,6 +158,8 @@ def gemini(contents, models: list[str] | None = None, json_mode: bool = False,
             except Exception as error:
                 last, text = error, str(error)
                 log.info("%s: %s", model, text[:120])
+                if location_blocked(text):            # every model would say the same
+                    raise RuntimeError(location_words()) from error
                 if attempt == 0 and hurry and _timed_out(error) and "http_options" not in (config_extra or {}):
                     slow_here.add(model)              # this request only: another may name just this model
                     continue

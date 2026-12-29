@@ -26,6 +26,10 @@ log = logging.getLogger("mint.screen.stale")
 OK, MOVED, CHANGED = "ok", "moved", "changed"
 
 PATCH = 48.0               # points: the side of the square compared around the target
+BAND = 400.0               # points to each side of a control whose line has nothing else that can be read
+LINE_MOST = 12             # texts and controls of its row that are compared
+ROW_LEAST = 8.0            # points between two buttons that stand under each other, not side by side
+ROW_MOST = 320.0           # the tallest row or card
 MOVE_SLACK = 3.0           # points an element may shift and still be "where it was"
 AX_TIMEOUT = 0.25          # seconds per accessibility message here (a busy app must not stall the click)
 PIXEL_STEP = 32            # a channel this far outside the other picture's 3x3 neighbourhood: a different pixel
@@ -119,7 +123,9 @@ def _element(shot, element: dict, point) -> Check:
         err = _error(ref)
         if err == _DEAD:
             # Web pages rebuild controls that look the same: the picture decides. No picture to ask: gone.
-            if _differs(shot, point, point, POINT_SHARE) is False:
+            # Rows with a button of the same name each ("Remove") look alike there: then what stands beside it has to be the same.
+            if _differs(shot, point, point, POINT_SHARE) is False and (
+                    not _has_twin(shot, element) or _same_line(shot, element, point)):
                 return Check(OK, point)
             return Check(CHANGED, reason=f"{name} is gone (the window changed) - look again")
         if err != 0:
@@ -170,8 +176,49 @@ def _shown(shot, point) -> bool:
     return x <= point[0] <= x + shot.size[0] * shot.scale and y <= point[1] <= y + shot.size[1] * shot.scale
 
 
-def _differs(shot, was, now, share: float) -> bool | None:
-    """Do the pixels around screen point `now` differ from the picture's around `was`? None: can't tell."""
+def _has_twin(shot, element: dict) -> bool:
+    """Is there another control of the same kind and name in the window?"""
+    everything = (getattr(shot, "inv", None) or {}).get("elements") or [f[4] for f in getattr(shot, "elements", None) or []]
+    return any(e is not element and isinstance(e, dict) and e.get("role") == element.get("role")
+               and _clean(e.get("label")) == _clean(element.get("label")) and e.get("box") != element.get("box") for e in everything)
+
+
+def _same_line(shot, element: dict, point) -> bool:
+    """Do the texts and controls that belong to the element's row look as they did? A picture or a video there may change. A row
+    reaches half way to the next button of the same name. What every row says ("Edit") doesn't tell which one it is: with
+    nothing in it that is said once, the rows next to it count too, and with none there either a band around the button."""
+    everything = (getattr(shot, "inv", None) or {}).get("elements") or []
+    mine = _clean(element.get("label"))
+    said = [_clean(e.get("label") or e.get("value")) for e in everything]
+    away = [abs(e["box"][1] + e["box"][3] / 2 - point[1]) for e, words in zip(everything, said)
+            if words == mine and e.get("role") == element.get("role") and e.get("box")]
+    row = min(max(min((d for d in away if d > ROW_LEAST), default=PATCH), PATCH), ROW_MOST)
+    where: dict[str, list[float]] = {}
+    for e, words in zip(everything, said):
+        if words and e.get("box"):
+            where.setdefault(words, []).append(e["box"][1] + e["box"][3] / 2)
+    told = []                                                    # (how far away, where, how wide, how often it is said, does it tell the row)
+    for e, words in zip(everything, said):
+        box = e.get("box")
+        if e is element or not words or words == mine or not box or box[3] > 2 * PATCH:
+            continue
+        at = (box[0] + box[2] / 2, box[1] + box[3] / 2)
+        if _shown(shot, at):
+            far = 0.0 if box[1] <= point[1] <= box[1] + box[3] else abs(at[1] - point[1])
+            told.append((far, at, box[2] / 2, len(where[words]), all(abs(y - at[1]) <= row / 2 for y in where[words])))     # (a link and its text: once)
+    told.sort(key=lambda t: t[0])
+    beside = [t for t in told if t[0] <= row / 2]
+    if not any(t[4] for t in beside):
+        beside = [t for t in told if t[0] <= row]
+    if not any(t[4] for t in beside) and _differs(shot, point, point, POINT_SHARE, half_width=BAND) is not False:
+        return False
+    beside.sort(key=lambda t: t[3])                              # what is said least tells most
+    return all(_differs(shot, at, at, POINT_SHARE, half_width=half) is False for _, at, half, *_ in beside[:LINE_MOST])
+
+
+def _differs(shot, was, now, share: float, half_width: float = 0) -> bool | None:
+    """Do the pixels around screen point `now` differ from the picture's around `was`? None: can't tell. A square, or
+    `half_width` points to each side."""
     try:
         picture = getattr(shot, "image", None)
         if picture is None or "[no picture" in str(getattr(shot, "title", "")) \
@@ -182,6 +229,10 @@ def _differs(shot, was, now, share: float) -> bool | None:
         cx, cy = (was[0] - shot.origin[0]) / scale, (was[1] - shot.origin[1]) / scale
         left, top = max(0, round(cx) - half), max(0, round(cy) - half)
         right, bottom = min(picture.width, round(cx) + half), min(picture.height, round(cy) + half)
+        if half_width:
+            square, half = right - left, max(8, round(half_width / scale))
+            left, right = max(0, round(cx) - half), min(picture.width, round(cx) + half)
+            share *= min(1.0, square / max(1, right - left))        # (as many pixels as in the square, not more)
         if right - left < 8 or bottom - top < 8:
             return None
         area = (shot.origin[0] + left * scale + now[0] - was[0], shot.origin[1] + top * scale + now[1] - was[1],

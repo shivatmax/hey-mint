@@ -2649,6 +2649,9 @@ def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, 
         return wipe
     if chosen.get("subrole") == "AXSecureTextField":
         return effect.refused("that is a password field; Mint never types passwords - ask the user to type it")
+    from mint.screen import terminals
+    if terminals.asking_password(inv.get("pid")):
+        return effect.refused(terminals.ASKING)
     ref, (x, y) = chosen["ref"], _center(chosen)
     pid = inv.get("pid")
     chromium = effect.LIVE.chromium(pid)
@@ -2673,6 +2676,8 @@ def _act_type(chosen, name, why, text, press_return, replace, inv, before, app, 
             covered = ensure_on_top(inv, x, y)
             if covered:
                 return effect.refused(covered)
+            if terminals.asking_password(inv.get("pid")):          # (it couldn't be told while the terminal was behind)
+                return effect.refused(terminals.ASKING)
         clicked = web or chromium or bool(chosen.get("hidden")) or own
         if not clicked:
             axkit.focus(ref)
@@ -2837,7 +2842,10 @@ def _by_screen_text(action: str, target: str, text: str, press_return: bool, inv
         return clicked
     if clicked.startswith(("FAILED", "STOPPED", "Cannot", "SUSPECTED NO-OP")) and "keyboard focus" not in clicked:
         return clicked + note
+    from mint.screen import hands, terminals
     from mint.tools import everyday as skills
+    if terminals.asking_password(hands.front_pid()):
+        return f"{clicked} Then nothing was typed: {terminals.ASKING}.{note}"
     typed = skills.type_text(text, press_return)
     return f"{clicked} Then: {typed}{note}"
 
@@ -2848,6 +2856,9 @@ def summary(limit: int = 140, since: str | None = None) -> str:
     controls and its search results and Install buttons never made the list. Controls carry their
     snapshot token ("[s12:7] button 'Install' in 'Rainbow CSV'"); plain text is context, no token.
     With `since` (an earlier snapshot of the same window), only what changed: + ~ - rows."""
+    from mint.screen import keep_out
+    if keep_out.front_private():
+        return f"FAILED: {keep_out.NOT_READ}"
     inv = inventory()
     inv = settle_pending(inv) or inv
     head = f"{inv['app']} - '{inv['title'][:60]}'"

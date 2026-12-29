@@ -848,7 +848,7 @@ def when_in(words: str, now: dt.datetime | None = None, model: str = "") -> dt.d
         clock = dt.time(hour, minute)
     elif part:
         clock = dt.time(_PART[part])
-    if day is None:
+    if day is None and not re.fullmatch(r"\W*(?:at )?midnight\W*", words, re.I):      # (that is the next one after `now`)
         found = _system_date(re.sub(r"\bthe (?=\d{1,2}(?:st|nd|rd|th)\b)", "", words, flags=re.I))
         if found is not None and found.date() != dt.date.today():
             day = found.date()

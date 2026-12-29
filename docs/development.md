@@ -351,7 +351,8 @@ summary page.
 
 ## Probing the Live models
 
-`bench/live_image_probe.py` opens real Live sessions with drawn pictures (needs a Gemini key and uses its quota;
+`bench/live_sight_probe.py` measures how well a Live model sees a job's later screenshots (small print, small buttons), by the way they
+are sent. `bench/live_image_probe.py` opens real Live sessions with drawn pictures (needs a Gemini key and uses its quota;
 nothing is played or recorded). `pictures` compares the ways of handing a `look` picture to the model, by text or
 with `--spoken`; `nonblocking` shows what a model does with a `NON_BLOCKING` tool. Run it again before changing how
 tool results carry pictures, or for a new voice model.

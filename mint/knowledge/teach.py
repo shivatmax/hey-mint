@@ -52,6 +52,7 @@ import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from mint.core import nudge
+from mint.tools import keyboard_layout
 
 log = logging.getLogger("mint.knowledge.teach")
 
@@ -788,7 +789,9 @@ class _Recording:
             return
         special = _SPECIAL.get(code)
         if "cmd" in mods or "ctrl" in mods:
-            key = special or _US.get(code) or (chars if chars and chars.isprintable() else f"key{code}")
+            digit = _US.get(code) if (_US.get(code) or "").isdigit() else None       # (Cmd+1 is that key, whatever it prints)
+            key = special or digit or keyboard_layout.char_for(code, command="cmd" in mods) or _US.get(code) or (chars if chars and chars.isprintable() else f"key{code}")
+            key = "plus" if key == "+" else key                 # ("cmd++" can't be read back)
             event = {**base, "type": "shortcut", "keys": "+".join(mods + [key.lower() if len(key) == 1 else key])}
             if key.lower() in ("c", "x", "v") and mods == ["cmd"]:
                 if key.lower() in ("c", "x"):

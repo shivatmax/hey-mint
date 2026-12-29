@@ -21,8 +21,11 @@ another way, or go on.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
+
+from mint.screen import terminals
 
 log = logging.getLogger("mint.hands")
 
@@ -349,6 +352,7 @@ def click(x: float, y: float, *, pid: int | None = None, element: dict | None = 
           button: str = "left", count: int = 1, label: str = "") -> Result:
     """Click at screen point (x, y) - on `element` (an inventory entry) when known - in app `pid`'s window."""
     _retry_spot(pid, x, y)
+    _address_text[:] = [None, "", 0.0]
     return _done(pid, _click(x, y, pid=pid, element=element, inv=inv, button=button, count=count, label=label))
 
 
@@ -550,6 +554,51 @@ def nothing_selected(pid: int | None) -> bool:
         return False
 
 
+def _puts_text(key: str, mods: list[str]) -> bool:
+    """Does this key press put characters in (a letter, a sign, a space, a paste)? Escape, Return, the arrows
+    and shortcuts such as Control-C don't."""
+    name = key.strip().lower()
+    if set(mods) & {"command", "cmd"}:
+        return name == "v"
+    if set(mods) & {"control", "ctrl"}:
+        return False
+    from mint.tools import fastinput
+    return name in fastinput._CHARS or name == "space" or (len(name) == 1 and name.isprintable())
+
+
+_address_text: list = [None, "", 0.0]           # (app, what Mint typed into its address bar, when)
+
+
+_ADDRESS = re.compile(r"localhost\b|(?![\w.-]+\.(?:html?|php|aspx?|pdf|js|css|json|xml|txt|md|png|jpe?g|svg|zip)(?:[?#]|$))"
+                      r"[\w-]+(\.[\w-]+)*\.[a-z]{2,}(?:[:/?#]|$)", re.I)
+
+
+def _goes_on(pid: int | None, focused, text: str) -> bool:
+    """Is `text` more of the address Mint typed there last ("/docs" after "example.com")? Else it is an address of its own: the
+    next one, or the same once more."""
+    from mint.screen import axkit
+    app, typed, at = _address_text
+    if app != pid or not typed or time.monotonic() - at > 60 or focused is None or "://" in text:
+        return False
+    there, before = str(axkit.attr(focused, "AXValue") or "").lower(), typed.lower()
+    if re.match(r"[/?&#.:=%]", text):                  # (nothing starts so by itself)
+        return there.startswith(before)
+    if not re.search(r"(?:://|[?&#.:=@%-])$", typed) and not (typed.endswith("/") and not _ADDRESS.match(text)):
+        return False
+    return there == before or (there.startswith(before)                                       # (the browser filled in the rest)
+                               and there[len(before):] == str(axkit.attr(focused, "AXSelectedText") or "").lower())
+
+
+def _in_address_bar(pid: int | None) -> bool:
+    """Has the browser's own address bar the cursor? (Only a browser is looked into.)"""
+    try:
+        from mint.screen import browser_page
+        return browser_page.browser_of(pid) is not None and browser_page.focused_field(pid)[0] == "address"
+    except Exception:
+        log.debug("address bar", exc_info=True)
+        return False
+
+
 def keys(key: str, modifiers: list[str] | None = None, *, pid: int | None = None) -> Result:
     """Press a key (with modifiers) in app `pid`: the events go to that process only."""
     from mint.app import control
@@ -558,6 +607,9 @@ def keys(key: str, modifiers: list[str] | None = None, *, pid: int | None = None
         return Result("", REFUSED, "stopped by the user")
     pid = pid or front_pid()
     mods = [m.lower() for m in modifiers or []]
+    typing = _puts_text(key, mods)
+    if key.strip().lower() in ("return", "enter", "tab") or set(mods) & {"command", "cmd"}:     # sent, left or marked
+        _address_text[:] = [None, "", 0.0]
     if key.lower() == "a" and mods == ["command"] and front_pid() != pid and _select_all(pid):
         return Result(ACCESSIBILITY, CONFIRMED, "selected all the text in the field")
     # Keys only reach the app in front (macOS gives an app behind no key window - tried 10 Dec: TextEdit ignored
@@ -565,6 +617,8 @@ def keys(key: str, modifiers: list[str] | None = None, *, pid: int | None = None
     with Front(pid) as front:
         if not front.ok:
             return Result(KEYS, REFUSED, front.why("for the keys"))
+        if typing and terminals.asking_password(pid):          # looked at in front (Secure Input is off behind)
+            return Result(KEYS, REFUSED, terminals.ASKING)
         said = fastinput.press_key(key, modifiers or [], pid=pid)
     if said and said.lower().startswith(("unknown", "cannot", "did nothing")):
         return Result(KEYS, REFUSED, said)
@@ -595,8 +649,9 @@ def _new_line(element) -> Result | None:
 def type_text(text: str, *, pid: int | None = None, enter: bool = False, clear: bool = False,
               at_end: bool = False) -> Result:
     """Type `text` into the focused field of app `pid`. A native text field takes it through accessibility (no
-    keys, the app may stay behind); anything else gets key events sent to that app only. Never into a password
-    field. If the focus leaves the field or app where it began, the rest is not typed (and no Return)."""
+    keys, the app may stay behind); anything else gets key events sent to that app only. A browser's address bar
+    gets real keys over what it holds (it may not count a written value as typed). Never into a password field or
+    a terminal's password prompt. If the focus leaves the field or app where it began, the rest is not typed (and no Return)."""
     from mint.app import control
     from mint.screen import axkit, effect
     from mint.tools import fastinput
@@ -606,13 +661,19 @@ def type_text(text: str, *, pid: int | None = None, enter: bool = False, clear: 
     began = time.monotonic()
     if password_focused(pid):
         return Result("", REFUSED, "the focused field is a password field - ask the user instead")
+    if terminals.asking_password(pid):
+        return Result("", REFUSED, terminals.ASKING)
     focused = None
     try:
         focused = axkit.focused_element(pid)
     except Exception:
         log.debug("focused element", exc_info=True)
+    address = bool(text) and _in_address_bar(pid)
+    more = address and not clear and _goes_on(pid, focused, text)
+    if address and not at_end and not more:
+        clear = True
     total = len(text.replace("\r\n", "\n"))
-    if text and focused is not None and str(axkit.attr(focused, "AXRole") or "") in effect.TEXT_INPUT:
+    if text and not address and focused is not None and str(axkit.attr(focused, "AXRole") or "") in effect.TEXT_INPUT:
         was = _read_value(focused)
         try:
             progress, n, _note = effect.ax_insert(focused, text, at="all" if clear else "end" if at_end else "caret")
@@ -646,6 +707,8 @@ def type_text(text: str, *, pid: int | None = None, enter: bool = False, clear: 
     with Front(pid) as front:
         if not front.ok:
             return Result(KEYS, REFUSED, front.why("to type there"))
+        if terminals.asking_password(pid):                     # behind, a terminal has Secure Input off
+            return Result(KEYS, REFUSED, terminals.ASKING)
         # From the field read above: a click elsewhere while waiting for the front is caught too.
         watch = fastinput.TypingWatch(pid, focused, began)
         if watch.moved():          # before select all: never over another field's text
@@ -662,6 +725,8 @@ def type_text(text: str, *, pid: int | None = None, enter: bool = False, clear: 
                           if sent < total else f"typed, but Return was not pressed: {watch.reason}")
         if enter:
             fastinput.press_key("return", pid=pid)
+        if address:
+            _address_text[:] = [None, "", 0.0] if enter else [pid, (_address_text[1] if more else "") + text, time.monotonic()]
     if text and not sent:
         return Result(KEYS, REFUSED, "no keys could be sent (Accessibility permission?)")
     after = _read_value(focused) if focused is not None else None

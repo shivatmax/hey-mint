@@ -939,7 +939,9 @@ class Hub:
         from mint.agents import claude_plan
         await asyncio.to_thread(claude_plan.release, run.messages)   # Think with Claude: the run's session is done
         if run.id.startswith("task-"):
-            print(f"  [{run.id} {status}: {' '.join(str(result).split())[:200]}]", flush=True)
+            from mint.core import logsafe
+            said = logsafe.text(result, 400)
+            print(f"  [{run.id} {status}: {' '.join(said.split())[:200]}]", flush=True)
         delivered = ""
         if status == "done" and run.destination is not None and run.parent is None:
             try:

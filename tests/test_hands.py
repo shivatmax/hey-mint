@@ -42,7 +42,7 @@ def world(monkeypatch):
             w.front = pid
         return w.forward_ok
     monkeypatch.setattr(hands, "_forward", forward)
-    monkeypatch.setattr(hands, "app_of", lambda pid: types.SimpleNamespace(pid=pid) if pid else None)
+    monkeypatch.setattr(hands, "app_of", lambda pid: types.SimpleNamespace(pid=pid, executableURL=lambda: None) if pid else None)
 
     def bring_forward(app, wait=1.0):
         w.log.append(("back", app.pid))

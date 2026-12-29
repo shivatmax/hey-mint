@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Mint sees small buttons and small print in your apps.** From the second look on, Gemini got the screenshot as a
+  thumbnail and clicked beside small buttons. It now gets every screenshot whole. On drawn practice screens, five clicks a job,
+  2 of 15 jobs worked before and 14 of 15 do now, just as fast.
+- **"Done" means it is on.** Mint took the name of a switch on the screen for a yes, also when the switch was off. It now checks
+  on or off, doesn't press a checkbox a second time by mistake, and knows words only typed in a search box from a search.
+- **It keeps out of what is yours.** Password apps are left out of every picture and never read, also for your own requests. A
+  question from macOS itself (may this app use the camera? your password?) is only answered by you. Mint asks before
+  it presses a switch under Privacy & Security or runs a terminal command that deletes or changes the system.
+- **"Löschen", "Enviar" and "购买" are asked about like "Delete", "Send" and "Buy".** In 18 languages: before, only the English
+  words made Mint stop and ask when it works in apps by itself.
+- **Shortcuts work on every keyboard layout.** On a French keyboard ⌘A was sent as ⌘Q. Mint now asks macOS where each key is.
+- **A message of several lines is no longer sent after its first line,** and an address typed into the browser's address bar opens.
+- **Mint knows what day it is** when it works in apps and on websites: "next Friday" is the right one.
+- **A list that changed under the click:** when every row has the same button ("Remove"), Mint checks that it is still the same row.
+- **Mint never types into a terminal that waits for a password.**
+- **Keys and passwords are masked in Mint's logs** where they can be told by their label, field or shape.
+- **"Stop" works in more languages** when it is all you say: "para", "arrête", "stopp", "стоп", "止めて" and more.
+- **Where Google doesn't offer Gemini,** Mint says so and points to running on this Mac. It tries again only every few minutes.
+- **Without Gemini,** Mint recovers by itself when its speech helper gets stuck.
 - **The website, README and installer say that Mint needs no key.** They still called Gemini a must. A new page,
   [hey-mint.pages.dev/local-voice-assistant](https://hey-mint.pages.dev/local-voice-assistant), says what works on your Mac
   alone, on which Macs, and what Gemini does better.

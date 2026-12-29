@@ -451,6 +451,7 @@ def shutdown() -> None:
             worker.stop()
         else:
             proc, worker.proc = worker.proc, None      # busy in a call: do not wait for it
+            worker.kills = getattr(worker, "kills", 0) + 1
             if proc is not None:
                 try:
                     proc.kill()
@@ -609,10 +610,15 @@ def _transcribe_locked(engine, samples, language, vocabulary, model_id, timestam
     return out
 
 
+_warming = threading.Lock()
+
+
 def warm(model_id: str | None = None) -> None:
     """Load the model in the background (the dictation key went down): the first words aren't kept waiting."""
     model_id = model_id or selected()
-    if not ready(model_id):
+    # (One at a time, and not right after the helper failed twice: previews ask for this again and again.)
+    if not ready(model_id) or time.monotonic() - getattr(_engine, "failed_at", -RETRY_REST) < RETRY_REST \
+            or not _warming.acquire(blocking=False):
         return
 
     def load():
@@ -620,6 +626,8 @@ def warm(model_id: str | None = None) -> None:
             _engine.call("load", None, model_id=model_id)
         except Exception:
             log.info("warming the speech model failed", exc_info=True)
+        finally:
+            _warming.release()
     threading.Thread(target=load, daemon=True, name="speech-warm").start()
 
 
@@ -669,6 +677,21 @@ def speaker_at(turns: list[tuple[float, float, int]], start: float, end: float) 
 
 
 
+# How long one request may take before its helper counts as stuck. Generous: a busy 8 GB Mac loading a model the
+# first time is slow, not stuck.
+LOAD_WAIT = 180.0       # s: starting the helper and loading the model
+RUN_WAIT = 60.0         # s: the model is already there
+PER_SECOND = 4.0        # s of waiting for each second of sound
+LONG_SOUND = 60.0       # s: past this (a meeting's file) never under LONG_WAIT
+LONG_WAIT = 600.0
+RETRY_REST = 300.0      # s after a request failed twice: one try each, no restarting again and again, no warming
+
+
+def request_limit(op: str, seconds: float, loaded: bool) -> float:
+    limit = (RUN_WAIT if loaded and op == "transcribe" else LOAD_WAIT) + PER_SECOND * seconds
+    return max(limit, LONG_WAIT) if seconds > LONG_SOUND else limit
+
+
 # --- the helper process -------------------------------------------------------------------------------------------
 #
 # The engine runs in a child process, as Handy runs its own (engine_supervisor): importing transcribe.cpp alone costs
@@ -686,6 +709,8 @@ class _Worker:
         self.used_at = 0.0
         self.timer: threading.Timer | None = None
         self.stale = 0                      # answers of timed-out previews still to come
+        self.failed_at = -RETRY_REST        # when a request last failed with both helpers
+        self.kills = 0                      # quitting killed a helper mid-call: that call starts no new one
 
     def _start(self):
         import subprocess
@@ -745,34 +770,40 @@ class _Worker:
             self.stale -= 1
         return True
 
-    def call(self, op: str, samples=None, timeout: float = 600.0, preview: bool = False, **args):
-        import json
-        import select
+    def call(self, op: str, samples=None, timeout: float | None = None, preview: bool = False, **args):
         with self.lock:
             if preview:
                 return self._preview_call(samples, timeout, **args)
-            for attempt in (1, 2):
+            data = b"" if samples is None else bytes(samples)
+            kills = self.kills
+            # A stuck or garbled helper is replaced once; soon after that failed too, not at all.
+            tries = 1 if time.monotonic() - self.failed_at < RETRY_REST else 2
+            answer, why = None, "stopped"
+            for _attempt in range(tries):
+                if self.kills != kills:
+                    raise RuntimeError("the speech engine stopped")
                 if self.proc is None or self.proc.poll() is not None:
                     self._start()
                 if self.stale and not self._drain():
                     self.stop()
                     self._start()
-                data = b"" if samples is None else bytes(samples)
-                ready = False
-                try:
-                    self.proc.stdin.write((json.dumps({"op": op, "args": args, "n": len(data)}) + "\n").encode())
-                    self.proc.stdin.write(data)
-                    self.proc.stdin.flush()
-                    ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
-                    line = self.proc.stdout.readline() if ready else b""
-                except (BrokenPipeError, OSError):
-                    line = b""
-                if line:
+                loaded = bool(self.model_id) and self.model_id == args.get("model_id")
+                limit = timeout or request_limit(op, len(data) / 4 / RATE, loaded)
+                answer, why = self._ask(op, data, args, limit)
+                if answer is not None:
                     break
-                self.stop()                     # died or hung: a fresh one, once
-                if attempt == 2 or not ready:
-                    raise RuntimeError("the speech engine stopped" if ready else "the speech engine took too long")
-            answer = json.loads(line)
+                log.info("speech helper: %s (%s, %.0f s allowed)", why, op, limit)
+                try:
+                    if self.proc is not None:
+                        self.proc.kill()        # (not waited for: it isn't reading)
+                except Exception:
+                    log.debug("killing the speech helper", exc_info=True)
+                self.stop()
+            if answer is None:
+                if self.kills == kills:
+                    self.failed_at = time.monotonic()
+                raise RuntimeError("the speech engine took too long" if why == "slow" else "the speech engine stopped")
+            self.failed_at = -RETRY_REST
             self.used_at = time.monotonic()
             self._arm()
             if "error" in answer:
@@ -782,6 +813,45 @@ class _Worker:
             if op in ("transcribe", "load"):
                 self.model_id = args.get("model_id") or self.model_id
             return answer.get("result")
+
+    def _ask(self, op: str, data: bytes, args: dict, limit: float) -> tuple[dict | None, str]:
+        """One request to the running helper -> (its answer, "") or (None, "slow" / "stopped" / "unreadable")."""
+        import json
+        import select
+        proc = self.proc
+        if proc is None:
+            return None, "stopped"
+        late = threading.Event()
+
+        def give_up():                  # also ends a write or a half-sent answer that would block for ever
+            late.set()
+            try:
+                proc.kill()
+            except Exception:
+                log.debug("killing a late speech helper", exc_info=True)
+        watch = threading.Timer(limit, give_up)
+        watch.daemon = True
+        watch.start()
+        line = b""
+        try:
+            proc.stdin.write((json.dumps({"op": op, "args": args, "n": len(data)}) + "\n").encode())
+            proc.stdin.write(data)
+            proc.stdin.flush()
+            if select.select([proc.stdout], [], [], limit)[0]:
+                line = proc.stdout.readline()
+            else:
+                late.set()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            watch.cancel()
+        try:
+            answer = json.loads(line) if line else None
+        except ValueError:
+            return None, "slow" if late.is_set() else "unreadable"
+        if isinstance(answer, dict) and ("result" in answer or "error" in answer):
+            return answer, ""
+        return None, "slow" if late.is_set() else "unreadable" if line else "stopped"
 
     def _arm(self) -> None:
         if self.timer is not None:

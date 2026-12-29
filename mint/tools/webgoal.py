@@ -41,6 +41,7 @@ from mint.app.pending_work import Report
 from mint.core import (
     jev,
     llm,  # noqa: F401 - imported here, never first inside a worker thread (import race)
+    logsafe,
 )
 from mint.tools import cdp
 
@@ -472,7 +473,8 @@ def choose(page: dict, goal: str, history: list[dict], details: str = "") -> dic
     operations = {key: labels[key] for key in targets}
     operations.update({key: value["label"] for key, value in controls.items()})
     operations.update(DONE="Every requirement is visibly satisfied.", BLOCKED="No supported operation can progress.")
-    rules = NEXT_ACTION + (f"\nDetails from the user: {details[:600]}" if details else "")
+    from mint.core import clock
+    rules = f"{NEXT_ACTION}\n{clock.today()}" + (f"\nDetails from the user: {details[:600]}" if details else "")
     from mint.screen import browser_history                   # (a link typed into a field comes back with the page)
     page = page | {"text": browser_history.hidden_again(page["text"])}
     elements = browser_history.hidden_in(elements)
@@ -731,7 +733,8 @@ def field_text(context: dict) -> tuple[str | None, dict]:
     from mint.screen import browser_history
     said = {k: context[k] for k in ("goal", "details") if k in context}       # (as asked: only what a page shows is hidden)
     context = browser_history.hidden_in(context) | said
-    prompt = TEXT_VALUE + "\n\n" + json.dumps(context, ensure_ascii=False)
+    from mint.core import clock
+    prompt = f"{TEXT_VALUE}\n{clock.today()}\n\n" + json.dumps(context, ensure_ascii=False)
     started = time.perf_counter()
     chain = [("gemini", m) for m in TEXT_MODELS] + [("openai", m) for m in OPENAI_TEXT_MODELS] + \
         ([("jev", "span")] if _jev_ready() else [])
@@ -1566,13 +1569,13 @@ def _progress_hook():
         run = None
     if run is not None:
         return _tell(run)
-    return lambda text: print(f"  [web] {text}", flush=True)
+    return lambda text: print(f"  [web] {logsafe.text(text)}", flush=True)
 
 
 def _tell(run):
     def tell(text: str) -> None:
         run.doing, run.page_words = text, True     # (labels of the page: background.running_note marks them)
-        print(f"  [{run.id} · web] {text}", flush=True)
+        print(f"  [{run.id} · web] {logsafe.text(text)}", flush=True)
         try:
             from mint.agents.runtime import hub
             if hub.loop is not None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import threading
+import unicodedata
 
 _stopped = threading.Event()
 _generation = 0          # bumped by every stop; long background waits compare it
@@ -85,6 +86,75 @@ _AFTER_IT = {"with", "at", "on", "for", "from", "in", "to", "about", "called", "
 _SKIPPED = {"mint", "hey", "please", "okay", "ok", "now"}
 
 
+# "Stop" in the other languages Mint speaks (local_speech.LANGUAGES), only as the whole utterance: Spanish "para"
+# and Italian "ferma" begin ordinary sentences. Left out: words that are a common whole answer in another of these
+# ("alto" is "high" in Italian, Vietnamese "dừng" without its marks is "đúng", "right").
+_ELSEWHERE = """
+para|para ya|páralo|detente|detén|basta|ya basta|cancela|cancelar|cállate
+pare|chega
+arrête|arrêtez|arrête toi|arrêtez vous|annule|annuler|ça suffit|tais toi
+stopp|halt|anhalten|aufhören|hör auf|abbrechen|genug
+ferma|fermati|fermo|annulla|smettila
+stoppen|hou op|genoeg|annuleer
+стоп|стой|остановись|остановите|хватит|отмена|отмени|прекрати
+стій|зупинись|зупиніться|досить|годі|скасуй|припини
+stój|przestań|dość|anuluj|zatrzymaj się
+dur|durdur|yeter|iptal|iptal et
+توقف|توقفي|قف|كفى|إلغاء|الغاء
+停|停止|停下|停下来|别说了|取消|够了|打住
+止めて|とめて|やめて|やめてください|ストップ|止まって|中止|キャンセル
+멈춰|멈춰 줘|멈춰줘|그만|그만해|그만해 줘|중지|취소|정지|스톱
+dừng|dừng lại|ngừng lại
+"""
+_POLITE = [p.split() for p in ("por favor", "s'il te plaît", "s'il vous plaît", "bitte", "per favore", "alsjeblieft",
+                               "пожалуйста", "будь ласка", "proszę", "lütfen", "من فضلك", "请", "mint", "hey")]
+
+
+def _spoken(text: str) -> list[str]:
+    """The words of an utterance in any script: lower case, no punctuation or Arabic vowel marks."""
+    text = unicodedata.normalize("NFC", unicodedata.normalize("NFKC", text).casefold().replace("i\u0307", "i"))
+    text = "".join("" if "\u064b" <= c <= "\u065f" else " " if unicodedata.category(c)[0] in "PZ" and c not in "'\u2019"
+                   else c for c in text).replace("\u2019", "'")
+    return text.split()
+
+
+def _unmarked(word: str) -> str:
+    """"arrête" -> "arrete" (a Latin word only: elsewhere the marks are part of the letter; not Vietnamese)."""
+    if any(c in word for c in "ừạ"):
+        return word
+    plain = unicodedata.normalize("NFD", word)
+    if plain and plain[0] < "\u0250":
+        return "".join(c for c in plain if not unicodedata.combining(c))
+    return word
+
+
+def _forms() -> frozenset:
+    words = [" ".join(_spoken(w)) for w in _ELSEWHERE.replace("\n", "|").split("|") if w.strip()]
+    return frozenset(words) | {_unmarked(w) for w in words}
+
+
+_WHOLE = _forms()
+
+
+def _stop_elsewhere(text: str) -> bool:
+    words = _spoken(text)
+    trimmed = True
+    while trimmed and words:
+        trimmed = False
+        for extra in _POLITE:
+            n = len(extra)
+            if words[:n] == extra:
+                words, trimmed = words[n:], True
+            elif words[-n:] == extra:
+                words, trimmed = words[:-n], True
+    if not words:
+        return False
+    said = " ".join(words)
+    if said in _WHOLE or len(words) <= 3 and all(w == words[0] for w in words) and words[0] in _WHOLE:
+        return True
+    return any(said == w * n for n in (2, 3) for w in ("停", "停止"))         # (no spaces in Chinese)
+
+
 def _about_something(words: list[str], after: int) -> bool:
     """The words right after "stop" name a thing to stop ("stop recording", "stop the music")."""
     rest = words[after:after + 3]
@@ -131,13 +201,16 @@ def _clauses(text: str) -> tuple[list[str], list[int]]:
     return words, [*ends, len(words)]
 
 
-def is_stop(text: str, phrases: list[str] | None = None) -> bool:
+def is_stop(text: str, phrases: list[str] | None = None, more: bool = True) -> bool:
     """Is this utterance the user telling Mint to stop?
 
     Only when it is short and plainly a command: "stop", "Mint, stop",
     "stop, open Slack instead". Not "the bus stop" in a long sentence, and not
-    "don't stop".
+    "don't stop". In the other languages (`more`), only when it is all that was
+    said; a list of the user's own words without "stop" is used alone.
     """
+    if more and (not phrases or "stop" in phrases) and _stop_elsewhere(text):
+        return True
     words, ends = _clauses(text)
     if not words:
         return False

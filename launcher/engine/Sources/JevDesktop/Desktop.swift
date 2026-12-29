@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import JevCore
 import os
 
@@ -1407,7 +1408,34 @@ enum Desktop {
         return abs(after - before) > 0.0005
     }
 
-    private static func postKey(_ key: CGKeyCode, flags: CGEventFlags, pid: pid_t) throws {
+    private static let usLetters: [CGKeyCode: Character] = [0: "a", 1: "s", 2: "d", 3: "f", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v", 12: "q", 13: "w", 17: "t"]
+
+    /// A key code is a place on the keyboard, not a letter: the US place of Z is W on a French one, so Undo closed the
+    /// window. The place that gives the same letter with Command on the user's layout, or `key` when it can't be read.
+    @MainActor
+    private static func onThisLayout(_ key: CGKeyCode) -> CGKeyCode {
+        guard let letter = usLetters[key],
+              let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return key }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+        guard let bytes = CFDataGetBytePtr(data) else { return key }
+        return bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layout in
+            func gives(_ code: CGKeyCode) -> Bool {
+                var dead: UInt32 = 0
+                var length = 0
+                var characters = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8), UInt32(LMGetKbdType()),
+                                            OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &length, &characters)
+                return status == noErr && length == 1 && String(utf16CodeUnits: characters, count: 1) == String(letter)
+            }
+            if gives(key) { return key }
+            return (0...50).first(where: gives) ?? key
+        }
+    }
+
+    @MainActor
+    private static func postKey(_ usKey: CGKeyCode, flags: CGEventFlags, pid: pid_t) throws {
+        let key = flags.contains(.maskCommand) ? onThisLayout(usKey) : usKey
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
             throw DesktopError(message: "Could not create the keyboard event.")
