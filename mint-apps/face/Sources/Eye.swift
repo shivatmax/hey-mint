@@ -10,7 +10,7 @@ import AVFoundation
 
 /// What the eye is asked, as one line of JSON.
 struct Ask: Codable {
-    enum Kind: String, Codable { case look, teach, may }       // may: only whether macOS lets it use the camera
+    enum Kind: String, Codable { case look, teach, may, allow }       // may: only whether macOS lets it use the camera; allow: and macOS asks for it
     var kind: Kind
     var people: [Person] = []
     var blink = true
@@ -21,7 +21,7 @@ struct Ask: Codable {
 /// What it answers, one a line.
 struct Answer: Codable, Equatable {
     enum Kind: String, Codable { case seeing, yes, no, taught, cancelled, camera }
-    enum Why: String, Codable { case nobody, looking, blink, stranger, flat, time, denied, ask, camera, none }
+    enum Why: String, Codable { case nobody, looking, blink, stranger, flat, time, denied, refused, ask, camera, none }     // refused: just now
     var kind: Kind
     var why: Why?
     var id: String?
@@ -143,11 +143,30 @@ enum Eye {
         }
         switch ask.kind {
         case .may:
-            let can = Camera.allowed
-            say(can == .authorized ? (Camera.best(nil) == nil ? Answer(kind: .no, why: .camera) : Answer(kind: .yes)) : Answer(kind: .no, why: can == .notDetermined ? .ask : .denied))
+            say(may)
+            exit(0)
+        case .allow:
+            guard Camera.allowed == .notDetermined else { say(may); exit(0) }       // (macOS asks only once)
+            let application = MainActor.assumeIsolated { NSApplication.shared }     // (an app, as when a face is added: macOS puts its question in front)
+            MainActor.assumeIsolated { _ = application.setActivationPolicy(.accessory) }
+            AVCaptureDevice.requestAccess(for: .video) { _ in
+                var answer = may
+                if answer.why == .denied { answer.why = .refused }
+                say(answer)
+                exit(0)
+            }
+            MainActor.assumeIsolated { application.run() }
             exit(0)
         case .look: look(ask)
         case .teach: MainActor.assumeIsolated { TeachWindow.run(ask) }
+        }
+    }
+
+    private static var may: Answer {
+        switch Camera.allowed {
+        case .authorized: return Camera.best(nil) == nil ? Answer(kind: .no, why: .camera) : Answer(kind: .yes)
+        case .notDetermined: return Answer(kind: .no, why: .ask)
+        default: return Answer(kind: .no, why: .denied)
         }
     }
 

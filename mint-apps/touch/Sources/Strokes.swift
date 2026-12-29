@@ -19,6 +19,8 @@ struct Finger: Equatable {
 
 struct Strokes {
     enum Event: Equatable {
+        case ready(Place)               // it has rested on an edge: a slide counts from here
+        case missed(Place)              // and then it didn't slide
         case began(Place)               // a slide: from now on the pointer stands still
         case moved(Place, Double)       // millimetres since it began; up and right are more
         case ended(Place)
@@ -31,16 +33,19 @@ struct Strokes {
 
     var width = 142.0, height = 85.0    // of the trackpad
     var strip = 8.0
+    var hold = 0.0                      // s a finger has to rest on an edge before a slide counts; 0: it counts at once
     var slides: Set<Place> = [], corners: Set<Place> = []
     static let corner = 15.0            // the side of a corner's square
     static let clear = 3.0              // so far along the edge, and it is a slide
     static let rest = 0.7               // longer than this without a move: a finger that only lies there
+    static let wait = 1.0               // the same, for one that has rested as it should (short: thumbs lie on the lower edge)
     static let palm = 13.0, longPalm = 22.0
     static let tap = 0.25, still = 2.0, gap = 0.38
 
     private enum State {
         case empty
         case maybe(Finger, since: Double, last: Finger, edges: [Place], corner: Place?, pressed: Int)
+        case rested(Finger, since: Double, edges: [Place], pressed: Int)            // from here it may slide
         case slide(Place, id: Int, from: Finger, last: Double)
         case other                      // not ours, until every finger is up
     }
@@ -49,7 +54,12 @@ struct Strokes {
     private var seen = 0.0              // when a finger was last on it
 
     /// A finger is on an edge or in a corner, and it isn't clear yet what it wants.
-    var isOpen: Bool { if case .maybe = state { return true } else { return false } }
+    var isOpen: Bool {
+        switch state {
+        case .maybe, .rested: return true
+        default: return false
+        }
+    }
 
     /// The edges and the corner a finger lands in.
     func under(_ finger: Finger) -> (edges: [Place], corner: Place?) {
@@ -87,17 +97,30 @@ struct Strokes {
             guard fingers.count == 1, finger.id == start.id else { return drop(corner ?? edges[0], .fingers, tell: false) }
             if finger.wide > Self.palm || finger.long > Self.longPalm { return drop(corner ?? edges[0], .palm) }
             let press = was + (pressed() ? 1 : 0)       // (a tap's own click is there for one picture; a real press for many)
-            let dx = finger.x - start.x, dy = finger.y - start.y
-            for edge in edges {
-                let along = edge.upright ? dy : dx, across = edge.upright ? dx : dy
-                guard abs(along) >= Self.clear, abs(along) >= 2.5 * abs(across) else { continue }
-                if press >= 3 { return drop(edge, .pressed) }
-                state = .slide(edge, id: finger.id, from: finger, last: 0)
-                first = nil
-                return [.began(edge)]
+            if hold == 0 || edges.isEmpty {
+                if let edge = along(edges, start, finger) { return slide(edge, finger, press) }
+                if hypot(finger.x - start.x, finger.y - start.y) > 1.6 * Self.clear || now - since > Self.rest { state = .other; first = nil; return [] }
+            } else {
+                // moved before it had rested: it points, scrolls or only came past
+                if hypot(finger.x - start.x, finger.y - start.y) > Self.still { state = .other; first = nil; return [] }
+                if now - since >= hold {
+                    if typed() { return drop(edges[0], .typing) }
+                    if press >= 3 { return drop(edges[0], .pressed) }
+                    state = .rested(finger, since: now, edges: edges, pressed: press)
+                    first = nil
+                    return [.ready(edges[0])]
+                }
             }
-            if hypot(dx, dy) > 1.6 * Self.clear || (now - since > Self.rest) { state = .other; first = nil; return [] }
             state = .maybe(start, since: since, last: finger, edges: edges, corner: corner, pressed: press)
+            return []
+
+        case .rested(let start, let since, let edges, let was):
+            guard fingers.count == 1, let finger = fingers.first, finger.id == start.id else { state = fingers.isEmpty ? .empty : .other; return [.missed(edges[0])] }
+            if finger.wide > Self.palm || finger.long > Self.longPalm { return drop(edges[0], .palm) }
+            let press = was + (pressed() ? 1 : 0)
+            if let edge = along(edges, start, finger) { return typed() ? drop(edge, .typing) : slide(edge, finger, press) }
+            if hypot(finger.x - start.x, finger.y - start.y) > 1.6 * Self.clear || now - since > Self.wait { state = .other; return [.missed(edges[0])] }
+            state = .rested(start, since: since, edges: edges, pressed: press)
             return []
 
         case .slide(let place, let id, let from, let last):
@@ -109,6 +132,20 @@ struct Strokes {
             state = .slide(place, id: id, from: from, last: gone)
             return [.moved(place, gone)]
         }
+    }
+
+    /// The edge it has clearly gone along.
+    private func along(_ edges: [Place], _ from: Finger, _ to: Finger) -> Place? {
+        edges.first { edge in
+            let (dx, dy) = (abs(to.x - from.x), abs(to.y - from.y)), (gone, across) = edge.upright ? (dy, dx) : (dx, dy)
+            return gone >= Self.clear && gone >= 2.5 * across
+        }
+    }
+    private mutating func slide(_ edge: Place, _ finger: Finger, _ press: Int) -> [Event] {
+        if press >= 3 { return drop(edge, .pressed) }
+        state = .slide(edge, id: finger.id, from: finger, last: 0)
+        first = nil
+        return [.began(edge)]
     }
 
     private mutating func land(_ finger: Finger, _ now: Double, _ typed: () -> Bool) -> [Event] {
@@ -145,11 +182,12 @@ struct Strokes {
         return []
     }
     /// A trackpad that says nothing when the last finger goes: the next touch starts anew.
-    /// -> a slide that ended meanwhile
+    /// -> what ended meanwhile
     mutating func wake(_ now: Double) -> [Event] {
         guard now - seen > 1 else { return [] }
         defer { state = .empty }
         if case .slide(let place, _, _, _) = state { return [.ended(place)] }
+        if case .rested(_, _, let edges, _) = state { return [.missed(edges[0])] }
         return []
     }
 

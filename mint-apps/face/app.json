@@ -1,7 +1,7 @@
 {
   "id": "face",
   "name": "Mint Face ID",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "api": 1,
   "mint": "1.9.0",
   "macos": "14.2",
@@ -25,6 +25,7 @@
   "run": "MintFace",
   "commands": [
     {"key": "window", "title": "Add or change faces"},
+    {"key": "camera", "title": "Allow the camera"},
     {"key": "lock", "title": "Lock the Mac and want the password next time"}
   ],
   "widget": [
@@ -35,6 +36,7 @@
   "settings": [
     {"title": "Your face", "note": "Your password is typed for you on the lock screen, so Mint Face ID has to know it. It stays on this Mac.", "rows": [
       {"key": "faces", "type": "button", "title": "Faces and password", "label": "Open", "command": "window", "hint": "Add a face, try it, or remove one."},
+      {"key": "camera", "type": "button", "title": "Camera", "label": "Allow", "command": "camera", "hint": "macOS asks if Mint Face ID may use it. Already allowed? Then it says so."},
       {"key": "unlock", "type": "switch", "title": "Unlock with my face", "default": true},
       {"key": "blink", "type": "switch", "title": "Wait for a blink", "hint": "Much harder to fool with a photo or a video. Off is a little faster, and asks for you first.", "default": true}
     ]},

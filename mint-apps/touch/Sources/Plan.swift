@@ -130,16 +130,33 @@ struct Deed: Codable, Equatable {
     private var newer: String?      // the word for a kind that only a newer version knows: it is kept
     var value = ""                  // a path, an address, a shortcut's name, or keys (`Keys`)
     var name = ""                   // the words for it
+    var browser: Browser?           // a page: only in this one; nil: the browser macOS uses
+
+    struct Browser: Codable, Equatable {
+        var id: String, name: String
+        init(id: String, name: String) { (self.id, self.name) = (id, name) }
+        /// One that can't be read is none that is here: the page stays, and doesn't open in another one.
+        init(from decoder: Decoder) throws {
+            let box = try? decoder.container(keyedBy: CodingKeys.self)
+            let id = (try? box?.decode(String.self, forKey: .id)).flatMap { $0.isEmpty ? nil : $0 }
+            self.init(id: id ?? "?", name: (try? box?.decode(String.self, forKey: .name)) ?? id ?? "The browser")
+        }
+    }
 
     static let nothing = Deed()
 
     /// It knows enough to be done.
     var isReady: Bool { kind == .page ? Self.address(value) != nil : kind != .nothing && (!Kind.asks.contains(kind) || !value.isEmpty) }
 
-    /// "Chrome", "⌘⇧4", "Mission Control".
-    var words: String { Kind.asks.contains(kind) && !name.isEmpty ? name : kind.title }
+    /// "Chrome", "⌘⇧4", "Mission Control", "example.com in Safari".
+    var words: String {
+        guard Kind.asks.contains(kind), !name.isEmpty else { return kind.title }
+        return name + (kind == .page ? browser.map { " in \($0.name)" } ?? "" : "")
+    }
 
-    init(_ kind: Kind = .nothing, _ value: String = "", name: String = "") { (self.kind, self.value, self.name) = (kind, value, name) }
+    init(_ kind: Kind = .nothing, _ value: String = "", name: String = "", browser: Browser? = nil) {
+        (self.kind, self.value, self.name, self.browser) = (kind, value, name, browser)
+    }
 
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -148,14 +165,16 @@ struct Deed: Codable, Equatable {
         newer = Kind(rawValue: word) == nil && !word.isEmpty ? word : nil
         value = try box.decodeIfPresent(String.self, forKey: .value) ?? ""
         name = try box.decodeIfPresent(String.self, forKey: .name) ?? ""
+        browser = try box.decodeIfPresent(Browser.self, forKey: .browser)
     }
     func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(newer ?? kind.rawValue, forKey: .kind)
         try box.encode(value, forKey: .value)
         try box.encode(name, forKey: .name)
+        try box.encodeIfPresent(browser, forKey: .browser)
     }
-    private enum CodingKeys: String, CodingKey { case kind, value, name }
+    private enum CodingKeys: String, CodingKey { case kind, value, name, browser }
 
     /// A web address as people type it -> one to open. Only the web: a page must not start something else.
     static func address(_ typed: String) -> URL? {

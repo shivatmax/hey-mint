@@ -911,6 +911,26 @@ def _again(owner, *keys) -> None:
         owner._fill_sidebar()                # (its card counts them, whatever page shows)
 
 
+_followed: dict[str, float] = {}     # app -> until when what it says is followed
+
+
+def _follow(owner, key: str, ident: str, said: dict, pause: float = 1.5, most: float = 180.0) -> None:
+    """Behind the page, after a button of an app was pressed: what the app says may change (you allowed the camera). Draw it then."""
+    from mint.app import lite_client
+    running = _followed.get(ident, 0.0) > time.monotonic()
+    _followed[ident] = time.monotonic() + most
+    if running:
+        return
+    while time.monotonic() < _followed.get(ident, 0.0) and _shows(owner, key):
+        time.sleep(pause)
+        answer = lite_client.request("mint_apps", 1.5)
+        now = (answer.get("apps") or {}).get(ident)
+        if _sw._recorder[0] is None and answer.get("ok") and now is not None and now != said:    # (no page is drawn while a shortcut is recorded)
+            said = now
+            _sw.AppHelper.callAfter(_again, owner, key)
+    _followed.pop(ident, None)
+
+
 def _look(owner) -> None:
     """Behind the page: is there anything new in the list?"""
     key = owner.page_key
@@ -1114,8 +1134,10 @@ def _option(owner, page, app, row, facts: dict) -> None:
 
         def ask() -> None:
             from mint.app import lite_client
-            threading.Thread(target=lambda: lite_client.request("mint_app", 3.0, id=app.id, do=row.command), daemon=True,
-                             name="mint-app-do").start()
+            def work() -> None:
+                lite_client.request("mint_app", 3.0, id=app.id, do=row.command)
+                _follow(owner, _sw.ADDED + app.id, app.id, facts.get("now") or {})
+            threading.Thread(target=work, daemon=True, name="mint-app-do").start()
         owner._row_buttons(page, row.title, [(row.label, max(90, _sw._text_width(row.label, 13) + 34), ask)], hint=row.hint)
         return
     have = mint_apps.value(app, row.key)

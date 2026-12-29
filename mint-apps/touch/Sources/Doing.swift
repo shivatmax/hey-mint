@@ -4,6 +4,7 @@
 // Doing it: open, press, play, lock.
 
 import AppKit
+import UniformTypeIdentifiers
 
 /// Keys as they were pressed: "19:1179648" is ⌘⇧2.
 struct Keys: Equatable {
@@ -60,7 +61,7 @@ enum Doing {
             NSWorkspace.shared.open(URL(fileURLWithPath: deed.value))
         case .page:
             guard let url = Deed.address(deed.value) else { return failed("That is not a web address") }
-            Pages.open(url)
+            Pages.open(url, in: deed.browser, failed: failed)
         case .keys: Keys(deed.value)?.press()
         case .shortcut: shortcut(deed.value, failed)
         case .play: media(16)
@@ -137,20 +138,51 @@ enum Run {
 enum Pages {
     nonisolated private static let chrome = ["com.google.Chrome", "com.google.Chrome.beta", "com.brave.Browser", "com.microsoft.edgemac", "com.vivaldi.Vivaldi", "org.chromium.Chromium"]
 
-    /// The browser on this Mac can say what is open in its tabs.
-    static var finds: Bool {
-        guard let page = URL(string: "https://example.com"), let app = NSWorkspace.shared.urlForApplication(toOpen: page), let id = Bundle(url: app)?.bundleIdentifier else { return false }
-        return script(id) != nil
-    }
+    nonisolated private static let any = URL(string: "https://example.com")!
 
-    static func open(_ url: URL) {
-        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url), let id = Bundle(url: app)?.bundleIdentifier, let script = script(id),
-              !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { NSWorkspace.shared.open(url); return }
+    /// The browser macOS uses.
+    static var usual: Deed.Browser? { NSWorkspace.shared.urlForApplication(toOpen: any).flatMap(browser) }
+    /// The browsers on this Mac. (Other apps take web addresses as well, a terminal for example.)
+    static func browsers() -> [Deed.Browser] {
+        let pages = Set(NSWorkspace.shared.urlsForApplications(toOpen: .html))
+        var all: [Deed.Browser] = []
+        for app in NSWorkspace.shared.urlsForApplications(toOpen: any) where pages.contains(app) && !hidden(app) {
+            guard let types = Bundle(url: app)?.infoDictionary?["NSUserActivityTypes"] as? [String], types.contains(NSUserActivityTypeBrowsingWeb),
+                  let one = browser(app), !all.contains(where: { $0.id == one.id }) else { continue }
+            all.append(one)
+        }
+        return all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    private static func browser(_ app: URL) -> Deed.Browser? {
+        guard let id = Bundle(url: app)?.bundleIdentifier else { return nil }
+        let name = FileManager.default.displayName(atPath: app.path)
+        return Deed.Browser(id: id, name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+    }
+    /// In the Trash, or a copy that a tool keeps for itself.
+    nonisolated static func hidden(_ app: URL) -> Bool { app.pathComponents.contains { $0.hasPrefix(".") || $0 == "Caches" || $0 == "node_modules" } }
+    /// Where it is; nil: it is gone.
+    static func place(_ browser: Deed.Browser) -> URL? { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: browser.id).first { !hidden($0) } }
+
+    /// This browser can say what is open in its tabs.
+    static func finds(_ browser: Deed.Browser?) -> Bool { (browser ?? usual).map { script($0.id) != nil } ?? false }
+
+    /// `only`: in this browser and no other, whichever macOS uses.
+    static func open(_ url: URL, in only: Deed.Browser?, failed: @escaping @MainActor (String) -> Void) {
+        let app = only.map(place) ?? NSWorkspace.shared.urlForApplication(toOpen: url)
+        if let only, app == nil { return failed("\(only.name) isn't on this Mac any more") }
+        func fresh() {
+            guard let only, let app else { NSWorkspace.shared.open(url); return }
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                if error != nil { Task { @MainActor in failed("\(only.name) didn't open") } }
+            }
+        }
+        guard let id = only?.id ?? app.flatMap({ Bundle(url: $0)?.bundleIdentifier }), let script = script(id),
+              !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return fresh() }
         Task {
             let found = await Run.wait("/usr/bin/osascript", ["-e", script, start(url)], seconds: 3)
             if found?.trimmingCharacters(in: .whitespacesAndNewlines) == "yes" {
                 NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
-            } else { NSWorkspace.shared.open(url) }
+            } else { fresh() }
         }
     }
 

@@ -42,6 +42,7 @@ func face(yaw: Double = 0, pitch: Double = 0, open: Double = 0.3, wide: CGFloat 
 judgeTests()
 courseTests()
 rulesTests()
+cameraTests()
 typistTests()
 safeTests()
 modelTests()
