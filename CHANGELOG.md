@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.16.0 (2026-12-30)
+
 - **Use your Mint apps like Mac apps.** Turn on *Show as a Mac app* on an app's page (Settings ▸ Mint apps) and it gets its own icon in
   Applications. Open Mint Studio with ⌘Space, or keep it in the Dock or on the desktop. *Add all* on the Mint apps page does it for every app at
   once. It is off until you want it and takes no memory. All Mint apps have it, except the clipboard.
