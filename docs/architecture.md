@@ -816,6 +816,15 @@ browser has that website's volume meanwhile. Whoever records everything hears an
 leaves Mint Sound out (`soundObjects`), and `mic_users` too, since listening to a tap counts as using a microphone. ScreenCaptureKit has no
 way to leave it out: Mint's screen recordings and others' hear it twice.
 
+**Mint Keyboard** (`mint-apps/keyboard`) is two programs in one file, as Mint Studio is. The small one hears keys with a listen-only event tap on a thread of its own (`Listener`; only
+real fingers: events another program sent are left out) and plays them through an output unit of its own (`Engine`, steps of 128 frames). The sounds lie ready in memory, so the audio thread
+only adds up what is sounding (`Mixer`) and never waits. After 20 s without a key the line to the speakers is closed: then it costs nothing, and the Mac can sleep. The first key after that is some
+tens of ms late; one that would be later than 350 ms stays silent. No recording comes with the app: `Knock` makes a press from `Parts` (a short push that rings through the switch, the cap, the plate and
+the case, each a few bands of noise that die away), `Tune` makes everything that isn't a keyboard, and `Bank` brings all to the same loudness and never plays the same sound twice in a row. `Hush` asks Core
+Audio who uses a microphone, by the same rules as `mic_users`: when macOS tells of a new device, or of a program that begins or ends using sound, and with a key press once a second at most while a microphone runs, never by the clock. Whether a
+Bluetooth device sits on the ears only `system_profiler` says, asked once, and again when devices change. `Pack` reads Mechvibes' `config.json` (both kinds), copies only the sounds it names, and nothing from outside the pack. The window (`Room`, drawn keyboard in
+`BoardView`) is the second program; it ends when it closes. The two talk in lines of JSON, and only the small one writes `keyboard.json`. A file no key uses any more is deleted when the window closes, so ⌘Z can bring it back.
+
 **Mint Face ID** (`mint-apps/face`) is two programs in one file. The one Mint Lite starts (`FaceID`) keeps the password and types it, and never
 sees a picture; for each look it starts itself again as "the eye" (`Eye.swift`), which has the camera and the networks, never the password,
 answers yes or no as a line of JSON, and ends. So nothing of the camera or the networks is in memory between two looks, and macOS asks for

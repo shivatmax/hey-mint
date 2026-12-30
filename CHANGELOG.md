@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **New: Mint Keyboard. Your typing sounds like a mechanical keyboard, in every app.** Choose one of 14 keyboards, from a deep thock to a sharp
+  click, or a typewriter, bubbles, raindrops, a marimba, a drum machine. Or build your own: switch, keycaps, plate, case, foam and oil, and you hear
+  each change at once. Click any key in its window to give it a sound of its own, also from a file. Sound packs made for Mechvibes work too. It is
+  silent while an app uses the microphone, and in password fields. <kbd>⌃⌥Y</kbd> turns it on and off, or say "set the keyboard to typewriter".
+
 ## 1.16.0 (2026-12-30)
 
 - **Use your Mint apps like Mac apps.** Turn on *Show as a Mac app* on an app's page (Settings ▸ Mint apps) and it gets its own icon in

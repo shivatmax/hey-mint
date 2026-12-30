@@ -89,6 +89,11 @@ check whether macOS allows it. From [Fader](https://github.com/pantafive/fader) 
 sound belongs to, the new way built before the old one ends, and the volume faded frame by frame. That macOS's own quieting during a call
 can be kept away from it was found by Charlie Baker for [FineTune](https://github.com/ronitsingh10/FineTune) (pull request 482); written anew.
 
+**Ideas:** Mint Keyboard (`mint-apps/keyboard`, added too) makes every sound with its own code; no recording comes with it. That a keyboard can be built from the
+sounds of its parts, and that those are short bands of noise rather than tones, are ideas from [thockyard](https://github.com/nirajkhetre/thockyard) (MIT) by Niraj Khetre and
+[Clatterbox](https://github.com/zordhalo/clatterbox) (Apache-2.0); the code is written anew. It reads the sound packs people made for
+[Mechvibes](https://github.com/hainguyents13/mechvibes) by Hai Nguyen, whose list (`config.json`) is described there. Packs belong to those who made them, and none is part of Mint.
+
 **Adapted:** the way "ask my meetings" (`mint/tools/meeting_ask.py`) fuses word and meaning search by reciprocal rank
 and tidies the answer's `[n]` citations (unknown numbers dropped, runs merged, a pile over many meetings dropped), and its
 prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agentPrompt.ts` and `app/src/shared/citations.ts`

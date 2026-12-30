@@ -1,0 +1,62 @@
+{
+  "id": "keyboard",
+  "name": "Mint Keyboard",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.13.0",
+  "macos": "14.2",
+  "about": "Your typing sounds like a real keyboard",
+  "text": "Every key you press sounds like a mechanical keyboard, in every app. Choose one of 14 keyboards, or a typewriter, a marimba, bubbles. Build your own from switches, keycaps, plate, case and foam, and hear each change at once. Click a key in its window to give it a sound of its own.",
+  "privacy": "It hears that a key went down and which one, to play its sound, and forgets it when the key comes up. Nothing is written down or sent. macOS hides password fields from it, so those stay silent.",
+  "credits": "All sounds are made by its own code, no recordings. Ideas from thockyard by Niraj Khetre and Clatterbox, and it reads sound packs made for Mechvibes by Hai Nguyen. THIRD_PARTY.md has the links.",
+  "words": "keyboard mechanical keys typing type sound sounds click clack thock switch switches klack mechvibes typewriter asmr keycap cherry spring marimba bubbles pack mouse clicks",
+  "features": [
+    "14 keyboards, from deep and soft to a sharp click",
+    "Typewriter, bubbles, raindrops, marimba, drums and more",
+    "Build your own: switch, keycaps, plate, case, foam",
+    "A sound of its own for any key, also from your files",
+    "Works with sound packs made for Mechvibes",
+    "Silent while an app uses the microphone",
+    "By voice: “set the keyboard to typewriter”"
+  ],
+  "kind": "mac",
+  "symbol": "keyboard.fill",
+  "tint": "#7C6BE0",
+  "author": "Hey Mint",
+  "needs": ["accessibility"],
+  "run": "MintKeyboard",
+  "mac_app": "open",
+  "commands": [
+    {"key": "open", "title": "Show the keyboard"},
+    {"key": "toggle", "title": "Sounds on or off"},
+    {"key": "next", "title": "The next keyboard"},
+    {"key": "louder", "title": "Louder"},
+    {"key": "quieter", "title": "Quieter"},
+    {"key": "set", "title": "Choose the keyboard or its volume", "takes": "a keyboard's name such as thock, click, typewriter or marimba, or 0 to 100, louder, quieter, on, off"}
+  ],
+  "widget": [
+    {"command": "toggle", "title": "On or off", "symbol": "speaker.wave.2.fill"},
+    {"command": "next", "title": "Next", "symbol": "forward.fill"},
+    {"command": "open", "title": "Keyboard", "symbol": "keyboard.fill"},
+    {"command": "quieter", "title": "Quieter", "symbol": "speaker.minus.fill"},
+    {"command": "louder", "title": "Louder", "symbol": "speaker.plus.fill"},
+    {"switch": "clicks", "title": "Mouse clicks", "symbol": "computermouse.fill"}
+  ],
+  "settings": [
+    {"title": "The keyboard", "rows": [
+      {"key": "window", "type": "button", "title": "Choose, build and change it", "label": "Open", "command": "open"},
+      {"key": "keys_toggle", "type": "shortcut", "title": "Sounds on or off", "command": "toggle", "default": "ctrl+option+y"},
+      {"key": "keys_next", "type": "shortcut", "title": "The next keyboard", "command": "next", "default": ""}
+    ]},
+    {"title": "What sounds", "rows": [
+      {"key": "up", "type": "switch", "title": "Also when a key comes up", "default": true},
+      {"key": "wide", "type": "switch", "title": "Left keys on the left, right keys on the right", "default": true},
+      {"key": "clicks", "type": "switch", "title": "Clicks of the mouse and trackpad", "default": false}
+    ]},
+    {"title": "When it keeps quiet", "rows": [
+      {"key": "calls", "type": "switch", "title": "While an app uses the microphone", "hint": "So nobody in a call hears you type.", "default": true},
+      {"key": "where", "type": "choice", "title": "Where it may sound", "default": "always", "options": [["always", "Everywhere"], ["phones", "Only in headphones"]]},
+      {"key": "skip", "type": "apps", "title": "Silent in these apps", "hint": "Games or video editors, for example.", "default": []}
+    ]}
+  ]
+}
