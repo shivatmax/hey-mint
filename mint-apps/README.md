@@ -19,6 +19,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`touch`](touch) | Mint Touch: slides along the trackpad's edges, taps in its corners and on the frame of the screen |
 | [`sketch`](sketch) | Mint Sketch: draw and write on a picture or a video before you send it, with an Edit button on what you paste |
 | [`sound`](sound) | Mint Sound: a volume of its own for every app and website |
+| [`keyboard`](keyboard) | Mint Keyboard: your typing sounds like a mechanical keyboard, or one you build yourself |
 | [`face`](face) | Mint Face ID: unlocks the Mac when it sees you |
 | [`kit`](kit) | Not an app: the code every app shares |
 

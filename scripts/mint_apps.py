@@ -163,7 +163,7 @@ def build(ident: str) -> Path:
     return bundle
 
 
-HEAVY = {"shots"}            # checks that count millions of picture points: minutes, unless they are built as the app is (others only build slower)
+HEAVY = {"shots", "keyboard"}            # checks that count millions of picture points, or make hundreds of sounds: minutes, unless they are built as the app is (others only build slower)
 
 
 def test(ident: str) -> int:

@@ -1040,6 +1040,18 @@ click it to open the chat.
   - **Shortcuts** for the app in front (quieter, louder, silent) are on its page, without keys until you choose some. By voice: "set Spotify to 30", "mute Chrome".
   - **What it can't:** FaceTime calls keep their volume, macOS plays those itself. On a Multi-Output Device macOS can't change one app alone. Screen recorders
     hear an app twice while its volume isn't 100 %, so set it back before you record the screen with sound (Mint's meeting recorder is fine).
+- **Mint Keyboard** (from Get more; macOS 14.2 or later): your typing sounds like a mechanical keyboard, in every app. Its window opens the first time; later with
+  **Open** on its page, from the notch's widget, or as a Mac app. ⌃⌥Y turns the sounds on and off.
+  - **Keyboards:** 14 of them, and ten things that never were one (typewriter, bubbles, raindrops, woodblocks, marimba, music box, felt piano, glasses, arcade, drum machine). A click
+    chooses one and plays it. The drawn keyboard moves as you type, and its keys can be clicked.
+  - **Build:** switch, keycaps, plate, case, foam, oil, tone and room. Click a layer of the drawing, or the names beside it. A keyboard that came with the app stays as it is:
+    a change of its sound makes a copy, "My Thock". New colours don't need one. **Surprise me** puts one together by chance. ⌘Z takes anything back while the window is open.
+  - **Keys:** click a key, then choose what it does: one of 12 sounds, the sound of another keyboard, or a sound file of yours (you can drop it on the window). Pitch and loudness too. It
+    stays when you change the keyboard; a small dot shows which keys have one.
+  - **Sound packs:** a .zip or folder made for Mechvibes, dropped on the window or with **Add a sound pack**. Packs with .ogg sounds need a macOS that can play those.
+  - **When it is silent:** while an app uses the microphone; in apps you choose; everywhere but in headphones, if you like. Keys that Mint or another program presses make no sound. In
+    password fields macOS tells no app about keys, so there it is silent too.
+  - **By voice:** "set the keyboard to marimba", "keyboard louder", "keyboard sounds off".
 - **Mint Face ID** (from Get more): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
   **Faces and password** on the app's page.
   - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks

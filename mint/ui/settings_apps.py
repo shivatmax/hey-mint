@@ -442,11 +442,24 @@ def _sound(scene: Scene, rgb) -> None:
         scene.add((knob + 2, y + 2, 10, 10), WHITE, 5, to=(to + 2, y + 2, 10, 10))
 
 
+def _keyboard(scene: Scene, rgb) -> None:
+    """A small keyboard: a word is typed on it, and each key goes down and lights up."""
+    case = scene.add((10, 9, 100, 54), SOFT, 9)
+    typed = {(0, 3), (1, 1), (1, 5), (2, 2)}
+    for y, widths in enumerate(((11,) * 7, (15,) + (11,) * 5 + (7,), (11, 11, 38, 11, 11))):
+        x = 5.0
+        for n, w in enumerate(widths):
+            at, on = (x, 6 + 14.6 * y, w, 12), (y, n) in typed
+            scene.add(at, WHITE if on or y == 2 and n == 2 else (1, 1, 1, 0.72), 3, to=(x, at[1] + 2.4, w, 12) if on else at,
+                      to_fill=(*rgb, 1) if on else None, parent=case)
+            x += w + 2.1
+
+
 ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.ADDED + "quit": _quit,
                 _sw.ADDED + "compress": _compress, _sw.ADDED + "video": _video, _sw.ADDED + "drops": _drops,
                 _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch, _sw.ADDED + "clean": _clean,
                 _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio, _sw.ADDED + "shots": _shots,
-                _sw.ADDED + "sound": _sound}  # (one without gets its symbol)
+                _sw.ADDED + "sound": _sound, _sw.ADDED + "keyboard": _keyboard}  # (one without gets its symbol)
 
 
 # --- the card in the sidebar -------------------------------------------------------------------------------------------------
