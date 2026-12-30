@@ -117,6 +117,12 @@ def pictures(ident: str, into: Path) -> None:
         shutil.copy(picture, into / picture.name)
 
 
+def signed_by(ident: str) -> list[str]:
+    """The certificate an app wants to be signed with, where its sources name one (Mint Face ID: its versions know each other by it)."""
+    return [json.loads(f'"{rule}"') for path in sorted((APPS / ident / "Sources").glob("*.swift"))
+            for rule in re.findall(r'static let ours = "((?:[^"\\]|\\.)*)"', path.read_text(encoding="utf-8"))]
+
+
 def build(ident: str) -> Path:
     """-> build/mint-apps/<Program>.app, signed."""
     app = mint_apps.parse(manifest(ident))
@@ -160,6 +166,10 @@ def build(ident: str) -> Path:
         sign += ["--keychain", os.environ["SIGN_KEYCHAIN"]] if os.environ.get("SIGN_KEYCHAIN") else []
     subprocess.run([*sign, str(bundle)], check=True, capture_output=True)
     subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
+    for rule in signed_by(ident) if identity != "-" else []:
+        if subprocess.run(["codesign", "--verify", f"-R={rule}", str(bundle)], capture_output=True).returncode:
+            raise SystemExit(f"{ident}: it is signed with another certificate than its sources name, so it could keep nothing safe.\n"
+                             f"Put yours in mint-apps/{ident}/Sources (static let ours), or build without SIGN_IDENTITY to try it.\n  {rule}")
     return bundle
 
 

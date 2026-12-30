@@ -50,18 +50,8 @@ final class Gaze {
         guard let program = Bundle.main.executablePath, var line = try? JSONEncoder().encode(ask) else { return nil }
         line.append(0x0A)
         let toEye = Pipe(), fromEye = Pipe()
-        var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
-        posix_spawn_file_actions_init(&actions)
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
-        posix_spawn_file_actions_adddup2(&actions, toEye.fileHandleForReading.fileDescriptor, 0)
-        posix_spawn_file_actions_adddup2(&actions, fromEye.fileHandleForWriting.fileDescriptor, 1)
-        posix_spawn_file_actions_addinherit_np(&actions, 2)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_START_SUSPENDED))      // (it does nothing before we know who it is)
-        guard setDisclaim(&attributes, 1) == 0 else { return nil }           // (else macOS would ask in Mint's name)
-        var words: [UnsafeMutablePointer<CChar>?] = [strdup(program), strdup("--eye"), nil]
-        defer { words.forEach { free($0) } }
-        guard posix_spawn(&pid, program, &actions, &attributes, &words, environ) == 0 else { return nil }
+        guard let started = Self.start(program, ["--eye"], input: toEye.fileHandleForReading.fileDescriptor, output: fromEye.fileHandleForWriting.fileDescriptor) else { return nil }
+        pid = started
         try? toEye.fileHandleForReading.close()
         try? fromEye.fileHandleForWriting.close()
         guard Self.isOurs(pid) else {                   // (it is told nothing, and nothing it says is believed)
@@ -88,6 +78,22 @@ final class Gaze {
         }
         let sending = toEye.fileHandleForWriting
         DispatchQueue.global(qos: .userInteractive).async { try? sending.write(contentsOf: line) }       // (many faces are more than a pipe holds)
+    }
+
+    /// A program of ours as itself, not as a part of Mint. It does nothing before SIGCONT: first we look who it is.
+    nonisolated static func start(_ program: String, _ words: [String], input: Int32?, output: Int32) -> pid_t? {
+        var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?, pid: pid_t = 0
+        posix_spawn_file_actions_init(&actions)
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
+        if let input { posix_spawn_file_actions_adddup2(&actions, input, 0) } else { posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) }
+        posix_spawn_file_actions_adddup2(&actions, output, 1)
+        posix_spawn_file_actions_addinherit_np(&actions, 2)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_START_SUSPENDED))
+        guard setDisclaim(&attributes, 1) == 0 else { return nil }           // (else macOS would ask in Mint's name)
+        var all: [UnsafeMutablePointer<CChar>?] = ([program] + words).map { strdup($0) } + [nil]
+        defer { all.forEach { free($0) } }
+        return posix_spawn(&pid, program, &actions, &attributes, &all, environ) == 0 ? pid : nil
     }
 
     /// The very program this one is, and not another one that was put in its place meanwhile: the kernel knows the hash of what it started.
@@ -171,14 +177,17 @@ enum Eye {
     }
 
     /// The networks beside this program are the ones it, as it runs, was signed with. (Others could say yes to every picture.)
-    static var isWhole: Bool {
+    static func isWhole(_ app: URL) -> Bool {
         var file: SecStaticCode?, rule: SecRequirement?
-        guard let mine = Gaze.hash(getpid()), SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &file) == errSecSuccess, let file,
+        guard let mine = Gaze.hash(getpid()), SecStaticCodeCreateWithPath(app as CFURL, [], &file) == errSecSuccess, let file,
               SecRequirementCreateWithString("cdhash H\"\(mine.map { String(format: "%02x", $0) }.joined())\"" as CFString, [], &rule) == errSecSuccess else { return false }
         return SecStaticCodeCheckValidity(file, SecCSFlags(rawValue: kSecCSStrictValidate), rule) == errSecSuccess
     }
 
-    static func eyes() -> Eyes? { try? Eyes(Eyes.models, right: { isWhole }) }
+    static func eyes() -> Eyes? {
+        let app = Above.whole(Bundle.main.bundleURL)
+        return try? Eyes(Above.whole(Eyes.models), app: app, right: { isWhole(app) })
+    }
 
     private static let writing = NSLock()
     static func say(_ answer: Answer) {
@@ -222,6 +231,7 @@ enum Eye {
             let verdict = judge.see(glimpse)
             if verdict != .nobody { seen = at }
             switch verdict {
+            case .yes where !eyes.isSame: end(Answer(kind: .no, why: Answer.Why.none))
             case .yes(let id): end(Answer(kind: .yes, id: id, alike: judge.best, real: judge.real))
             case .stranger: end(Answer(kind: .no, why: .stranger, alike: judge.best, real: judge.real))
             case .flat: end(Answer(kind: .no, why: .flat, alike: judge.best, real: judge.real))

@@ -21,6 +21,7 @@ final class FaceID: MintApp {
     private var safe: Safe!
     private var rules = Rules(now: Date().timeIntervalSince1970)
     private(set) var unsure = false              // the safe was opened, but macOS could not check the password in it
+    private(set) var locked = false              // the keychain is, which has half of the key
     private(set) var note: String?              // why the last face could not be learned
     private var gaze: Gaze?
     private var teaching: String?               // the id of the person who gets another look now
@@ -43,7 +44,7 @@ final class FaceID: MintApp {
         var none = rlimit(rlim_cur: 0, rlim_max: 0)
         setrlimit(RLIMIT_CORE, &none)               // (a crash leaves no copy of the memory)
         blinked = mint.settings.on("blink")
-        safe = Safe(mint.data) { Self.isPassword(String(decoding: $0, as: UTF8.self)) }
+        safe = Safe(mint.data, halves: Kept(mint.data)) { Self.isPassword(String(decoding: $0, as: UTF8.self)) }
         listen()
         if safe.exists {
             state = .closed
@@ -96,7 +97,8 @@ final class FaceID: MintApp {
         case .broken: return "What was saved can't be read. Start again in its window."
         case .stale: return "Your Mac's password has changed. Set it up again in its window."
         case .new: return "Not set up yet: open its window."
-        case .closed where unsure: return "macOS couldn't check your password just now. Wake it up again in its window."
+        case .closed where locked: return "Your keychain is locked. Wake Mint Face ID up in its window."
+        case .closed where unsure: return "It couldn't be opened just now. Wake it up again in its window."
         case .closed: return "Asleep until you say it is you: open its window."
         case .opening: return "Waiting for Touch ID or your password."
         case .open:
@@ -120,8 +122,8 @@ final class FaceID: MintApp {
 
     // --- the safe
 
-    /// macOS asks for the person: once after each start.
-    func open() {
+    /// macOS asks for the person: once after each start. `asking`: the user pressed a button for it.
+    func open(asking: Bool = false) {
         guard state == .closed || state == .stale || state == .broken else { return }
         guard !LockScreen.isUp() else { openLater = true; return }          // (when it is unlocked)
         openLater = false
@@ -131,7 +133,7 @@ final class FaceID: MintApp {
         context.localizedReason = "unlock this Mac with your face until you log out"
         context.touchIDAuthenticationAllowableReuseDuration = 30            // (just unlocked with a finger: no second time)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try safe.open(context) }
+            let result = Result { try safe.open(context, asking: asking) }
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard self.state == .opening else { return }
                 switch result {
@@ -139,8 +141,9 @@ final class FaceID: MintApp {
                     (self.contents, self.state) = (contents, .open)
                     self.rules.proved(self.now)
                     if contents.fast, self.mint.settings.on("blink") { self.keep { $0.fast = false } }      // (switched on meanwhile)
-                case .failure(let error): self.state = error as? SafeError == .damaged ? .broken : error as? SafeError == .notOurs ? .stale : .closed
+                case .failure(let error): self.state = [.damaged, .lost].contains(error as? SafeError) ? .broken : error as? SafeError == .notOurs ? .stale : .closed
                     self.unsure = error as? SafeError == .unsure
+                    self.locked = error as? SafeError == .locked
                     self.openLater = error as? SafeError == .interrupted        // (started while nobody was here: at the next unlocking)
                 }
                 self.tell()
@@ -209,7 +212,7 @@ final class FaceID: MintApp {
                 case .taught where answer.prints?.isEmpty == false:
                     let prints = answer.prints!
                     self.camera = nil
-                    self.keep { contents in
+                    let isKept = self.keep { contents in
                         if let model = answer.camera, !contents.cameras.contains(model) { contents.cameras.append(model) }
                         if let person {
                             guard let at = contents.people.firstIndex(where: { $0.id == person.id }) else { return }       // (removed meanwhile)
@@ -218,6 +221,7 @@ final class FaceID: MintApp {
                             contents.people.append(Person(id: UUID().uuidString, name: self.freeName(contents.people), prints: prints))
                         }
                     }
+                    if !isKept { self.note = "It couldn't be saved on this Mac" }
                 case .no:
                     self.camera = answer.why
                     self.note = Self.inWords(answer.why)

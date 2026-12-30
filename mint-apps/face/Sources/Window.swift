@@ -302,8 +302,8 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let waits = app.state == .opening
         text("Your faces and your password are locked away in this Mac. Say that it's you once after each start, and it works until you log out.")
         group {
-            row(.symbol("lock.fill"), name(waits ? "Waiting for you" : "Asleep"), waits ? "Touch ID or your password" : app.unsure ? "macOS couldn't check your password just now" : "It can't unlock your Mac yet",
-                waits ? [] : [Soft.make("Wake it up", .main) { [weak self] in self?.app.open() }])
+            row(.symbol("lock.fill"), name(waits ? "Waiting for you" : "Asleep"), waits ? "Touch ID or your password" : app.locked ? "Your keychain is locked" : app.unsure ? "It couldn't be opened just now" : "It can't unlock your Mac yet",
+                waits ? [] : [Soft.make("Wake it up", .main) { [weak self] in self?.app.open(asking: true) }])
         }
         camera()
         forget()
@@ -312,13 +312,13 @@ final class FaceWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private func afresh(_ symbol: String, _ title: String) {
         group {
             row(.symbol(symbol), name(title), "Your password and your face, again. It takes a minute", [
-                Soft.make("Try again") { [weak self] in self?.app.open() },
+                Soft.make("Try again") { [weak self] in self?.app.open(asking: true) },
                 Soft.make("Start again", .main) { [weak self] in self?.forgetAll() }], tint: Self.warm)
         }
     }
 
     private func lost() {
-        text("What was saved on this Mac can't be read any more. That happens when it was moved from another Mac.")
+        text("What was saved on this Mac can't be read any more. That happens when it was moved from another Mac, or when \"Mint Face ID\" was deleted from your keychain.")
         afresh("exclamationmark.triangle.fill", "Start again")
     }
 

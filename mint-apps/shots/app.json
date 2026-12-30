@@ -1,7 +1,7 @@
 {
   "id": "shots",
   "name": "Mint Shots",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 1,
   "mint": "1.8.0",
   "macos": "14.2",

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Mint Face ID 1.1.0: only Mint Face ID itself can open its safe.** Faces you already taught it move over by themselves.
+- **Mint Shots 1.0.1:** if private things couldn't be looked for while quitting, the picture says so in its name and isn't copied.
+
 ## 1.16.0 (2026-12-30)
 
 - **Use your Mint apps like Mac apps.** Turn on *Show as a Mac app* on an app's page (Settings ▸ Mint apps) and it gets its own icon in

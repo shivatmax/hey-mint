@@ -27,6 +27,58 @@ func mean(_ prints: [Print]) -> Print {
     return length > 1e-6 ? vDSP.divide(sum, length) : sum
 }
 
+/// Which files are there, and when each was last put there or changed: that can't be set by anyone but the system. Files that were swapped and
+/// put back while nobody looked are not the same any more.
+struct Marks: Equatable {
+    private var each: [String: [Int64]] = [:]
+    init(_ app: URL) {
+        let inside = FileManager.default.enumerator(atPath: app.path)?.compactMap { ($0 as? String).map { "\(app.path)/\($0)" } } ?? []
+        for path in [app.path] + inside {
+            var about = stat()
+            guard lstat(path, &about) == 0 else { each[path] = []; continue }
+            each[path] = [Int64(about.st_dev), Int64(bitPattern: about.st_ino), Int64(about.st_ctimespec.tv_sec), Int64(about.st_ctimespec.tv_nsec)]
+        }
+    }
+}
+
+/// The app could also be moved away as a whole, with any folder it is in, or another disk be put over it. Mint writes in those folders all the
+/// time, so how they look says nothing; but macOS tells when one is moved.
+final class Above: @unchecked Sendable {
+    private let events = kqueue(), folders: [Int32], lock = NSLock()
+    private var moved = false
+
+    /// `app` without links in its path (`whole`).
+    init(_ app: URL) {
+        var paths = [app.path]
+        while let last = paths.last, last != "/", last.hasPrefix("/") { paths.append((last as NSString).deletingLastPathComponent) }
+        folders = paths.map { Darwin.open($0, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW_ANY) }
+        var wanted = folders.map { kevent(ident: UInt(max($0, 0)), filter: Int16(EVFILT_VNODE), flags: UInt16(EV_ADD | EV_CLEAR), fflags: UInt32(NOTE_RENAME | NOTE_DELETE | NOTE_REVOKE), data: 0, udata: nil) }
+        wanted.append(kevent(ident: 1, filter: Int16(EVFILT_FS), flags: UInt16(EV_ADD | EV_CLEAR), fflags: 0, data: 0, udata: nil))
+        // (what we watch must be what has that name now)
+        moved = folders.contains { $0 < 0 } || kevent(events, &wanted, Int32(wanted.count), nil, 0, nil) != 0 || !zip(paths, folders).allSatisfy { path, folder in
+            var (named, held) = (stat(), stat())
+            return lstat(path, &named) == 0 && fstat(folder, &held) == 0 && named.st_ino == held.st_ino && named.st_dev == held.st_dev
+        }
+    }
+
+    deinit { for folder in folders where folder >= 0 { close(folder) }; close(events) }
+
+    var isSame: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var event = kevent(), now = timespec()
+        while !moved, kevent(events, nil, 0, &event, 1, &now) != 0 { moved = Int32(event.filter) != EVFILT_FS || event.fflags & UInt32(VQ_MOUNT | VQ_UNMOUNT) != 0 }
+        return !moved
+    }
+
+    /// The same place without links on the way there.
+    static func whole(_ url: URL) -> URL {
+        guard let path = realpath(url.path, nil) else { return url }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path))
+    }
+}
+
 final class Who {
     static let side = 112
     /// Where the network was taught to expect the eyes, the nose and the corners of the mouth.
@@ -47,15 +99,20 @@ final class Who {
 
     /// The processor is ready at once. The Neural Engine is four times as fast, but macOS has to prepare a network for it the first time, and
     /// again whenever it forgot it: that can take many seconds. So it takes over when it can.
-    /// `right` is asked after each time they were read.
-    init(_ folder: URL, right: @escaping () -> Bool = { true }) throws {
+    /// `right` is asked after each time they were read, and they must be the files that were there before.
+    init(_ folder: URL, app: URL? = nil, right: @escaping () -> Bool = { true }) throws {
+        let above = app.map(Above.init), marks = Marks(app ?? folder), look = { above?.isSame != false && Marks(app ?? folder) == marks }
+        isSame = look
         let now = OSAllocatedUnfairLock(initialState: try Nets(folder, .cpuOnly))
         self.now = now
-        guard right() else { throw CocoaError(.fileReadCorruptFile) }
+        guard right(), look() else { throw CocoaError(.fileReadCorruptFile) }
         DispatchQueue.global(qos: .userInitiated).async {
-            if let quick = try? Nets(folder, .cpuAndNeuralEngine), right() { now.withLock { $0 = quick } }
+            if let quick = try? Nets(folder, .cpuAndNeuralEngine), right(), look() { now.withLock { $0 = quick } }
         }
     }
+
+    /// Still those that were checked? (macOS reads parts of a network only when it needs them.)
+    let isSame: () -> Bool
 
     func print(of face: Face, in picture: CGImage) -> Print? {
         guard let five = face.five, let move = Self.move(five, onto: Self.places) else { return nil }

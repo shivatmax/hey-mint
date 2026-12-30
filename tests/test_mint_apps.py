@@ -103,9 +103,10 @@ def test_what_an_app_says_it_uses_and_asks(tool, monkeypatch, extra, wrong):
 def test_the_words_for_the_camera_and_the_right_to_the_microphone_go_into_the_app(tool, monkeypatch, tmp_path):
     """Built without the compiler: what macOS will read."""
     import plistlib
-    rights = []
+    rights, ran = [], []
 
     def run(command, **_kw):
+        ran.append(command)
         if "--entitlements" in command:
             rights.append(plistlib.loads(Path(command[command.index("--entitlements") + 1]).read_bytes()))
         if "-o" in command:
@@ -119,9 +120,26 @@ def test_the_words_for_the_camera_and_the_right_to_the_microphone_go_into_the_ap
         bundle = tool.build(ident)
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
         assert ("Your face" in info["NSCameraUsageDescription"]) == (ident == "studio")
+    asked = [command for command in ran if any(str(word).startswith("-R=") for word in command)]
+    assert len(asked) == 1 and 'certificate root = H"' in asked[0][2] and asked[0][-1].endswith("MintFace.app")
     studio, face = rights
     assert studio["com.apple.security.device.audio-input"] and studio["com.apple.security.device.camera"]
     assert "com.apple.security.device.audio-input" not in face
+
+
+def test_face_id_is_not_built_with_a_certificate_it_does_not_know(tool, monkeypatch, tmp_path):
+    """It would take a face and a password, and then have nowhere safe to keep them."""
+    def run(command, **_kw):
+        if "-o" in command:
+            Path(command[command.index("-o") + 1]).write_bytes(b"")
+        return SimpleNamespace(returncode=3 if any(str(word).startswith("-R=") for word in command) else 0, stdout="", stderr="")
+    monkeypatch.setattr(tool.subprocess, "run", run)
+    monkeypatch.setattr(tool, "BUILD", tmp_path)
+    monkeypatch.setenv("SIGN_IDENTITY", "Somebody else")
+    with pytest.raises(SystemExit, match="another certificate"):
+        tool.build("face")
+    monkeypatch.delenv("SIGN_IDENTITY")
+    assert tool.build("face")
 
 
 @pytest.mark.skipif(not shutil.which("xcrun") or subprocess.run(["xcrun", "--find", "swiftc"], capture_output=True).returncode != 0,
