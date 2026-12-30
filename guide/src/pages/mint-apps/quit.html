@@ -1,0 +1,74 @@
+<!--{"full_title": "Quit a Mac app when its last window closes: Mint Quit", "crumb": "Mint Quit", "field": "rose",
+"description": "Close an app’s last window with the red button or ⌘W and the app quits too. Free and open source, next to the Swift Quit fork that still gets updates.",
+"h1": "Close the window, quit the app.",
+"lead": "On a Mac, the red button closes a window and leaves the app running. With Mint Quit, closing the last one quits the app as well."}-->
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>Closed, but still open.</h2>
+      <p class="body">If you came from Windows, you know the feeling. You closed Preview, Excel and Photos an hour ago, and all three still have a dot under them in the Dock.</p>
+      <p class="body">Mint Quit does what you thought the red button did. The app quits the normal way, just as with ⌘Q, so it still asks you to save. Press Cancel and it stays.</p></div>
+    {{pic quit}}
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-three"><h2>It knows when to leave an app alone.</h2>
+    <ul><li><b>A window you can’t see counts</b>Windows that are minimised, hidden or on another desktop are still open. The app stays until the last one is closed.</li>
+      <li><b>Music and calls go on</b>Close the window of a music app and the song keeps playing. An app that makes sound, or is in a call, isn’t quit.</li>
+      <li><b>You keep a list</b>Finder and apps that live in the menu bar never quit. Add any others you want to keep. Claude and Docker are on the list from the start.</li></ul></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>At once, or a little later</h2><p>By default the app quits right away. You can give it five seconds or a minute instead. Open a window again before that and nothing happens. The red button and ⌘W each have a switch, so you can use only one of them.</p></div>
+    <div class="pg-b"><h2>Keep your mail and chat</h2><p>An app that has quit can’t tell you about new messages. If you close Mail or Slack but still want notifications, put them under “Apps that stay open”. The rest can go.</p></div>
+  </div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2>Next to Swift Quit.</h2>
+      <p class="body">The first Swift Quit had its last release in March 2023. This table is about a fork of it by leofrachet11, which is kept up to date and works on macOS 26 and 27.</p></div>
+    <div class="cmp"><table><caption class="vh">Mint Quit and Swift Quit (fork) compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">Mint Quit</th><th scope="col">Swift Quit (fork)</th></tr></thead><tbody>
+      <tr><th scope="row">Price</th><td class="c1">Free</td><td>Free</td></tr>
+      <tr><th scope="row">Source code</th><td class="c1">Open, <span class="nb">GPL-3.0</span></td><td>Open, <span class="nb">GPL-3.0</span></td></tr>
+      <tr><th scope="row">Unsaved work still asks you to save</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Windows on other desktops count</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Keeps apps that play sound</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Keeps VPNs and apps that hold the Mac awake</th><td class="c1">If you add them to the list</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">A list of apps that never quit</th><td class="c1">{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Wait before quitting</th><td class="c1">None, 5 seconds or a minute</td><td>Any number of seconds</td></tr>
+      <tr><th scope="row">Red button and ⌘W switched separately</th><td class="c1">{{yes}}</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Stops idle helpers left “Running in Background”</th><td class="c1">No</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Runs on</th><td class="c1">Apple silicon, macOS 14.2+</td><td>macOS 13 to 27</td></tr>
+    </tbody></table></div>
+    <p class="src">Checked on 31 December 2026 against <a href="https://github.com/leofrachet11/swiftquit">the fork’s page</a> and <a href="https://github.com/onebadidea/swiftquit">the original Swift Quit</a>. “Not listed” means those pages don't mention it. Something out of date? <a href="{{repo}}/issues">Tell us</a>.</p>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Pick Mint Quit if</h2>
+      <ul><li>you want to choose between the red button, ⌘W or both</li><li>you’d like window layouts, previews and a clipboard from the same app</li><li>you want your add-ons to update by themselves</li></ul></div>
+    <div class="pg-b"><h2>Pick the Swift Quit fork if</h2>
+      <ul><li>you want one very small app that does only this: the fork is 0.9 MB</li><li>your Mac has an Intel chip or runs macOS 13: Mint Quit won’t run there</li><li>you want to set the delay to the second</li></ul></div>
+  </div>
+</section>
+
+{{steps Mint Quit | Close an app’s last window with the red button or ⌘W.}}
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>How do I make a Mac app quit when I close the last window?<i aria-hidden="true"></i></summary><p>macOS has no setting for this. Install Hey Mint, add Mint Quit, and allow Accessibility when it asks. From then on, closing an app’s last window quits the app.</p></details>
+      <details><summary>Why don’t Mac apps close when I click the red X?<i aria-hidden="true"></i></summary><p>On a Mac, the red button belongs to the window and not to the app. Many apps can run without one: a music player goes on playing, and Mail keeps fetching. ⌘Q is the shortcut that quits.</p></details>
+      <details><summary>Will I lose unsaved work?<i aria-hidden="true"></i></summary><p>The app is asked to quit in the normal way and never by force. If something isn’t saved, you see the usual question, and Cancel keeps the app open.</p></details>
+      <details><summary>Does quitting apps make a Mac faster?<i aria-hidden="true"></i></summary><p>Sometimes. An app that has quit gives its memory back, which helps most on a Mac with 8 GB. The app takes a little longer to open next time. To find apps you haven’t used for hours, see <a href="mint-apps/clean">Mint Clean</a>.</p></details>
+      <details><summary>Can I use it together with Swift Quit or RedQuits?<i aria-hidden="true"></i></summary><p>Better not. They do the same job, so quit the other one first.</p></details>
+    </div></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap"><div class="cmp-head"><h2>Goes well with.</h2></div>
+    {{pals peek windows clean}}</div>
+</section>

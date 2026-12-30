@@ -25,6 +25,9 @@ harmed. Please update.
 - **Installing and updating:** the installer checks Hey Mint's signature on a download before it installs it. Everything the app is built from
   is pinned to exact, checked versions. The helper for online videos is fetched once more (about 75 MB) the next time you use it.
 - **The website** sends the security headers browsers look for.
+- **Install with Homebrew:** `brew install --cask shivatmax/tap/hey-mint`.
+- **A page for every Mint app** on the website, with what it does, how it compares and who should pick something else. And
+  [comparisons](https://hey-mint.pages.dev/compare) with Superwhisper, MacWhisper, Otter, Raycast, Siri and NotchNook.
 
 ## 1.18.0 (2026-12-31)
 

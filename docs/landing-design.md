@@ -106,4 +106,6 @@ No single site gave more than a small part, and no code, copy or picture was tak
 `guide/src/pages/*.html` use the same shape, colours and type (`landing.css`, plus the little in `pages.css`), but not
 `landing.js`: everything on them reads without a script. Each has one hero colour, one headline, a comparison or a list, an
 honest "pick the other one if", and questions people really type. Write a page only when it says something the others don't.
+A Mint app's page (`mint-apps/`) shows the drawing of its card, large, and ends with three apps that go well with it. The cards on the front
+page are links to these pages: the whole card is the target.
 On phones, a comparison shows one block per row instead of columns.

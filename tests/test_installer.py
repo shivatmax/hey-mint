@@ -35,8 +35,10 @@ def test_the_terminal_line_comes_before_the_download():
     # A downloaded copy needs "Open Anyway" in System Settings; the line does not, so people should meet it first.
     line = re.compile(r"curl -fsSL https://\S+?install\.sh \| bash")
     pages = ["README.md", ".github/workflows/release.yml"]
-    pages += [f"guide/{p}.html" for p in ("index", "skydive-alternative", "wispr-flow-alternative", "granola-alternative",
-                                          "notch-app", "mint-apps", "docs", "docs/start")]
+    pages += [f"guide/{p}.html" for p in ("index", "docs", "docs/start")]
+    found = [p.relative_to(ROOT / "guide/src/pages") for p in (ROOT / "guide/src/pages").rglob("*.html")]
+    assert len(found) >= 31
+    pages += [f"guide/{p.as_posix()}" for p in found]
     for page in pages:
         text = (ROOT / page).read_text()
         if page.endswith(".html"):

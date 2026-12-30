@@ -372,6 +372,8 @@ html:not(.js) .ticker{grid-template-columns:minmax(0,1fr)}html:not(.js) .ticker 
 }
 .ad{background:var(--tile);border-radius:0 0 var(--r) var(--r);padding:0 28px 34px}
 .ad h3{font-size:var(--step-lead);font-weight:800;letter-spacing:-.04em;line-height:1.12;margin:0 0 8px}
+.ad{position:relative}.wrap .ad h3 a:not(.btn,.t){color:inherit;text-decoration:none}
+.ad h3 a::after{content:"";position:absolute;inset:0;border-radius:inherit}.wrap .ad:hover h3 a:not(.btn,.t){text-decoration:underline;text-underline-offset:.14em;text-decoration-thickness:2px}
 .ad>p{margin:0;max-width:26em;text-wrap:pretty}
 .ad-pic{height:200px;margin:0 -28px 26px;padding:0 28px;background:var(--tile-2);overflow:hidden}
 .ad-peek{background:var(--field-pale);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:14px}

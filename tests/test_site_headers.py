@@ -19,7 +19,7 @@ def build():
 
 
 def _pages() -> dict:
-    files = [p for p in [*GUIDE.glob("*.html"), *(GUIDE / "docs").glob("*.html")] if not p.name.startswith("google")]
+    files = [p for p in [*GUIDE.glob("*.html"), *(p for d in ("docs", "mint-apps", "compare") for p in (GUIDE / d).glob("*.html"))] if not p.name.startswith("google")]
     return {str(p.relative_to(GUIDE)): p.read_text() for p in files}
 
 
