@@ -36,6 +36,7 @@ class Drop:
         drags: look at names and sizes, never open a file here or ask the internet."""
         return []
 
-    def do(self, key: str, paths: list[str], point) -> None:
-        """The files were let go on the tile `key`, at `point` on the screen. Main thread: long work goes on a thread of its own."""
+    def do(self, key: str, paths: list[str], point) -> bool | None:
+        """The files were let go on the tile `key`, at `point` on the screen. Main thread: long work goes on a thread of its own.
+        True: it is done and there is nothing to see of it, so the notch lights up green for a moment."""
         raise NotImplementedError

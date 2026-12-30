@@ -46,7 +46,7 @@ def test_the_guides_example_works(tmp_path):
     space: dict = {}
     exec(re.search(r"```python\n(.*?)```", words, re.S)[1], space)
     drop = space["DROP"]
-    assert isinstance(drop, kit.Drop) and drop.choices(["/a"])[0].label == "Copy path"
+    assert isinstance(drop, kit.Drop) and drop.choices(["/a"])[0].label == "Copy name" and drop.id not in drops.ids()
 
 
 def test_offers_leaves_out_what_is_off_and_what_fails(monkeypatch, tmp_path):

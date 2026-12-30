@@ -18,12 +18,14 @@
   Photoshop), then file names in the home folder (Spotlight, `mdfind -onlyin ~`), then - for three or
   more letters - what is inside files. Exact names and apps rank first, then Desktop/Documents/Downloads
   and recent files. At most 120 results. Everything runs off the main thread; nothing leaves the Mac.
+* Paste a file or folder you copied, or its path (~/…, /…, file://…, in quotes or as Terminal writes it), and exactly that one is
+  shown, wherever it is, with Open, Show in Finder and Copy path next to it. If it isn't there any more, its name is searched.
 * Mint's own tools push results with show(paths, query, title) ("3 PDFs about the lease").
 * Tiles: QuickLook thumbnails (only for tiles on screen, cached by path + mtime) or the app's icon, the
   name cut in the middle, kind · size · date. Click selects (⌘ toggles, ⇧ extends), double-click or
   Return opens (an app launches), Space previews, drag copies the file (or the selection) anywhere.
   Right-click: Open, Open With ▸, Show in Finder, Quick Look, Copy, Copy Path, Add to Shelf, Share,
-  AirDrop. Nothing here deletes, moves or renames anything.
+  AirDrop. ⌥⌘C copies the path, as in Finder. Nothing here deletes, moves or renames anything.
 * "Ask Mint" sends the typed words to Mint as a request (as if typed in the chat).
 * Keys in the field: ↓ or Tab goes into the results, Return opens the selection (or the first result),
   Esc clears the field. In the results: arrows move (⇧ extends), Return opens, Space previews, ⌘A/⌘C/
@@ -36,6 +38,7 @@ The API the notch uses (notch.py, another session's file):
     focus_field(view) -> bool            # the field takes the keyboard (the panel must be able to be key)
     search(query, scope="all", now=False)   # scope: all | files | apps | folders; debounced unless now
     show(paths=None, query="", title="")    # results pushed by Mint's tools
+    find(paths)                          # exactly these (copied files that were pasted), else a search for their names
     on_change(fn) -> unsubscribe         # fn() on the main thread: items, searching, title or expanded changed
     items(), has_results(), title(), query(), searching(), clear(), available()
     want_expanded(), set_expanded(bool)  # "Show more" / the layout switcher ask the notch to open bigger
@@ -58,6 +61,7 @@ import subprocess
 import threading
 import time
 import types
+import urllib.parse
 from pathlib import Path
 
 import AppKit
@@ -66,7 +70,7 @@ import Quartz
 from PyObjCTools import AppHelper
 
 from mint.core import prefs
-from mint.ui import gfx, notch_shelf
+from mint.ui import feel, gfx, notch_shelf
 
 log = logging.getLogger("mint.ui.notch_search")
 
@@ -331,6 +335,16 @@ def _where(path: str) -> str:
     return "~" + parent[len(HOME):] if parent.startswith(HOME) else parent
 
 
+def _short_path(path: str) -> str:
+    """The path as it is shown: ~/Documents/a.pdf."""
+    return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + "/") else path
+
+
+def _in_field(paths) -> str:
+    """What the field has in it when these are shown: their paths, to read, copy or write around ("" for more than it can hold)."""
+    return " ".join(map(_short_path, paths)) if len(paths) <= 10 else ""
+
+
 def _entry(path: str, kind: str | None = None, name: str | None = None, value: float = 0.0,
            match: str = "name", now: float | None = None) -> dict | None:
     st = _stat(path)
@@ -386,7 +400,9 @@ def _long(entry: dict) -> str:
 
 _lock = threading.RLock()
 _state = {"items": [], "title": "", "query": "", "scope": "all", "searching": False, "expanded": False,
-          "gen": 0, "version": 0}
+          "exact": False, "asked": (), "write": False, "mints": False, "gen": 0, "version": 0}
+# exact: the items are what was pasted or named by its path. asked: what find() was called with (the chips filter it).
+# mints: the query is Mint's, not the person's. write: each view puts the query in its field once, also while somebody is in it.
 _listeners: list = []
 _debounce: list = [None]
 _procs: list = []
@@ -448,6 +464,54 @@ def _mdfind(gen: int, args: list, limit: int) -> list[str]:
     return out
 
 
+def _as_paths(text: str) -> list[str]:
+    """The ways to read these words as one path, the likeliest first: /…, ~/…, file://…, in quotes, or with the backslashes Terminal
+    writes. [] for anything else. The last one is the best for its name."""
+    whole = str(text or "").lstrip().rstrip("\r\n")
+    bare = text = whole.strip()
+    if len(text) > 1 and (text[0], text[-1]) in {("'", "'"), ('"', '"'), ("“", "”"), ("‘", "’")}:
+        text = text[1:-1]
+    if text[:7].lower() == "file://":
+        text = urllib.parse.unquote(text[7:].removeprefix("localhost"))
+    ways = [text]
+    if text == bare:                                                # (as it is: a name can end in a space, and Terminal adds one)
+        ways = list(dict.fromkeys([whole, whole.removesuffix(" "), text]))
+        ways += [re.sub(r"\\(.)", r"\1", way) for way in reversed(ways)]
+    ways = [HOME + way[1:] if way.strip() == "~" or way.startswith("~/") else way for way in ways]
+    first = ways[0]
+    if not first.startswith("/") or first.startswith("//") or not first.strip("/ ") or "\0" in first or "\n" in first:
+        return []
+    return list(dict.fromkeys(ways[:-1] if len(ways) > 1 and ways[-1] in ways[:-1] else ways))
+
+
+def _name(path: str) -> str:
+    return os.path.basename(path.strip().rstrip("/"))
+
+
+def _tidy(path: str) -> str:
+    """Without a slash at the end or two in a row. ".." is followed the way the disk does: behind a link it is another folder."""
+    return os.path.realpath(path) if ".." in path.split("/") else os.path.normpath(path)
+
+
+_ONLY = {"apps": "app", "files": "file", "folders": "folder"}
+
+
+def _exactly(paths, most: int = LIMIT, kind: str | None = None) -> list[dict]:
+    """The entries of those that are there (only of this kind), in this order, each once; for a list of ways to read a path, the first
+    that is there. Not on the main thread: a disk may be asleep."""
+    out: dict[str, dict] = {}
+    for ways in paths:
+        for path in map(_tidy, [ways] if isinstance(ways, str) else ways):
+            entry = out.get(path) or _entry(path)
+            if entry is not None:
+                if kind in (None, entry["kind"]):
+                    out[path] = entry if path in out else _enrich(entry)
+                break
+        if len(out) >= most:
+            break
+    return list(out.values())
+
+
 def _name_query(query: str) -> str:
     """Every word somewhere in the file name, any case, any accents."""
     def esc(word):
@@ -473,6 +537,17 @@ def _run(gen: int, query: str, scope: str) -> None:
         return True
 
     try:
+        asked = _as_paths(query)
+        if asked:
+            there = [e for e in _exactly([asked]) if e["kind"] == _ONLY.get(scope, e["kind"])]
+            if there:
+                with _lock:
+                    if _state["gen"] == gen:
+                        _state.update(items=there, exact=True, searching=False)
+                        _state["version"] += 1
+                _changed()
+                return
+            query = _name(asked[-1])                    # (moved, or still being typed: look for its name)
         if scope in ("all", "apps"):
             for path, name in installed_apps().items():
                 value = max(score(name, query, fuzzy=True),
@@ -516,14 +591,15 @@ def _run(gen: int, query: str, scope: str) -> None:
         _changed()
 
 
-def search(query: str, scope: str = "all", now: bool = False, title: str = "") -> None:
-    """Search apps and files (any thread). Debounced by 0.25 s unless `now`; an empty query clears."""
-    q = " ".join(str(query or "").split())
+def search(query: str, scope: str = "all", now: bool = False, title: str = "", mints: bool = False) -> None:
+    """Search apps and files (any thread). Debounced by 0.25 s unless `now`; an empty query clears.
+    mints: Mint asks for it, not the person in the field."""
+    q = str(query or "").lstrip().rstrip("\r\n") if _as_paths(query) else " ".join(str(query or "").split())     # (a path keeps its spaces)
     scope = scope if scope in SCOPES else "all"
     with _lock:
         _state["gen"] += 1
         gen = _state["gen"]
-        _state.update(query=q, scope=scope, title=str(title or ""))
+        _state.update(query=q, scope=scope, title=str(title or ""), exact=False, asked=(), write=False, mints=mints)
         if _debounce[0] is not None:
             _debounce[0].cancel()
             _debounce[0] = None
@@ -549,13 +625,59 @@ def search(query: str, scope: str = "all", now: bool = False, title: str = "") -
         timer.start()
 
 
+def find(paths, scope: str = "all", words: str = "", keep: bool = False) -> None:
+    """Exactly these files and folders (each a path, or a list of ways to read one): what was copied and pasted here. None of them there (any more): a search for
+    `words`, what is in the field, or for the name of the first. keep: there is more in the field than these, so it stays as it is."""
+    wanted = tuple(p if isinstance(p, str) else tuple(p) for p in paths or [] if p)
+    if not wanted:
+        return
+    with _lock:
+        _state["gen"] += 1
+        gen = _state["gen"]
+        if _debounce[0] is not None:
+            _debounce[0].cancel()
+            _debounce[0] = None
+        _kill_procs()
+        plain = [p if isinstance(p, str) else p[-1] for p in wanted]
+        _state.update(query=words or _in_field(plain), title="", scope=scope if scope in SCOPES else "all",
+                      exact=False, asked=(wanted, words, keep), write=False, mints=False,
+                      searching=True)
+    _changed()
+
+    def work():
+        there, entries, more, failed = [], [], False, False
+        try:
+            there = _exactly(wanted, LIMIT + 1)
+            entries = _exactly(wanted, LIMIT + 1, _ONLY[scope]) if there and scope in _ONLY else there
+            there, entries, more = there[:LIMIT], entries[:LIMIT], len(entries) > LIMIT
+        except Exception:
+            log.exception("pasted files")
+            failed = True
+        with _lock:
+            if _state["gen"] != gen:
+                return                              # (something newer is being looked for)
+            if not there and not failed:
+                search(words or _name(plain[0]), _state["scope"], now=True)
+                _state.update(items=[], write=not words)          # (Return never opens what was shown before the paste)
+                _state["version"] += 1
+                return
+            _state.update(items=entries, exact=bool(entries), searching=False)
+            if len(wanted) > 1 and there:
+                _state["title"] = f"{'First ' if more else ''}{len(entries)} copied item{'s' if len(entries) != 1 else ''}" if entries else "None of that kind"
+            if there and not keep and not (words and len(there) < len(wanted)):
+                _state.update(query=_in_field([e["path"] for e in there]), write=True)
+            _state["version"] += 1
+        _changed()
+    threading.Thread(target=work, daemon=True, name="notch-search-find").start()
+
+
 def show(paths=None, query: str = "", title: str = "") -> None:
     """Results pushed by Mint (after its find-files tool): these paths, in this order, with a title.
     Without paths, searches `query` now (titled `title`)."""
     q = " ".join(str(query or "").split())
     if paths is None:
         if q:
-            search(q, _state["scope"], now=True, title=title)
+            search(q, _state["scope"], now=True, title=title, mints=True)
         return
     with _lock:
         _state["gen"] += 1
@@ -582,7 +704,7 @@ def show(paths=None, query: str = "", title: str = "") -> None:
             if _state["gen"] != gen:
                 return
             n = len(entries)
-            _state.update(items=entries, query=q, searching=False, scope="all",
+            _state.update(items=entries, query=q, searching=False, scope="all", exact=False, asked=(), write=False, mints=True,
                           title=str(title or "") or (f"{n} item{'s' if n != 1 else ''}" if n else ""))
             _state["version"] += 1
         _changed()
@@ -599,7 +721,7 @@ def clear() -> None:
             _debounce[0].cancel()
             _debounce[0] = None
         _kill_procs()
-        _state.update(items=[], title="", query="", searching=False)
+        _state.update(items=[], title="", query="", searching=False, exact=False, asked=(), write=False, mints=False)
         _state["version"] += 1
     _changed()
 
@@ -685,9 +807,13 @@ _VERBS = ("find", "show", "search", "look", "where", "open", "get", "list", "loc
           "can you", "could you", "please", "give", "bring", "pull")
 
 
+_PATH_IN = re.compile(r"(?:^|\s)~?/\S")
+
+
 def _request(text: str) -> str:
-    """A bare search ("lease pdf") becomes a request Mint can act on; a sentence goes as typed."""
-    if text.lower().startswith(_VERBS) or len(text.split()) > 4:
+    """A bare search ("lease pdf") becomes a request Mint can act on; a sentence goes as typed, and so do words with a path."""
+    only_path = _state["exact"] and text.split() == query().split() and not (_state["asked"] and _state["asked"][2])
+    if text.lower().startswith(_VERBS) or (len(text.split()) > 4 or " " in text and _PATH_IN.search(text)) and not only_path:
         return text
     return f"Find my files matching “{text}” and show them in the notch"
 
@@ -706,7 +832,9 @@ def _post_say(text: str) -> None:
 
 def ask(text: str) -> bool:
     """Send a request to Mint ("find more like these"). False for empty text."""
-    text = " ".join(str(text or "").split())
+    text = str(text or "").strip()
+    if not _PATH_IN.search(text):                # (a path keeps its spaces: another file may be named with fewer)
+        text = " ".join(text.split())
     if not text:
         return False
     _post_say(_request(text))
@@ -723,13 +851,6 @@ def open_with(paths_in, app_path: str) -> None:
         return
     AppKit.NSWorkspace.sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler_(
         urls, AppKit.NSURL.fileURLWithPath_(app_path), AppKit.NSWorkspaceOpenConfiguration.configuration(), None)
-
-
-def copy_paths_text(paths_in) -> None:
-    if paths_in:
-        board = AppKit.NSPasteboard.generalPasteboard()
-        board.clearContents()
-        board.setString_forType_("\n".join(paths_in), AppKit.NSPasteboardTypeString)
 
 
 def _apps_for(path: str) -> list[tuple[str, str, bool]]:
@@ -901,6 +1022,38 @@ class _NotchSearchButton(AppKit.NSButton):
         return True                     # one click, even while the notch panel is not key
 
 
+class _NotchSearchEditor(AppKit.NSTextView):
+    """What the field is edited with. Pasting is Mint's: copied files are found, not written as their names."""
+
+    def paste_(self, sender):
+        owner = getattr(self, "owner", None)
+        try:
+            if owner is not None and owner.paste(AppKit.NSPasteboard.generalPasteboard()):
+                return
+        except Exception:
+            log.exception("search paste")
+        board = AppKit.NSPasteboard.generalPasteboard()
+        words = str(board.stringForType_(AppKit.NSPasteboardTypeString) or "")
+        more = owner is not None and owner._has_words()
+        if owner is not None:
+            owner.make_room(words)
+        objc.super(_NotchSearchEditor, self).paste_(sender)
+        if owner is not None:
+            owner.pasted(words, more)
+
+
+class _NotchSearchCell(AppKit.NSTextFieldCell):
+    def fieldEditorForView_(self, view):
+        if getattr(self, "editor", None) is None:
+            self.editor = _NotchSearchEditor.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 100, 18))
+            self.editor.setFieldEditor_(True)
+            for off in (self.editor.setAutomaticQuoteSubstitutionEnabled_, self.editor.setAutomaticDashSubstitutionEnabled_,
+                        self.editor.setAutomaticTextReplacementEnabled_, self.editor.setAutomaticSpellingCorrectionEnabled_):
+                off(False)                          # (a path stays as it was typed)
+            self.editor.owner = getattr(view, "owner", None)
+        return self.editor
+
+
 class _NotchSearchField(AppKit.NSTextField):
     def acceptsFirstMouse_(self, event):
         return True
@@ -927,7 +1080,10 @@ class _NotchSearchRoot(AppKit.NSView):
 
     def performKeyEquivalent_(self, event):
         window = self.window()
-        if self.owner is not None and window is not None and window.firstResponder() is self \
+        path_keys = AppKit.NSEventModifierFlagCommand | AppKit.NSEventModifierFlagOption
+        copies = (int(event.modifierFlags()) & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask) & ~AppKit.NSEventModifierFlagCapsLock \
+            == path_keys and str(event.charactersIgnoringModifiers() or "").lower() == "c"          # (⌥⌘C also while in the field)
+        if self.owner is not None and window is not None and (window.firstResponder() is self or copies) \
                 and self.owner.key_equivalent(event):
             return True
         return objc.super(_NotchSearchRoot, self).performKeyEquivalent_(event)
@@ -1091,7 +1247,8 @@ class SearchView:
         self.cols = 1
         self.layout = ""
         self.version = -1
-        self.gen = -1
+        self.gen = self.wrote = -1
+        self.own = ""
         self.was_visible = False
         self.in_window = False
         self.hint_until = 0.0
@@ -1164,7 +1321,10 @@ class SearchView:
         glass.setFrame_(AppKit.NSMakeRect(8, (BAR_H - 16) / 2, 16, 16))
         pill.addSubview_(glass)
         field = _NotchSearchField.alloc().initWithFrame_(AppKit.NSMakeRect(28, 5, 100, 18))
+        field.setCell_(_NotchSearchCell.alloc().initTextCell_(""))
         field.owner = self
+        field.setEditable_(True)
+        field.setSelectable_(True)
         field.setBezeled_(False)
         field.setBordered_(False)
         field.setDrawsBackground_(False)
@@ -1256,6 +1416,33 @@ class SearchView:
             self.empty.addSubview_(part)
         root.addSubview_(self.empty)
 
+        # exactly the file that was pasted: where it is, and what to do with it
+        self.card = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 300, 64))
+        self.card_path = _label(11.5, AppKit.NSFontWeightRegular, INK, 0.72, lines=2)
+        self.card_path.setLineBreakMode_(AppKit.NSLineBreakByCharWrapping)
+        self.card_path.cell().setTruncatesLastVisibleLine_(True)
+        self.card.addSubview_(self.card_path)
+        self.card_buttons, x = {}, 0.0
+        for key, words, symbol, tip in (("open", "Open", "arrow.up.forward.app", "Open it"),
+                                        ("reveal", "Show in Finder", "folder", "Show it in Finder"),
+                                        ("copypath", "Copy path", "link", "Copy where it is, as text (⌥⌘C)")):
+            button = self._button("", tip, lambda k=key: self.card_clicked(k), title=words)
+            button.setImage_(gfx.symbol(symbol, 11, "medium"))
+            button.setImagePosition_(AppKit.NSImageLeading)
+            button.setImageHugsTitle_(True)
+            button.setAttributedTitle_(AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                " " + words, {AppKit.NSFontAttributeName: _font(11.5, AppKit.NSFontWeightSemibold),
+                              AppKit.NSForegroundColorAttributeName: _ns(INK, 0.92)}))
+            button.layer().setBackgroundColor_(_cg(INK, 0.1))
+            width = math.ceil(button.attributedTitle().size().width) + 38
+            button.setFrame_(AppKit.NSMakeRect(x, 0, width, BAR_H))
+            self.card.addSubview_(button)
+            self.card_buttons[key] = button
+            x += width + GAP
+        self.card_w = x - GAP
+        self.card.setHidden_(True)
+        root.addSubview_(self.card)
+
         # ‹ › for the compact row
         self.prev_btn = self._button("chevron.left", "Scroll left", lambda: self.page(-1), 10)
         self.next_btn = self._button("chevron.right", "Scroll right", lambda: self.page(1), 10)
@@ -1329,7 +1516,7 @@ class SearchView:
         busy = searching()
         tail = 28 if busy else (min(110.0, self.count.attributedStringValue().size().width + 14) if
                                 self.count.stringValue() else 8)
-        clear = 20 if self.field.stringValue() else 0
+        clear = 20 if self.field.stringValue() or _state["asked"] else 0
         self.clear_btn.setHidden_(not clear)
         self.clear_btn.setFrame_(AppKit.NSMakeRect(pw - tail - 20, (BAR_H - 18) / 2, 18, 18))
         self.field.setFrame_(AppKit.NSMakeRect(28, (BAR_H - 18) / 2, max(40.0, pw - 28 - tail - clear - 4), 18))
@@ -1374,6 +1561,104 @@ class SearchView:
             self.scroll.contentView().scrollToPoint_(AppKit.NSMakePoint(0, 0))
         self.scroll.reflectScrolledClipView_(self.scroll.contentView())
         self.scrolled()
+        self._card()
+
+    def _card(self) -> None:
+        """The card of what was pasted: right of the last tile, under the rows of a list; not shown when there is no room for it."""
+        n = len(self.order)
+        tw, th, style, cols, gap = self._geometry()
+        cw, ch = self.scroll.frame().size.width, self.scroll.frame().size.height
+        if style == "row":
+            x, w, middle = 10.0, cw - 20, ch - n * (th + gap) - 44
+        else:
+            x = n * (tw + gap) + 8
+            w, middle = cw - x - 4, ch - th / 2
+        on = bool(_state["exact"]) and n > 0 and n <= (cols if style != "row" else n) and w >= self.card_w and middle >= 34
+        self.card.setHidden_(not on)
+        if not on:
+            return
+        self.card.setFrame_(AppKit.NSMakeRect(x, middle - 33, w, 66))
+        folders = list(dict.fromkeys(os.path.dirname(p) for p in self.order))
+        words = _short_path(self.order[0]) if n == 1 else _short_path(folders[0]) if len(folders) == 1 else f"In {len(folders)} folders"
+        self.card_path.setStringValue_(words)
+        tall = min(32.0, _text_height(words, self.card_path.font(), w - 6) + 3)
+        self.card_path.setFrame_(AppKit.NSMakeRect(0, BAR_H + 8, w, tall))
+        self.card_path.setToolTip_("\n".join(self.order[:20]))
+
+    def card_clicked(self, key: str) -> None:
+        there = [p for p in self._chosen() or self.order if os.path.exists(p)]
+        if not there:
+            self.card_path.setStringValue_("It isn't there any more.")
+        elif key == "open":
+            open_paths(there)
+        elif key == "reveal":
+            notch_shelf.reveal(there)
+        else:
+            self.copy_path(there)
+
+    def copy_path(self, paths) -> None:
+        if notch_shelf.copy_paths(paths):
+            feel.haptic("level")
+            self.count.setStringValue_("Path copied" if len(paths) == 1 else "Paths copied")
+            self._field_width()
+            AppHelper.callLater(1.6, self._paint)
+
+    # pasting
+    def paste(self, board) -> bool:
+        """Files on the clipboard (copied in Finder or anywhere): shown at once. False: there are none."""
+        paths, editor = notch_shelf.paths_from(board), self.field.currentEditor()
+        if not paths:
+            return False
+        if editor is not None and self._has_words():                # ("summarize " and a file: its path goes where the cursor is)
+            whole, at = AppKit.NSString.stringWithString_(editor.string()), editor.selectedRange()
+            before, after = str(whole.substringToIndex_(at.location)), str(whole.substringFromIndex_(at.location + at.length))
+            if (before + after).strip():
+                path = " ".join(map(_short_path, paths))
+                editor.insertText_replacementRange_((" " if before and not before[-1].isspace() else "") + path
+                                                    + (" " if after and not after[0].isspace() else ""), at)
+                find(paths, words=str(self.field.stringValue()), keep=True)
+                return True
+        self._fill(_in_field(paths), own=True)
+        find(paths)
+        return True
+
+    def make_room(self, words: str) -> None:
+        """Before words are pasted (dictation does it so too) with the cursor behind what Mint wrote in the field: another path takes its
+        place, words go behind it. Where the person put the cursor, they go there."""
+        editor, text = self.field.currentEditor(), str(self.field.stringValue())
+        if editor is None or not words.strip() or not self.own or text != self.own \
+                or tuple(editor.selectedRange()) != (len(text.encode("utf-16-le")) // 2, 0):
+            return
+        if all(_as_paths(line) for line in words.splitlines() if line.strip()):
+            editor.selectAll_(None)
+        elif not (words[0].isspace() or text[-1].isspace()):
+            editor.insertText_replacementRange_(" ", editor.selectedRange())
+
+    def _has_words(self) -> bool:
+        """There is something in the field, and not just what Mint put there itself or the path of what is shown."""
+        text = str(self.field.stringValue())
+        alone = _state["exact"] and text.lstrip() == query() and not (_state["asked"] and _state["asked"][2]) \
+            and (not text[-1:].isspace() or _state["items"][0]["path"][-1:].isspace())          # (a space behind it: more is to come)
+        return bool(text.strip()) and text != self.own and not alone
+
+    def pasted(self, words: str, more: bool = False) -> None:
+        """These words were pasted, as in any field. One path, or a list of them: what they name is shown, and the field has its path
+        alone, if there was nothing else in it (more)."""
+        named = [_as_paths(line) for line in words.splitlines() if line.strip()]
+        if named and all(named):
+            text = str(self.field.stringValue())
+            find(named, words=text, keep=more and text.split() != words.split())
+
+    def _fill(self, text: str, own: bool = False) -> None:
+        """Other words in the field, the cursor behind them (also while somebody is in it). own: Mint's, not the person's."""
+        self.field.setStringValue_(text)
+        self.own = text if own else self.own
+        self._to_end()
+
+    def _to_end(self) -> None:
+        editor = self.field.currentEditor()
+        if editor is not None:                      # (AppKit counts an emoji as two)
+            editor.setSelectedRange_((len(str(self.field.stringValue()).encode("utf-16-le")) // 2, 0))
 
     # tiles
     def _make_tile(self, entry: dict):
@@ -1578,8 +1863,11 @@ class SearchView:
         q, busy, head = query(), searching(), title()
         n = len(self.order)
         editing = self.field.currentEditor() is not None
-        if not editing and str(self.field.stringValue()) != q:
-            self.field.setStringValue_(q)
+        write = _state["write"] and self.wrote != _state["gen"]
+        if (not editing or write) and str(self.field.stringValue()) != q:
+            self._fill(q, own=_state["mints"])
+        if write:
+            self.wrote, self.own = _state["gen"], q
         placeholder = ("Type what to find, then Ask Mint" if time.monotonic() < self.hint_until
                        else (head if head and not q else "Search files and apps"))
         self.field.setPlaceholderAttributedString_(AppKit.NSAttributedString.alloc().initWithString_attributes_(
@@ -1592,6 +1880,7 @@ class SearchView:
             self.count.setStringValue_(f"{n} result{'s' if n != 1 else ''}" if n and (q or head) else "")
         self.count.setHidden_(busy)
         self._field_width()
+        self._card()
         # empty states
         empty = n == 0
         self.empty.setHidden_(not empty)
@@ -1609,7 +1898,7 @@ class SearchView:
             self.empty_spin.stopAnimation_(None)
         # header, chips, layout icons
         if self.mode == "grid":
-            self.head.setStringValue_(head or (f"Results for “{q}”" if q else "Search"))
+            self.head.setStringValue_(head or ("Found it" if _state["exact"] and n else f"Results for “{q}”" if q else "Search"))
         scope = _state["scope"]
         for key, (button, face) in self.scope_buttons.items():
             on = key == scope
@@ -1684,6 +1973,7 @@ class SearchView:
 
     # the field
     def typed(self) -> None:
+        self.own = ""
         self._field_width()
         search(str(self.field.stringValue()), _state["scope"])
 
@@ -1694,13 +1984,15 @@ class SearchView:
         if name in ("moveDown:", "insertTab:"):
             self.focus_results(select=True)
             return True
+        if name == "insertNewline:" and searching() and _state["asked"]:
+            return True                          # (what was pasted isn't there yet: never open what was shown before)
         if name == "insertNewline:":
             chosen = self._chosen() or self.order[:1]
             if chosen:
                 open_paths(chosen)
             return True
         if name == "cancelOperation:":
-            if self.field.stringValue():
+            if self.field.stringValue() or _state["asked"]:
                 self.clear_field()
             return True                          # Esc never closes anything else
         return False
@@ -1715,9 +2007,7 @@ class SearchView:
         if window is None:
             return False
         ok = bool(window.makeFirstResponder_(self.field))
-        editor = self.field.currentEditor()
-        if editor is not None:
-            editor.setSelectedRange_((len(self.field.stringValue()), 0))
+        self._to_end()
         return ok
 
     def focus_results(self, select: bool = False) -> None:
@@ -1728,6 +2018,10 @@ class SearchView:
             self._select_index(0)
 
     def set_scope(self, scope: str) -> None:
+        if _state["asked"]:
+            wanted, words, keep = _state["asked"]
+            find(wanted, scope, words, keep)
+            return
         text = str(self.field.stringValue()) or query()
         search(text, scope, now=True)
 
@@ -1844,8 +2138,19 @@ class SearchView:
         chosen = self._chosen()
         if key == "a":
             self.select_all()
+        elif key == "c" and int(event.modifierFlags()) & AppKit.NSEventModifierFlagOption:
+            chosen = chosen or (self.order if _state["exact"] else [])
+            if not chosen:
+                return False
+            self.copy_path(chosen)
         elif key == "c" and chosen:
             notch_shelf.copy_to_pasteboard(chosen)
+        elif key == "v":
+            self.focus_field()
+            editor = self.field.currentEditor()
+            if editor is None:
+                return False
+            editor.paste_(None)
         elif key == "o" and chosen:
             open_paths(chosen)
         elif key == "r" and chosen:
@@ -1987,7 +2292,7 @@ class SearchView:
         elif key == "copy":
             notch_shelf.copy_to_pasteboard(chosen)
         elif key == "copypath":
-            copy_paths_text(chosen)
+            notch_shelf.copy_paths(chosen)
         elif key == "shelf":
             notch_shelf.add_paths(chosen)
         elif key == "share":

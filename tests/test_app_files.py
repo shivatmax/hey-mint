@@ -147,8 +147,8 @@ def test_a_hundred_apps_leave_room_for_the_rest(monkeypatch, tmp_path):
     picture.write_bytes(b"x")
     got = drops.offers([str(picture)])
     ids = [drop.id for drop, _ in got]
-    assert len(got) == drops.MOST and ids.count("mint_apps") >= 4 and ids.count("airdrop") == 1 and ids.count("file_actions") >= 4
-    assert got[-1][1].key == "all" and ids == sorted(ids, key=["airdrop", "mint_apps", "file_actions"].index)
+    assert len(got) == drops.MOST and ids.count("mint_apps") >= 4 and ids.count("airdrop") == ids.count("copy_path") == 1 and ids.count("file_actions") >= 4
+    assert got[-1][1].key == "all" and ids == sorted(ids, key=["airdrop", "copy_path", "mint_apps", "file_actions"].index)
 
 
 def test_letting_go_asks_lite_and_says_when_it_did_not_work(monkeypatch):

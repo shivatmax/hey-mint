@@ -586,7 +586,7 @@ def _notch_files(args: dict) -> str:
         except Exception:
             pass
     if action == "search":
-        notch_search.search(query, scope="all")
+        notch_search.search(query, scope="all", mints=True)
         notch.notch.tab, notch.notch.search_until = "search", __import__("time").monotonic() + 15
         return f"Searching for '{query}' in the notch; the user can scroll, open or drag the results."
     if action == "expand":
