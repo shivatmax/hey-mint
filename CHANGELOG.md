@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.17.0 (2026-12-30)
+
 - **New: Mint Keyboard. Your typing sounds like a mechanical keyboard, in every app.** Choose one of 14 keyboards, from a deep thock to a sharp
   click, or a typewriter, bubbles, raindrops, a marimba, a drum machine. Or build your own: switch, keycaps, plate, case, foam and oil, and you hear
   each change at once. Click any key in its window to give it a sound of its own, also from a file. Sound packs made for Mechvibes work too. It is
