@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.19.0 (2026-12-31)
+
 **A security release.** We read the whole of Hey Mint the way an attacker would, and closed what we found. We know of nobody who was
 harmed. Please update.
 
