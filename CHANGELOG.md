@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.18.0 (2026-12-31)
+
 - **Quick links in your notch.** A new widget for Home and your boards: a meeting link, an app, a folder, a question for Mint, one click away.
   - **Each at its own time.** The standup from 9 to 12 on weekdays, something else from 12, a link for one day or for the next hour. When
     its time is over, the next one takes its place. Drag along the line of the day to see how it looks at another time.
