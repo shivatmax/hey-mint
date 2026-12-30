@@ -879,7 +879,7 @@ _CLAUDE_CHAT_WORDS = re.compile(r"\b(cowork|chat (mode|view|tab)|claude('s)? cha
 def _request() -> str:
     try:
         from mint.app import live
-        return " ".join((live.request() or "").lower().replace("’", "'").split())
+        return " ".join(live.authority().lower().replace("’", "'").split())      # (the user's own words, in a job too)
     except Exception:
         return ""
 

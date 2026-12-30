@@ -103,7 +103,9 @@ def open_url(url: str, browser: str = "") -> str:
             return f"FAILED: no app on this Mac opens {scheme}: links."
         app = APP_LINKS.get(scheme, "the app")
         return f"Opened {url} in {app}. Check what it shows (read_window or look) before going on."
-    from mint.tools import browser_choice
+    from mint.tools import browser_choice, harness
+    if refused := harness.page_refusal(url):
+        return refused
     return browser_choice.open_url(url, browser)
 
 
@@ -114,6 +116,10 @@ def open_folder(name: str) -> str:
         candidate = Path.home() / name
     if not candidate.exists():
         return f"No folder called '{name}'."
+    from mint.core import safe_paths
+    if not candidate.is_dir() or safe_paths.runs(candidate):         # a file or an app: opening it could run it
+        subprocess.run(["open", "-R", str(candidate)], capture_output=True, check=False)
+        return f"{candidate} is not a folder: showing it in Finder."
     subprocess.run(["open", str(candidate)], capture_output=True, check=False)
     return f"Opened {candidate}"
 

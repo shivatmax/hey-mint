@@ -26,10 +26,13 @@ A message is acted on only when ALL of these hold - otherwise it is not touched 
     newsletters, ads and everything else in the inbox are never even read past their headers;
   - it came in after the channel was switched on and is at most MAX_AGE old (the Mac was asleep: not run);
   - it is not one Mint sent, not an automatic or mailing-list message, and its Message-ID was not seen before;
-  - it has exactly one From address, and that address is allowed (the list, or "all");
-  - the receiving server says the From address is genuine: in the topmost Authentication-Results header from
-    the trusted server (mx.google.com for Gmail) DKIM passed for the From domain (header.d / header.i aligned),
-    or SPF passed for an aligned envelope sender AND DMARC passed. A From header alone is trivially forged.
+  - it has exactly one From address, and that address is allowed (the list, or "all"); no header that decides
+    something (ONCE) is there twice;
+  - the receiving server says the From address is genuine: in the topmost Authentication-Results header, which
+    must be from the server of the account the message came in to (mx.google.com for Gmail), DKIM passed for the
+    From domain (header.d / header.i aligned), or SPF passed for an aligned envelope sender AND DMARC passed. A
+    From header alone is trivially forged, and so is an Authentication-Results header in another server's name:
+    when Mint doesn't know the receiving server (not Gmail, no `email_auth_server`), nothing is genuine.
     Mail the account sent to itself never crossed an MX, so it counts instead when the account really sent
     it: over IMAP, Gmail's \\Sent label; in Apple Mail, the same Message-ID in the account's Sent mailbox
     with the same subject and text, addressed to the account itself (see AppleMailMailbox._sent_by_me);
@@ -68,8 +71,10 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from email import policy
+from email.errors import InvalidHeaderDefect
 from email.message import EmailMessage
 from email.utils import formatdate, getaddresses, make_msgid
 from html.parser import HTMLParser
@@ -94,6 +99,7 @@ MAIL_POLL = 900             # the same through Apple Mail: every 15 minutes (eac
 MAIL_CLOSED_POLL = 300      # Mail closed: how often to see (pgrep only) whether the user opened it again
 _CLOSED = "__mint_mail_closed__"
 MAIL_FAST_POLL = 8
+MAIL_TRIES = 6              # looks at a message Mail can't hand over yet (slow, not downloaded): after 8, 16, ... 128 s
 MAIL_WINDOW = 20 * 60       # Apple Mail: read messages this recent are listed too (mail sent to oneself may
                             # arrive read, or the user opened it on the Mac); the id cursor and dedupe keep it once
 MAX_AGE = 15 * 60           # a request older than this (the Mac was asleep) is not run
@@ -127,8 +133,17 @@ SERVERS = {"gmail.com": ("imap.gmail.com", "smtp.gmail.com", 465),
            "mac.com": ("imap.mail.me.com", "smtp.mail.me.com", 587),
            "fastmail.com": ("imap.fastmail.com", "smtp.fastmail.com", 465),
            "yahoo.com": ("imap.mail.yahoo.com", "smtp.mail.yahoo.com", 465)}
-# Which server's Authentication-Results to trust, by IMAP host (others: the topmost header).
-AUTH_SERVERS = {"imap.gmail.com": "mx.google.com"}
+# Which server's Authentication-Results to trust, by the account's incoming server (or one under that name: Mail reads iCloud
+# from "p42-imap.mail.me.com"). Any other needs `email_auth_server`: guessing it from the message would trust the sender. A
+# name, or "*.yahoo.com" where the provider numbers its servers. iCloud writes one header per check, each in its own name.
+AUTH_SERVERS = {"imap.gmail.com": "mx.google.com", "mail.me.com": "dkim-verifier.icloud.com", "mail.yahoo.com": "*.yahoo.com",
+                "imap.fastmail.com": "*.messagingengine.com"}
+
+
+def known_server(host: str) -> str:
+    """The server whose word on the sender counts for mail that came in through `host`, or '' when Mint doesn't know it."""
+    host = str(host or "").lower()
+    return next((server for name, server in AUTH_SERVERS.items() if host == name or host.endswith("." + name)), "")
 
 HELP = ("Mint by email\n\n"
         "Write your request after the prefix in the subject (\"Mint: what's on my calendar today?\") or in the "
@@ -210,11 +225,26 @@ def sender(msg) -> str:
     headers = msg.get_all("From") or []
     if len(headers) != 1:
         return ""
+    if any(isinstance(d, InvalidHeaderDefect) for d in getattr(headers[0], "defects", ())):
+        both = re.fullmatch(r"\s*(\S+@\S+)\s*<\s*(\S+@\S+?)\s*>\s*", next(str(v) for k, v in msg.raw_items() if k.lower() == "from"))
+        if not both or both[1].lower() != both[2].lower():
+            return ""                           # ("owner@gmail.com <somebody@else>": two readers, two senders)
+        return both[2].lower()
     pairs = [a for _, a in getaddresses([str(headers[0])]) if a]
     if len(pairs) != 1:
         return ""
     address = pairs[0].strip().lower()
     return address if re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", address) else ""
+
+
+# A message has one of each (RFC 5322). With two, what was signed or checked may not be what is read.
+ONCE = ("Subject", "Message-ID", "Date", "To", "Cc", "Sender", "Reply-To", "In-Reply-To", "References", "MIME-Version",
+        "Content-Type", "Content-Transfer-Encoding")
+
+
+def repeated(msg) -> str:
+    """The first header of ONCE that is there more than once ('' when none is)."""
+    return next((name for name in ONCE if len(msg.get_all(name) or ()) > 1), "")
 
 
 def _domain(value: str) -> str:
@@ -229,27 +259,72 @@ def aligned(signer: str, author: str) -> bool:
     return signer == author or signer.endswith("." + author) or author.endswith("." + signer)
 
 
-_PROP = re.compile(r"([a-z]+\.[a-z-]+)\s*=\s*(\"[^\"]*\"|[^\s;]+)", re.I)
-_RESULT = re.compile(r"^\s*([a-z-]+)\s*=\s*([a-z]+)", re.I)
+_RESULT = re.compile(r"\s*([a-z][a-z0-9-]*)\s*=\s*([a-z]+)(?=\s|$)", re.I)
+_PROP = re.compile(r'([a-z][a-z0-9.-]*)\s*=\s*((?:"(?:\\.|[^"\\])*"|[^\s"])+)', re.I)
 
 
-def auth_results(msg, trusted: str = "") -> tuple[str, list[dict]] | None:
-    """(server, [{method, result, props}]) from the receiving server's Authentication-Results header: the
-    topmost one, or with `trusted` the first one that server wrote (it adds its own above anything the sender
-    put in the message). None when there is none."""
-    for value in msg.get_all("Authentication-Results") or []:
-        text = re.sub(r"\([^()]*\)", " ", _one_line(value))        # comments: (google.com: domain of ...)
-        head, _, rest = text.partition(";")
-        server = (head.split() or [""])[0].lower()
-        if trusted and server != trusted.lower():
+def _auth_parts(value: str) -> list[str] | None:
+    """An Authentication-Results header cut at its semicolons, comments left out. A semicolon in a quoted string or a
+    comment is the sender's text, not a cut. None when a quote or a comment never closes."""
+    parts, depth, quoted, at = [""], 0, False, 0
+    while at < len(value):
+        c = value[at]
+        if c == "\\" and (quoted or depth):
+            if at + 1 >= len(value):
+                return None
+            if quoted:
+                parts[-1] += value[at:at + 2]
+            at += 2
+            continue
+        if depth:
+            depth += {"(": 1, ")": -1}.get(c, 0)
+        elif c == '"' or quoted:
+            quoted = quoted != (c == '"')
+            parts[-1] += c
+        elif c == "(":
+            depth = 1
+            parts[-1] += " "
+        elif c == ")":
+            return None
+        elif c == ";":
+            parts.append("")
+        else:
+            parts[-1] += c
+        at += 1
+    return None if quoted or depth else parts
+
+
+def _is_server(name: str, trusted: str) -> bool:
+    return name.endswith(trusted[1:]) if trusted.startswith("*.") else name == trusted
+
+
+def auth_results(msg, trusted: str) -> tuple[str, list[dict]] | None:
+    """(server, [{method, result, props}]) from the Authentication-Results header of the receiving server, `trusted`:
+    the topmost one, as every server writes above what it was given (so any further down are the sender's). A provider
+    may write one header per check, each in its own name: only its siblings may be above. None when it isn't there."""
+    trusted = trusted.lower()
+    # raw_items: as they came, no encoded words turned into quotes and semicolons
+    for value in [str(v) for k, v in msg.raw_items() if k.lower() == "authentication-results"] if trusted else ():
+        parts = _auth_parts(_one_line(value))
+        if parts is None:
+            return None
+        server = (parts[0].split() or [""])[0].lower()
+        if not _is_server(server, trusted):
+            if server.split(".")[-2:] != trusted.split(".")[-2:] or any(
+                    (m := _RESULT.match(part)) and (m[1].lower() == "spf" or (m[1].lower(), m[2].lower()) == ("dmarc", "fail"))
+                    for part in parts[1:]):
+                # (a signature of the author's own would have passed DMARC, and iCloud writes its line above SPF's: this one is the sender's)
+                return None
             continue
         results = []
-        for part in rest.split(";"):
+        for part in parts[1:]:
             found = _RESULT.match(part)
             if not found:
                 continue
-            props = {k.lower(): v.strip('"') for k, v in _PROP.findall(part[found.end():])}
-            results.append({"method": found.group(1).lower(), "result": found.group(2).lower(), "props": props})
+            pairs = [(k.lower(), v.replace('"', "")) for k, v in _PROP.findall(part[found.end():])]
+            props = dict(pairs)
+            if len(props) == len(pairs):                # (the same property twice: which one is meant?)
+                results.append({"method": found.group(1).lower(), "result": found.group(2).lower(), "props": props})
         return server, results
     return None
 
@@ -258,15 +333,18 @@ def authenticated(msg, author: str, trusted: str = "", account: str = "", labels
     """(genuine?, how or why not) for the From address `author`."""
     if account and author == account and "\\Sent" in set(labels or ()):
         return True, "sent from this account"
+    if not trusted:
+        return False, ("Mint doesn't know which server checks the mail of the account it came in to, so it can't tell a "
+                       "real sender from a forged one")
     found = auth_results(msg, trusted)
     if found is None:
-        return False, f"no Authentication-Results from {trusted or 'the receiving server'}"
+        return False, f"no Authentication-Results from {trusted} at the top"
     _, results = found
     for r in results:
         if r["method"] == "dkim" and r["result"] == "pass":
-            signer = r["props"].get("header.d") or r["props"].get("header.i", "")
-            if aligned(signer, author):
-                return True, f"dkim=pass for {_domain(signer)}"
+            signers = [r["props"][k] for k in ("header.d", "header.i") if k in r["props"]]
+            if signers and all(aligned(signer, author) for signer in signers):
+                return True, f"dkim=pass for {_domain(signers[0])}"
     spf = any(r["method"] == "spf" and r["result"] == "pass"
               and aligned(r["props"].get("smtp.mailfrom", ""), author) for r in results)
     dmarc = any(r["method"] == "dmarc" and r["result"] == "pass"
@@ -456,7 +534,13 @@ def _without_secret(text: str, secret: str) -> str:
     """The secret word never goes to the model: it is taken out of the message too (it must be in the subject)."""
     if not secret:
         return text
-    return re.sub(r"[ \t]{2,}", " ", re.sub(re.escape(secret), " ", str(text or ""), flags=re.I)).strip()
+    return re.sub(r"[ \t]{2,}", " ", _hide(text, secret, " ")).strip()
+
+
+def _hide(text, secret: str, instead: str = "…") -> str:
+    """`text` with the secret word replaced, also where a line breaks in the middle of it."""
+    words = str(secret or "").split()
+    return re.sub(r"\s+".join(map(re.escape, words)), instead, str(text or ""), flags=re.I) if words else str(text or "")
 
 
 def request_text(rest: str, body: str, reply: bool = False, prefix: str = "", secret: str = "") -> str:
@@ -704,6 +788,8 @@ class Incoming:
     raw: bytes
     received: float                     # when the server got it (INTERNALDATE): the sender can't set it
     labels: frozenset = field(default_factory=frozenset)
+    host: str | None = None             # Apple Mail: the incoming server of the account it came in to ('' unknown)
+    own: bool = True                    # ... and whether the watched address (or the account picked) is that account's
 
 
 class Mailbox:
@@ -1103,6 +1189,8 @@ class AppleMailMailbox(Mailbox):
         self.outbox, self.clock = Path(outbox or OUTBOX), clock
         self.ids: dict[str, int] = {}       # a request's Message-ID -> Mail's id (to reply to that message)
         self.server: str | None = None      # the account's incoming server, once asked
+        self.retry_in: float | None = None  # seconds until a message Mail couldn't hand over is asked for again
+        self.gave_up = 0                    # ... and how many it never did, at this look
 
     # talking to Mail ---------------------------------------------------------------------------
 
@@ -1180,7 +1268,8 @@ end tell"""
             cursor.update(mail=True, done=[mail_id for mail_id, _, _ in rows][-KEEP_IDS:], tries={})
             return []
         done, tries = cursor.setdefault("done", []), cursor.setdefault("tries", {})
-        found = []
+        found, waits, self.gave_up = [], [], 0
+        self.retry_in = None
         for mail_id, age, size in rows:
             if mail_id in done:
                 continue
@@ -1188,27 +1277,69 @@ end tell"""
                 log.info("email: Mail message %s too big to read", mail_id)
                 done.append(mail_id)
                 continue
-            raw = self._source(mail_id)
-            if not raw.strip():                 # not downloaded yet: again next time, three times at most
-                tries[str(mail_id)] = tries.get(str(mail_id), 0) + 1
-                if tries[str(mail_id)] < 3:
-                    continue
-            tries.pop(str(mail_id), None)
+            labels, host, own = frozenset(), "", False
+            try:
+                raw = self._source(mail_id)
+                msg = email.message_from_bytes(raw, policy=policy.default)
+                wanted = bool(raw.strip()) and want(msg)
+                if wanted and self.address and sender(msg) == self.address and self._sent_by_me(mail_id, msg):
+                    labels = frozenset({"\\Sent"})
+                elif wanted:
+                    host, own = self._came_to(mail_id)
+                again = not raw.strip()         # not downloaded yet
+            except MailError as error:
+                if isinstance(error, MailClosed):
+                    if found:
+                        break                   # (what was read already is passed on; the rest when Mail is open again)
+                    raise
+                log.info("email: Mail message %s: %s", mail_id, error)
+                again = True
+            before = tries.pop(str(mail_id), None)
+            count, first = before if isinstance(before, list) else (0, self.clock())
+            if again and count + 1 < MAIL_TRIES:
+                tries[str(mail_id)] = [count + 1, first]
+                waits.append(min(MAIL_FAST_POLL * 2 ** count, 128))
+                self.retry_in = min(waits)
+                continue
+            if again and count < 100:           # (still there: looked for at every check, and answered as too old when it comes)
+                tries[str(mail_id)] = [count + 1, first]
+                self.gave_up += count + 1 == MAIL_TRIES
+                continue
+            # (its age when it was first seen: a slow Mail doesn't make a request an old one, a Mac that slept does)
+            late = self.clock() - first
+            age -= late if 0 < late < 600 else 0
             done.append(mail_id)
             del done[:-KEEP_IDS]
-            msg = email.message_from_bytes(raw, policy=policy.default)
-            if not raw.strip() or not want(msg):
+            if again or not wanted:
                 continue                        # not for Mint: not marked, not touched
             mids = _message_ids(msg.get("Message-ID", ""))
             if mids:
                 self.ids[mids[0]] = mail_id
                 while len(self.ids) > KEEP_IDS:
                     self.ids.pop(next(iter(self.ids)))
-            labels = frozenset()
-            if self.address and sender(msg) == self.address and self._sent_by_me(mail_id, msg):
-                labels = frozenset({"\\Sent"})
-            found.append(Incoming(mail_id, raw, self.clock() - max(0.0, age), labels))
+            found.append(Incoming(mail_id, raw, self.clock() - max(0.0, age), labels, host, own))
         return found
+
+    def _came_to(self, mail_id: int) -> tuple[str, bool]:
+        """(the incoming server of the account the message came in to, is it the account Mint watches for): whose word on
+        the sender counts. Another account's server may pass on a forged header in Gmail's name. '' when Mail has none."""
+        if self.account:
+            if self.server is None:
+                self.server = _one_line(self._run('tell application "Mail" to get server name of account '
+                                                  f"{as_applescript(self.account)}", timeout=20)).lower()
+            return self.server, True
+        out = self._run(f"""tell application "Mail"
+    {self._box()}
+    {self._message(mail_id)}
+    set acct to account of mailbox of m
+    set out to (server name of acct) as text
+    repeat with a in (get email addresses of acct)
+        set out to out & linefeed & (a as text)
+    end repeat
+    return out
+end tell""", timeout=20)
+        lines = [line.strip().lower() for line in out.splitlines()] or [""]
+        return lines[0], self.address in lines[1:]
 
     def _source(self, mail_id: int) -> bytes:
         out = self._run(f"""tell application "Mail"
@@ -1249,11 +1380,7 @@ end tell"""
         mids = _message_ids(msg.get("Message-ID", ""))
         if not mids:
             return False
-        try:
-            out = self._run(self.sent_script(mail_id, mids[0]))
-        except MailError as error:
-            log.info("email: looking in Sent: %s", error)
-            return False
+        out = self._run(self.sent_script(mail_id, mids[0]))
         return out.strip().isdigit() and int(out.strip()) > 0
 
     def mark_read(self, uid: int) -> None:
@@ -1262,17 +1389,6 @@ end tell"""
     {self._message(uid)}
     set read status of m to true
 end tell""", timeout=30)
-
-    def auth_server(self) -> str:
-        """Whose Authentication-Results to trust, from the Mail account's incoming server (imap.gmail.com ->
-        mx.google.com); '' when unknown (every inbox, or Mail didn't say)."""
-        if self.server is None and self.account:
-            try:
-                self.server = _one_line(self._run(f'tell application "Mail" to get server name of account '
-                                                  f'{as_applescript(self.account)}', timeout=20)).lower()
-            except MailError:
-                return ""
-        return AUTH_SERVERS.get(self.server or "", "")
 
     def send_script(self, message: EmailMessage, to: str, files=()) -> str:
         """Mail's reply to the request (or, when Mail no longer has it, a new message with the same subject),
@@ -1437,6 +1553,8 @@ class Channel:
         self.state_now = ("", "")
         self.running = False
         self.error = ""
+        self.unknown_host = ("", False)     # where an allowed sender's email came in that Mint couldn't check; is it the watched account?
+        self.notice = ""                    # what went wrong with an email lately, for Settings
         self.checked = 0.0
         self.later = _later
         self.capture = capture_screen
@@ -1496,17 +1614,22 @@ class Channel:
                   if "@" in a}
         return listed or {self.address()}
 
-    def trusted(self) -> str:
+    def trusted(self, item: Incoming | None = None) -> str:
+        """Whose Authentication-Results counts for this message: the server that took it in. '' when unknown."""
         given = _one_line(self.setting("email_auth_server")).lower()
-        if given:
-            return given
-        box = self.mailbox
-        if box is not None and hasattr(box, "auth_server"):
-            found = box.auth_server()           # Apple Mail: from the account's incoming server
-            if found:
-                return found
+        if item is not None and item.host is not None:          # Apple Mail: any of several accounts
+            return (given if item.own else "") or known_server(item.host)
         imap, _, _ = servers(self.address(), _one_line(self.setting("email_imap_host")))
-        return AUTH_SERVERS.get(imap, "")
+        return given or known_server(imap)
+
+    def _hidden(self, text) -> str:
+        return _hide(text, self.secret())
+
+    def _subject(self, msg) -> str:
+        """The subject for the log: never the secret word, nor what may be a slip in typing it."""
+        subject = _one_line(msg.get("Subject", ""))
+        shown = self._hidden(subject)
+        return shown[:80] if shown != subject or not self.secret() else "(without the secret word)"
 
     def forget(self) -> None:
         """A password, address or secret word changed: read them again, reconnect."""
@@ -1539,7 +1662,8 @@ class Channel:
                 del kept[:-KEEP_IDS]
 
     def audit(self, kind: str, text: str = "", outcome: str = "") -> None:
-        """One line per remote event in remote.log (mode 600, rolled over at 1 MB), as Telegram's."""
+        """One line per remote event in remote.log (mode 600, rolled over at 1 MB), as Telegram's. Never the secret word."""
+        text, outcome = self._hidden(text), self._hidden(outcome)
         line = (f"{time.strftime('%Y-%m-%d %H:%M:%S')}  email {kind:<10} "
                 + (json.dumps(text, ensure_ascii=False) if text else "")
                 + (f"  -> {outcome}" if outcome else "") + "\n")
@@ -1563,9 +1687,31 @@ class Channel:
                     else "Add the email address Mint should watch.")
         if self.backend() == "imap" and not self.password():
             return "Add the app password for that address."
+        if self.backend() == "imap" and not self.trusted():
+            return ("Mint doesn't know which server checks the mail of that address, so it can't tell your emails from "
+                    "forged ones. Use a Gmail, iCloud, Yahoo or Fastmail address, or name the server in the setting "
+                    "email_auth_server.")
         if str(self.setting("email_allow")) == "all" and not self.secret():
             return "Anyone may send requests only with a secret word - add one, or allow only listed addresses."
         return ""
+
+    def refusing(self) -> str:
+        """Why emails to the watched address are refused though the channel runs ('' when they aren't, as far as Mint saw)."""
+        host, own = self.unknown_host
+        if not self.setting("email_enabled"):
+            return ""
+        if host and not own:
+            return (f"An email from you came in to another account in Mail ({host}), where Mint can't tell yours from forged ones. "
+                    f"It wasn't run. Send it to {self.address()}.")
+        if not host or _one_line(self.setting("email_auth_server")):
+            return self.notice
+        if re.search(r"(?:^|\.)(?:outlook|office365|hotmail|live)\.", host):
+            return (f"Emails to that address are refused: Outlook and Microsoft 365 ({host}) don't say in a mail who checked its sender, so Mint "
+                    "can't check that it is from you. Use a Gmail, iCloud, Yahoo or Fastmail address for Mint. What you send from the "
+                    "address itself still works.")
+        return (f"Emails to that address are refused: Mint doesn't know which server checks the mail of {host}, so "
+                "it can't tell yours from forged ones. Name that server in the setting email_auth_server. What you send from "
+                "the address itself still works.")
 
     def status(self) -> dict:
         """For Settings: on, the address, whether the password and secret word are set, the last problem."""
@@ -1577,7 +1723,7 @@ class Channel:
                  else address)
         return {"enabled": bool(self.setting("email_enabled")), "address": address, "backend": backend,
                 "chosen": chosen, "idle": bool(getattr(self.mailbox, "idling", False)), "mail_account": account, "where": where, "password_set": password,
-                "secret_set": bool(self.secret()), "running": self.running, "error": self.error or self.problem(),
+                "secret_set": bool(self.secret()), "running": self.running, "error": self.error or self.problem() or self.refusing(),
                 "checked": self.checked, "allow": str(self.setting("email_allow"))}
 
     # threads -------------------------------------------------------------------------------
@@ -1613,9 +1759,13 @@ class Channel:
             try:
                 wait = self.poll_once()
             except Exception:
-                log.exception("email poller")          # never die: try again shortly
+                self._failed("email poller")            # never die: try again shortly
                 wait = 30
             self.wake.wait(wait)
+
+    def _failed(self, what: str) -> None:
+        """An unexpected error, with its traceback (whose words may be the message's: without the secret word)."""
+        log.error("%s\n%s", what, self._hidden(traceback.format_exc()))
 
     def _key(self) -> tuple:
         """What the mailbox is made from: another value, another mailbox."""
@@ -1675,14 +1825,19 @@ class Channel:
             print(f"  [email: watching {self.status()['where'] if where[0] == 'mail' else address}"
                   + (" - IMAP" if where[0] == "imap" else "") + "]", flush=True)
         self.running, self.error, self.checked, self.failures = True, "", self.clock(), 0
+        if items:
+            self.unknown_host, self.notice = ("", False), ""
         for item in items:
             try:
                 self.handle(item)
             except Exception:
-                log.exception("email message failed")
-        if self.questions:
-            return getattr(self.mailbox, "fast_poll", FAST_POLL)
-        return getattr(self.mailbox, "poll", self.poll)
+                self._failed("email message failed")
+        if lost := getattr(self.mailbox, "gave_up", 0):
+            self.audit("lost", "", f"Mail didn't hand over {lost} message(s) after {MAIL_TRIES} tries: not run")
+            self.notice = ("Mail hasn't handed over an email to Mint yet, so it hasn't run. Open Mail, see that it shows the whole "
+                           "message, or send it again.")
+        wait = getattr(self.mailbox, "fast_poll", FAST_POLL) if self.questions else getattr(self.mailbox, "poll", self.poll)
+        return min(wait, getattr(self.mailbox, "retry_in", None) or wait)
 
     def _trouble(self, message: str) -> None:
         if "login" in message.lower():
@@ -1747,10 +1902,16 @@ class Channel:
         author = sender(msg)
         if not author:
             return Verdict("reject", "not exactly one From address")
+        twice = repeated(msg)
+        if twice:
+            return Verdict("reject", f"more than one {twice} header", author)
         if str(self.setting("email_allow")) != "all" and author not in self.allowed():
             return Verdict("reject", "sender not allowed", author)
-        ok, how = authenticated(msg, author, self.trusted(), self.address(), item.labels)
+        trusted = self.trusted(item)
+        ok, how = authenticated(msg, author, trusted, self.address(), item.labels)
         if not ok:
+            if not trusted and item.host and author in self.allowed():
+                self.unknown_host = (item.host, item.own)
             return Verdict("reject", f"From not verified: {how}", author)
         listed = str(self.setting("email_allow")) != "all"
         if what == "no secret":
@@ -1788,7 +1949,7 @@ class Channel:
         msg = email.message_from_bytes(item.raw, policy=policy.default)
         verdict = self.inspect(msg, item)
         mid, where = self._ids(msg, item)
-        subject = _one_line(msg.get("Subject", ""))[:80]
+        subject = self._subject(msg)
         if verdict.what == "skip":
             if verdict.why not in ("Mint's own reply", "seen before", "no prefix"):
                 self.audit("skipped", subject, verdict.why)
@@ -1919,7 +2080,7 @@ class Channel:
         try:
             self._host().inject(request.text, asked=request.asked)
         except Exception as error:
-            log.info("email inject: %s", error)
+            log.info("email inject: %s", self._hidden(error))
             self.events.put(("_end", "failed", request))
             self.audit(kind, request.text, f"failed: {str(error)[:120]}")
 
@@ -2099,11 +2260,11 @@ class Channel:
             try:
                 self._apply(kind, data, request)
             except Exception:
-                log.exception("email mirror: %s", kind)
+                self._failed(f"email mirror: {kind}")
         try:
             self._tick()
         except Exception:
-            log.exception("email mirror tick")
+            self._failed("email mirror tick")
 
     def _apply(self, kind: str, data, request: EmailRequest | None) -> None:
         if kind == "_end":
@@ -2267,7 +2428,7 @@ class Channel:
             rich = (html or email_html(text)) if getattr(box, "rich", False) else ""
             message = make_reply(original, self.address(), to, text, attachments, html=rich)
         except Exception as error:
-            log.info("email reply: %s", error)
+            log.info("email reply: %s", self._hidden(error))
             self.audit("send failed", to, _clean(error))
             return ""
         mid = str(message["Message-ID"])
@@ -2297,7 +2458,7 @@ class Channel:
                 box.send(message, to)
                 return True
             except Exception as error:
-                log.info("email send (try %d): %s", attempt, error)
+                log.info("email send (try %d): %s", attempt, self._hidden(error))
                 if attempt == 2 or "not an address" in str(error) or self.quit.wait(3):
                     self.audit("send failed", to, _clean(error))
                     return False

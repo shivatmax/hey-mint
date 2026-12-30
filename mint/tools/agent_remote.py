@@ -142,8 +142,9 @@ def find(name: str):
     return None
 
 
-def send(session_key: str, text: str) -> str:
-    """Type `text` into the session and press Return. Returns what happened, in words."""
+def send(session_key: str, text: str, typed: bool = False) -> str:
+    """Type `text` into the session and press Return. Returns what happened, in words. `typed`: the user typed these very words
+    (else the model says that they said them)."""
     text = (text or "").strip()
     if not text:
         return "Nothing to send."
@@ -161,7 +162,7 @@ def send(session_key: str, text: str) -> str:
         run = hub.find(session_key.split(":", 1)[1])
         if run is None:
             return "That job is gone."
-        return hub.reply(run.id, text) if run.status == "asking" else hub.steer(run.id, text)
+        return hub.reply(run.id, text, typed=typed) if run.status == "asking" else hub.steer(run.id, text, typed=typed)
     s = agent_watch.get(session_key)
     if s is None:
         return "That session is gone."

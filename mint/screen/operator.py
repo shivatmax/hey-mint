@@ -2953,6 +2953,8 @@ def _step_words(a: dict, shot: Shot, run: "Run", first: bool = True) -> set[str]
     if str(a.get("action") or "").lower() == "goto":
         from mint.screen import browser_page
         risky |= browser_page.url_risk(_address(a), _users_words(run))
+    if risky and getattr(run, "read_only", ""):
+        raise _NotAllowed(f"this came by {run.read_only}, which may only read: nothing is sent, deleted or bought from there")
     return words | risky | (set() if risky else _review(a, shot, run))
 
 
@@ -4409,11 +4411,32 @@ def _said_now() -> str:
         return ""
 
 
+def _read_only_from() -> str:
+    """Where a request that may only read came from ("Telegram", "email"), or ''."""
+    try:
+        from mint.app import telegram
+        return telegram.read_only_from()
+    except Exception:
+        log.debug("read-only", exc_info=True)
+        return ""
+
+
 def start_for(goal: str, on_end, source: str = "") -> tuple[Run | None, str]:
     """A background job's step on the screen: `on_end(run)` is called (operator's thread) when it ends or needs the
     user - nothing is told to the voice. `source`: the other AI app that asked (app/use_server.py).
     -> (the run, or None when it didn't start; what start() says)."""
     return _start(goal, on_end=on_end, source=source)
+
+
+NOT_THEIRS = ("NOT PASSED ON: this request came from another program or from a call's chat, not from the user, and only they can approve that step. "
+              "Tell them it waits for their yes.")
+
+
+def not_the_users_yes(answer: str) -> bool:
+    """An OK to a risky step while the request in hand is another program's (`mint --say`): a no or a stop may come from it."""
+    from mint.app import live
+    from mint.core import guard
+    return bool(live.program_words()) and not live.authority().strip() and not guard.NO.search(str(answer or ""))
 
 
 def _start(goal: str, confirm: str = "", report: bool = False, guide: bool = False,
@@ -4425,6 +4448,8 @@ def _start(goal: str, confirm: str = "", report: bool = False, guide: bool = Fal
             parked = _resumable(goal, confirm)
             if parked is not None:
                 waiting = parked["run"]
+                if parked.get("why") == "risk" and not_the_users_yes(confirm):
+                    return None, NOT_THEIRS
                 if parked.get("why") == "risk" and too_long_to_say(question(waiting), confirm, waiting.paused_on):
                     return None, NOT_HEARD
                 if not waiting.source:
@@ -4466,6 +4491,7 @@ def _start(goal: str, confirm: str = "", report: bool = False, guide: bool = Fal
         run = Run(goal, confirmed=confirm, report=bool(report))
         run.guide = bool(guide) or bool(_GUIDE_WORDS.search(goal))
         run.on_end, run.source, run.after = on_end, source, after
+        run.read_only = _read_only_from()
         run.asked = _said_now() if on_end is None and not source else ""
         run.said_in = _turn_now() if on_end is None and not source else 0
         run.replay = plan

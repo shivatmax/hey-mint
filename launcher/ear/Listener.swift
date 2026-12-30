@@ -11,134 +11,18 @@
 //
 // Talks to the parent over stdin/stdout, one line each:
 //   parent -> helper   ARM <reason>        start a hand-over (console, settings, say)
+//                      MINT <pid>          the Mint it started: the only process that may have the audio
 //   helper -> parent   WAKE                the wake word fired; the hand-over is armed
 //                      READY               Mint's orb and menu are up
 //                      STOP                Mint's microphone runs; this process exits
-// and to Mint over the Unix socket in Handoff (see mint/app/ear.py).
+// and to Mint over the Unix socket in Handoff.swift (see mint/app/ear.py).
 
 import AVFoundation
 import Foundation
 
-final class Handoff {
-    let path: String
-    private let queue: DispatchQueue
-    private var listener: Int32 = -1
-    private var client: Int32 = -1
-    private var header = ""
-    private var backlog: [Data] = []
-    private var backlogBytes = 0
-    private(set) var armed = false
-    var onLine: ((String) -> Void)?
-
-    init(path: String, queue: DispatchQueue) {
-        self.path = path
-        self.queue = queue
-    }
-
-    func listen() throws {
-        unlink(path)
-        listener = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard listener >= 0 else { throw OrtError.load("socket: \(errno)") }
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        _ = withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            path.utf8CString.withUnsafeBytes { raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: $0.prefix(raw.count - 1))) }
-        }
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        guard bound == 0, Darwin.listen(listener, 2) == 0 else { throw OrtError.load("bind \(path): \(errno)") }
-        chmod(path, 0o600)
-        Thread.detachNewThread { [weak self] in self?.acceptLoop() }
-    }
-
-    private func acceptLoop() {
-        while true {
-            let fd = accept(listener, nil, nil)
-            guard fd >= 0 else { continue }
-            var big: Int32 = 4 << 20                          // ~2 minutes of audio before a write could block
-            setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &big, socklen_t(MemoryLayout<Int32>.size))
-            var one: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-            queue.async { [weak self] in self?.attach(fd) }
-            readLoop(fd)
-        }
-    }
-
-    private func attach(_ fd: Int32) {
-        if client >= 0 { close(client) }
-        client = fd
-        guard armed else {
-            send(Data("START reason=none lag=-1 pre=0\n".utf8))
-            return
-        }
-        send(Data(header.utf8))
-        for chunk in backlog { send(chunk) }
-        backlog = []
-        backlogBytes = 0
-    }
-
-    private func readLoop(_ fd: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 256)
-        var line = ""
-        while true {
-            let count = read(fd, &buffer, buffer.count)
-            if count <= 0 { break }
-            line += String(decoding: buffer[0..<count], as: UTF8.self)
-            while let newline = line.firstIndex(of: "\n") {
-                let message = String(line[..<newline]).trimmingCharacters(in: .whitespaces)
-                line = String(line[line.index(after: newline)...])
-                if !message.isEmpty { onLine?(message) }
-            }
-        }
-        queue.async { [weak self] in
-            if self?.client == fd { self?.client = -1 }
-            close(fd)
-        }
-    }
-
-    /// On `queue`.
-    func arm(reason: String, lag: Int?, preroll: Data) {
-        armed = true
-        header = "START reason=\(reason) lag=\(lag ?? -1) pre=\(preroll.count)\n"
-        backlog = preroll.isEmpty ? [] : [preroll]
-        backlogBytes = preroll.count
-    }
-
-    /// On `queue`: live audio while Mint starts.
-    func push(_ chunk: Data) {
-        guard armed else { return }
-        if client >= 0 {
-            send(chunk)
-        } else if backlogBytes < 16000 * 2 * 60 {
-            backlog.append(chunk)
-            backlogBytes += chunk.count
-        }
-    }
-
-    /// On `queue`.
-    func disarm() {
-        armed = false
-        backlog = []
-        backlogBytes = 0
-    }
-
-    private func send(_ data: Data) {
-        guard client >= 0 else { return }
-        data.withUnsafeBytes { raw in
-            var offset = 0
-            while offset < raw.count {
-                let written = write(client, raw.baseAddress! + offset, raw.count - offset)
-                if written <= 0 { break }
-                offset += written
-            }
-        }
-    }
-}
-
 final class Listener {
-    let audio = EarAudio()
-    lazy var handoff = Handoff(path: Bundled.root + "/ear.sock", queue: audio.queue)
+    let audio: EarAudio
+    let handoff: Handoff
     var ort: Ort?                     // sessions refer back to it (unowned): keep it alive
     var detector: WakeDetector?
     var armed = false
@@ -146,12 +30,18 @@ final class Listener {
     var freeSince: Date?
     var timers: [Timer] = []
 
+    init() {
+        audio = EarAudio()
+        handoff = Handoff(path: Bundled.root + "/ear.sock", queue: audio.queue)
+    }
+
     func say(_ line: String) {
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
     }
 
     func run() {
         signal(SIGPIPE, SIG_IGN)
+        watchStdin()                      // at once: which Mint may have the audio may be said while the models still load
         let prefs = Settings.read()
         do {
             try handoff.listen()
@@ -175,7 +65,6 @@ final class Listener {
         audio.bluetoothMic = prefs["bluetooth_mic"] as? Bool ?? false
         audio.lockNeedsProcessing = Settings.lockNeedsProcessing(prefs)
         audio.start()
-        watchStdin()
         watchCalls()
         RunLoop.main.run()
     }
@@ -229,13 +118,17 @@ final class Listener {
         Thread.detachNewThread { [weak self] in
             while let line = readLine() {
                 let parts = line.split(separator: " ")
-                if parts.first == "ARM", parts.count > 1, let self {
+                guard parts.count > 1, let self else { continue }
+                if parts[0] == "MINT", let pid = pid_t(parts[1]) { self.handoff.expect(pid) }
+                if parts[0] == "ARM" {
                     let reason = String(parts[1])
-                    self.audio.queue.async {
-                        guard !self.armed else { return }
-                        self.armed = true
-                        self.audio.processNow()
-                        self.handoff.arm(reason: reason, lag: nil, preroll: Data())
+                    DispatchQueue.main.async {                    // (the main queue runs once run() has set everything up)
+                        self.audio.queue.async {
+                            guard !self.armed else { return }
+                            self.armed = true
+                            self.audio.processNow()
+                            self.handoff.arm(reason: reason, lag: nil, preroll: Data())
+                        }
                     }
                 }
             }

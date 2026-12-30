@@ -497,6 +497,20 @@ _WORK = re.compile(r"(?:please )?(?:find|search|research|look (?:up|for|into)|ch
                    r"file|organi[sz]e|clean|tidy|make|create|write|draft|download|watch|compare|collect|list)\b", re.I)
 
 
+def _own_words() -> str:
+    """What the user themselves said when they asked for an automation ("quit Slack at 7"), with Mint's offer they said yes to."""
+    from mint.app import live
+    from mint.core import guard
+    words, offer = live.yes_to()
+    return " ".join(filter(None, (live.permission()["text"], offer if words and guard.YES.search(words) and not guard.NO.search(words) else "")))
+
+
+def _asked(auto: dict) -> dict:
+    """What a run may do on its own: nothing that sends, deletes or buys. Quitting an app or replacing a file goes by the words it
+    was made with (one from before 1.17 didn't keep them: by its text)."""
+    return {"text": "", "yes": ("", ""), "mild": str(auto["words"] if "words" in auto else (auto.get("action") or {}).get("text") or "")}
+
+
 def create(args: dict) -> str:
     kind = str(args.get("trigger") or "").strip().lower()
     schedule = str(args.get("schedule") or "").strip()
@@ -578,12 +592,15 @@ def create(args: dict) -> str:
         action["agent"] = agent["name"]
     name = str(args.get("name") or "").strip() or text[:40]
     auto = {"id": uuid.uuid4().hex[:8], "name": name, "trigger": trigger, "action": action, "enabled": True,
-            "created": time.time(), "last_run": None, "runs": [], "notes": ""}
+            "created": time.time(), "last_run": None, "runs": [], "notes": "", "words": _own_words()[:500]}
     watched = ""
     if watch_source:
         watch, problem = _new_watch(watch_source, str(args.get("watch_match") or ""))
         if problem:
             return f"FAILED: {problem}"
+        if watch.get("kind") == "url":
+            from mint.tools import web_reach
+            watch["local"] = web_reach.named(watch["source"])
         auto["watch"] = watch
     auto["next_run"] = next_run(auto)
     if kind in ("at", "daily", "every") and not auto["next_run"]:
@@ -853,16 +870,21 @@ def _tidy(text: str) -> str:
     return "\n".join(lines)
 
 
-def _fetch(url: str) -> str:
-    """A page's text (bounded GET). Raises WatchError."""
+def _fetch(url: str, local: bool = True) -> str:
+    """A page's text (bounded GET). Raises WatchError. `local`: the user named this address of their own network."""
     import urllib.request
+
+    from mint.tools import web_reach
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Mint",
                                                        "Accept": "text/html,text/plain,application/json;q=0.9"})
-        with urllib.request.urlopen(request, timeout=20) as reply:      # nosec - http(s) only, checked at create
+        opener = urllib.request.urlopen if local else web_reach.urlopen
+        with opener(request, timeout=20) as reply:      # nosec - http(s) only, checked at create
             kind = reply.headers.get("Content-Type", "")
             body = reply.read(1_000_001)[:1_000_000]
             charset = reply.headers.get_content_charset() or "utf-8"
+    except web_reach.Inside as error:
+        raise WatchError(str(error)) from None
     except Exception as error:
         raise WatchError(f"{type(error).__name__}: {str(error)[:160]}") from None
     raw = body.decode(charset, errors="replace")
@@ -904,7 +926,7 @@ def _select(text: str, match: str) -> str:
 
 def _read_source(watch: dict) -> str:
     """The watched text now (no model involved). Raises WatchError."""
-    text = _fetch(watch["source"]) if watch["kind"] == "url" else _read_path(watch["source"])
+    text = _fetch(watch["source"], watch.get("local", True)) if watch["kind"] == "url" else _read_path(watch["source"])
     return _select(text, watch.get("match") or "")[:WATCH_MAX]
 
 
@@ -1172,7 +1194,7 @@ def _job(auto: dict, task: str, context: str) -> tuple[str, str]:
     def on_end(status: str, result: str) -> None:
         box.update(status=status, result=result)
         done.set()
-    answer = background.start(task, context, f"Automation: {auto['name']}", on_end=on_end)
+    answer = background.start(task, context, f"Automation: {auto['name']}", on_end=on_end, asked=_asked(auto))
     if not answer.startswith("Started"):
         return "failed", answer
     run = next((r for r in list(hub.runs.values()) if getattr(r, "on_end", None) is on_end), None)

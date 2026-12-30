@@ -6,7 +6,9 @@ Three add-ons. Video downloads: yt-dlp, a JavaScript engine for YouTube's player
 libraries yt-dlp uses for encrypted streams and picky sites - about 75 MB to download, 160 MB on disk, which was
 a quarter of the app, for something many people never ask for. The first "download this video" (or "watch this video" from a
 link) says in plain words that a one-time add-on is being fetched, installs it with pip, then carries on; after
-that it is there for good (and comes back the same way if it is ever deleted).
+that it is there for good (and comes back the same way if it is ever deleted). pip takes only the exact files listed,
+with their sha256, in video-addon.lock.txt beside this module; when a new version of Mint lists others (yt-dlp has to
+keep up with the sites), the next download fetches those first.
 
 The Claude add-on: the `anthropic` library (37 MB on disk), only for people who use their own Anthropic key. One
 pinned wheel, checked against its sha256 by pip. The voice lock's speaker model (campplus.onnx, 28 MB), only for
@@ -57,6 +59,22 @@ class Pack:
     size_mb: int                   # roughly, to download (said before fetching it)
     disk_mb: int                   # roughly, once installed
     pinned: bool = False           # one exact wheel, without its dependencies (the app has them); a new pin refetches
+    lock: str = ""                 # a file beside this one: the exact versions and sha256s pip may install (made from
+                                   # specs by scripts/lock_deps.sh); a new list refetches
+
+    @property
+    def lock_file(self) -> Path:
+        return Path(__file__).with_name(self.lock)
+
+    def marks(self) -> dict:
+        """What an installed copy is compared with: the same marks, nothing to fetch."""
+        found: dict = {"specs": list(self.specs)}
+        if self.lock:
+            try:
+                found["lock"] = _sha256(self.lock_file)
+            except OSError:
+                found["lock"] = ""
+        return found
 
 
 @dataclass(frozen=True)
@@ -81,7 +99,7 @@ class Download:
 VIDEO = Pack("video", "the video add-on",
              ("yt-dlp[default,deno,curl-cffi]>=2026.8.19",   # + yt-dlp-ejs, pycryptodomex (AES HLS), Deno, curl_cffi
               "imageio-ffmpeg>=0.6"),                         # a static ffmpeg: joins picture + sound, HLS to .mp4
-             ("yt_dlp", "imageio_ffmpeg", "deno"), 75, 160)
+             ("yt_dlp", "imageio_ffmpeg", "deno"), 75, 160, lock="video-addon.lock.txt")
 # The wheel's address and sha256 from https://pypi.org/pypi/anthropic/<version>/json. Move both together;
 # packaging/build_app.sh installs it with the app's own Python on every build.
 CLAUDE_SDK = Pack("claude", "the Claude add-on",
@@ -156,14 +174,16 @@ def ready(pack: Pack) -> bool:
 
 
 def outdated(pack: Pack) -> bool:
-    """A pinned add-on fetched for another version of Mint (its pin moved since)."""
-    if not pack.pinned:
+    """An add-on fetched for another version of Mint (its pin, or its list of files, moved since)."""
+    if not (pack.pinned or pack.lock):
         return False
+    if pack.lock and any(name in sys.modules for name in pack.modules):
+        return False                               # in use right now: half of the old and half of the new would mix
     try:
-        have = json.loads((folder(pack) / ".complete").read_text()).get("specs")
+        have = json.loads((folder(pack) / ".complete").read_text())
+        return any(have.get(key) != value for key, value in pack.marks().items())
     except (OSError, ValueError, AttributeError):
         return False                               # not ours to judge (a developer's own install), or not there
-    return have != list(pack.specs)
 
 
 def ensure(pack: Pack, say=None) -> bool:
@@ -175,7 +195,8 @@ def ensure(pack: Pack, say=None) -> bool:
         if ready(pack) and not outdated(pack):
             return False
         if say:
-            say(f"Getting {pack.label} (one time, about {pack.size_mb} megabytes)")
+            say(f"Updating {pack.label} (about {pack.size_mb} megabytes)" if ready(pack) else
+                f"Getting {pack.label} (one time, about {pack.size_mb} megabytes)")
         started = time.time()
         try:
             install(pack)
@@ -362,7 +383,13 @@ def install(pack: Pack) -> Path:
     command, env = _pip(pack)
     command += ["install", "--target", str(work), "--only-binary=:all:", "--no-cache-dir", "--quiet",
                 "--disable-pip-version-check", "--no-input", "--no-warn-script-location", "--retries", "3",
-                "--timeout", "30", *(["--no-deps", "--no-compile"] if pack.pinned else []), *pack.specs]
+                "--timeout", "30", *(["--no-deps", "--no-compile"] if pack.pinned else [])]
+    if pack.lock:                                  # only these files, whatever PyPI (or a pip.conf) offers
+        if not pack.lock_file.is_file():
+            raise Unavailable(f"Mint's list of files for {pack.label} is missing; reinstall Mint")
+        command += ["--no-deps", "--require-hashes", "-r", str(pack.lock_file)]
+    else:
+        command += pack.specs
     log.info("fetching %s: %s", pack.name, " ".join(command))
     try:
         done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=INSTALL_TIMEOUT,
@@ -378,7 +405,7 @@ def install(pack: Pack) -> Path:
         detail = (done.stderr or done.stdout or "").strip()
         log.warning("pip for %s failed (%s): %s", pack.name, done.returncode, detail[-2000:])
         raise Unavailable(_why(pack, detail))
-    (work / ".complete").write_text(json.dumps({"specs": list(pack.specs), "at": time.time(),
+    (work / ".complete").write_text(json.dumps({**pack.marks(), "at": time.time(),
                                                 "python": sys.version.split()[0]}))
     if target.exists():                            # a broken copy from before
         shutil.rmtree(target, ignore_errors=True)

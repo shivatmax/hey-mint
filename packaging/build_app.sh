@@ -14,6 +14,7 @@
 #   SIGN_KEYCHAIN=<path>   look for the identity in this keychain (as well as the search list)
 #   SIGN_TIMESTAMP=0       skip the secure timestamp (it needs timestamp.apple.com; it works for a
 #                          self-signed certificate too, and keeps signatures valid past its expiry)
+#   PHASE=app              stop before signing (packaging/sign_app.sh does the rest)
 #
 # dist/ gets the app, Hey-Mint-<version>-arm64.dmg, its .sha256 and latest.json (what the app's
 # updater reads: version, DMG name, sha256, notes, minimum macOS).
@@ -32,10 +33,9 @@ PY_FILE="cpython-${PY_VERSION}+${PY_RELEASE}-aarch64-apple-darwin-install_only_s
 PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PY_RELEASE}/${PY_FILE/+/%2B}"
 IDENTIFIER="io.github.shivatmax.heymint"
 MIN_MACOS=14.2
-# Size budget (MB of disk for the app, millions of bytes for the DMG): the build stops above it. Raise it only for
+# Size budget (MB of disk; the DMG's is in sign_app.sh): the build stops above it. Raise it only for
 # something users need in the app itself; rarely used things belong in mint/core/extras.py.
 MAX_APP_MB=200
-MAX_DMG_MB=62
 
 CACHE="$ROOT/build/cache"
 DIST="$ROOT/dist"
@@ -72,17 +72,40 @@ echo "Installing Mint's libraries…"
 # ~75 MB download) aren't in requirements.txt at all: Mint fetches them the first time (mint/core/extras.py).
 # anthropic (37 MB) is an add-on too. It is installed here from the add-on's own pin, so the libraries it needs are in
 # the app at versions that fit it, and removed again below; the add-on is then fetched and tried for real.
-mkdir -p "$ROOT/build"
-grep -v -E '^[[:space:]]*(openwakeword|anthropic)' requirements.txt > "$ROOT/build/requirements-app.txt"
+# Only the exact files in packaging/locks/ (version and sha256; scripts/lock_deps.sh writes them) are ever installed.
+LOCKS="$ROOT/packaging/locks"
 CLAUDE_SPEC=$(PYTHONPATH="$ROOT" python3 -B -c 'from mint.core import extras; print(extras.CLAUDE_SDK.specs[0])')
-echo "$CLAUDE_SPEC" >> "$ROOT/build/requirements-app.txt"
-OWW_SPEC=$(grep -E '^[[:space:]]*openwakeword' requirements.txt | sed 's/#.*//' | tr -d '[:space:]')
-"$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r "$ROOT/build/requirements-app.txt"
-"$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check --no-deps "${OWW_SPEC:-openwakeword}"
+grep -qF "$CLAUDE_SPEC" "$LOCKS/app.txt" \
+  || { echo "the Claude add-on's pin changed: run scripts/lock_deps.sh" >&2; exit 1; }
+PIP_FLAGS=(--quiet --no-cache-dir --disable-pip-version-check --no-deps --require-hashes --only-binary=:all:)
+# PyAudio has no wheel for the Mac: it is compiled here, with these exact build tools (not whatever pip would fetch).
+BUILDERS="$ROOT/build/pyaudio-build"
+rm -rf "$BUILDERS"
+"$PY" -m pip install "${PIP_FLAGS[@]}" --target "$BUILDERS" -r "$LOCKS/pyaudio-build.txt"
+# (--ignore-installed: pip sees those tools too, and would take one the app needs as well, "packaging", for installed)
+PYTHONPATH="$BUILDERS" "$PY" -m pip install "${PIP_FLAGS[@]}" --ignore-installed --no-binary=pyaudio --no-build-isolation \
+  -r "$LOCKS/app.txt"
+rm -rf "$BUILDERS"
+"$PY" -m pip install "${PIP_FLAGS[@]}" -r "$LOCKS/openwakeword.txt"
+# All of it is there, in the versions listed.
+"$PY" -I -B - "$LOCKS/app.txt" "$LOCKS/openwakeword.txt" <<'PY'
+import importlib.metadata as metadata, re, sys
+wrong = []
+for path in sys.argv[1:]:
+    for name, version in re.findall(r"^([\w.-]+)==([^\s;\\]+)", open(path, encoding="utf-8").read(), re.M):
+        try:
+            have = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            have = "missing"
+        if have != version:
+            wrong.append(f"{name}: {have}, not {version}")
+if wrong:
+    raise SystemExit("the app's libraries are not the listed ones: " + "; ".join(wrong))
+PY
 
 # Libraries linked from outside the app (portaudio) are copied in and relinked.
-TOOLS="$ROOT/build/tools"
-[[ -x "$TOOLS/bin/delocate-path" ]] || { python3 -m venv "$TOOLS" && "$TOOLS/bin/pip" install --quiet delocate; }
+source "$ROOT/packaging/tools.sh"
+install_tools                                          # (packaging/tools.sh: delocate and dmgbuild, by sha256)
 SITE=$("$PY" -c 'import site; print(site.getsitepackages()[0])')
 "$TOOLS/bin/delocate-path" -L .dylibs "$SITE/pyaudio" >/dev/null
 
@@ -272,99 +295,8 @@ app_mb=$(( $(du -sk "$APP" | cut -f1) / 1024 ))
 echo "App: ${app_mb} MB (budget ${MAX_APP_MB})"
 (( app_mb <= MAX_APP_MB )) || { echo "the app is over its size budget: what got bigger? (du -sh \"$PYHOME\"/lib/python3.12/site-packages/*)" >&2; exit 1; }
 
-# --- signing ------------------------------------------------------------------------------
-# Every executable and library inside is signed first, then the app. With a certificate (a
-# Developer ID, or the self-signed release one) the hardened runtime is on, with the exceptions
-# an embedded Python needs (entitlements.plist; checked with the self-signed one: PyObjC, numpy,
-# onnxruntime and PyAudio all load).
-ENTITLEMENTS="$ROOT/packaging/entitlements.plist"
-IDENTITY="${SIGN_IDENTITY:--}"
-sign_flags=(--force --sign "$IDENTITY")
-[[ -n "${SIGN_KEYCHAIN:-}" ]] && sign_flags+=(--keychain "$SIGN_KEYCHAIN")
-if [[ "$IDENTITY" != "-" ]]; then
-  sign_flags+=(--options runtime --entitlements "$ENTITLEMENTS")
-  [[ "${SIGN_TIMESTAMP:-1}" == 0 ]] && sign_flags+=(--timestamp=none) || sign_flags+=(--timestamp)
-fi
-echo "Signing ($([[ "$IDENTITY" == "-" ]] && echo ad-hoc || echo "$IDENTITY"))…"
-while IFS= read -r -d '' file; do
-  if file -b "$file" | grep -q "Mach-O"; then codesign "${sign_flags[@]}" "$file" 2>/dev/null; fi
-done < <(find "$RES" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0)
-codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintengine" "$APP/Contents/MacOS/MintEngine"
-codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintrecorder" "$APP/Contents/MacOS/MintRecorder"
-codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintscreen" "$APP/Contents/MacOS/MintScreen"
-codesign "${sign_flags[@]}" --identifier "$IDENTIFIER.mintopener" "$APP/Contents/MacOS/MintOpener"
-codesign "${sign_flags[@]}" "$APP"
-codesign --verify --deep --strict "$APP"
-# What macOS keys the permissions on: the same line in every release means they carry over.
-codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /Designated requirement: /p'
-
-# --- the DMG --------------------------------------------------------------------------------
-# A window with the app, an arrow to Applications and what to do if macOS blocks the app (packaging/dmg/,
-# drawn by make_dmg_background.py; laid out by dmg_settings.py through dmgbuild, which writes the window's
-# .DS_Store itself, so no Finder is needed on the build Mac). If dmgbuild is unavailable, a plain DMG.
-DMG="$DIST/Hey-Mint-$VERSION-arm64.dmg"
-STAGE="$ROOT/build/dmg"
-rm -rf "$STAGE" "$DMG"
-mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/Hey Mint.app"
-cat > "$STAGE/Get the install command.webloc" <<'WEBLOC'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>URL</key><string>https://hey-mint.pages.dev/docs#install</string></dict></plist>
-WEBLOC
-if [[ ! -x "$TOOLS/bin/dmgbuild" ]]; then "$TOOLS/bin/pip" install --quiet dmgbuild >/dev/null 2>&1 || true; fi
-if [[ -x "$TOOLS/bin/dmgbuild" ]] && "$TOOLS/bin/dmgbuild" -s "$ROOT/packaging/dmg_settings.py" \
-     -D app="$STAGE/Hey Mint.app" -D link="$STAGE/Get the install command.webloc" \
-     -D background="$ROOT/packaging/dmg/background.png" -D icon="$RES/Mint.icns" "Hey Mint" "$DMG" >/dev/null 2>&1; then
-  echo "DMG with the drag-to-Applications window."
-else
-  echo "dmgbuild failed or is missing: making a plain DMG." >&2
-  rm -f "$DMG"
-  ln -s /Applications "$STAGE/Applications"
-  hdiutil create -quiet -volname "Hey Mint" -srcfolder "$STAGE" -ov -format ULMO "$DMG"
-fi
-# The disk image itself is signed only when it will be notarized (Developer ID). A DMG signed by anyone else -
-# the free self-signed release certificate included - is what macOS Sequoia and later refuse to open ("Apple could
-# not verify 'Hey-Mint-….dmg' is free of malware"), before the app inside is even seen; an unsigned DMG simply
-# opens (tested 7 Oct 2026 on macOS 26: a quarantined unsigned DMG mounted through Finder with no prompt), and
-# macOS asks once, for the app. The app inside is signed either way.
-if [[ "$IDENTITY" == "Developer ID Application:"* && -n "${NOTARY_PROFILE:-}" ]]; then
-  dmg_flags=(--force --sign "$IDENTITY")
-  [[ -n "${SIGN_KEYCHAIN:-}" ]] && dmg_flags+=(--keychain "$SIGN_KEYCHAIN")
-  [[ "${SIGN_TIMESTAMP:-1}" == 0 ]] && dmg_flags+=(--timestamp=none) || dmg_flags+=(--timestamp)
-  codesign "${dmg_flags[@]}" "$DMG"
-fi
-# Only a Developer ID can be notarized; a self-signed release skips it.
-if [[ -n "${NOTARY_PROFILE:-}" && "$IDENTITY" == "Developer ID Application:"* ]]; then
-  echo "Notarizing…"
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
-  xcrun stapler staple "$DMG"
-fi
-dmg_mb=$(( $(stat -f %z "$DMG") / 1000000 ))
-echo "DMG: ${dmg_mb} MB (budget ${MAX_DMG_MB})"
-(( dmg_mb <= MAX_DMG_MB )) || { echo "the DMG is over its size budget" >&2; rm -f "$DMG"; exit 1; }
-(cd "$DIST" && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
-# The app in dist/ and the DMG staging copy are build outputs, not apps to open: keep them out of Launchpad and
-# Spotlight (they showed up as extra "Hey Mint"s beside the installed one, 8 Oct).
-LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-for built in "$APP" "$STAGE/Hey Mint.app"; do "$LSREGISTER" -u "$built" >/dev/null 2>&1 || true; done
-rm -rf "$STAGE"
-
-# latest.json: what the app's updater (mint/app/updater.py) reads from the release.
-python3 -B - "$DMG" "$VERSION" "$MIN_MACOS" "$DIST/latest.json" <<'PY'
-import hashlib, json, os, re, sys
-dmg, version, min_macos, out = sys.argv[1:5]
-digest = hashlib.sha256()
-with open(dmg, "rb") as f:
-    for block in iter(lambda: f.read(1 << 20), b""):
-        digest.update(block)
-notes = ""
-if os.path.exists("CHANGELOG.md"):
-    # This version's section of CHANGELOG.md ("## 0.2.0 (date)" up to the next "## ").
-    found = re.search(rf"^## {re.escape(version)}\b[^\n]*\n(.*?)(?=^## |\Z)", open("CHANGELOG.md").read(), re.M | re.S)
-    notes = found.group(1).strip()[:4000] if found else ""
-json.dump({"version": version, "dmg": os.path.basename(dmg), "sha256": digest.hexdigest(),
-           "size": os.path.getsize(dmg), "notes": notes, "min_macos": min_macos, "arch": "arm64"},
-          open(out, "w"), indent=2)
-PY
-du -sh "$APP" "$DMG"
+# --- signing, the DMG, its checksum and latest.json ----------------------------------------
+# PHASE=app stops here, with an app that isn't signed for release: .github/workflows/release.yml signs it in another
+# job, so what the libraries' installers run never sees the certificate.
+if [[ "${PHASE:-all}" == app ]]; then echo "Built: $APP (not signed: packaging/sign_app.sh is next)"; exit 0; fi
+bash "$ROOT/packaging/sign_app.sh"

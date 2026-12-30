@@ -320,6 +320,8 @@ def _open(url: str, mine: dict, bundle: str) -> int:
     name, family = harness._BROWSERS[bundle]
     if ruled_out(name):
         raise Unavailable(f"goto can't use {name} by the user's setting for it - use open_app, which asks them")
+    if refused := harness.page_refusal(url):
+        raise Unavailable(refused)
     app = running(bundle)
     if app is None or not _has_window(app):
         return _started(bundle, name, url, mine)

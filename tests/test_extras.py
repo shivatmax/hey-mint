@@ -130,8 +130,45 @@ def test_the_app_leaves_the_heavy_libraries_out():
     for heavy in ("yt-dlp", "imageio-ffmpeg", "deno", "scipy", "scikit-learn", "pycryptodomex", "curl-cffi"):
         assert not any(w.startswith(heavy) for w in wanted), heavy
     build = (ROOT / "packaging" / "build_app.sh").read_text()
-    assert "--no-deps" in build and "requirements-app.txt" in build
+    assert "--no-deps" in build and "openwakeword.txt" in build
     assert any(s.startswith("yt-dlp") for s in extras.VIDEO.specs)
+
+
+def test_the_video_addon_installs_only_the_files_on_the_list(pack, tmp_path, monkeypatch):
+    """It took whatever PyPI had that day, and kept that version for good."""
+    import dataclasses
+    assert extras.VIDEO.lock and extras.VIDEO.lock_file.is_file()
+    listed = tmp_path / "list.txt"
+    listed.write_text("some-package==1 --hash=sha256:aa\n")
+    monkeypatch.setattr(extras.Pack, "lock_file", property(lambda self: listed))
+    pack = dataclasses.replace(pack, lock="list.txt")
+    heard = []
+    assert REAL_ENSURE(pack, heard.append) is True
+    args = (extras.folder(pack) / "pip-args.txt").read_text().split("\n")
+    assert "--require-hashes" in args and "--no-deps" in args and args[-2:] == ["-r", str(listed)]
+    assert "some-package>=1" not in args
+    assert not extras.outdated(pack) and REAL_ENSURE(pack, heard.append) is False
+    listed.write_text("some-package==2 --hash=sha256:bb\n")            # a new version of Mint
+    assert extras.outdated(pack)
+    monkeypatch.setitem(sys.modules, pack.modules[0], object())        # in use: not swapped under it
+    assert not extras.outdated(pack)
+    monkeypatch.delitem(sys.modules, pack.modules[0])
+    assert REAL_ENSURE(pack, heard.append) is True and not extras.outdated(pack)
+    assert heard == ["Getting the test add-on (one time, about 5 megabytes)", "Updating the test add-on (about 5 megabytes)"]
+
+
+def test_a_video_addon_from_before_the_list_is_fetched_again():
+    folder = extras.folder(extras.VIDEO)
+    folder.mkdir(parents=True)
+    (folder / ".complete").write_text('{"specs": ["yt-dlp[default,deno,curl-cffi]>=2026.8.19", "imageio-ffmpeg>=0.6"]}')
+    assert extras.outdated(extras.VIDEO)
+
+
+def test_no_list_no_install(pack, monkeypatch):
+    import dataclasses
+    with pytest.raises(extras.Unavailable):
+        REAL_ENSURE(dataclasses.replace(pack, lock="not-there.txt"))
+    assert not extras.folder(pack).exists()
 
 
 def test_a_full_disk_is_said_before_anything_is_fetched(pack, monkeypatch):

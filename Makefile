@@ -5,7 +5,7 @@ WORKERS ?= $(shell cores=$$(sysctl -n hw.ncpu 2>/dev/null || nproc); \
   gb=$$(( $$(sysctl -n hw.memsize 2>/dev/null || echo 17179869184) / 1073741824 )); \
   w=$$(( gb / 2 )); [ $$w -gt $$cores ] && w=$$cores; [ $$w -lt 2 ] && w=2; echo $$w)
 
-.PHONY: help setup engine app install dev-install try-app run demo test test-serial test-all ci lint guide clean
+.PHONY: help setup locks engine app install dev-install try-app run demo test test-serial test-all ci lint guide clean
 
 help:            ## Show the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -13,6 +13,9 @@ help:            ## Show the commands
 setup:           ## Create .venv: dependencies, pytest, ruff and the wake word feature models
 	python3 -m venv .venv && $(PY) -m pip install -q -r requirements.txt pytest pytest-xdist ruff
 	$(PY) scripts/fetch_wake_models.py
+
+locks:           ## Write the exact library versions and checksums a release is built from (needs uv)
+	scripts/lock_deps.sh
 
 engine:          ## Build the screen-control engine (the desktop tool) for make run: build/MintEngine
 	cd launcher/engine && xcrun swift build -c release

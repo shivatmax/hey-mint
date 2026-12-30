@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+**A security release.** We read the whole of Hey Mint the way an attacker would, and closed what we found. We know of nobody who was
+harmed. Please update.
+
+- **Only your own words allow something risky.** A web page, an email, a file or a helper's own notes can no longer pass for you when Mint is
+  about to send, delete, buy or replace something. That holds for background jobs, automations and `mint --say` too. You may see a
+  yes/no card where there was none before, but not for what you just asked for in your own words.
+- **Read-only means read-only.** With *Read-only* on for Telegram or email, everything that could send, delete, buy, start a call or run an
+  automation is refused, also in jobs that go on after the answer went out.
+- **Email control checks the sender more strictly.** It works by itself with Gmail, iCloud, Yahoo and Fastmail. Outlook and
+  Microsoft 365 addresses no longer work for this, as their mail doesn't say who checked the sender. Any other provider needs the setting
+  `email_auth_server` first. Mint says in Settings when it refuses your emails, and why.
+- **A file or message you forward to Mint from somebody else** is saved and shown with its buttons. What it says is never done by itself.
+- **Private folders stay closed** however their name is written, and more of them are covered. A file that would run when opened is shown
+  in Finder instead.
+- **Scripts and commands that Mint writes** are read more carefully before they run. More of them ask you first, and some never run.
+- **Mint reads pages on the internet, not on your home network,** unless you name the address yourself.
+- **Programs on your Mac** can't answer Mint's questions for you, listen in through it, or slip into its browser connection.
+  `mint --say` now tells you when no running Mint picked the request up.
+- **Installing and updating:** the installer checks Hey Mint's signature on a download before it installs it. Everything the app is built from
+  is pinned to exact, checked versions. The helper for online videos is fetched once more (about 75 MB) the next time you use it.
+- **The website** sends the security headers browsers look for.
+
 ## 1.18.0 (2026-12-31)
 
 - **Quick links in your notch.** A new widget for Home and your boards: a meeting link, an app, a folder, a question for Mint, one click away.

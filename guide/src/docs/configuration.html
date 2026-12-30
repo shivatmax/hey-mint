@@ -278,7 +278,7 @@
     {{setting email_mail_account | With the Mail app: the account watched. Empty = every inbox.}}
     {{setting email_imap_host | The IMAP server. Empty = worked out from the address (Gmail, iCloud, Fastmail, Yahoo; otherwise <code>imap.</code> plus the domain).}}
     {{setting email_smtp_host | The SMTP server, as <code>host</code> or <code>host:port</code>. Empty = worked out from the address.}}
-    {{setting email_auth_server | Whose Authentication-Results header to trust when checking the sender. Empty = <code>mx.google.com</code> for Gmail.}}
+    {{setting email_auth_server | The mail server whose check of the sender Mint trusts. Empty = known by itself for Gmail, iCloud, Yahoo and Fastmail. Outlook and Microsoft 365 can't be used. Any other provider needs it, or no email is accepted: the first name in the topmost <code>Authentication-Results</code> header of a mail you received, or <code>*.example.com</code> when the provider numbers its servers.}}
   </table></div>
   <p>Replies only ever go to the verified sender of a request.</p>
 </section>

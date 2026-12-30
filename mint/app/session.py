@@ -408,6 +408,16 @@ async def _announce_slow(mint, name: str, args: dict, work: asyncio.Future) -> N
         log.debug("slow-read line", exc_info=True)
 
 
+class _Scripted(str):
+    """Words that came from another program (`mint --say`), not from the user's own voice or keys."""
+
+
+def _just_stop(text: str) -> bool:
+    from mint.app import control
+    from mint.core import prefs
+    return control.is_stop(text, prefs.get("stop_words")) and len(text.split()) <= 3
+
+
 class _NoUI:
     """Stand-in when there is no menu bar or HUD."""
 
@@ -2596,15 +2606,15 @@ class Mint:
                 self.meet_note(meet_call.started_note(said))
         self.loop.create_task(run())
 
-    def meet_chat(self, text: str) -> None:
+    def meet_chat(self, text: str, others: bool = False) -> None:
         """Any thread: a message in the call's chat - a request, as if typed. The answer goes back to the chat too
-        (and is said in the call)."""
+        (and is said in the call). `others`: more people than the user are in the call, so it may not be theirs."""
         if self.loop is None:
             return
 
         def go() -> None:
             self._chat_reply, self._chat_until = [], time.monotonic() + 120
-            self.loop.create_task(self.inject_text(text))
+            self.loop.create_task(self.inject_text(text, scripted=others))
         self.loop.call_soon_threadsafe(go)
 
     def _chat_flush(self) -> None:
@@ -2883,13 +2893,22 @@ class Mint:
             except Exception:
                 log.debug("send failed; the session is probably reconnecting")
 
-    async def inject_text(self, text: str, asked: str | None = None, older: bool = False) -> None:
+    async def inject_text(self, text: str, asked: str | None = None, older: bool = False, scripted: bool = False) -> None:
         """Send a typed request, as if spoken. Used by the terminal, `mint --say`, and timers. `older`: one that
-        waited for the connection, so words held on the talk keys since then are newer than it."""
+        waited for the connection, so words held on the talk keys since then are newer than it. `scripted`: it came from
+        another program (`mint --say`), which may ask for things but never answers the guard's question for the user, and whose
+        words are not the user's permission for anything risky (live.authority)."""
         if not text.strip():
             return
         from mint.core import guard
-        if guard.current() is not None and guard.heard(text):
+        if scripted or isinstance(text, _Scripted):
+            text = _Scripted(text)                     # (it may wait for the connection and come through here again)
+            if guard.current() is not None and guard.verdict(text) is not None and not _just_stop(text):
+                self._print(f"[not an answer to the open question, it came from a program: {text[:40]}]")
+                skills.notify("Mint is waiting for your answer", "There is a question on Mint's card: answer it there first, then ask "
+                              f"again. Not sent: “{' '.join(text.split())[:80]}”")
+                return
+        elif guard.current() is not None and guard.heard(text):
             self.ui.user_said(text, new_turn=True)     # "yes" / "no" to the guard's open question: that's all it was
             return
         if text.startswith("(System") and self.session is not None:
@@ -2908,9 +2927,7 @@ class Mint:
         self._ever_awake = True
         self._hush = False
         self._farewell_bytes = -1
-        from mint.app import control
-        from mint.core import prefs
-        if control.is_stop(text, prefs.get("stop_words")) and len(text.split()) <= 3:
+        if _just_stop(text):
             self.ui.user_said(text, new_turn=True)
             await self.stop_everything("typed")          # (offline too: "stop" must not wait in the queue)
             return
@@ -2942,7 +2959,8 @@ class Mint:
             if answering.strip():
                 live.said(answering)        # typed over an answer: a "yes" is to that, not to the one before
                 self._talk_from = len(self._said)
-            live.typed(asked or text)       # the user's own words decide what they asked (not a file name)
+            # The user's own words decide what they asked (not a file name). A program's and Mint's own notes are not theirs.
+            live.typed(asked or text, by_program=isinstance(text, _Scripted) or text.lstrip().startswith("(System"))
         except ImportError:
             pass
         self._talked_over = bool(self._turn_open and self._said.strip())
@@ -2971,6 +2989,7 @@ class Mint:
         else:
             await self._close_user_audio()
         self._unanswered = text
+        kept = type(text)                     # (a program's words stay a program's, with what is added to them below)
         if self.loop is not None:
             self.loop.create_task(self._answer_watch(text, time.monotonic(), self._stop_epoch))
             self._watch_stall(self._asked_at)
@@ -3020,7 +3039,7 @@ class Mint:
                     turn_complete=True)
             except Exception:
                 # The session closed under us: send it on the next one.
-                self._pending_text.append(text)
+                self._pending_text.append(_Scripted(text) if kept is _Scripted else text)
                 self._print("[typed while reconnecting - sending once connected]")
 
     def _check_empty_done(self, said: str) -> None:
@@ -3408,7 +3427,10 @@ class Mint:
                 unanswered = (not self._suppress_turn and not finished_said.strip()
                               and (getattr(self, "_tools_unspoken", 0) > 0 or leaked is True or bool(
                                   leaked and (self._heard.strip() or getattr(self, "_typed_request", "")))))
-                request = " ".join((self._heard or getattr(self, "_typed_request", "") or "").split())
+                typed = getattr(self, "_typed_request", "") or ""
+                request = " ".join((self._heard or typed).split())
+                if isinstance(typed, _Scripted) and not self._heard:
+                    request = _Scripted(request)
                 self._typed_request = ""
                 if (not self._suppress_turn and request and self.loop is not None
                         and "IN_PROGRESS" in str(getattr(server, "interaction_status", "") or "")):
@@ -3806,7 +3828,8 @@ class Mint:
         ran = [name for name, _ in self.__dict__.get("_turn_hops", [])
                if name not in diet.READ_ONLY and name not in self._REPEATABLE]
         if not ran:
-            self._unanswered = request
+            from mint.app import live
+            self._unanswered = _Scripted(request) if live.program_words() else request
             return
         self._carry_note = (f"(Mint note - not the user: the user asked \"{request}\". These already ran and must "
                             f"not be repeated: {', '.join(dict.fromkeys(ran))}. Tell the user in one or two short "
@@ -3905,7 +3928,7 @@ class Mint:
             return
         request = " ".join((live.request() or "").split())[:300]
         rescues = getattr(self, "_rescues", 0)
-        current = " ".join((live.current_request() or "").split())[:300]       # (request may be hours old)
+        current = " ".join((live.program_words() or live.current_request() or "").split())[:300]      # (request may be hours old)
         if not leaked and current and getattr(self, "_fresh_retry", "") != current and self._retry_fresh(current):
             return                  # first silence for this request: the same model in a fresh session (next key)
         if rescues >= self.MAX_RESCUES or (not leaked and current and getattr(self, "_fresh_retry", "") == current):
@@ -4835,7 +4858,7 @@ class Mint:
         refused = telegram.gate(name, args)     # a read-only request from the phone: no sends, deletes or purchases
         if not refused:
             from mint.app import live
-            refused = telegram.send_guard(name, args, live.request() or "")    # no sending unless asked, ever
+            refused = telegram.send_guard(name, args, live.authority())    # no sending unless the user asked, ever
         if refused:
             return refused, None
         if name == "click_at":

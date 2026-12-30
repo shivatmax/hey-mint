@@ -210,12 +210,16 @@ clips `mint-apps` and `face-id` also play in the welcome tour (`TOUR` in `mint/u
 `python3 guide/serve.py` previews the site with the same clean URLs as Cloudflare, and the same page for a wrong address
 (`guide/404.html`, written by `guide/build.py`). What a search result calls each docs page is in `DOC_TITLES` there.
 
+`make guide` also writes `guide/_headers`: the Content-Security-Policy and the other headers Cloudflare sends with every page.
+Only this site's own scripts run, so no `onclick="..."` in a page, and a picture or service from another site needs its
+address in `ALLOWED` in `guide/build.py` (the build stops and says so). `guide/serve.py` sends the same headers.
+
 Changes to `guide/` on `main` are deployed to Cloudflare Pages by
 `.github/workflows/cloudflare.yml` when the repository has the `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the job skips; deploy by hand with:
 
 ```sh
-rsync -a --exclude '*.py' --exclude 'src/' guide/ /tmp/hey-mint-site/
+rsync -a --exclude '*.py' --exclude 'src/' --exclude '__pycache__/' guide/ /tmp/hey-mint-site/
 npx wrangler pages deploy /tmp/hey-mint-site --project-name hey-mint --branch main
 ```
 
@@ -231,7 +235,8 @@ their side. The first build takes a few minutes; later ones reuse `build/cache`.
 
 What `packaging/build_app.sh` does:
 
-1. Downloads a standalone Python 3.12 (checksum verified) and installs `requirements.txt` into it.
+1. Downloads a standalone Python 3.12 (checksum verified) and installs the libraries of `requirements.txt` into it: exactly
+   the files listed in `packaging/locks/`, by version and sha256 (see below).
 2. Copies `portaudio` into the app and relinks PyAudio to it (with `delocate`).
 3. Fetches the wake word feature models (checksum verified), and checks that the voice lock model, which is not
    in the app, can still be downloaded with the checksum Mint expects.
@@ -241,12 +246,25 @@ What `packaging/build_app.sh` does:
    Claude add-on with the app's own Python and imports it.
 6. Compiles the Swift launcher and the screen-control engine, draws the icon and writes
    `Info.plist` (with the permission prompts' wording).
-7. Signs every binary, then the engine, then the app, then makes the DMG (LZMA).
+7. Signs every binary, then the engine, then the app, then makes the DMG (LZMA). This part is `packaging/sign_app.sh`;
+   `PHASE=app packaging/build_app.sh` stops before it.
 
 **Size budget.** The build stops if the app or the DMG is over `MAX_APP_MB` / `MAX_DMG_MB` (at the top of the
-script), if `campplus.onnx` or `anthropic` is back in the app, or if compiled `.pyc` files land among the
+script; the DMG's is in `sign_app.sh`), if `campplus.onnx` or `anthropic` is back in the app, or if compiled `.pyc` files land among the
 libraries. Something most people never use belongs in `mint/core/extras.py`, fetched when needed. To move the
-Claude add-on to a new version, change the wheel's address and sha256 there together.
+Claude add-on to a new version, change the wheel's address and sha256 there together, then run `make locks`.
+
+**Locked libraries.** Nothing from PyPI gets into the app, or runs while it is built, unless its version and sha256 are in
+`packaging/locks/*.txt`; the video add-on (`mint/core/video-addon.lock.txt`) works the same way on people's Macs. The
+lists are written by `scripts/lock_deps.sh` (needs [uv](https://docs.astral.sh/uv/)), never by hand:
+
+```sh
+make locks                                  # after a change to requirements.txt or mint/core/extras.py
+scripts/lock_deps.sh --video                # before a release: the newest yt-dlp (sites change, it has to keep up)
+scripts/lock_deps.sh --upgrade              # the newest of everything: then build, test and try the app
+```
+
+People who have the video add-on get the new files with their first video after the update.
 
 Build requirements: an Apple silicon Mac, `python3` 3.11+, the Xcode command line tools,
 `brew install portaudio`, and `git` (the build id comes from the current commit). The version
@@ -277,10 +295,12 @@ With a Developer ID the hardened runtime is on, with the exceptions an embedded 
 
 ## Releasing a new version
 
-Releases go through a pull request like every other change (`main` is protected), and the app is built
-by GitHub, not on your Mac:
+Releases go through a pull request like every other change (`main` is protected). GitHub builds the app from the tag;
+when its Macs are busy a maintainer builds the same tag with `packaging/build_app.sh` on their own Mac, in a neutral folder
+(pip writes the folder's path into the app), and uploads the DMG, its `.sha256` and `latest.json`:
 
-1. Make sure everything for the release is merged and "Unreleased" in `CHANGELOG.md` describes it.
+1. Make sure everything for the release is merged and "Unreleased" in `CHANGELOG.md` describes it. The video add-on
+   should have the newest yt-dlp (`scripts/lock_deps.sh --video`).
 2. Open the release pull request:
 
    ```sh
@@ -296,8 +316,8 @@ by GitHub, not on your Mac:
    scripts/release.sh --tag 0.9.6
    ```
 
-3. `.github/workflows/release.yml` builds the app on an Apple silicon runner (about five
-   minutes) and publishes a GitHub Release with the DMG, its checksum, install steps and
+4. `.github/workflows/release.yml` builds the app on an Apple silicon runner (about five
+   minutes), signs it in a second job (what runs during the build never sees the certificate) and publishes a GitHub Release with the DMG, its checksum, install steps and
    notes generated from the merged pull requests.
 
 The **latest release** link in the README always points at the newest one. Running the

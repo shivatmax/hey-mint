@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -24,11 +25,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+
+def _bare_python() -> None:
+    """Checking, building and publishing need no library: where pyobjc isn't installed (the machine that has the release
+    certificate installs nothing, see .github/workflows/mint-apps.yml), the numbers a shortcut's name stands for are enough."""
+    if importlib.util.find_spec("Quartz") is not None:
+        return
+    quartz = types.ModuleType("Quartz")
+    for key, bit in (("Shift", 17), ("Control", 18), ("Alternate", 19), ("Command", 20), ("SecondaryFn", 23)):
+        setattr(quartz, f"kCGEventFlagMask{key}", 1 << bit)
+    sys.modules.update(Quartz=quartz, ApplicationServices=types.ModuleType("ApplicationServices"))
+
+
+_bare_python()
 from mint.tools import mint_apps  # noqa: E402
 
 APPS, BUILD, DIST = ROOT / "mint-apps", ROOT / "build" / "mint-apps", ROOT / "dist" / "mint-apps"
