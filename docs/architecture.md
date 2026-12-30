@@ -607,12 +607,22 @@ background thread, `card()` turns what it found into *blocks* (plain dictionarie
 `mint.widgets.arrange` works out where each block goes (pure, no AppKit) and one view per widget draws them
 (`mint.ui.card_view`), so text, hover, sliders and VoiceOver are the same for all. Boards are plain data in the settings
 (`notch_boards`): an ordered list that `mint.widgets.boards.pack` puts on a grid of 3 to 5 columns; every change returns a new board, which is
-all that undo needs. The studio shows the same `Board` class as the notch with a view on top that catches the pointer. Readings
+all that undo needs. Sizes go down to half a cell each way: `pack` counts in halves, fills a cell before the next one, and starts what is a cell wide or
+tall where a cell starts. An item may have a `when` and `more`, the widgets that take turns in its place (`boards.turns`); `mint.widgets.hours`
+has the rules of time, also for quick links. `boards.turn` picks the first whose time it is and that isn't `idle()`; the board asks when it is drawn, after a press
+and every 10 s while it shows, and only when something on it takes turns. The studio shows the same `Board` class as the notch with a view on top that catches the pointer. Readings
 stop while the board isn't visible, and a widget's code is loaded when it is first on a board or the gallery opens. An installed
 Mint app has a widget by itself (`mint/widgets/_apps.py`): the buttons and switches that `widget` in its `app.json` lists, else its
 `commands` with shortened names. None of this is loaded in Mint Lite.
 **Your week** is the exception to "never draws": its `view()` gives the notch's own calendar (`mint.ui.notch_calendar`), which `notch_board.Item` puts on the
 card instead of blocks while Mint may see the calendar. The view reads its events itself, only while it shows.
+**Quick links** (`mint/widgets/links`) are plain data: `spots` cleans what is stored and works out what shows at a time (pure: hours over midnight, one day, for a
+while, hidden for today, who gives way when there is no room), `faces` how a link looks (a site's icon is fetched until there is one, at most every 6 hours, by its front page only, into
+`~/Library/Caches/Mint/site-icons`), and `mint.tools.quick_open` opens it. macOS lets no app read a browser's list of profiles, so the
+accounts are the rows of its Profiles menu (found by their action, `switchToProfileFromMenu:`, so in every language). `_become` presses the row
+and waits until the menu marks it as the one in use; only then the page goes to the front window, by process number. An app's menus are read and pressed
+the same way. The box that makes a link is `mint.ui.link_editor`; its slow questions run on threads. Its time controls are `mint.ui.when_rows`, shared with the options of
+every widget (`mint.ui.studio_place`: size, hours, turns). Links never leave in a shared board.
 
 The Home tab can hold widgets too (`mint.widgets.home`): it is a board whose first two by two cells are Mint's, so `pack` leaves them free,
 and it is as tall as what is on it. `home.now()` puts its three settings together as one board (with `side`, what is beside Mint, and `buttons`)

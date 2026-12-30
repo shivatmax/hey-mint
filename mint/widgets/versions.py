@@ -68,7 +68,7 @@ def _show(value, other: dict | None = None) -> dict:
 def _bare(one: dict) -> tuple:
     """An arrangement without what nobody sees: its ids."""
     def items(board):
-        return [(i["w"], i["size"], i["set"]) for i in board["items"]]
+        return [(i["size"], [(one["w"], one["set"], one["when"]) for one in boards.turns(i)]) for i in board["items"]]
     made = one["home"]
     return ((made["side"], made["buttons"], made["cols"], items(made)),
             [(b["name"], b["cols"], b["rows"], items(b)) for b in one["boards"]],
@@ -85,8 +85,11 @@ def anew(board: dict) -> dict:
     ids: set = set()
     items = []
     for item in board["items"]:
-        ids.add(ident := boards._new("w", ids))
-        items.append({**copy.deepcopy(item), "id": ident})
+        new = copy.deepcopy(item)
+        for one in (new, *new.get("more", ())):
+            ids.add(ident := boards._new("w", ids))
+            one["id"] = ident
+        items.append(new)
     return {**board, "items": items}
 
 

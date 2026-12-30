@@ -819,6 +819,27 @@ click it to open the chat.
     it off. Pull the notch's own corner (or use Width and Height) for 3 to 5 columns and 1 to 4 rows; a longer board scrolls.
   - A click on a widget shows its options. **My buttons** ask Mint, run a shortcut, or open a link or an app. An installed Mint app
     has a widget in its own colour, with its buttons and switches.
+  - **Sizes.** The options have a picture of every size a widget comes in. The smallest are *Icon* (half a cell, an icon with its name), *Slim*
+    (one line) and *Tiny* (a small button); four Tiny ones share one cell. Quick links, Battery, Clock, Weather, Apps, Switches, My buttons,
+    Counter and Focus timer have them. On a small counter a click counts, on a small timer it starts and pauses.
+  - **At their own hours, in turns.** *Shows* in the options of any widget says when it is there: always, at some hours of the days you pick, one day, or
+    for a while. **Another widget at other hours** puts a second one in the same place: say the standup link from 9 to 12, and the weather the rest of
+    the day. Up to five can take turns; the first one in the list whose time it is shows. Quick links whose links all have hours need none of their own: when no link shows,
+    the next widget comes. The line of the day shows who is there when; drag along it to see it. The dots on the widget in the window go from one to the next.
+  - **Quick links** open what you use often with one click, on Home or on a board. **Add a link**, on the widget or in its options, opens a box that asks:
+    - **What it opens:** a link (also an app's own, such as `zoommtg://…`), an app, a file or folder, a question for Mint, or a shortcut. An address you
+      just copied is filled in. An app can also do something from its own menus, for example Notes and then **File ▸ New Note**: the
+      list is the app's real menu bar.
+    - **Where:** your usual browser, another one, or an app. For Chrome, Brave, Edge and Vivaldi also which of the browser's accounts (profiles), or a private
+      window. Mint picks the account in the browser's Profiles menu and opens the page only when the browser says that it is the one in front; if it isn't, it tells
+      you and opens nothing. This needs Accessibility. Safari and Firefox don't let other apps choose a profile, so there it isn't offered.
+    - **When it shows:** always, at some hours of the days you pick (9:00 to 12:00 on weekdays; 22:00 to 2:00 works too), on one day, or for a while
+      from now. When its time is over the next one takes its place, so a small widget can show the standup at 9 and something else at 12
+      (another widget too: see *In turns* above).
+      If not all fit, those with a time come first. While its time runs, a line shows how much is left; when nothing is on, the widget says what comes next.
+    - **How it looks:** its own picture (the app's icon, or the website's), or a symbol, an emoji and a colour of yours. **Try it** opens it right away.
+    - In the options, drag along the line of the day to see how the widget looks at another time. Right-click a link in the notch to copy it, hide it for
+      today, or change it; in the window, click a link of the widget that is picked to change it. **Pictures from the websites** asks each website for its picture until it has one (at most every 6 hours); switch it off and links have a letter instead.
   - Up to 8 boards of 24 widgets; swipe sideways in the notch to change. **+** has ready ones, and makes a board from one that was copied
     with **··· ▸ Copy, to share it**. Words, links and own buttons are never in a shared board, and are left out when you add one.
   - **Versions** (in the window, or Settings ▸ Customize notch ▸ **Versions**) keeps how the whole notch is: Home, the boards and what shows with your

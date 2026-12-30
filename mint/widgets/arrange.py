@@ -63,6 +63,8 @@ def width(block: dict, measure) -> float:
         return RING
     if kind == "picture":
         return PICTURE
+    if kind == "launch":
+        return 44 + max(measure(block["title"], "m", True), measure(block.get("sub", ""), "s"))
     if kind == "row":
         return sum(width(b, measure) for b in block["items"]) + block.get("gap", 0) * max(0, len(block["items"]) - 1)
     if kind == "column":
@@ -83,7 +85,7 @@ def height(block: dict, w: float, measure) -> float:
     if kind == "column":
         return sum(height(b, w, measure) for b in block["items"]) + block.get("gap", 0) * max(0, len(block["items"]) - 1)
     return {"icon": ICON[size], "tile": TILE[size], "button": BUTTON_H if block.get("title") else SMALL_BUTTON, "slider": SLIDER_H, "bar": BAR_H,
-            "ring": RING, "picture": PICTURE, "listing": LINE_H, "grid": BUTTON_H, "space": 0.0}.get(kind, 0.0)
+            "ring": RING, "picture": PICTURE, "launch": 34.0, "listing": LINE_H, "grid": BUTTON_H, "space": 0.0}.get(kind, 0.0)
 
 
 def _shares(block: dict, w: float, measure) -> list[float]:

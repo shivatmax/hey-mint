@@ -44,6 +44,7 @@ Project nothing about you or how you use it. What leaves your Mac goes straight 
 | Looking things up on the web (when you ask, or a task needs it) | The search words or the address of the page, and for a quick answer the country set on your Mac | Google (through Gemini), DuckDuckGo, Yahoo or Wikidata, and the sites it opens; Exa or Tavily if you add their key |
 | The Weather and On this day widgets of Mint Widgets (optional; only once you install it and put them on your desktop) | The city you choose and the words you look for it with; the date | Open-Meteo; Wikipedia |
 | The Weather widget on a notch board (optional; only once you put it there and type a city) | The city you typed, and the place that was found for it | Open-Meteo |
+| Quick links in the notch (optional; only for links you add, and only with *Pictures from the websites* on, as it is at first) | Once the link is added or tried: a request for the front page and the icon of the website, until Mint has the picture (at most every 6 hours, and after a restart); not the rest of the link, nothing about you | That website, the server it keeps its icon on, and where they redirect to |
 | Mint Face ID (optional; only once you install it) | Nothing. The camera is on only while your Mac is locked and awake, or while you add or try a face. Pictures are looked at in memory and dropped; a face is kept as numbers, with your Mac's password, in a file only this Mac's Secure Enclave can open | Nobody |
 | Weather and headlines | The place or topic. Without a place, the weather service works out roughly where you are from your IP address | wttr.in; Google News |
 | Apps you connect in Settings ▸ Connectors, such as Notion, Linear or Slack (optional) | What a request needs to read or change there; the app's name, when you ask Mint to find a new one | That app; for finding one, the MCP Registry (registry.modelcontextprotocol.io), your thinking model with web search, and the app's own site; Composio as well, for the apps you connect through it with your Composio key |
@@ -91,4 +92,4 @@ The app is not part of this.
 Questions or concerns: open an issue, or contact the Maintainer through
 [github.com/shivatmax](https://github.com/shivatmax).
 
-*Last updated: 28 December 2026.*
+*Last updated: 30 December 2026.*

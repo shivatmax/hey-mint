@@ -132,7 +132,11 @@ def on_home(moment: dict, made: dict) -> dict | None:
     Of what it came with, only what works on this Mac shows, and nothing asks for a permission; what the user put there always does."""
     from mint import widgets
     came = {(i["id"], i["w"]) for one in ready() if one["id"] == moment["id"] for i in one["items"]}
-    items = [i for i in moment["items"] if (i["id"], i["w"]) not in came or (w := widgets.get(i["w"])) is not None and _works(w)]
+    out = moment
+    for one in [one for item in moment["items"] for one in boards.turns(item)]:         # (each by itself: others may take turns with it)
+        if (one["id"], one["w"]) in came and ((w := widgets.get(one["w"])) is None or not _works(w)):
+            out = boards.without_turn(out, one["id"])
+    items = out["items"]
     if not items:
         return None
     return {**moment, "side": "widgets", "buttons": made["buttons"], "items": items, "rows": max(2, home.rows(items, moment["cols"]))}

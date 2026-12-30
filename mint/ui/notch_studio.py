@@ -13,7 +13,9 @@ What is changed is in the real notch at once (notch_board listens to the setting
 under a name. The boards, and following the apps, each have a switch: off, the window says so and offers nothing to arrange.
 The preview is notch_board.Board, so it can't look different from the notch. Home is on the stage like a board, with Mint and its
 round buttons drawn where they are (home_stage.py); so is a group of apps (mint/widgets/moments.py), which is Home with its own
-widgets. Nothing runs while the window is closed.
+widgets. A click on "Add a link" in a card, or on a quick link of a widget that is picked already, opens the link's box (link_editor.py).
+Several widgets can take turns in one place (studio_place.py): the dots on it go from one to the next.
+Nothing runs while the window is closed.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from mint.ui.card_view import MintCardView
 from mint.ui.notch_board import CELL_H, GAP, SIDE, TOP, Board, Item, board_height, board_width, cell_of
 from mint.ui.notch_versions import VersionsPane
 from mint.ui.studio_ask import Ask
+from mint.ui.studio_place import SIZE_WORDS, Place, join, leave, link_hours, never, title
 from mint.widgets import boards, home, kit, moments, versions
 
 log = logging.getLogger("mint.ui.notch_studio")
@@ -42,8 +45,6 @@ W, STAGE_H, BAR_H, LOW_H = 1000.0, 396.0, 46.0, 262.0
 H = STAGE_H + BAR_H + LOW_H
 HEAD = 40.0                              # the notch's header row, above a board
 INSPECT_W = 316.0
-SIZE_WORDS = {"1x1": "Small", "2x1": "Wide", "1x2": "Tall", "2x2": "Large", "3x1": "Wider", "4x1": "Full width", "3x2": "Big",
-              "4x2": "Huge", "1x3": "Taller", "2x3": "Larger"}
 KINDS = (("ask", "Ask Mint"), ("shortcut", "Run a shortcut"), ("link", "Open a link"), ("app", "Open an app"))
 SYMBOLS = (("sparkles", "Sparkles"), ("sun.max.fill", "Sun"), ("bolt.fill", "Bolt"), ("link", "Link"), ("house.fill", "House"),
            ("envelope.fill", "Letter"), ("phone.fill", "Phone"), ("doc.text.fill", "Page"), ("folder.fill", "Folder"),
@@ -280,7 +281,9 @@ class Studio:
         self.saved = False                       # is the notch as it is now kept as a version?
         self.shown = None                        # what the stage shows: _outside() at that moment
         self.past, self.future = [], []
-        self.picked = self.over = ""             # item ids
+        self._picked = self.over = ""            # item ids: places on the board
+        self.which = ""                          # the widget whose options show, of those that take turns in the picked place
+        self.peek = None                         # (a place, the moment it shows): while the line of the day is dragged
         self.held = None                         # what is being dragged: {"what": "item"/"size"/"notch"/"new", …}
         self.ring = ""                           # the round button that was clicked last
         self.group = ""
@@ -288,10 +291,24 @@ class Studio:
         self.tiles: list = []
         self._wide = 0.0                         # how wide the gallery was filled
 
+    @property
+    def picked(self) -> str:
+        return self._picked
+
+    @picked.setter
+    def picked(self, ident: str) -> None:
+        self._picked, self.which = ident, ""
+
     # --- the window ---------------------------------------------------------------------------------------------------------------
 
     def show(self, item: str = "", board: str = "") -> None:
+        """item: the widget that is picked; "id/link": and the box of this quick link ("id/new": of a new one)."""
+        if self.asking is not None and self.asking.stays and self.window is not None:       # (what is being typed there isn't thrown away)
+            AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+            self.window.makeKeyAndOrderFront_(None)
+            return
         _follow()
+        item, _, link = item.partition("/")
         if self.window is None:
             self._build()
         self._no_question()
@@ -299,11 +316,26 @@ class Studio:
         self.where_to_begin(board)
         self.show_versions(board == VERSIONS)
         self.refresh()
-        self.select(item if item in self.board.items else "")
+        place = boards.place_of(self.now, item)
+        self.select(place["id"] if place is not None else "", item)
         AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
         self.window.makeKeyAndOrderFront_(None)
         self.window.makeFirstResponder_(self.catcher)
         self.board.live.fresh()
+        self.open_link(item, link)
+
+    def open_link(self, item: str, link: str = "") -> None:
+        """"Change it" was pressed on a quick link (its id), or "Add a link" ("new"): its box is there at once."""
+        from mint.widgets.links import spots
+        one = self.board.items.get(self.picked) if item and item == self.which else None
+        if one is None or one.widget is None or one.widget.id != "links":
+            return
+        found = next((old for old in one.chosen["links"] if old["id"] == link), None)
+        if found is None and link and len(one.chosen["links"]) >= spots.MOST:
+            self.hint.setStringValue_(f"{spots.MOST} links is the most: take one off first.")
+        elif found is not None or link == "new" or not one.chosen["links"]:
+            where = (self.on, item)
+            self.edit_link(found, lambda change: self.set_option(where, "links", change))
 
     def where_to_begin(self, board: str) -> None:
         board = moments.every()[0]["id"] if board == APPS else board
@@ -424,6 +456,7 @@ class Studio:
         self.gallery = self.kinds = self.sheet = self.every = self.front = self.sizes = self.hint = self.sky = self._list = None
         self.more = self.dots = self.keep = self.power = self.power_words = self.nothing = None
         self.icons, self._scrolled, self._names, self.shown = [], ("", 0), None, None
+        self.peek = None
         self.past, self.future, self.picked, self.over, self.ring, self.held = [], [], "", "", "", None
 
     # --- the stage: a calm desktop with the notch on it ----------------------------------------------------------------------------------
@@ -445,6 +478,7 @@ class Studio:
         stage.layer().addSublayer_(self.shape)
         self.root.addSubview_(stage)
         self.board = Board(self.seen, self.turn)
+        self.board.choose = self.whose
         self.front = MintStudioFlat.alloc().initWithFrame_(stage.bounds())       # (the notch hangs from the top: measured from there)
         stage.addSubview_(self.front)
         self.icons = []
@@ -698,6 +732,11 @@ class Studio:
         self.shown = self._outside()
         now, off = self.now, self.off
         self.saved = self.held is None and versions.is_saved(versions.now())
+        place = boards.place_of(now, self.which) if self.which else None
+        if place is not None:                               # (who is first of those that take turns gives the place its id)
+            self._picked = place["id"]
+        elif self.which:
+            self.picked = ""
         if off:
             self.picked = ""
         own = not self.homely or now["side"] == "widgets"
@@ -723,6 +762,7 @@ class Studio:
             art.setContentTintColor_(AppKit.NSColor.colorWithWhite_alpha_(1.0, 0.9 if on else 0.35))
         if self.picked not in self.board.items:
             self.picked = ""
+        self.which = self.board.items[self.picked].turn if self.picked else ""
         self.board.view.setAlphaValue_(0.3 if off else 1.0)
         self.mint.view.setAlphaValue_(0.3 if off else 1.0)
         self.sizes.setHidden_(off)
@@ -806,8 +846,11 @@ class Studio:
             return
         over = self.under(x, y)
         cursor = AppKit.NSCursor.arrowCursor()
+        opens = self._on_card(over, x, y) if over else None
         if self._pulls(x, y) or self._on_handle(x, y):
             cursor = AppKit.NSCursor.crosshairCursor()
+        elif opens is not None or self._on_dots(x, y):
+            cursor = AppKit.NSCursor.pointingHandCursor()
         elif over or self.at_home and self.mint.under(x, y):
             cursor = AppKit.NSCursor.openHandCursor()
         cursor.set()
@@ -825,8 +868,7 @@ class Studio:
     def _on_handle(self, x, y) -> str:
         for ident in filter(None, dict.fromkeys((self.picked, self.over))):
             box = self._in_sight(ident)
-            one = self.board.items.get(ident)
-            if box and one.widget is not None and len(one.widget.sizes) > 1 and self._near(x, y, box[0] + box[2] - 6, box[1] + box[3] - 6, 11):
+            if box and len(self.sizes_of(ident)) > 1 and self._near(x, y, box[0] + box[2] - 6, box[1] + box[3] - 6, 11):
                 return ident
         return ""
 
@@ -836,6 +878,43 @@ class Studio:
             if box and self._near(x, y, box[0] + 3, box[1] + 3, 10):
                 return ident
         return ""
+
+    def sizes_of(self, ident: str) -> list[str]:
+        """The sizes this place can have: those that all who take turns in it come in."""
+        item = boards.place_of(self.now, ident)
+        known = [w for w in (widgets.get(one["w"]) for one in (boards.turns(item) if item is not None else [])) if w is not None]
+        return [size for size in known[0].sizes if all(size in w.sizes for w in known)] if known else []
+
+    def _on_card(self, ident: str, x: float, y: float) -> str | None:
+        """What a click here opens: "new" for a button that adds a link, a link's id for a link of the widget that is picked."""
+        one, box = self.board.items.get(ident), self.box(ident)
+        n = one.view.at(AppKit.NSMakePoint(x - box[0], y - box[1])) if one is not None and box is not None else -1
+        if n < 0:
+            return None
+        block = one.view.placed[n].block
+        if block["do"] == "customize":
+            return str(block.get("value", ""))
+        return next((value for _, do, value in block.get("more", ()) if do == "customize"), None) if ident == self.picked else None
+
+    def _dots(self, item: dict):
+        """Where the dots of a place are, one for each that takes turns there: (x, y, w, h). None: it has none, or isn't in sight."""
+        many, box = len(boards.turns(item)), self._in_sight(item["id"])
+        if many < 2 or box is None:
+            return None
+        w = 7.0 * many + 7
+        return box[0] + (box[2] - w) / 2, box[1] + box[3] - 7, w, 11.0
+
+    def _on_dots(self, x: float, y: float) -> str:
+        for item in self.board.board["items"] if self.board.board is not None else ():
+            dots = self._dots(item)
+            if dots and dots[0] - 4 <= x <= dots[0] + dots[2] + 4 and dots[1] - 3 <= y <= dots[1] + dots[3] + 4:
+                return item["id"]
+        return ""
+
+    def next_turn(self, ident: str) -> None:
+        """The next one of those that take turns in this place, to look at and to change."""
+        every = [one["id"] for one in boards.turns(boards.place_of(self.now, ident))]
+        self.select(ident, every[(every.index(self.board.items[ident].turn) + 1) % len(every)])
 
     def marks(self) -> None:
         if self.window is not None:
@@ -865,9 +944,19 @@ class Studio:
             cross.setLineWidth_(1.6)
             cross.setLineCapStyle_(AppKit.NSLineCapStyleRound)
             cross.stroke()
-            one = self.board.items[ident]
-            if one.widget is not None and len(one.widget.sizes) > 1:
+            if len(self.sizes_of(ident)) > 1:
                 self._bracket(x + w - 5, y + h - 5, 9, mint if ident == self.picked else white.colorWithAlphaComponent_(0.7))
+        for item in self.board.board["items"] if not self.off and self.board.board is not None else ():
+            dots, one = self._dots(item), self.board.items.get(item["id"])
+            if dots is None or item["id"] == lifted:
+                continue
+            x, y, w, h = dots
+            AppKit.NSColor.colorWithWhite_alpha_(0.20, 1.0).set()
+            AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(AppKit.NSMakeRect(x, y, w, h), h / 2, h / 2).fill()
+            for n, turn in enumerate(boards.turns(item)):
+                on = one is not None and one.turn == turn["id"]
+                (mint if on else white.colorWithAlphaComponent_(0.45)).set()
+                AppKit.NSBezierPath.bezierPathWithOvalInRect_(AppKit.NSMakeRect(x + 5 + 7 * n, y + 3.5, 4, 4)).fill()
         if self._can_pull() and not self.off:
             self._bracket(*self.corner(), 16, white.colorWithAlphaComponent_(0.55))
 
@@ -900,13 +989,16 @@ class Studio:
         elif pulled:
             self.select(pulled)
             self.held = {"what": "size", "id": pulled}
+        elif self._on_dots(x, y):
+            self.next_turn(self._on_dots(x, y))
         else:
             ident = self.under(x, y)
+            opens = self._on_card(ident, x, y) if ident else None         # (before it is picked: a first click only picks it)
             self.ring = ""
             self.select(ident)
             if ident:
                 box = self.box(ident)
-                self.held = {"what": "item", "id": ident, "x": x, "y": y, "dx": x - box[0], "dy": y - box[1], "moved": False}
+                self.held = {"what": "item", "id": ident, "x": x, "y": y, "dx": x - box[0], "dy": y - box[1], "moved": False, "opens": opens}
 
     def dragged(self, x: float, y: float) -> None:
         held = self.held
@@ -922,7 +1014,7 @@ class Studio:
             if box is None:
                 return
             want = ((x - box[0] + GAP) / (cell_of(self.now) + GAP), (y - box[1] + GAP) / (CELL_H + GAP))
-            sizes = self.board.items[held["id"]].widget.sizes
+            sizes = self.sizes_of(held["id"])
             best = min(sizes, key=lambda s: math.hypot(kit.Size.of(s).w - want[0], kit.Size.of(s).h - want[1]))
             self.resize_item(held["id"], best, held)
         elif held["what"] == "item":
@@ -976,22 +1068,31 @@ class Studio:
 
     def up(self, x: float, y: float) -> None:
         held = self.held
-        self._up(x, y)
+        said = self._up(x, y)
         if held is not None and held.get("kept"):
             self.refresh(side=False)                        # (the drag is over: is it saved, and what can be done now?)
+            if said:
+                self.hint.setStringValue_(said)
 
-    def _up(self, x: float, y: float) -> None:
+    def _up(self, x: float, y: float) -> str:
+        """-> what to say about it ("" = nothing)."""
+        said = ""
         held, self.held = self.held, None
-        if held is None or held["what"] != "item" or not held["moved"]:
-            return
+        if held is None or held["what"] != "item":
+            return said
+        if not held["moved"]:
+            if held["opens"] is not None and self.under(x, y) == held["id"]:
+                self.open_link(self.which, held["opens"])
+            return said
         self._no_ghost()
         one = self.board.items.get(held["id"])
         if held.get("out"):
-            self.take_off(held["id"], keep=not held.get("kept"))
+            said = self.take_off(held["id"], keep=not held.get("kept"))
         elif one is not None:
             one.view.setAlphaValue_(1.0)
         self.pointed(x, y)
         self.marks()
+        return said
 
     def _ghost(self, view) -> None:
         self._no_ghost()
@@ -1016,11 +1117,17 @@ class Studio:
             self.ghost.removeFromSuperview()
             self.ghost = None
 
-    def take_off(self, ident: str, keep: bool = True) -> None:
+    def take_off(self, ident: str, keep: bool = True) -> str:
+        """-> what to say about it ("" = nothing)."""
         if ident not in self.board.items or self.off:
-            return
+            return ""
+        many = len(boards.turns(boards.place_of(self.now, ident)))
         self.picked = self.over = self.ring = ""
         self.change_board(boards.remove(self.now, ident), keep=keep)
+        said = f"The {many} widgets of this place are off. ⌘Z brings them back." if many > 1 else ""
+        if said:
+            self.hint.setStringValue_(said)
+        return said
 
     def nudge(self, by: int) -> None:
         if self.off:
@@ -1051,12 +1158,24 @@ class Studio:
         else:
             self.select("")
 
-    def select(self, ident: str) -> None:
+    def whose(self, item: dict) -> dict:
+        """Which one of those that take turns is on the stage: the one whose options show, else the one whose time it is."""
+        every = boards.turns(item)
+        if self.peek is not None and self.peek[0] == item["id"]:
+            return notch_board.whose_turn(item, self.peek[1])
+        return next((one for one in every if one["id"] == self.which), None) or notch_board.whose_turn(item) or every[0]
+
+    def select(self, ident: str, which: str = "") -> None:
+        """which: one of those that take turns there (none: the one that is on the stage)."""
         ident = "" if self.off else ident
         if ident and self.versions is not None:
             self.show_versions(False)                       # (its options are there)
-        if ident != self.picked:
-            self.picked = ident
+        one = self.board.items.get(ident)
+        which = (which or one.turn) if one is not None else ""
+        if (ident, which) != (self.picked, self.which):
+            self._picked, self.which = ident, which
+            if self.board.look_again():
+                self.board.live.update()
             self._inspector()
             self.marks()
 
@@ -1070,7 +1189,10 @@ class Studio:
             x, y, w, h = self.box(ident)
             element = MintCardElement.alloc().init()
             element.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
-            element.setAccessibilityLabel_(f"{one.widget.title if one.widget else 'Widget'}, {SIZE_WORDS.get(str(one.size), str(one.size))}")
+            item = boards.place_of(self.now, one.turn)
+            others = [title(other) for other in (boards.turns(item) if item is not None else []) if other["id"] != one.turn]
+            element.setAccessibilityLabel_(f"{one.widget.title if one.widget else 'Widget'}, {SIZE_WORDS.get(str(one.size), str(one.size))}"
+                                           + (f", takes turns with {', '.join(others)}" if others else ""))
             element.setAccessibilityParent_(self.catcher)
             element.setAccessibilityFrameInParentSpace_(AppKit.NSMakeRect(x, STAGE_H - y - h, w, h))
             element.press = lambda i=ident: self.select(i)
@@ -1479,9 +1601,11 @@ class Studio:
             if row is None:
                 menu.addItem_(AppKit.NSMenuItem.separatorItem())
                 continue
-            title, fn, *hint = row
-            item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, "fire:" if fn else None, "")
+            words, fn, *hint = row                          # (its words, what it does, a hint, a symbol)
+            item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(words, "fire:" if fn else None, "")
             item.setEnabled_(fn is not None)
+            if hint[1:]:
+                item.setImage_(gfx.symbol(hint[1], 12))
             if hint and hint[0]:
                 item.setToolTip_(hint[0])
             if fn is not None:
@@ -1585,6 +1709,7 @@ class Studio:
     # --- the options of the one that is picked ----------------------------------------------------------------------------------------------------------------
 
     def _inspector(self) -> None:
+        self._as_now()
         for old in list(self.side.subviews()):
             old.removeFromSuperview()
         one = self.board.items.get(self.picked)
@@ -1610,26 +1735,16 @@ class Studio:
         about = _label(widget.about if widget else "The Mint app this widget belongs to was removed.", 8, y, w - 10, dim=True, size=11.5, lines=3)
         sheet.addSubview_(about)
         y += about.frame().size.height + 10
-        ident, on = self.picked, self.on
-        saved = next((i for i in self.now["items"] if i["id"] == ident), None)
+        slot, ident, on = self.picked, self.which, self.on
+        item, saved = boards.place_of(self.now, ident), boards.one_of(self.now, ident)
+        if saved is not None:
+            y = Place(self, (on, ident), item, saved).draw(sheet, y, w)
         if widget is not None and saved is not None:
-            if len(widget.sizes) > 1:
-                order = sorted(widget.sizes, key=lambda s: (kit.Size.of(s).w * kit.Size.of(s).h, s))
-                sizes = AppKit.NSSegmentedControl.segmentedControlWithLabels_trackingMode_target_action_(
-                    [SIZE_WORDS.get(s, s) for s in order], AppKit.NSSegmentSwitchTrackingSelectOne, None, None)
-                sizes.setControlSize_(AppKit.NSControlSizeSmall)
-                sizes.setFont_(AppKit.NSFont.systemFontOfSize_(11))
-                sizes.setSegmentDistribution_(AppKit.NSSegmentDistributionFillProportionally)
-                sizes.setSelectedSegment_(order.index(saved["size"]) if saved["size"] in order else -1)
-                sizes.setFrame_(AppKit.NSMakeRect(6, y, w - 8, 22))
-                sizes.setAccessibilityLabel_("Size")
-                self._on(sizes, lambda c: self.resize_item(ident, order[c.selectedSegment()]))
-                sheet.addSubview_(sizes)
-                y += 34
             chosen = widget.chosen(saved["set"])
             for option in widget.options:
                 y = self._option(sheet, y, w, (on, ident), option, chosen)
-        off = self._on(AppKit.NSButton.buttonWithTitle_target_action_("Take it off", None, None), lambda _: self.take_off(ident))
+        off = self._on(AppKit.NSButton.buttonWithTitle_target_action_("Take it off" if item is None or len(boards.turns(item)) < 2 else "Take them all off", None, None),
+                       lambda _: self.take_off(slot))
         off.setBezelStyle_(AppKit.NSBezelStyleRounded)
         off.sizeToFit()
         off.setFrameOrigin_(AppKit.NSMakePoint(4, y + 4))
@@ -1679,17 +1794,80 @@ class Studio:
         ident = where[1]
         every = versions.now()
         board = next((b for b in (every["home"], *every["boards"], *every["moments"]) if b["id"] == where[0]), None)
-        item = next((i for i in board["items"] if i["id"] == ident), None) if board is not None else None
+        item = boards.one_of(board, ident) if board is not None else None
         widget = widgets.get(item["w"]) if item is not None else None
         if widget is None:
             return
         listed = getattr(self, "_list", None)
         if listed is not None and listed[0] == ident:
             self._scrolled = (ident, listed[1].contentView().bounds().origin.y)
+        before = never(boards.place_of(board, ident), ident)
         board = boards.change(board, ident, set={**item["set"], key: change(widget.chosen(item["set"])[key])})
         self.change_board(board, side=False)
+        said = never(boards.place_of(board, ident), ident)
+        if said and not before:
+            self.hint.setStringValue_(said)                 # (like a link without hours, in the place of the clock)
         if side:
             AppHelper.callAfter(self._inspector)            # (not in the middle of the control's own click)
+
+    def set_when(self, where: tuple[str, str], when: dict, side: bool = True) -> None:
+        """When this widget shows. where, side: as for set_option."""
+        self._change_place(where[0], lambda board: boards.change(board, where[1], when=when), side)
+
+    def join(self, where: tuple[str, str], widget) -> None:
+        """This widget takes turns with the one at `where`, in its place."""
+        said = [None, ""]
+
+        def add(board):
+            board, *said[:] = join(board, where[1], widget)
+            return board
+        if self._change_place(where[0], add, False) and said[0]:
+            place = boards.place_of(self.now, said[0])
+            self.select(place["id"], said[0])
+        AppHelper.callAfter(self._inspector)
+        self.hint.setStringValue_(said[1])
+
+    def leave(self, board: str, ident: str) -> None:
+        """This one doesn't take turns any more."""
+        if ident == self.which:                             # (another one of them is picked then)
+            rest = [one["id"] for one in boards.turns(boards.place_of(self.now, ident) or {"id": "", "w": "", "set": {}}) if one["id"] not in (ident, "")]
+            self.which = rest[0] if rest else ""
+        said = [""]
+
+        def out(now):
+            now, said[0] = leave(now, ident)
+            return now
+        if self._change_place(board, out) and said[0]:
+            self.hint.setStringValue_(said[0])
+
+    def move_up(self, board: str, ident: str) -> None:
+        self._change_place(board, lambda now: boards.turn_up(now, ident))
+
+    def _change_place(self, ident: str, change, side: bool = True) -> bool:
+        """change(the board or Home with this id) -> how it is from now on. -> did it change?"""
+        every = versions.now()
+        board = next((b for b in (every["home"], *every["boards"], *every["moments"]) if b["id"] == ident), None)
+        if board is None:
+            return False
+        listed = getattr(self, "_list", None)
+        if listed is not None:
+            self._scrolled = (listed[0], listed[1].contentView().bounds().origin.y)
+        done = self.change_board(change(board), side=False)
+        if side:
+            AppHelper.callAfter(self._inspector)
+        return done
+
+    def look_at_place(self, ident: str, at) -> None:
+        """This place as it will be at another time today (None: as it is now)."""
+        self.peek = (ident, at) if at is not None else None
+        self.board.look_now()
+        self.look_at(ident, at)
+        self.marks()
+
+    def _as_now(self) -> None:
+        """No look at another time any more: the line that was dragged goes."""
+        for ident in {one.id for one in self.board.items.values() if one.at is not None} | ({self.peek[0]} if self.peek is not None else set()):
+            self.look_at_place(ident, None)
 
     def _option(self, sheet, y: float, w: float, where: tuple[str, str], option, chosen: dict) -> float:
         value = chosen[option.key]
@@ -1728,7 +1906,7 @@ class Studio:
             y += 32
         else:
             sheet.addSubview_(_label(option.title, 8, y, w - 16, 17, 12, bold=True))
-            y = {"several": self._several, "apps": self._apps, "buttons": self._buttons}[option.kind](sheet, y + 20, w, option, list(value), put)
+            y = {"several": self._several, "apps": self._apps, "buttons": self._buttons, "links": self._links}[option.kind](sheet, y + 20, w, option, list(value), put)
         if option.hint:
             hint = _label(option.hint, 8, y - 2, w - 16, dim=True, size=10.5, lines=3)
             sheet.addSubview_(hint)
@@ -1868,6 +2046,68 @@ class Studio:
         add.setEnabled_(len(value) < 12)
         sheet.addSubview_(add)
         return y + 34
+
+    def _links(self, sheet, y, w, option, value, put) -> float:
+        """The quick links: the day with their hours, then each with when it shows. A click changes one, in a box over the window."""
+        import datetime as dt
+
+        from mint.ui import link_editor
+        from mint.widgets import links as quick
+        from mint.widgets.links import faces, spots
+        now, ident, hidden = dt.datetime.now(), self.picked, quick.hidden()                         # (the place it is in)
+        if any(one["when"]["kind"] in ("hours", "day") for one in value):
+            line = link_editor.MintDayLine.make(w - 14, value, lambda at: self.look_at(ident, at))
+            line.setFrameOrigin_(AppKit.NSMakePoint(8, y + 2))
+            sheet.addSubview_(line)
+            y += line.frame().size.height + 6
+        item = self.board.items.get(ident)
+        pictures = faces.kept(value) if item is None or item.widget is None or item.chosen.get("pictures") is not False else {}
+        for n, one in enumerate(value):
+            row = link_editor.MintLinkRow.make(w - (54 if n else 30), one, pictures, spots.status_words(one, now, hidden, quick.clock).rstrip("."),
+                                               lambda one=one: self.edit_link(one, put))
+            row.setFrameOrigin_(AppKit.NSMakePoint(4, y))
+            sheet.addSubview_(row)
+            self._row_buttons(sheet, y + 6, w, n, put)
+            y += 38
+        add = self._on(AppKit.NSButton.buttonWithTitle_target_action_("Add a link", None, None), lambda _: self.edit_link(None, put))
+        add.setBezelStyle_(AppKit.NSBezelStyleRounded)
+        add.sizeToFit()
+        add.setFrameOrigin_(AppKit.NSMakePoint(4, y + 2))
+        add.setEnabled_(len(value) < spots.MOST)
+        sheet.addSubview_(add)
+        return y + 38
+
+    def edit_link(self, one: dict | None, put) -> None:
+        """The box for a quick link (None: a new one). put() as for every option."""
+        import datetime as dt
+        from mint.ui.link_editor import LinkEditor
+        from mint.widgets import links as quick
+        self.put_in()
+        self._let_go()
+        self._no_question()
+
+        def closed():
+            self.asking = None
+            if self.window is not None:
+                self.window.makeFirstResponder_(self.catcher)
+
+        def done(new):
+            if new["id"] in quick.hidden():                     # (it was hidden for today, and is wanted again)
+                prefs.update(quick.HIDDEN, lambda kept: {k: v for k, v in (kept or {}).items() if k != new["id"]})
+            put(lambda now: [new if old["id"] == new["id"] else old for old in now] if any(old["id"] == new["id"] for old in now) else [*now, new])
+        item, when = self.board.items.get(self.picked), link_hours(boards.place_of(self.now, self.which), self.which, dt.date.today())
+        self.asking = LinkEditor(self.root, one, done, closed, item is None or item.widget is None or item.chosen.get("pictures") is not False, when)
+
+    def look_at(self, ident: str, at) -> None:
+        """This widget as it will be at another time today (None: as it is now)."""
+        one = self.board.items.get(ident)
+        if one is None:
+            return
+        one.at = at
+        one.draw()
+        if at is None:
+            one.read_at = -1e9
+            self.board.live.update()
 
     def _choose_shortcut(self, sender, done) -> None:
         """The names come from the Shortcuts app: that takes a moment, so not on this thread."""
