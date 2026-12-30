@@ -141,10 +141,10 @@ _SHELL_HIDDEN = [
     # (curl's one-letter options, alone or behind others that take no value: -d, -sSF; and what a command puts into the address)
     (r"\bcurl\b[^;&|]*?\s[\"']?(?:(?-i:-[0-46aBfgGiIjJklLMnNOpqRsSvZ#]*[dFTK])|--(?:da|form|up|js|url-q|conf)|\S*(?:\$\(|`))|"
      r"\bwget\b[^;&|]*\s[\"']?(?:--(?:post|body|method)|\S*(?:\$\(|`))", "sends data to a website", "system"),
-    (r"(?:^|[;&|`(\n]|\b(?:sudo|env|time|nohup|xargs|exec|command|then|do|else)\s)\s*(?:-\S+\s+|\w+=\S*\s+)*(?:[\w.~-]*/)*"
+    (r"(?:^|[;&|`(\n]|\b(?:sudo|env|time|nohup|xargs|exec|command|then|do|else)\s)[^\S\n]*(?:-\S+[^\S\n]+|\w+=\S*[^\S\n]+)*(?:[\w.~-]*/)*"
      r"(?:(?:nc|ncat|scp|sftp|ssh|ftp|telnet|socat)\s|rsync\s[^;&|]*(?:[\w@-]:|::|\s-e))", "connects to another computer", "system"),
-    (r"(?:^|[;&|`({]|\b(?:then|do|else|builtin|command)\s)\s*eval\s|(?:^|[;&|])\s*[\"']?(?:\$[^\w{]|\$\{\w*[^\w}]|\$\{?(?:SHELL|BASH|ZSH_NAME|0|_)\b|`)|"
-     r"(?:^|[;&|\s])\w+(?:''|\"\")\w|(?:^|[;&|])\s*\w*[\"']\w+[\"']\w*\s", "hides which command it runs", "system"),
+    (r"(?:^|[;&|`({]|\b(?:then|do|else|builtin|command)\s)[^\S\n]*eval\s|(?:^|[;&|])[^\S\n]*[\"']?(?:\$[^\w{]|\$\{\w*[^\w}]|\$\{?(?:SHELL|BASH|ZSH_NAME|0|_)\b|`)|"
+     r"(?:^|[;&|\s])\w+(?:''|\"\")\w|(?:^|[;&|])[^\S\n]*\w*[\"']\w+[\"']\w*\s", "hides which command it runs", "system"),
 ]
 # What came from the internet and is run at once, or lands where the shell or the Mac reads it at every start; and a key in an address.
 _SHELL_HIDDEN += [
@@ -164,13 +164,22 @@ def _runs_what_it_fetched(command: str) -> bool:
         after = command[m.end():]
         for saved, last in _FETCHED_AS.findall(m[1]):
             name = re.escape((saved or last).rsplit("/", 1)[-1])
-            if name and re.search(rf"(?:^|[;&|\n]\s*)(?:sudo\s+)?(?:(?:[\w.~-]*/)*(?:(?:ba|z|da)?sh|source|\.|python[\d.]*|perl|ruby|node|open|"
+            if name and re.search(rf"(?:^|[;&|\n][^\S\n]*)(?:sudo\s+)?(?:(?:[\w.~-]*/)*(?:(?:ba|z|da)?sh|source|\.|python[\d.]*|perl|ruby|node|open|"
                                   rf"osascript|chmod|installer)\s[^;&|\n]*|(?:[\w.~-]*/)+){name}(?![\w.-])", after):
                 return True
     return False
 
 
-_OWN_NAME = re.compile(r"(?:^|[;&|])\s*[\"']?\$\{?(\w+)", re.M)       # a command by a name that the same text gave a value
+# (Every pattern here takes the blanks after a line's start without its line ends, [^\S\n]*: the next line starts by itself, and with \s*
+# a long run of empty lines was gone through again from each of them.)
+_OWN_NAME = re.compile(r"(?:^|[;&|])[^\S\n]*[\"']?\$\{?(\w+)", re.M)       # a command by a name that the same text gave a value
+
+
+def _own_name(text: str) -> bool:
+    """A command is called by a name that the same text gave a value (x=…, read x)."""
+    called = set(_OWN_NAME.findall(text))
+    return bool(called) and (not called.isdisjoint(re.findall(r"\b(\w+)\s*=", text)) or any(
+        not called.isdisjoint(re.findall(r"\w+", m[1])) for m in re.finditer(r"\bread\b([^;&|\n]*)", text)))
 
 
 def _outside_quotes(command: str) -> str:
@@ -434,7 +443,7 @@ def shell_danger(command: str, strict: bool = False) -> tuple[str, str]:
             return why, kind
     if _PIPED.search(_outside_quotes(text)) or (re.search(r"\bsh\s+(?:-\w+\s+)*-\w*c\b|\beval\b", text) and _PIPED.search(text)):
         return "runs whatever the command before it prints", "system"
-    if strict and any(re.search(rf"\b{name}\s*=|\bread\b[^;&|\n]*\b{name}\b", text) for name in _OWN_NAME.findall(text)):
+    if strict and _own_name(text):
         return "hides which command it runs", "system"
     if strict and _runs_what_it_fetched(text):
         return "runs something it just downloaded", "system"

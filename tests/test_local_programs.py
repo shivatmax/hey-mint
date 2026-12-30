@@ -595,3 +595,24 @@ def test_the_ear_tells_its_listener_which_mint_it_started():
     run = listener[listener.index("    func run()"):listener.index("func loadDetector")]
     assert run.index("watchStdin()") < run.index("handoff.listen()")         # it may be told while the models still load
     assert "self.handoff.expect(pid)" in listener
+
+
+@pytest.mark.parametrize("text", ["\n" * 20000, "curl -o x http://a/b" + "\n" * 20000, "-a\n" * 6500, "x=1\n" * 5000,
+                                  "\n".join(f"$v{n}" for n in range(600)) + "\n" + "read " * 3000], ids=["empty", "curl", "options", "names", "read"])
+def test_a_long_command_is_checked_at_once(text):
+    """Every tool call is checked on the event loop: long runs of empty lines once took 10 s and more (quadratic)."""
+    import time
+
+    from mint.core import guard
+    start = time.process_time()
+    guard.shell_danger(text, strict=True)
+    assert time.process_time() - start < 1.5
+
+
+def test_a_command_on_a_later_line_is_still_seen():
+    from mint.core import guard
+    for hidden in ("nc host 80", "\n\n   scp a b:c", "true &&\n\n  ssh box", "sudo \n ssh box", "x=1\n\n\tsftp box", "a\n\n  eval $x",
+                   "true;\n\n  r''m x", "x=rm\n\n  $x f", "true |\n\n  nc h 1", "sudo -u me\n\n ssh box", "A=1 -x B=2 ssh box",
+                   "read -r a b\n\n $b f", "echo x | read a; $a", "x =1; $x", "curl -o x http://a/b\n\n\n  bash x",
+                   "curl -o x http://a/b;\n\n sudo ./x"):
+        assert guard.shell_danger(hidden, strict=True)[0], hidden
