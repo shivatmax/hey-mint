@@ -30,6 +30,7 @@ PAD_X, PAD_Y, RADIUS = 11.0, 8.0, 14.0
 SAY_FOR = 6.0                          # s a sentence about what went wrong stays
 SLIDE_EVERY = 0.05                     # s between the values of a slider that is being dragged
 AMBER = (1.0, 0.78, 0.40)
+SMALL_W, SMALL_H = 100.0, 40.0         # a card narrower or lower than this is one small button (kit.Size.small)
 _widths: dict = {}
 _images: dict = {}
 MOST_KEPT = 400
@@ -146,6 +147,70 @@ def shade(x: float, y: float, w: float, h: float, radius: float, rgb, top: float
     AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(_color(rgb, top), _color(rgb, end)).drawInBezierPath_angle_(path, angle)
 
 
+def pads(w: float, h: float) -> tuple[float, float]:
+    """The air around what is on a card of this size."""
+    return (5.0, 3.0) if h < SMALL_H else (5.0, 5.0) if w < SMALL_W else (PAD_X, PAD_Y)
+
+
+def draw_letter(words: str, x: float, y: float, side: float, points: float) -> None:
+    """One letter or emoji in the middle of a square."""
+    key = ("letter", round(points, 1))
+    if key not in _fonts:
+        plain = AppKit.NSFont.systemFontOfSize_weight_(points, AppKit.NSFontWeightBold)
+        rounded = plain.fontDescriptor().fontDescriptorWithDesign_(AppKit.NSFontDescriptorSystemDesignRounded)
+        _fonts[key] = AppKit.NSFont.fontWithDescriptor_size_(rounded, points) or plain if rounded is not None else plain
+    text = AppKit.NSAttributedString.alloc().initWithString_attributes_(words, {
+        AppKit.NSFontAttributeName: _fonts[key], AppKit.NSForegroundColorAttributeName: _white(1.0)})
+    size = text.size()
+    text.drawAtPoint_(AppKit.NSMakePoint(x + (side - size.width) / 2, y + (side - size.height) / 2))
+
+
+def draw_face(b: dict, x: float, y: float, side: float) -> None:
+    """The icon of something that opens (kit.launch), with its badge."""
+    corner = side * 0.26
+    image = gfx.picture(b["path"], 128) if b.get("path") else None
+    if b.get("app"):
+        art, more = app_image(b["app"]), side * 0.085               # (an app's icon has air around it: as large as the others)
+        if art is None:
+            draw_image(symbol("app.dashed", side * 0.6, (1, 1, 1), 0.5), x, y, side, side)
+        else:
+            art.drawInRect_fromRect_operation_fraction_respectFlipped_hints_(
+                AppKit.NSMakeRect(x - more, y - more, side + 2 * more, side + 2 * more), AppKit.NSZeroRect,
+                AppKit.NSCompositingOperationSourceOver, 1.0, True, None)
+    elif image is not None:
+        reps = image.representations()
+        inset = side * 0.13 if len(reps) and reps[0].hasAlpha() else 0.0
+        AppKit.NSGraphicsContext.saveGraphicsState()
+        box = AppKit.NSMakeRect(x, y, side, side)
+        AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(box, corner, corner).addClip()
+        _white(0.97).set()
+        AppKit.NSRectFill(box)
+        image.drawInRect_fromRect_operation_fraction_respectFlipped_hints_(
+            AppKit.NSInsetRect(box, inset, inset), AppKit.NSZeroRect, AppKit.NSCompositingOperationSourceOver, 1.0, True, None)
+        AppKit.NSGraphicsContext.restoreGraphicsState()
+    else:
+        rgb, letter = kit.rgb(b.get("tint", ""), "teal"), b.get("letter", "")
+        if letter and not letter.isascii() and not letter.isalnum():             # (an emoji has colours of its own)
+            fill(x, y, side, side, corner, _color(rgb, 0.30))
+            draw_letter(letter, x, y, side, side * 0.56)
+        else:
+            shade(x, y, side, side, corner, lighter(rgb, 0.05), 1.0, 1.0, 90.0)
+            shade(x, y, side, side, corner, (0, 0, 0), 0.0, 0.24, 90.0)
+            if letter:
+                draw_letter(letter[:2], x, y, side, side * 0.52)
+            else:
+                draw_image(symbol(b.get("symbol") or "link", side * 0.44), x, y, side, side)
+    small = max(12.0, side * 0.44)
+    bx, by = x + side - small * 0.72, y + side - small * 0.72
+    if b.get("badge"):
+        fill(bx - 1.5, by - 1.5, small + 3, small + 3, (small + 3) / 2, _color((0.09, 0.09, 0.10)))
+        draw_image(app_image(b["badge"]), bx, by, small, small)
+    elif b.get("mark"):
+        fill(bx - 1.5, by - 1.5, small + 3, small + 3, (small + 3) / 2, _color((0.09, 0.09, 0.10)))
+        fill(bx, by, small, small, small / 2, _color(kit.rgb("blue")))
+        draw_letter(b["mark"], bx, by, small, small * 0.62)
+
+
 def lighter(rgb, by: float) -> tuple:
     return tuple(c + (1.0 - c) * by for c in rgb)
 
@@ -233,8 +298,8 @@ class MintCardView(AppKit.NSView):
     @objc.python_method
     def lay(self) -> None:
         size = self.bounds().size
-        self.placed = arrange.place(self.card, size.width - 2 * PAD_X, size.height - 2 * PAD_Y, measure, PAD_X, PAD_Y) \
-            if self.card is not None else []
+        px, py = pads(size.width, size.height)
+        self.placed = arrange.place(self.card, size.width - 2 * px, size.height - 2 * py, measure, px, py) if self.card is not None else []
         if self.over >= len(self.placed):
             self.over = -1
         self.removeAllToolTips()
@@ -253,7 +318,7 @@ class MintCardView(AppKit.NSView):
 
     def view_stringForToolTip_point_userData_(self, view, tag, point, data):
         n = self.at(point)
-        return self.tip(n) if n >= 0 else ""
+        return self.words or (self.tip(n) if n >= 0 else "")
 
     def setFrameSize_(self, size):
         old = self.frame().size
@@ -291,6 +356,10 @@ class MintCardView(AppKit.NSView):
             except Exception:
                 log.debug("block %s", one.block.get("t"), exc_info=True)
         if self.words:
+            if size.width < SMALL_W:                # (no room to say it: a sign, its tip has the words)
+                fill(0, 0, size.width, size.height, RADIUS, _color((0.13, 0.11, 0.08), 0.97))
+                draw_image(symbol("exclamationmark.triangle.fill", 14, AMBER), 0, 0, size.width, size.height)
+                return
             tall = min(size.height, 38.0 if measure(self.words, "s") > size.width - 20 else 24.0)
             fill(0, size.height - tall, size.width, tall, min(RADIUS, tall / 2), _color((0.13, 0.11, 0.08), 0.97))
             draw_words(self.words, 10, size.height - tall + 5, size.width - 20, tall - 8, "s", False, _color(AMBER), "center", 2)
@@ -424,6 +493,65 @@ class MintCardView(AppKit.NSView):
             draw_words(b["words"], x, y + (h - 14) / 2, w, 15, "s", True, None, "center")
 
     @objc.python_method
+    def draw_launch(self, b, x, y, w, h, over, down):
+        rgb, timed, sub = kit.rgb(b.get("tint", ""), "mint"), "left" in b, b.get("sub", "")
+        radius = min(12.0, h / 2)
+        if timed and sub:                           # (its time is now: it stands out)
+            shade(x, y, w, h, radius, rgb, 0.46 if down else 0.38 if over else 0.30, 0.20 if over else 0.12)
+        elif sub or over or down:
+            fill(x, y, w, h, radius, _white(0.22 if down else 0.14 if over else 0.08))
+        grow = 1.0 if over and not down else 0.95
+        if h < 30:                                  # one line: the icon, its name, and until when if there is room
+            quiet = _color(AMBER) if b.get("soon") else _color(lighter(rgb, 0.55), 0.95) if timed else _white(0.55)
+            b = {**b, "badge": "", "mark": ""}      # (they would hide an icon as small as this)
+            if timed and not sub:
+                shade(x, y, w, h, radius, rgb, 0.46 if down else 0.38 if over else 0.30, 0.20 if over else 0.12)
+            side, name = min(19.0, h - 3) * grow, measure(b["title"], "s" if w < SMALL_W else "m", True)
+            if w < SMALL_W and name > w - side - 9:  # (its name doesn't fit: its tip has it)
+                draw_face(b, x + (w - side) / 2, y + (h - side) / 2, side)
+                return
+            wide = min(w - side - 9, name + 2)
+            left = x + 3 if w >= SMALL_W else x + (w - side - 5 - wide) / 2
+            draw_face(b, left, y + (h - side) / 2, side)
+            short = sub.partition(" · ")[0]
+            draw_words(b["title"], left + side + 6, y + (h - 15) / 2, wide, 16, "s" if w < SMALL_W else "m", True)
+            room = measure(short, "s")
+            if short and room < w - side - wide - 18:
+                draw_words(short, x + w - room - 6, y + (h - 14) / 2, room + 2, 15, "s", False, quiet)
+            return
+        if not sub:                                 # small: the icon, its name under it
+            named = h >= 44 and w >= 34
+            side = min(34.0, w - 4, h - (17 if named else 4)) * grow
+            top = y + (h - side - (15 if named else 0)) / 2
+            if timed and w >= 50 and h >= 50:       # (alone on its card)
+                shade(x, y, w, h, radius, rgb, 0.46 if down else 0.38 if over else 0.30, 0.20 if over else 0.12)
+            draw_face(b, x + (w - side) / 2, top, side)
+            if named:
+                draw_words(b["title"], x + 1, y + h - 14, w - 2, 14, "s", timed, _color(lighter(rgb, 0.5)) if timed else _white(0.85), "center")
+            return
+        roomy = h >= 84 and w >= 90
+        tile = min(34.0 if w >= 140 else 31.0, h - 9)
+        room = w - 20 if roomy else w - 16 - tile
+        if " · " in sub and measure(sub, "s") > room:                    # (half a word more says nothing)
+            sub = sub.partition(" · ")[0]
+        quiet = _color(AMBER) if b.get("soon") else _color(lighter(rgb, 0.55), 0.95) if timed else _white(0.55)
+        if roomy:                                   # the icon over the words
+            side = min(42.0, h - 58)
+            draw_face(b, x + 11, y + 11, side)
+            draw_words(b["title"], x + 11, y + h - 43, w - 20, 17, "m", True)
+            draw_words(sub, x + 11, y + h - 26, w - 20, 15, "s", False, quiet)
+        else:
+            side = tile * grow
+            draw_face(b, x + 6 + (tile - side) / 2, y + (h - side) / 2, side)
+            left, two = x + tile + 13, h >= 32
+            draw_words(b["title"], left, y + (h - (31 if two else 16)) / 2, x + w - left - 3, 17, "m", True)
+            if two:
+                draw_words(sub, left, y + (h - 31) / 2 + 16, x + w - left - 3, 15, "s", False, quiet)
+        if timed:                                   # how much of its time is left
+            fill(x + 10, y + h - 4, w - 20, 1.6, 0.8, _white(0.14))
+            fill(x + 10, y + h - 4, max(2.0, (w - 20) * b["left"]), 1.6, 0.8, _color(AMBER) if b.get("soon") else _color(rgb))
+
+    @objc.python_method
     def draw_line(self, b, x, y, w, h, over, down):
         rgb, done = kit.rgb(b.get("tint", "")), b.get("tick")
         if over and b.get("do"):
@@ -518,6 +646,29 @@ class MintCardView(AppKit.NSView):
         elif self.at(self.spot(event)) == n:
             self.press(self.placed[n].block)
 
+    def menuForEvent_(self, event):
+        n = -1 if self.quiet else self.at(self.spot(event))
+        more = self.placed[n].block.get("more") if n >= 0 else None
+        if not more:
+            return objc.super(MintCardView, self).menuForEvent_(event)
+        menu = AppKit.NSMenu.alloc().initWithTitle_("")
+        for title, do, value in more:
+            item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, "picked:", "")
+            item.setTarget_(self)
+            item.setRepresentedObject_([do, value])
+            menu.addItem_(item)
+        return menu
+
+    @objc.python_method
+    def act_on(self, do: str, value: str) -> bool:
+        if self.act is not None:
+            self.act(do, value, True)
+        return self.act is not None
+
+    def picked_(self, item):
+        do, value = item.representedObject()
+        self.act_on(str(do), str(value))
+
     @objc.python_method
     def slide(self, point, final: bool, n: int | None = None) -> None:
         one = self.placed[self.down if n is None else n]
@@ -585,6 +736,10 @@ class MintCardView(AppKit.NSView):
                 element.nudge = lambda by, b=b: self.slide_to(b, max(0.0, min(1.0, self.level(b) + by)), True)
             elif "tick" in b or b.get("on"):
                 element.setAccessibilityValue_(AppKit.NSNumber.numberWithBool_(bool(b.get("tick") or b.get("on"))))
+            if b.get("more"):
+                element.setAccessibilityCustomActions_([
+                    AppKit.NSAccessibilityCustomAction.alloc().initWithName_handler_(title, lambda do=do, value=value: self.act_on(do, value))
+                    for title, do, value in b["more"]])
             element.press = lambda b=b: b.get("do") and b["t"] != "slider" and self.press(b)
             out.append(element)
         return out
@@ -599,4 +754,4 @@ def shape(card) -> tuple:
     """What makes a card look like another one: its blocks and songs, not its numbers."""
     if card["t"] in ("row", "column", "grid", "listing"):
         return (card["t"], *map(shape, card["items"]))
-    return (card["t"], card.get("path"), card.get("title") if card["t"] == "line" else None)
+    return (card["t"], card.get("path"), card.get("title") if card["t"] in ("line", "launch") else None)

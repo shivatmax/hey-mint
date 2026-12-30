@@ -82,6 +82,8 @@ class MintAskKeeper(AppKit.NSObject):
 
 
 class Ask:
+    stays = False                   # (when the window is asked for again: a name is quickly typed anew)
+
     def __init__(self, over, title: str, words: str, name: str, button: str, done, closed) -> None:
         self.done, self.closed = done, closed
         self.keeper = MintAskKeeper.alloc().init()

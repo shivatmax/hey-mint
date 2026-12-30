@@ -25,19 +25,25 @@ _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 class Size(NamedTuple):
-    """How big a widget is, in cells of the board."""
-    w: int
-    h: int
+    """How big a widget is, in cells of the board. Half a cell is the smallest: 0.5x1 is an icon with its name, 1x0.5 one line,
+    0.5x0.5 a small button; four of those are as large as one 1x1."""
+    w: float
+    h: float
 
     @classmethod
     def of(cls, text: str) -> "Size":
-        found = re.fullmatch(r"([1-6])x([1-4])", str(text))
+        found = re.fullmatch(r"(0\.5|[1-6])x(0\.5|[1-4])", str(text))
         if not found:
-            raise ValueError(f"“{text}” isn't a size: write it as 2x1 (wide x tall)")
-        return cls(int(found[1]), int(found[2]))
+            raise ValueError(f"“{text}” isn't a size: write it as 2x1 (wide x tall), or 0.5x1")
+        return cls(*(0.5 if part == "0.5" else int(part) for part in found.groups()))
+
+    @property
+    def small(self) -> bool:
+        """Only room for the one thing that matters."""
+        return self.w < 1 or self.h < 1
 
     def __str__(self) -> str:
-        return f"{self.w}x{self.h}"
+        return f"{self.w:g}x{self.h:g}"
 
 
 # --- the blocks ---------------------------------------------------------------------------------------------------------
@@ -112,6 +118,16 @@ def line(title: str, sub: str = "", do: str = "", value=None, symbol: str = "", 
         {} if value is None else {"value": value}) | ({} if tick is None else {"tick": bool(tick)})
 
 
+def launch(do: str, title: str, sub: str = "", value=None, symbol: str = "", letter: str = "", tint: str = "", app: str = "", path: str = "",
+           badge: str = "", mark: str = "", left: float | None = None, soon: bool = False, tip: str = "", more=()) -> dict:
+    """Something that opens, as an icon with its name: beside it where the cell is wide, under it where it is small. The icon is an
+    app's (app), an image file (path), a symbol or a letter on the tint. badge: a small app icon on its corner; mark: a letter there. left:
+    how much of its time is left, as a line under it (None: it has no time). more: [[title, do, value], ...] for its right-click menu."""
+    return _block("launch", do=do, title=title or do, sub=sub, symbol=symbol, letter=letter, tint=tint, app=app, path=path, badge=badge,
+                  mark=mark, soon=soon, tip=tip, more=[list(one) for one in more]) | ({} if value is None else {"value": value}) | (
+                      {} if left is None else {"left": _part(left)})
+
+
 def listing(*lines, empty: str = "Nothing here yet") -> dict:
     """Lines under each other, as many as fit."""
     return {"t": "listing", "items": list(lines), "empty": _short(empty)}
@@ -145,10 +161,10 @@ def _part(value) -> float:
 
 # --- ready arrangements ---------------------------------------------------------------------------------------------------
 
-def message(words: str, title: str = "", do: str = "", symbol: str = "") -> dict:
+def message(words: str, title: str = "", do: str = "", symbol: str = "", value=None) -> dict:
     """A sentence, and one button if there is something to press: "Mint can't see your calendar." [Allow]"""
     return column(space(), icon(symbol, "grey") if symbol else None, text(words, "s", dim=True, lines=3, align="center"),
-                  row(space(), button(do, title), space()) if do else None, space(), gap=5)
+                  row(space(), button(do, title, value=value), space()) if do else None, space(), gap=5)
 
 
 def figure(value, label: str, symbol: str = "", tint: str = "") -> dict:
@@ -206,7 +222,7 @@ def installed(bundle: str) -> bool:
 # --- a widget ---------------------------------------------------------------------------------------------------------------
 
 class Option(NamedTuple):
-    """One thing the user can choose about a widget. kind: switch | choice | several | words | apps | buttons."""
+    """One thing the user can choose about a widget. kind: switch | choice | several | words | apps | buttons | links."""
     key: str
     kind: str
     title: str
@@ -245,6 +261,11 @@ def buttons(key: str, title: str, default=(), hint: str = "") -> Option:
     return Option(key, "buttons", title, list(default), (), hint)
 
 
+def links(key: str, title: str, default=(), hint: str = "") -> Option:
+    """Quick links (mint/widgets/links/spots.py), each made in a window of its own."""
+    return Option(key, "links", title, list(default), (), hint)
+
+
 class Widget:
     """What a widget has to say about itself. Give your class the words, `card()`, and what else it needs."""
 
@@ -278,6 +299,22 @@ class Widget:
         """The blocks for this state. Quick: no reading here. `state` is {} until the first reading is done."""
         raise NotImplementedError
 
+    def idle(self, chosen: dict, now) -> bool:
+        """Has it nothing to show at this moment (a datetime)? Then a widget it shares its place with has its turn. Quick, no reading."""
+        return False
+
+    def rests(self, chosen: dict) -> bool:
+        """Is it idle() at some hours, by itself?"""
+        return False
+
+    def holds(self, size: Size, chosen: dict) -> tuple[str, int]:
+        """(the option with a list, how many of them this size has room for): ("", 0) for a widget without one."""
+        return "", 0
+
+    def seen_at(self, state: dict, at) -> dict:
+        """What read() would say at another time of today, for a look at it in "Customize your notch". Most widgets don't know: the same."""
+        return state
+
     def view(self, w: float, h: float):
         """Only for a part of Mint that has a view of its own already, like the week: (NSView, update, drop), shown instead of the card
         while allowed() is true. The gallery still shows card(sample()). None: the blocks of card(), as every other widget."""
@@ -297,7 +334,10 @@ class Widget:
         out = self.defaults()
         saved = saved if isinstance(saved, dict) else {}
         for option in self.options:
-            if option.key in saved and _fits(option, saved[option.key]):
+            if option.kind == "links" and option.key in saved:                  # (one that is broken doesn't take the others along)
+                from mint.widgets.links import spots
+                out[option.key] = spots.clean_all(saved[option.key])
+            elif option.key in saved and _fits(option, saved[option.key]):
                 value = saved[option.key]
                 out[option.key] = next(v for v, _ in option.choices() if v == value) if option.kind == "choice" else value    # (9.0 is 9)
         return out
@@ -324,7 +364,8 @@ def _fits(option: Option, value) -> bool:
 # --- is it a card? ------------------------------------------------------------------------------------------------------------
 
 _WORDS = {"text": ("words",), "icon": ("symbol", "app"), "picture": ("path", "symbol", "do", "tip"),
-          "button": ("do", "title", "symbol", "tip", "app"), "tile": ("do", "symbol", "tip"), "slider": ("do", "symbol", "tip"), "bar": (), "ring": ("words", "symbol"),
+          "button": ("do", "title", "symbol", "tip", "app"),
+          "launch": ("do", "title", "sub", "symbol", "letter", "tip", "app", "path", "badge", "mark"), "tile": ("do", "symbol", "tip"), "slider": ("do", "symbol", "tip"), "bar": (), "ring": ("words", "symbol"),
           "line": ("title", "sub", "do", "symbol", "side", "app"), "listing": ("empty",), "row": (), "column": (), "grid": (),
           "space": ()}
 _NESTED = ("row", "column", "grid", "listing")
@@ -357,7 +398,13 @@ def check(card, _left: list | None = None, _deep: int = 0) -> dict:
         raise ValueError(f"{kind}: size is one of {', '.join(SIZES)}")
     if kind in ("slider", "bar", "ring") and not _number(card.get("value"), 0, 1):
         raise ValueError(f"{kind}: its value goes from 0 to 1")
-    if kind in ("button", "slider") and not card.get("do"):
+    if kind == "launch" and "left" in card and not _number(card["left"], 0, 1):
+        raise ValueError("launch: how much is left goes from 0 to 1")
+    more = card.get("more", [])
+    if more and not (kind == "launch" and isinstance(more, list) and all(
+            isinstance(one, list) and len(one) == 3 and all(isinstance(part, str) and len(part) <= MOST_WORDS for part in one) for one in more)):
+        raise ValueError(f"{kind}: “more” is a list of [title, do, value]")
+    if kind in ("button", "slider", "launch") and not card.get("do"):
         raise ValueError(f"{kind}: say what it does with “do”")
     if (kind == "button" or kind == "tile" and card.get("do")) and not (card.get("title") or card.get("tip")):
         raise ValueError(f"{kind}: without a title it needs a “tip”, or nobody can tell what it does")

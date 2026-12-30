@@ -37,7 +37,7 @@ def test_a_widget_draws_with_any_of_its_choices(ident):
     widget = widgets.get(ident)
     for option in widget.options:
         values = [v for v, _ in option.choices()] if option.kind == "choice" else [True, False] if option.kind == "switch" else \
-            [[], [v for v, _ in option.choices()]] if option.kind == "several" else [[]] if option.kind in ("apps", "buttons") else ["", "x"]
+            [[], [v for v, _ in option.choices()]] if option.kind == "several" else [[]] if option.kind in ("apps", "buttons", "links") else ["", "x"]
         for value in values:
             chosen = widget.chosen({option.key: value})
             assert chosen[option.key] == value

@@ -660,7 +660,7 @@ def _notch_board(words: str) -> bool:
     """Is it the window where the notch is arranged that is asked for: "customize my notch", "notch widgets"?"""
     said = set(_norm(words).split())
     return "notch" in said and bool(said & {"customize", "customise", "customization", "customisation", "widget", "widgets", "board",
-                                            "boards", "arrange", "studio", "playground", "layout", "bigger", "smaller", "size"})
+                                            "boards", "arrange", "studio", "playground", "layout", "bigger", "smaller", "size", "links"})
 
 
 def _notch_page(words: str) -> bool:

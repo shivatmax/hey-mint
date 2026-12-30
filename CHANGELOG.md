@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Quick links in your notch.** A new widget for Home and your boards: a meeting link, an app, a folder, a question for Mint, one click away.
+  - **Each at its own time.** The standup from 9 to 12 on weekdays, something else from 12, a link for one day or for the next hour. When
+    its time is over, the next one takes its place. Drag along the line of the day to see how it looks at another time.
+  - **In the right browser and the right account.** Pick Chrome, Brave or another browser, one of its accounts, or a private window. Mint opens the
+    page only once the browser really is in that account.
+  - **Apps can do something, too:** choose anything from an app's own menus, such as Notes ▸ File ▸ New Note.
+  - Real icons, or a symbol, emoji and colour of yours. Right-click one to copy it or hide it for today.
+- **Widgets as small as a button.** *Icon*, *Slim* and *Tiny* are new sizes for quick links, battery, clock, weather, apps, switches, your buttons,
+  the counter and the focus timer. Four Tiny ones fit where one small widget was.
+- **Widgets take turns.** Give a widget its own hours and let another one come in the same place: a link from 9 to 12, the weather the rest of the day.
+  The line of the day shows who is there when.
+
 ## 1.17.0 (2026-12-30)
 
 - **New: Mint Keyboard. Your typing sounds like a mechanical keyboard, in every app.** Choose one of 14 keyboards, from a deep thock to a sharp

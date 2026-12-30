@@ -9,7 +9,7 @@ from mint.widgets.timer import clock
 class Timer(kit.Widget):
     id, title, symbol, tint = "timer", "Focus timer", "timer", "orange"
     about = "Work for a while, then take a break. It tells you when."
-    sizes = ("2x1", "1x1")
+    sizes = ("2x1", "1x1", "0.5x1", "1x0.5", "0.5x0.5")
     every = 1.0
     options = (kit.choice("work", "Work for", ((15, "15 minutes"), (25, "25 minutes"), (45, "45 minutes"), (60, "An hour"),
                                                (90, "An hour and a half")), 25),
@@ -27,6 +27,9 @@ class Timer(kit.Widget):
         left = -(-state["left"] // 1)
         time = f"{int(left) // 60}:{int(left) % 60:02d}"
         tint = "green" if state["rest"] else "orange"
+        if size.small:
+            return kit.button("go_on", time, "pause.fill" if state["running"] else "cup.and.saucer.fill" if state["rest"] else "play.fill", tint=tint,
+                              soft=True, on=state["running"], tip="Pause" if state["running"] else "Start")
         ring = kit.ring(state["left"] / state["whole"], tint=tint, symbol="cup.and.saucer.fill" if state["rest"] else "timer")
         words = kit.column(kit.text(time, "l", bold=True), kit.text("Break" if state["rest"] else "Focus", "s", dim=True), gap=0)
         go = kit.button("go_on", symbol="pause.fill" if state["running"] else "play.fill", on=state["running"], tint=tint,

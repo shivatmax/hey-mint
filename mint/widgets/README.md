@@ -64,6 +64,12 @@ WIDGET = Coffee()
 `chosen` has the user's options (and `chosen["_id"]`, this widget's own id, never given to another one, for what you keep). `size` is in cells:
 `size.w`, `size.h`. `available()` says whether it makes sense on this Mac.
 
+Sizes go from `4x2` down to half a cell: `0.5x1` (an icon with its name), `1x0.5` (one line) and `0.5x0.5` (a small button). If you add those, begin
+`card()` with `if size.small:` and show the one thing that matters, best as one button. `sizes[0]` is the size it is added with.
+
+Widgets can take turns in one place, by hours the user sets; there is nothing to do for that. If yours has nothing to show at times, say so in
+`idle(chosen, now)`: then the next one has its turn. `rests(chosen)` says that it will be idle at some hours by itself.
+
 ## The blocks
 
 | Block | Shows |
@@ -74,6 +80,7 @@ WIDGET = Coffee()
 | `tile(symbol, tint, size, do, tip)` | A white symbol on a rounded square of a colour, as an app's icon. Sizes `m`, `l` |
 | `slider(do, value)`, `bar(value)`, `ring(value, words)` | A level from 0 to 1 |
 | `listing(line(title, sub, do, side, tick), ...)` | Lines under each other, as many as fit |
+| `launch(do, title, sub, symbol, app, path, left, more)` | Something that opens: an icon with its name, `left` of its time, and a right-click menu (`more`) |
 | `row(...)`, `column(...)`, `grid(...)`, `space()` | Arrange the others. `space()` takes the room that is left |
 | `message(words, title, do)`, `figure(value, label)` | Ready arrangements: a sentence with one button; a number and what it is |
 
@@ -81,14 +88,15 @@ WIDGET = Coffee()
 
 What doesn't fit is left out from the end, so put what matters first. Colours are names (`mint`, `blue`, `amber`...) or `#RRGGBB`.
 
-Two actions Mint does itself: `button("go", "Open", value="settings:clipboard")` (or `"tab:agents"`) goes somewhere, and
-`button("ask", "My day", value="What does my day look like?")` asks Mint.
+Three actions Mint does itself: `button("go", "Open", value="settings:clipboard")` (or `"tab:agents"`) goes somewhere, and
+`button("ask", "My day", value="What does my day look like?")` asks Mint. `customize` opens "Customize your notch" on this widget (the quick
+links give it the link whose box should open, or `new`).
 
 **Your week** (`week`) is the one widget with a view of its own: the notch's calendar, which Mint had already. A new widget uses the blocks.
 
 ## The options
 
-`switch`, `choice`, `several`, `words`, `apps` and `buttons` in `kit.py`. Mint makes the controls. A saved value that no longer
+`switch`, `choice`, `several`, `words`, `apps`, `buttons` and `links` in `kit.py`. Mint makes the controls. A saved value that no longer
 fits goes back to its default.
 
 ## Good to know

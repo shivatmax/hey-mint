@@ -17,7 +17,7 @@ CITIES = (("", "Here"), ("America/Los_Angeles", "Los Angeles"), ("America/Chicag
 class Clock(kit.Widget):
     id, title, symbol, tint = "clock", "Clock", "clock.fill", "blue"
     about = "The time and the date, here or in another city."
-    sizes = ("1x1", "2x1")
+    sizes = ("1x1", "2x1", "0.5x1", "1x0.5", "0.5x0.5")
     every = 5.0
     options = (kit.choice("city", "Which city", CITIES, ""),
                kit.switch("long", "24-hour clock", True))
@@ -34,7 +34,14 @@ class Clock(kit.Widget):
     def card(self, state, size, chosen):
         at = state.get("at")
         if at is None:
-            return kit.text("…", "xl", dim=True)
+            return kit.text("…", "m" if size.small else "xl", dim=True, align="center" if size.small else "")
+        if size.small:
+            short = f"{at:%H:%M}" if chosen["long"] else f"{at.hour % 12 or 12}:{at:%M}"
+            day = dict(CITIES)[chosen["city"]] if chosen["city"] else f"{at:%a} {at.day}" + (f" {at:%b}" if size.w >= 1 else "")
+            if size.h >= 1:
+                return kit.column(kit.text(short, "l", bold=True, align="center"), kit.text(day, "s", dim=True, align="center"), gap=0)
+            return kit.column(kit.text(short, bold=True, align="center")) if size.w < 1 else \
+                kit.row(kit.text(short, bold=True), kit.space(), kit.text(day, "s", dim=True))
         time = f"{at:%H:%M}" if chosen["long"] else f"{at.hour % 12 or 12}:{at:%M}" + (" am" if at.hour < 12 else " pm")
         if chosen["city"]:
             apart = state.get("apart", 0.0)

@@ -8,6 +8,9 @@ so a board always looks tidy and still works when the notch is made narrower. Ke
     [{"id": "b1", "name": "Work", "cols": 4, "rows": 2,
       "items": [{"id": "w1", "w": "calendar", "size": "2x1", "set": {"days": "2"}}]}]
 
+Widgets can take turns in one place: an item with "when" (hours.py) shows only then, and "more" holds the others, each with its own
+"id", "w", "set" and "when". The first one whose time it is, and that has something to show, is there (turn()).
+
 An empty setting means the first ready board (boards/everyday.json). Everything here takes a list and returns a new one;
 save() is the only thing that writes. Nothing here imports AppKit.
 """
@@ -17,18 +20,20 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import re
 import secrets
 from pathlib import Path
 
 from mint.core import prefs
+from mint.widgets import hours
 from mint.widgets.kit import Size
 
 log = logging.getLogger("mint.widgets.boards")
 
 PREF, NOW = "notch_boards", "notch_board"
 COLS, ROWS = (3, 4, 5), (1, 2, 3, 4)         # how wide and how tall a notch may be opened, in cells
-MOST_BOARDS, MOST_ITEMS, MOST_NAME = 8, 24, 24
+MOST_BOARDS, MOST_ITEMS, MOST_NAME, MOST_TURNS = 8, 24, 24, 5
 FOLDER = Path(__file__).parent / "ready"      # the ready boards
 FIRST = "everyday"
 _ID = re.compile(r"[a-z0-9]{1,12}")
@@ -48,18 +53,28 @@ def clean(board, number: int = 1) -> dict | None:
             size = str(Size.of(item.get("size", "")))
         except ValueError:
             size = "1x1"
-        ident = item.get("id")
-        if not isinstance(ident, str) or not _ID.fullmatch(ident) or ident in seen:
-            ident = _free("w", seen)
-        seen.add(ident)
-        chosen = item.get("set")
-        items.append({"id": ident, "w": item["w"], "size": size, "set": copy.deepcopy(chosen) if isinstance(chosen, dict) else {}})
+        first = _clean_turn(item, seen)
+        good = {"id": first.pop("id"), "w": first.pop("w"), "size": size, **first}
+        more = [one for one in (item["more"] if isinstance(item.get("more"), list) else [])
+                if isinstance(one, dict) and isinstance(one.get("w"), str) and 0 < len(one["w"]) <= 40]
+        more = [_clean_turn(one, seen) for one in more[:MOST_TURNS - 1]]
+        items.append({**good, "more": more} if more else good)
         if len(items) == MOST_ITEMS:
             break
     ident, name = board.get("id"), board.get("name")
     return {"id": ident if isinstance(ident, str) and _ID.fullmatch(ident) else f"b{number}",
             "name": " ".join(name.split())[:MOST_NAME] if isinstance(name, str) and name.strip() else f"Board {number}",
             "cols": _in(board.get("cols"), COLS, 4), "rows": _in(board.get("rows"), ROWS, 2), "items": items}
+
+
+def _clean_turn(one: dict, seen: set) -> dict:
+    """{"id", "w", "set"}, and "when" if it isn't always there."""
+    ident, chosen, when = one.get("id"), one.get("set"), hours.clean_when(one.get("when"))
+    if not isinstance(ident, str) or not _ID.fullmatch(ident) or ident in seen:
+        ident = _free("w", seen)
+    seen.add(ident)
+    out = {"id": ident, "w": one["w"], "set": copy.deepcopy(chosen) if isinstance(chosen, dict) else {}}
+    return out if when == hours.ALWAYS else {**out, "when": when}
 
 
 def _in(value, allowed: tuple, otherwise: int) -> int:
@@ -175,7 +190,7 @@ def add(board: dict, widget, at: int | None = None, size: str = "", chosen: dict
     """-> (the board with this widget on it, the new item's id); "" when the board is full."""
     if len(board["items"]) >= MOST_ITEMS:
         return board, ""
-    ident = _new("w", {i["id"] for i in board["items"]})
+    ident = _new("w", ids(board))
     items = list(board["items"])
     items.insert(len(items) if at is None else max(0, min(len(items), at)),
                  {"id": ident, "w": widget.id, "size": size or widget.sizes[0], "set": copy.deepcopy(chosen or {})})
@@ -197,38 +212,122 @@ def move(board: dict, ident: str, to: int) -> dict:
 
 
 def change(board: dict, ident: str, **new) -> dict:
-    """size="2x1", or set={...} (all of its options)."""
-    return {**board, "items": [{**i, **copy.deepcopy(new)} if i["id"] == ident else i for i in board["items"]]}
+    """size="2x1", or set={...} (all of its options), or when={...}. ident: a widget, also one of those that take turns."""
+    def one(i):
+        if i["id"] != ident:
+            return {**i, "more": [one(m) for m in i["more"]]} if any(m["id"] == ident for m in i.get("more", ())) else i
+        i = {**i, **copy.deepcopy(new)}
+        return {key: value for key, value in i.items() if key != "when" or value != hours.ALWAYS}
+    return {**board, "items": [one(i) for i in board["items"]]}
 
 
 def resize(board: dict, cols: int, rows: int) -> dict:
     return {**board, "cols": _in(cols, COLS, 4), "rows": _in(rows, ROWS, 2)}
 
 
+# --- widgets that take turns in one place ---------------------------------------------------------------------------------------------
+
+def ids(board: dict) -> set:
+    return {one["id"] for item in board["items"] for one in turns(item)}
+
+
+def turns(item: dict) -> list[dict]:
+    """[{"id", "w", "set", "when"}]: every widget in this place, the first one first."""
+    return [{"id": one["id"], "w": one["w"], "set": one["set"], "when": one.get("when") or hours.ALWAYS} for one in (item, *item.get("more", ()))]
+
+
+def place_of(board: dict, ident: str) -> dict | None:
+    """The item this widget is in (its own, or the one it takes turns in)."""
+    return next((item for item in board["items"] if any(one["id"] == ident for one in turns(item))), None)
+
+
+def turn(item: dict, now, idle=lambda one: False) -> dict | None:
+    """The one that shows at this moment; None: nobody's time, so the place is empty. idle(one): it has nothing to show, so the next
+    one whose time it is comes instead."""
+    on = [one for one in turns(item) if hours.window(one, now) is not None]
+    return next((one for one in on if len(on) == 1 or not idle(one)), on[0] if on else None)
+
+
+def takes_turns(item: dict) -> bool:
+    return bool(item.get("more") or item.get("when"))
+
+
+def _with_turns(board: dict, item: dict, all_of_them: list[dict]) -> dict:
+    """The board with these in the item's place (none: without it)."""
+    if not all_of_them:
+        return remove(board, item["id"])
+    bare = [{key: value for key, value in one.items() if key != "when" or value != hours.ALWAYS} for one in all_of_them]
+    new = {"id": bare[0]["id"], "w": bare[0]["w"], "size": item["size"], **{k: v for k, v in bare[0].items() if k not in ("id", "w")}}
+    if bare[1:]:
+        new["more"] = bare[1:]
+    return {**board, "items": [new if i["id"] == item["id"] else i for i in board["items"]]}
+
+
+def with_turns(board: dict, ident: str, all_of_them: list[dict]) -> dict:
+    """The board where these take turns in the place of `ident`, in this order."""
+    item = place_of(board, ident)
+    return board if item is None else _with_turns(board, item, all_of_them)
+
+
+def one_of(board: dict, ident: str) -> dict | None:
+    """The widget with this id, also one that takes turns."""
+    return next((one for item in board["items"] for one in turns(item) if one["id"] == ident), None)
+
+
+def add_turn(board: dict, ident: str, widget, at: int | None = None, when: dict | None = None) -> tuple[dict, str]:
+    """-> (the board where this widget also has its turn in the place of `ident`, its id); "" when there are enough there. at: before
+    which of them (None: after all)."""
+    item = place_of(board, ident)
+    if item is None or len(turns(item)) >= MOST_TURNS:
+        return board, ""
+    new = {"id": _new("w", ids(board)), "w": widget.id, "set": {}, "when": when or hours.ALWAYS}
+    every = turns(item)
+    every.insert(len(every) if at is None else at, new)
+    return _with_turns(board, item, every), new["id"]
+
+
+def without_turn(board: dict, ident: str) -> dict:
+    """One less in its place; the last one takes the place with it."""
+    item = place_of(board, ident)
+    return board if item is None else _with_turns(board, item, [one for one in turns(item) if one["id"] != ident])
+
+
+def turn_up(board: dict, ident: str) -> dict:
+    """It is asked before the one that was before it."""
+    item = place_of(board, ident)
+    every = turns(item) if item is not None else []
+    n = next((n for n, one in enumerate(every) if one["id"] == ident), 0)
+    if not n:
+        return board
+    every[n - 1], every[n] = every[n], every[n - 1]
+    return _with_turns(board, item, every)
+
+
 # --- where each widget goes ---------------------------------------------------------------------------------------------------------
 
-def pack(items: list[dict], cols: int, taken=()) -> list[tuple[dict, int, int, int, int]]:
+def pack(items: list[dict], cols: int, taken=()) -> list[tuple[dict, float, float, float, float]]:
     """[(item, column, row, w, h)]: each in the first free place that is big enough, in their order. One wider than the board
-    is made as wide as the board. taken: cells that are somebody else's (Mint's, on Home)."""
-    taken = set(taken)
+    is made as wide as the board. Small ones share a cell, which is filled before the next one; what is as wide (or tall) as a cell
+    begins where one begins, so a board stays tidy. taken: cells that are somebody else's (Mint's, on Home)."""
+    taken = {(2 * c + i, 2 * r + j) for c, r in taken for i in (0, 1) for j in (0, 1)}      # (counted in halves of a cell)
     out = []
     for item in items:
         size = Size.of(item["size"])
-        w, h = min(size.w, cols), size.h
-        r = 0
-        while True:
-            c = next((c for c in range(cols - w + 1)
-                      if not any((c + i, r + j) in taken for i in range(w) for j in range(h))), None)
-            if c is not None:
-                break
-            r += 1
+        w, h = int(2 * min(size.w, cols)), int(2 * size.h)
+        parts = [(i, j) for j in range(2 if h == 1 else 1) for i in range(2 if w == 1 else 1)]
+        row, spot = 0, None
+        while spot is None:
+            spot = next(((c + i, row + j) for c in range(0, 2 * cols - w + 1, 2) for i, j in parts
+                         if not any((c + i + x, row + j + y) in taken for x in range(w) for y in range(h))), None)
+            row += 2
+        c, r = spot
         taken.update((c + i, r + j) for i in range(w) for j in range(h))
-        out.append((item, c, r, w, h))
+        out.append((item, *(n // 2 if n % 2 == 0 else n / 2 for n in (c, r, w, h))))
     return out
 
 
 def rows_used(items: list[dict], cols: int, taken=()) -> int:
-    return max([r + h for _, _, r, _, h in pack(items, cols, taken)] or [0])
+    return math.ceil(max([r + h for _, _, r, _, h in pack(items, cols, taken)] or [0]))
 
 
 def place_at(items: list[dict], cols: int, column: float, row: float, skip: str = "", taken=()) -> int:
@@ -236,7 +335,11 @@ def place_at(items: list[dict], cols: int, column: float, row: float, skip: str 
     after that point in reading order."""
     others = [i for i in items if i["id"] != skip]
     for n, (_, c, r, w, h) in enumerate(pack(others, cols, taken)):
-        if row < r or (row < r + h and column < c + w / 2):
+        if h >= 1 and w >= 1:
+            if row < r or (row < r + h and column < c + w / 2):
+                return n
+        elif row < r // 1 or row < r // 1 + 1 and (column < c // 1 or column < c // 1 + 1 and (      # (small ones: by the cell they share)
+                row < r or row < r + h and column < c + w / 2)):
             return n
     return len(others)
 
@@ -245,9 +348,19 @@ def place_at(items: list[dict], cols: int, column: float, row: float, skip: str 
 
 def shared(board: dict) -> str:
     """A board as text to give to someone: without what is personal in it (words, links and own buttons stay here)."""
-    items = [{"w": item["w"], "size": item["size"], "set": _harmless(item)} for item in board["items"]]
+    items = [_without_own(item, False) for item in board["items"]]
     return json.dumps({"mint_board": 1, "name": board["name"], "cols": board["cols"], "rows": board["rows"], "items": items},
                       ensure_ascii=False, indent=1)
+
+
+def _without_own(item: dict, named: bool = True) -> dict:
+    """An item, and those that take turns with it, with harmless options only and the hours of every week. named: with their ids.
+    What was there for one day, or for a while, was the giver's: it stays only where nothing else would be left."""
+    every = turns(item)
+    lasting = [one for one in every if one["when"]["kind"] in ("always", "hours")] or [{**every[0], "when": hours.ALWAYS}]
+    out = [{**({"id": one["id"]} if named else {}), "w": one["w"], "set": _harmless(one),
+            **({"when": one["when"]} if one["when"] != hours.ALWAYS else {})} for one in lasting]
+    return {**out[0], "size": item["size"], **({"more": out[1:]} if out[1:] else {})}
 
 
 def _harmless(item: dict) -> dict:
@@ -268,4 +381,4 @@ def read_shared(words: str) -> dict | None:
         board = clean(data)
     except (ValueError, RecursionError):                    # (lists inside lists, hundreds deep: nobody's board)
         return None
-    return {**board, "items": [{**item, "set": _harmless(item)} for item in board["items"]]}
+    return {**board, "items": [_without_own(item) for item in board["items"]]}

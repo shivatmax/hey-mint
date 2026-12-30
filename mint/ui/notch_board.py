@@ -9,12 +9,15 @@
 The names under it change boards; so does a swipe sideways. A board longer than the notch is tall scrolls. The pencil opens
 "Customize your notch" (notch_studio.py), which draws its preview with the same Board and Live as here.
 
+Widgets can take turns in one place (boards.turns): the board shows the one whose time it is, and looks again every few seconds.
+
 The API the notch uses, as for its other tabs: view(width) -> (NSView, update), width() and height() for what shows now,
 available(), and the hooks below. A widget is read only while it is visible, on a thread of its own.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import threading
 import time
@@ -38,9 +41,10 @@ HOME_CELL = 176.0                  # on Home: two of them are as wide as Mint's 
 TOP, FOOT, SIDE = 4.0, 30.0, 12.0
 OWN_Y = 6.0                        # above and below a widget's own view on its card
 SWIPE = 45.0                       # points sideways that change the board
+TURNS = 10.0                       # s between looks at whose turn it is
 SLOW = 20.0                        # s a reading may take before the widget says that it doesn't answer
 
-on_customize = None                # set by the notch: opens the studio; on_customize(item id or "", board id)
+on_customize = None                # set by the notch: opens the studio; on_customize(a widget's id or "", board id)
 on_go = None                       # on_go("tab:agents"): another tab of the notch, or "settings:clipboard"
 on_ask = None                      # on_ask(words): said to Mint, as if typed
 _pane = None
@@ -102,7 +106,8 @@ class Item:
 
     def __init__(self, item: dict, w: float, h: float, board: str = "") -> None:
         self.board = board
-        self.id, self.size = item["id"], kit.Size.of(item["size"])
+        self.id, self.size = item["id"], kit.Size.of(item["size"])              # (the place's id, and the widget's own: boards.turns)
+        self.turn = item.get("turn", item["id"])
         self.widget = widgets.get(item["w"])
         self.saved = item["set"]
         self.view = MintCardView.make(w, h, self.widget.title if self.widget else "")
@@ -112,9 +117,10 @@ class Item:
         self.changed_at = -1e9                      # when a press last ended: a reading that began before must not undo it
         self.jobs: list = []                        # [(do, value)] waiting for the worker
         self.working = False
+        self.at = None                              # a time to show it at, instead of now (while the line of the day is dragged)
         self.preview = False                        # in the gallery: made-up values, nothing is read or done
         self.gone = False
-        self.after = None                           # called on the main thread when something was read
+        self.after = None                           # called on the main thread when something was pressed and done
         self.lock = threading.Lock()
         self.own: tuple | None = None               # (size, update, drop) of the widget's own view, while it shows one (kit.Widget.view)
 
@@ -128,7 +134,7 @@ class Item:
 
     @property
     def chosen(self) -> dict:
-        return {**self.widget.chosen(self.saved), "_id": f"{self.board}-{self.id}"}
+        return {**self.widget.chosen(self.saved), "_id": f"{self.board}-{self.turn}"}
 
     def _no_own(self) -> None:
         own, self.own = self.own, None
@@ -169,7 +175,8 @@ class Item:
             card = kit.message("This widget isn’t installed any more.")
         else:
             try:
-                card = kit.check(self.widget.card(self.state, self.size, self.chosen))
+                state = self.state if self.at is None else self.widget.seen_at(self.state, self.at)
+                card = kit.check(self.widget.card(state, self.size, self.chosen))
             except Exception:
                 log.warning("the widget %s can't be drawn", self.widget.id, exc_info=True)
                 card = kit.message("This widget has a problem.")
@@ -222,7 +229,10 @@ class Item:
             if value:
                 on_go and on_go(str(value))
             else:
-                on_customize and on_customize(self.id, self.board)
+                on_customize and on_customize(self.turn, self.board)
+            return
+        if do == "customize":                       # one of the things in it, like one of the quick links
+            on_customize and on_customize(f"{self.turn}/{value}", self.board)
             return
         if do == "ask":
             on_ask and on_ask(str(value))
@@ -265,6 +275,8 @@ class Item:
             self.draw()
         if problem:
             self.view.say(str(problem))
+        elif self.after is not None:
+            self.after()
 
 
 class Live:
@@ -273,15 +285,16 @@ class Live:
     def __init__(self, seen) -> None:
         self.seen, self.items = seen, []
         self.turn, self.next_at = 0, None           # the timer that counts, and when it fires (None: there is none)
+        self.before = lambda: 0.0                   # called first, each time: -> how soon it wants to be called again (0: no matter)
 
     def update(self) -> None:
-        now = time.monotonic()
+        soon, now = self.before(), time.monotonic()
         for item in self.items:
             if item.due(now):
                 item.read()
             elif item.reading and not item.state and now - item.read_at > SLOW:
                 item.no_answer()                    # (when it does answer, that shows)
-        paces = [item.widget.every for item in self.items if item.widget is not None and item.widget.every]
+        paces = [item.widget.every for item in self.items if item.widget is not None and item.widget.every] + ([soon] if soon else [])
         if not paces:
             return
         pace = max(1.0, min(paces))
@@ -303,6 +316,22 @@ class Live:
                 item.read_at = min(item.read_at, time.monotonic() - (item.widget.every if item.widget else 0) - 0.001) \
                     if item.widget is not None and item.widget.every else -1e9
         self.update()
+
+
+def idle(one: dict, now: dt.datetime) -> bool:
+    """Has this widget (one of boards.turns) nothing to show at this moment?"""
+    widget = widgets.get(one["w"])
+    try:
+        return widget is not None and bool(widget.idle(widget.chosen(one["set"]), now))
+    except Exception:
+        log.warning("the widget %s can't say if it is idle", one["w"], exc_info=True)
+        return False
+
+
+def whose_turn(item: dict, now: dt.datetime | None = None) -> dict | None:
+    """The widget that shows in this place, now or at another moment. None: nobody's time."""
+    now = now or dt.datetime.now()
+    return boards.turn(item, now, lambda one: idle(one, now))
 
 
 class MintBoardFlat(AppKit.NSView):
@@ -363,11 +392,34 @@ class Board:
         self.board = None
         self.empty = None
         self.live = Live(seen or (lambda: False))
+        self.live.before = self.look_again
+        self.choose = whose_turn                    # choose(item) -> the one of boards.turns(item) that shows, or None
+        self.chosen: dict = {}                      # {a place's id: the id of the one that shows there, or ""}
+
+    def look_again(self) -> float:
+        """Is it another one's turn now? -> s until it has to be asked again (0: nobody takes turns here)."""
+        if self.board is None or not any(map(boards.takes_turns, self.board["items"])):
+            return 0.0
+        held = any(one.view.down >= 0 for one in self.items.values())           # (nothing changes under the finger)
+        if not held and self._turns() != self.chosen:
+            self.show(self.board)
+        return TURNS
+
+    def look_now(self) -> None:
+        """The same, and who comes is read at once."""
+        before = self.chosen
+        self.look_again()
+        if self.chosen != before and self.live.seen():
+            self.live.update()
+
+    def _turns(self) -> dict:
+        return {item["id"]: (self.choose(item) or {"id": ""})["id"] for item in self.board["items"]}
 
     def show(self, board: dict, moving: bool = False) -> None:
         """Lay it out. moving: the views glide to their new places."""
         same = self.board is not None and self.board["id"] == board["id"]
         self.board = board
+        self.chosen, known = self._turns(), {one.turn: one for one in self.items.values()} if same else {}
         cell = cell_of(board)
         w, h = board_width(board["cols"], cell), board_height(board["rows"])
         self.view.setFrameSize_(AppKit.NSMakeSize(w, h))
@@ -378,20 +430,28 @@ class Board:
         keep, now = {}, {}
         for item, c, r, iw, ih in packed:
             fw, fh = board_width(iw, cell), board_height(ih)
-            old = self.items.get(item["id"]) if same else None
-            size = kit.Size(iw, ih)
+            now[item["id"]] = (c, r, iw, ih)
+            its = next((one for one in boards.turns(item) if one["id"] == self.chosen[item["id"]]), None)
+            if its is None:                                 # (nobody's time: the place stays free)
+                continue
+            old, size = known.get(its["id"]), kit.Size(iw, ih)
+            item = {"id": item["id"], "turn": its["id"], "w": its["w"], "set": its["set"]}
             if old is not None and (old.widget.id if old.widget else None) == item["w"] and old.widget is not None:
                 one = old
+                one.id = item["id"]
                 if one.saved != item["set"] or one.size != size:
                     one.saved, one.size, one.read_at = item["set"], size, -1e9
                     one.view.setFrameSize_(AppKit.NSMakeSize(fw, fh))
                     one.draw()
             else:
                 one = Item({**item, "size": str(size)}, fw, fh, board["id"])
-                kept = _states.get((board["id"], item["id"], item["w"]))
-                one.state = kept or {}
+                kept = _states.get((board["id"], item["turn"], item["w"]))
+                one.state, one.after = kept or {}, self.look_now
                 one.draw()
                 self.sheet.addSubview_(one.view)
+                if same and self.live.seen() and not kinetics.reduce_motion():
+                    one.view.setAlphaValue_(0.0)            # (it comes in the place of another one)
+                    one.view.animator().setAlphaValue_(1.0)
                 old = None
             spot = AppKit.NSMakePoint(c * (cell + GAP), r * (CELL_H + GAP))
             if old is not None and moving and not kinetics.reduce_motion():
@@ -399,9 +459,9 @@ class Board:
             else:
                 one.view.setFrameOrigin_(spot)
             keep[item["id"]] = one
-            now[item["id"]] = (c, r, iw, ih)
-        for ident, one in self.items.items():
-            if keep.get(ident) is not one:
+        for one in self.items.values():
+            if keep.get(one.id) is not one:
+                self._keep_state(one)
                 one.drop()
         self.items, self.cells = keep, now
         self.live.items = list(keep.values())
@@ -431,15 +491,20 @@ class Board:
         if self.empty is not None:
             self.empty.act = None
         self.items, self.live.items, self.live.seen = {}, [], lambda: False
+        self.board, self.live.before, self.choose = None, lambda: 0.0, whose_turn
         self.view.swiped = None
         self.view.setDocumentView_(None)
 
     def keep_states(self) -> None:
         """What each widget last knew, for the next time this board shows: it opens with something on it."""
         if self.board is not None:
-            for ident, one in self.items.items():
-                if one.state and one.widget is not None:
-                    _states[self.board["id"], ident, one.widget.id] = one.state
+            for one in self.items.values():
+                self._keep_state(one)
+
+    @staticmethod
+    def _keep_state(one: Item) -> None:
+        if one.state and one.widget is not None:
+            _states[one.board, one.turn, one.widget.id] = one.state
         while len(_states) > 60:
             _states.pop(next(iter(_states)))
 

@@ -193,6 +193,7 @@ DEFAULTS: dict = {
     "notch_drag_files": True,       # notch mode: a file dragged to the notch is offered actions next to the shelf (mint/drops)
     "notch_drops_off": [],          # the drops (mint/drops) that were switched off
     "notch_counts": {},             # what the counter widgets counted today
+    "notch_links_hidden": {},       # quick links hidden for today (mint/widgets/links): {id: until when}
     # The Mint apps that were added (tools/mint_apps.py): {id: {"on", "version", "auto", "set": {option: value}}}.
     "mint_apps_pinned": [],             # page keys ("speech", "app:peek"): rows of their own in the Settings sidebar
     "mint_apps_auto_update": True,      # new versions of them go in by themselves ("auto": False = not this one)

@@ -179,11 +179,12 @@ def _controls(view, kind):
 def test_an_option_changes_the_widget_at_once(studio):
     studio.change_board({**studio.now, "items": [{"id": "w1", "w": "clock", "size": "2x1", "set": {}}]})
     studio.select("w1")
-    popup = _controls(studio.side, AppKit.NSPopUpButton)[0]
+    popup = next(p for p in _controls(studio.side, AppKit.NSPopUpButton) if str(p.accessibilityLabel()) == "Which city")
     popup.selectItemAtIndex_([str(t) for t in popup.itemTitles()].index("Tokyo"))
     popup.target().fire_(popup)
     assert studio.now["items"][0]["set"] == {"city": "Asia/Tokyo"} and studio.board.items["w1"].chosen["city"] == "Asia/Tokyo"
-    assert _controls(studio.side, AppKit.NSPopUpButton)[0].titleOfSelectedItem() == "Tokyo"
+    popup = next(p for p in _controls(studio.side, AppKit.NSPopUpButton) if str(p.accessibilityLabel()) == "Which city")
+    assert popup.titleOfSelectedItem() == "Tokyo"
 
 
 def test_own_buttons_are_edited(studio):

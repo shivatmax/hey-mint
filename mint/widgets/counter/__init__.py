@@ -16,7 +16,7 @@ def _today() -> str:
 class Counter(kit.Widget):
     id, title, symbol, tint = "counter", "Counter", "drop.fill", "teal"
     about = "Glasses of water, breaks, pages: starts at 0 every day."
-    sizes = ("1x1", "2x1")
+    sizes = ("1x1", "2x1", "0.5x1", "1x0.5", "0.5x0.5")
     options = (kit.words("what", "What do you count?", "Water"),
                kit.choice("goal", "Goal for a day", ((0, "None"), *((n, str(n)) for n in (2, 3, 4, 5, 6, 8, 10, 12, 20))), 8),
                kit.choice("picture", "Picture", (("drop.fill", "Drop"), ("cup.and.saucer.fill", "Cup"), ("figure.walk", "Walk"),
@@ -33,6 +33,9 @@ class Counter(kit.Widget):
 
     def card(self, state, size, chosen):
         count, goal = state.get("count", 0), chosen["goal"]
+        if size.small:                                  # (one button: a click is one more)
+            said, full = f"{count}" + (f" of {goal}" if goal and size.w >= 1 else f"/{goal}" if goal else ""), bool(goal) and count >= goal
+            return kit.button("add", said, chosen["picture"], value=1, tint="teal", on=full, soft=not full, tip=f"{chosen['what'] or 'Count'}: one more")
         words = kit.column(kit.text(f"{count}" + (f" of {goal}" if goal else ""), "l", bold=True),
                            kit.text(chosen["what"] or "Count", "s", dim=True), gap=0)
         more = kit.button("add", symbol="plus", tip="One more", value=1, tint="teal", on=bool(goal) and count >= goal)
