@@ -2,8 +2,8 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Bridge to the Desktop Voice (jev-use) app.
 
-The app takes a plain-English goal on a distributed notification and drives the
-screen through the accessibility tree, choosing each action with Jev. It does not
+The app takes a plain-English goal (a file in an owner-only folder, _post_command) and
+drives the screen through the accessibility tree, choosing each action with Jev. It does not
 report results back over IPC, so this module streams the app's unified log and
 reconstructs the outcome from its own status lines.
 """
@@ -13,8 +13,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
+from pathlib import Path
 
 from mint.core import config
 
@@ -99,6 +101,7 @@ class DesktopBridge:
     async def _run(self, goal: str) -> str:
         # Start the engine on first use only; it runs headless, with no UI of its own.
         await _start_engine()
+        box = await _takes_files()
         # Start streaming before issuing the command so nothing is missed.
         stream = await asyncio.create_subprocess_exec(
             "/usr/bin/log", "stream",
@@ -112,7 +115,8 @@ class DesktopBridge:
             # lines of a fast command are lost.
             await asyncio.sleep(0.45)
             for attempt in range(12):
-                _post_command(goal)
+                box = box or bool(attempt) and await _takes_files(wait=0)      # (it may only now be up)
+                _post_command(goal, box)
                 outcome = await self._collect(stream, goal)
                 if outcome is not _RETRY:
                     return outcome
@@ -234,7 +238,6 @@ async def _start_engine() -> None:
         return
     if (_engine is not None and _engine.poll() is None) or _running(config.ENGINE_NAME):
         return
-    import os
     import subprocess
     if _running("JevDesktop"):
         # The separate Desktop Voice app listens for the same goals; the bundled engine replaces it.
@@ -262,17 +265,59 @@ def stop_engine() -> None:
     _engine = None
 
 
-def _post_command(goal: str) -> None:
-    """Hand a goal to Desktop Voice.
+def _goal_box() -> Path:
+    from mint.core import say_box
+    return say_box.folder().with_name(f"hey-mint-goals-{os.getuid()}")          # launcher/engine GoalBox.swift
 
-    The same distributed notification jev-use's scripts/say.sh posts, sent
-    directly: no subprocess per action, and no dependency on the jev-use
-    checkout, which may sit in a privacy-protected folder such as Downloads.
-    """
-    from Foundation import NSDistributedNotificationCenter
 
-    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(
-        config.JEV_COMMAND_NOTIFICATION, goal, None, True)
+def _engine_pids() -> set[int]:
+    import subprocess
+    out = subprocess.run(["pgrep", "-x", config.ENGINE_NAME], capture_output=True, text=True).stdout
+    return {int(pid) for pid in out.split() if pid.isdigit()} | ({_engine.pid} if _engine is not None else set())
+
+
+_older: set[int] = set()       # engines that were asked and don't take files
+ENGINE_UP = 15.0               # s for an engine that takes files to say so, while it starts
+
+
+def _made_for_files(engine) -> bool:
+    """Is this engine one that takes files? Its program then has the notification's name in it."""
+    try:
+        return config.JEV_GOAL_NOTIFICATION.encode() + b"\0" in engine.read_bytes()
+    except OSError:
+        return False
+
+
+async def _takes_files(wait: float = 2.0) -> bool:
+    """Does the running engine read its goals from the folder? It leaves a file with its process id there once it is up. One
+    from before that (an older Mint.app under newer code, the separate Desktop Voice app) only hears the notification."""
+    found = config.engine()
+    if found is None or found[0] == "app":
+        return False
+    began = time.monotonic()
+    until, made = began + wait, None
+    while True:
+        pids = await asyncio.to_thread(_engine_pids)
+        if any((_goal_box() / f"engine-{pid}").exists() for pid in pids):
+            return True
+        if made is None and wait and pids - _older:             # (still starting: a goal sent the old way would be lost)
+            made = await asyncio.to_thread(_made_for_files, found[1])
+            until = max(until, began + ENGINE_UP) if made else until
+        if (pids and pids <= _older) or time.monotonic() >= until:
+            _older.update(pids)
+            return False
+        await asyncio.sleep(0.1)
+
+
+def _post_command(goal: str, box: bool = False) -> None:
+    """Hand a goal to the engine: a file in a folder only this user can open, and a notification that says "look". (A goal in
+    the notification itself could come from any program on the Mac, and the engine works with Mint's permissions.)
+    `box` False: an engine that can't do that yet, see _takes_files."""
+    from mint.core import say_box
+    if not box:
+        say_box.notify(config.JEV_COMMAND_NOTIFICATION, goal)
+    elif say_box.leave(_goal_box(), goal):
+        say_box.notify(config.JEV_GOAL_NOTIFICATION, None)
 
 
 def cancel_running() -> None:

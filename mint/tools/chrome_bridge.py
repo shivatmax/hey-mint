@@ -21,9 +21,11 @@ Run by Mint: `python -m mint.chrome_bridge` (detached, survives Mint restarts).
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 import os
+import re
 import secrets
 import socket
 import sys
@@ -50,26 +52,105 @@ def peer_pid(conn: socket.socket) -> int | None:
 
 
 def is_mint(pid: int | None) -> bool:
-    """Only Mint itself: the same Python that started this bridge, running Mint (`-m mint ...`)."""
+    """Only Mint itself: the same Python that started this bridge, running Mint (`-m mint ...`) in the folder this Mint's code is
+    in, with nothing in its environment that loads other code. In the installed app also a child of the app: a process may
+    rewrite its own arguments and folder, but not who started it."""
     if not pid:
         return False
-    import subprocess
     try:
-        args = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True,
-                              timeout=3).stdout.strip()
-    except Exception:
+        program, args, loads = _program(pid), *_arguments(pid)
+        if loads or not mint_command([program, *args[1:]], sys.base_prefix):
+            return False
+        from mint.core import config
+        if os.path.realpath(_folder(pid)) != os.path.realpath(config.PROJECT_ROOT):
+            return False
+        if not _installed():
+            return True
+        starter = os.path.realpath(_program(_parent(pid)))
+        return any(starter == os.path.realpath(app / "Contents" / "MacOS" / "Mint") for app in config.app_bundles())
+    except (OSError, ValueError):
+        log.debug("couldn't read process %s", pid, exc_info=True)
         return False
-    return mint_command(args, sys.base_prefix)
 
 
-def mint_command(args: str, python_home: str) -> bool:
+def _installed() -> bool:
+    """This is the downloaded app's own copy of the code (Packaged.swift root), which only the app starts."""
+    from mint.core import config
+    return os.path.realpath(config.PROJECT_ROOT) == os.path.realpath(Path.home() / "Library" / "Application Support" / "Hey Mint")
+
+
+def _info(pid: int, flavor: int, size: int) -> bytes:
+    libc = ctypes.CDLL(None, use_errno=True)
+    info = ctypes.create_string_buffer(size)
+    if libc.proc_pidinfo(ctypes.c_int(pid), ctypes.c_int(flavor), ctypes.c_uint64(0), info, ctypes.c_int(size)) < size:
+        raise OSError(ctypes.get_errno(), "proc_pidinfo")
+    return info.raw
+
+
+def _parent(pid: int) -> int:
+    return int.from_bytes(_info(pid, 3, 136)[16:20], sys.byteorder)              # PROC_PIDTBSDINFO, pbi_ppid
+
+
+def _folder(pid: int) -> str:
+    """The working folder of `pid`: `-m mint` takes the code from there."""
+    return os.fsdecode(_info(pid, 9, 2352)[152:1176].split(b"\0", 1)[0])          # PROC_PIDVNODEPATHINFO, pvi_cdir's path
+
+
+def _program(pid: int) -> str:
+    """The file `pid` runs, from the kernel (its first argument is whatever its starter wrote there)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    path = ctypes.create_string_buffer(4096)
+    if libc.proc_pidpath(ctypes.c_int(pid), path, ctypes.c_uint32(len(path))) <= 0:
+        raise OSError(ctypes.get_errno(), "proc_pidpath")
+    return os.fsdecode(path.value)
+
+
+# These only change how Python prints and caches; every other PYTHON… can load code (PYTHONPATH, PYTHONHOME, PYTHONSTARTUP...).
+_HARMLESS = {b"PYTHONUNBUFFERED", b"PYTHONUTF8", b"PYTHONIOENCODING", b"PYTHONDONTWRITEBYTECODE", b"PYTHONFAULTHANDLER", b"PYTHONHASHSEED",
+             b"PYTHONNOUSERSITE", b"PYTHONSAFEPATH"}
+
+
+def _arguments(pid: int) -> tuple[list[str], bool]:
+    """(the arguments of `pid` one by one, does its environment load other code) (sysctl KERN_PROCARGS2). `ps` joins them with spaces, and then a space inside one
+    ("Application Support", or a whole program after -c) looks like the next."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    mib = (ctypes.c_int * 3)(1, 49, pid)                                        # CTL_KERN, KERN_PROCARGS2
+    size = ctypes.c_size_t(1 << 20)
+    raw = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, raw, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+        raise OSError(ctypes.get_errno(), "sysctl")
+    data = raw.raw[:size.value]
+    count = int.from_bytes(data[:4], sys.byteorder)
+    rest = data[4:].split(b"\0", 1)[1].lstrip(b"\0")                             # (after the program's path)
+    parts = rest.split(b"\0")
+    given = dict(part.split(b"=", 1) for part in parts[count:] if b"=" in part)
+    # (macOS's framework Python names the venv it was started from in this one; another venv brings its own packages)
+    launcher = os.fsdecode(given.pop(b"__PYVENV_LAUNCHER__", parts[0] if parts else b""))
+    home = os.path.dirname(os.path.dirname(launcher))
+    loads = any(name.startswith((b"PYTHON", b"DYLD_")) for name in given.keys() - _HARMLESS) or (
+        os.path.isfile(os.path.join(home, "pyvenv.cfg")) and os.path.realpath(home) != os.path.realpath(sys.prefix))
+    return [os.fsdecode(part) for part in parts[:count]], loads
+
+
+_PLAIN_OPTIONS = re.compile(r"-[bBdEIOPqRsSuv]+")
+
+
+def mint_command(args: str | list[str], python_home: str) -> bool:
     """`args` runs Mint (`-m mint...`) on the same Python installation as this bridge (macOS's framework Python
-    runs as its Python.app inside that installation, not as the venv's `python`)."""
-    parts = args.split()
+    runs as its Python.app inside that installation, not as the venv's `python`). Only `-m` as Python's own option counts:
+    after `-c` or a script, "-m mint" is just text handed to that program."""
+    parts = args.split() if isinstance(args, str) else list(args)
     if len(parts) < 3 or not os.path.realpath(parts[0]).startswith(os.path.realpath(python_home) + os.sep):
         return False
-    at = parts.index("-m") if "-m" in parts else -1
-    return at >= 0 and at + 1 < len(parts) and parts[at + 1].split(".")[0] == "mint"
+    at = 1
+    while at < len(parts) and parts[at] != "-m":
+        if parts[at] in ("-X", "-W"):
+            at += 2
+        elif _PLAIN_OPTIONS.fullmatch(parts[at]):
+            at += 1
+        else:
+            return False
+    return at + 1 < len(parts) and parts[at + 1].split(".")[0] == "mint"
 
 
 class Bridge:

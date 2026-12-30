@@ -56,7 +56,6 @@ final class Controller: NSObject, NSApplicationDelegate {
     var launching = false
     var opensUp = false               // Mint says its local.mint.open observers exist (mint/app/main.py); until then asks are queued
     var quitting = false
-    var pendingSay: [String] = []
     var prefsStamp: Date?
     var prefsWatcher: FileWatcher?    // settings.json, by kernel events (no polling)
     var listenerFailures = 0
@@ -78,18 +77,16 @@ final class Controller: NSObject, NSApplicationDelegate {
         watchdog.onQuit = { [weak self] in self?.quitAll("the watchdog's menu") }
         watchdog.onHung = { [weak self] _ in self?.stopHung() }
         watchdog.registerHotKey()
-        // `mint --say "…"` posts this. Unloaded (or still starting), Mint cannot
-        // hear it: keep the text, start Mint, and post it again once Mint is up.
+        // `mint --say "…"` posts this: a request waits in SayBox's folder (anybody can post it, so the note itself says
+        // nothing). Mint reads it, also once it is up; unloaded, it is started for it.
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.mint.say"), object: nil,
-                                                            queue: .main) { [weak self] note in
-            guard let self, let text = note.object as? String, !text.isEmpty else { return }
+                                                            queue: .main) { [weak self] _ in
+            guard let self, SayBox.waiting() else { return }
             if !Settings.talk() {
                 Log.write("[ear] a request came, but Notch and chat is off")
+                SayBox.clear()
             } else if self.child == nil {
-                self.pendingSay.append(text)
                 self.launch(reason: "say")
-            } else if self.launching {
-                self.pendingSay.append(text)
             }
         }
         // The same as ⌘J / the orb / "Open Mint" (object: "console" or "settings"): for tests
@@ -261,9 +258,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Bundled.root + "/.venv/bin/python")
         process.arguments = onlySettings ? ["-m", "mint.app.desk"]
-            : ["-m", "mint"] + Bundled.arguments + CommandLine.arguments.dropFirst()
+            : ["-m", "mint"] + Bundled.arguments + mintArguments(CommandLine.arguments, packaged: Packaged.isPackaged)
         process.currentDirectoryURL = URL(fileURLWithPath: Bundled.root)
-        var environment = ProcessInfo.processInfo.environment
+        var environment = pythonEnvironment(packaged: Packaged.isPackaged)
         environment["PYTHONUNBUFFERED"] = "1"
         environment["MINT_EAR_SOCKET"] = Bundled.root + "/ear.sock"
         environment["MINT_EAR_REASON"] = reason
@@ -286,6 +283,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             return
         }
         child = process
+        if !onlySettings { tellListener("MINT \(process.processIdentifier)") }   // the only one that gets the listener's audio
         watchdog.watch(pid: process.processIdentifier)
         prefsWatcher?.stop()
         prefsWatcher = nil
@@ -468,7 +466,6 @@ final class Controller: NSObject, NSApplicationDelegate {
     func rest() {
         launching = false
         listening = false
-        pendingSay = []
         stopListener()
         ui.hide()
         automationTimer?.invalidate()
@@ -571,14 +568,6 @@ final class Controller: NSObject, NSApplicationDelegate {
             launching = false
             listening = false
             ui.hide()
-            let texts = pendingSay
-            pendingSay = []
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                for text in texts {
-                    DistributedNotificationCenter.default().postNotificationName(
-                        Notification.Name("local.mint.say"), object: text, userInfo: nil, deliverImmediately: true)
-                }
-            }
         case "FAILED":
             Log.write("[ear] listener failed; starting Mint instead")
             if child == nil { launch(reason: "launch") }
@@ -594,6 +583,7 @@ guard !Bundled.root.isEmpty else {
 }
 
 if CommandLine.arguments.contains("--ear-helper") {
+    guard startedByItself() else { exit(1) }      // (`open --args --ear-helper` would hand out what the microphone hears)
     Listener().run()                      // never returns
 }
 

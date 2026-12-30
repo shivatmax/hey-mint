@@ -189,7 +189,7 @@ def run(name: str, args: dict, workspace: Path, team_root: Path | None = None, d
             return f"{options[int(pick.id)]} (confidence {pick.confidence:.2f})"
         if name == "run_command":
             from mint.core import guard
-            why, kind = guard.shell_danger(str(args.get("command") or ""))
+            why, kind = guard.shell_danger(str(args.get("command") or ""), strict=True)
             if why and guard.wanted(guard.Danger(kind, "x")):
                 lines = [ln for ln in str(args["command"]).splitlines()[:8]]
                 if not guard.ask(guard.Danger(kind, f"run a command that {why}", lines, mono=True), _agent_name()):
@@ -362,9 +362,13 @@ def _strip(fragment: str) -> str:
 def fetch_url(url: str, max_chars: int = 8000) -> str:
     import httpx
 
-    if not url.startswith(("http://", "https://")):
+    from mint.tools import web_reach
+    if not url.lower().startswith(("http://", "https://")):
         url = "https://" + url
-    response = httpx.get(url, timeout=25, headers={"User-Agent": UA}, follow_redirects=True)
+    try:
+        response = web_reach.get(url, timeout=25, headers={"User-Agent": UA})
+    except web_reach.Inside as error:
+        return str(error)
     if response.status_code >= 400:
         return f"HTTP {response.status_code} for {url}"
     kind = response.headers.get("content-type", "")

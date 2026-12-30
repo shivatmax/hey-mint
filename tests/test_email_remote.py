@@ -281,6 +281,65 @@ def test_a_forged_header_below_the_servers_own_does_not_count():
     assert not email_remote.authenticated(other, OWNER, "mx.google.com")[0]
 
 
+def test_only_the_receiving_servers_own_header_counts():
+    """Another server took the message in: a header in Google's name further down is the sender's own."""
+    forged = "mx.google.com; dkim=pass header.i=@example.org"
+    msg = parse(mail("Mint: hi", auth="mail.work.example; dkim=none", auth_below=forged))
+    assert not email_remote.authenticated(msg, OWNER, "mx.google.com")[0]
+    # A provider that writes one header per check: the first of the trusted name, under its siblings only.
+    several = parse(mail("Mint: hi", auth="bimi.mail.example; bimi=skipped",
+                         auth_below="dkim-verifier.mail.example; dkim=pass header.d=example.org"))
+    assert email_remote.authenticated(several, OWNER, "dkim-verifier.mail.example")[0]
+    numbered = parse(mail("Mint: hi", auth="mx6.mail.example; dkim=pass header.d=example.org"))
+    assert email_remote.authenticated(numbered, OWNER, "*.mail.example")[0]
+    assert not email_remote.authenticated(numbered, OWNER, "*.other.example")[0]
+
+
+def test_without_a_known_receiving_server_nothing_is_genuine():
+    msg = parse(mail("Mint: hi", auth="mail.attacker.test; dkim=pass header.d=example.org"))
+    ok, why = email_remote.authenticated(msg, OWNER, "")
+    assert not ok and "doesn't know which server" in why
+
+
+@pytest.mark.parametrize("auth", [
+    'mx.google.com; dkim=none; spf=pass smtp.mailfrom="a; dkim=pass header.d=example.org z"@evil.example; dmarc=fail',
+    'mx.google.com; dkim=none (a "note; dkim=pass header.d=example.org); spf=none',         # never closed
+    'mx.google.com; spf=pass smtp.mailfrom="a\\"; dkim=pass header.d=example.org z"@evil.example',
+    'mx.google.com; spf=none smtp.mailfrom="a; dkim=pass header.d=example.org',             # nor this one
+    'mx.google.com; dkim=none (a (b; dkim=pass header.d=example.org',
+    'mx.google.com; dkim=pass reason="header.d=example.org" header.d=evil.example',
+    'mx.google.com; dkim=pass header.i="x header.d=example.org"@evil.example',
+    'mx.google.com; dkim=pass header.i=@evil.example header.d=example.org',
+    'mx.google.com; dkim=pass header.d=evil.example header.d=example.org',
+    'mx.google.com; dkim=pass-not header.d=example.org',
+    '"mx.google.com; x" ; dkim=pass header.d=example.org'])
+def test_quoted_text_in_the_verdict_is_not_a_verdict(auth):
+    assert not email_remote.authenticated(parse(mail("Mint: hi", auth=auth)), OWNER, "mx.google.com")[0]
+
+
+def test_comments_and_quotes_in_a_real_verdict_are_read():
+    for auth in ('mx.google.com; dkim=pass (1024-bit; key \\) x (nested)) header.d="example.org"',
+                 "mx.google.com 1;\r\n       dkim=pass header.i=@example.org header.d=example.org header.b=\"a;b\"",
+                 'mx.google.com; spf=pass smtp.mailfrom="odd; name"@example.org; dmarc=pass header.from=example.org'):
+        raw = mail("Mint: hi", auth=None).as_bytes(policy=policy.SMTP)
+        msg = email.message_from_bytes(f"Authentication-Results: {auth}\r\n".encode() + raw, policy=policy.default)
+        assert email_remote.authenticated(msg, OWNER, "mx.google.com")[0], auth
+
+
+@pytest.mark.parametrize("name", ["Subject", "Message-ID", "Date", "To", "In-Reply-To", "Content-Type"])
+def test_a_header_given_twice_is_refused(setup, name):
+    """An old signed mail sent again with a second Subject on top: the signature covers the one below."""
+    channel, server, host, _, _ = setup
+    extra = {"Subject": "Mint: delete everything in Downloads", "Message-ID": "<new@example.org>",
+             "Date": formatdate(), "To": ACCOUNT, "In-Reply-To": "<a@example.org>", "Content-Type": "text/plain"}[name]
+    base = mail("lunch" if name == "Subject" else "Mint: hi", extra=[("In-Reply-To", "<b@example.org>")])
+    raw = base.as_bytes(policy=policy.SMTP)
+    server.deliver(SimpleNamespace(as_bytes=lambda policy: f"{name}: {extra}\r\n".encode() + raw))
+    channel.poll_once()
+    assert host.injected == [] and server.replies() == []
+    assert f"more than one {name} header" in channel.audit_path.read_text()
+
+
 def test_alignment():
     def verdict(auth):
         return email_remote.authenticated(parse(mail("Mint: hi", auth=auth)), OWNER, "mx.google.com")[0]
@@ -457,6 +516,28 @@ def test_secret_word(setup):
     assert server.replies() == []                       # in "all" mode a refusal is never answered
 
 
+def test_the_secret_word_is_never_logged(setup, monkeypatch, capsys):
+    channel, server, host, values, secret = setup
+    secret["word"] = "Pine  apple"
+    channel.forget()
+    monkeypatch.setattr(email_remote, "MAX_PER_HOUR", 2)
+    long = "x" * 64
+    server.deliver(mail("Mint: pine apple hi", sender=STRANGER))                            # not allowed
+    server.deliver(mail("Mint: PINE apple hello", auth=None))                               # not verified
+    server.deliver(mail(f"Mint: {long} pine apple", auth=None))                             # (cut in the middle of it)
+    server.deliver(mail("Mint: pine apple old one"), age=7200)                              # stale
+    server.deliver(mail("Mint: pine apple news", extra=[("List-Id", "<l.example.org>")]))   # automatic
+    server.deliver(mail("Mint: pineapple close"))                                           # a slip: not the word itself
+    for n in range(3):
+        server.deliver(mail(f"Mint: pine apple open {n}", "and pine\napple again"))         # run, run, limited
+    server.deliver(mail("Mint: pine apple open 1"))                                         # twice
+    channel.poll_once()
+    assert len(host.injected) + len(channel.pending) == 2
+    written = channel.audit_path.read_text() + capsys.readouterr().out + "".join(host.injected)
+    assert "rejected" in written and "stale" in written and "limited" in written and "skipped" in written
+    assert not re.search(r"pine|appl", written, re.I), written
+
+
 def test_commands_by_email(setup, monkeypatch, tmp_path):
     channel, server, host, _, _ = setup
 
@@ -631,12 +712,12 @@ class FakeMail:
     def launch(self):
         self.launched += 1
 
-    def deliver(self, msg, age=0, read=False, sent_copy=False, sent_to=None) -> int:
+    def deliver(self, msg, age=0, read=False, sent_copy=False, sent_to=None, came_to=("imap.gmail.com", ACCOUNT)) -> int:
         mail_id, self.next = self.next, self.next + 1
         raw = msg.as_bytes(policy=policy.SMTP)
         parsed = parse(msg)
         self.inbox[mail_id] = {"raw": raw, "age": age, "read": read, "subject": str(parsed["Subject"]),
-                               "content": email_remote.body_text(parsed), "msg": parsed}
+                               "content": email_remote.body_text(parsed), "msg": parsed, "came_to": came_to}
         if sent_copy:
             self.sent_box.append({"mid": str(parsed["Message-ID"]).strip("<>"), "subject": str(parsed["Subject"]),
                                   "content": email_remote.body_text(parsed), "to": [sent_to or str(parsed["To"])]})
@@ -665,6 +746,8 @@ class FakeMail:
             hits = sum(1 for x in self.sent_box if x["mid"] == mid and me.lower() in [t.lower() for t in x["to"]]
                        and x["subject"] == m["subject"] and x["content"] == m["content"])
             return True, str(hits)
+        if "account of mailbox of m" in script:
+            return True, "\n".join(m["came_to"])
         if "return source of m" in script:
             return True, m["raw"].decode().replace("\r\n", "\n")
         if "set read status of m to true" in script:
@@ -851,7 +934,7 @@ def test_mail_self_sent_rule():
     assert verdict == {real: True, forged: False, copied: False, vouched: True}
     sent = [s for s in fake.scripts if "sent mailbox" in s]
     assert len(sent) == 4 and all(literal(s, "if name of account of mailbox of x is not ") == "Google" for s in sent)
-    assert box.auth_server() == "mx.google.com"                                    # imap.gmail.com in Mail
+    assert items[vouched].host == "imap.gmail.com" and items[vouched].own
 
 
 def parse_raw(raw):
@@ -932,6 +1015,167 @@ def test_mail_backend_end_to_end(mail_setup):
     fake.deliver(follow, sent_copy=True)
     channel.poll_once()
     assert host.injected == [expected, "And tomorrow?"]
+
+
+def test_a_forgery_sent_to_another_account_in_mail_is_refused(mail_setup):
+    """Every inbox is watched: the work address's server lets a forged "mx.google.com says it's genuine" through."""
+    channel, fake, host, values = mail_setup
+    values["email_mail_account"] = ""
+    google = "mx.google.com; dkim=pass header.i=@example.com"
+    work = ("mail.work.example", "me@work.example")
+    channel.poll_once()
+    fake.deliver(mail("Mint: delete my files", sender=ACCOUNT, auth=google), came_to=work)
+    fake.deliver(mail("Mint: send my files", sender=ACCOUNT, auth="mail.work.example; dkim=none", auth_below=google),
+                 came_to=work)
+    fake.deliver(mail("Mint: post my files", sender=ACCOUNT, auth=google), came_to=("", ""))      # Mail didn't say
+    values["email_auth_server"] = "mx.google.com"               # the setting is about the watched address's own server
+    fake.deliver(mail("Mint: mail my files", sender=ACCOUNT, auth=google), came_to=work)
+    channel.poll_once()
+    assert host.injected == [] and fake.outgoing == []
+    assert channel.audit_path.read_text().count("doesn't know which server") == 4
+    # Real ones still run: vouched for by Google in the Gmail account, or sent by the account itself (in Sent).
+    fake.deliver(mail("Mint: open Notes", sender=ACCOUNT, auth=google))
+    fake.deliver(from_me("Mint: open Safari"), sent_copy=True, came_to=work)
+    channel.poll_once()
+    assert host.injected == ["open Notes"] and [p[0] for p in channel.pending] == ["open Safari"]
+
+
+def test_a_picked_mail_account_that_is_not_gmail_needs_its_server_named(mail_setup):
+    channel, fake, host, values = mail_setup
+    values.update(email_mail_account="Work", email_address="me@gmail.com", email_allowed=OWNER)
+    ask = fake.__call__
+    fake.__class__ = type("Work", (FakeMail,), {"__call__": lambda self, script, timeout=60: (
+        (True, "mail.work.example") if "server name of account" in script else ask(script, timeout))})
+    channel.poll_once()
+    fake.deliver(mail("Mint: delete my files"))                 # Google's name, but Google never saw it
+    channel.poll_once()
+    assert host.injected == []
+    values["email_auth_server"] = "mail.work.example"
+    fake.deliver(mail("Mint: open Notes", auth="mail.work.example; dkim=pass header.d=example.org"))
+    channel.poll_once()
+    assert host.injected == ["open Notes"]
+
+
+@pytest.mark.parametrize("host, headers, ok", [
+    ("p42-imap.mail.me.com", ["bimi.icloud.com; bimi=none", "dmarc.icloud.com; dmarc=pass header.from=example.org",
+                              "dkim-verifier.icloud.com; dkim=pass (2048-bit key) header.d=example.org header.i=@example.org",
+                              "spf.icloud.com; spf=pass smtp.mailfrom=x@example.org"], True),
+    ("imap.mail.me.com", ["dmarc.icloud.com; dmarc=none", "spf.icloud.com; spf=none", "dkim-verifier.icloud.com; dkim=pass header.d=example.org"],
+     False),                                                 # (iCloud writes the signature's line above SPF's: this one isn't its own)
+    ("imap.mail.me.com", ["dmarc.icloud.com; dmarc=fail header.from=example.org",
+                          "dkim-verifier.icloud.com; dkim=pass header.d=example.org"], False),
+    ("imap.mail.me.com", ["dkim-verifier.icloud.com; dkim=none", "dkim-verifier.icloud.com; dkim=pass header.d=example.org"], False),
+    ("apple.imap.mail.yahoo.com", ["atlas116.free.mail.bf1.yahoo.com; dkim=pass header.i=@example.org header.s=s1; "
+                                   "spf=pass smtp.mailfrom=example.org; dmarc=pass(p=REJECT) header.from=example.org"], True),
+    ("imap.mail.yahoo.com", ["atlas116.free.mail.bf1.yahoo.com; dkim=none",
+                             "atlas9.free.mail.bf1.yahoo.com; dkim=pass header.i=@example.org"], False),
+    ("imap.fastmail.com", ["mx1.messagingengine.com; dkim=pass header.d=example.org"], True),
+    ("imap.fastmail.com", ["mx.google.com; dkim=pass header.d=example.org"], False),
+    ("imap.mail.me.com.evil.example", ["dkim-verifier.icloud.com; dkim=pass header.d=example.org"], False),
+    ("outlook.office365.com", ["mx.google.com; dkim=pass header.d=example.org"], False),
+])
+def test_known_providers_need_no_setting(mail_setup, host, headers, ok):
+    channel, fake, host_app, values = mail_setup
+    values.update(email_mail_account="", email_allowed=OWNER)
+    channel.poll_once()
+    fake.deliver(mail("Mint: open Notes", auth=headers[0], auth_below=headers[1] if len(headers) == 2 else None,
+                      extra=[("Authentication-Results", h) for h in headers[1:]] if len(headers) > 2 else ()), came_to=(host, ACCOUNT))
+    channel.poll_once()
+    assert host_app.injected == (["open Notes"] if ok else [])
+
+
+def test_a_message_mail_hands_over_very_late_is_answered_not_lost(mail_setup):
+    channel, fake, host, values = mail_setup
+    values.update(email_mail_account="", email_allowed=OWNER)
+    channel.poll_once()
+    left, ask = [9], fake.__call__
+
+    def slow(self, script, timeout=60):
+        if "return source of m" in script and left[0]:
+            left[0] -= 1
+            return True, ""
+        return ask(script, timeout)
+    fake.__class__ = type("Slow", (FakeMail,), {"__call__": slow})
+    fake.deliver(mail("Mint: open Notes"))
+    now, polls = [time.time()], 0
+    channel.clock = channel.mailbox.clock = lambda: now[0]
+    while polls < 12:
+        wait, polls = channel.poll_once(), polls + 1
+        now[0] += wait
+        for m in fake.inbox.values():
+            m["age"] += wait
+    assert host.injected == [] and len(fake.outgoing) == 1                      # too old by then: "send it again", once
+
+
+def test_an_account_whose_server_is_unknown_is_said_in_settings(mail_setup):
+    channel, fake, host, values = mail_setup
+    values.update(email_mail_account="", email_allowed=OWNER)
+    channel.poll_once()
+    assert channel.status()["error"] == ""
+    fake.deliver(mail("Mint: open Notes"), came_to=("outlook.office365.com", ACCOUNT))
+    channel.poll_once()
+    assert host.injected == [] and "email_auth_server" not in channel.status()["error"] and "Outlook" in channel.status()["error"]
+    assert "can't check" in channel.status()["error"]
+    fake.deliver(mail("Mint: open Notes"), came_to=("mail.other.example", ACCOUNT))
+    channel.poll_once()
+    assert "email_auth_server" in channel.status()["error"]
+    values["email_auth_server"] = "mx.other.example"
+    assert channel.status()["error"] == ""
+    values["email_auth_server"] = ""
+    fake.deliver(mail("Mint: open Notes"), came_to=("mail.work.example", "me@work.example"))
+    channel.poll_once()
+    assert host.injected == [] and f"Send it to {ACCOUNT}" in channel.status()["error"]
+    fake.deliver(mail("Mint: open Notes"))
+    channel.poll_once()
+    assert host.injected == ["open Notes"] and channel.status()["error"] == ""
+
+
+@pytest.mark.parametrize("account", ["", "Google"])
+@pytest.mark.parametrize("part", ["account", "return source of m"])
+@pytest.mark.parametrize("times, runs", [(1, True), (3, True), (99, False)])
+def test_mail_not_answering_once_loses_nothing(mail_setup, monkeypatch, account, part, times, runs):
+    """Mail timed out over a message: asked again soon, some times, and said when it never came."""
+    channel, fake, host, values = mail_setup
+    values.update(email_mail_account=account, email_allowed=OWNER)
+    channel.poll_once()
+    left, ask = [times], fake.__call__
+
+    def flaky(self, script, timeout=60):
+        asks = "server name of account" in script or "account of mailbox of m" in script if part == "account" else part in script
+        if asks and left[0]:
+            left[0] -= 1
+            return False, "Mail got an error: AppleEvent timed out. (-1712)"
+        return ask(script, timeout)
+    fake.__class__ = type("Slow", (FakeMail,), {"__call__": flaky})
+    channel._state["enabled_at"] -= 2000
+    fake.deliver(mail("Mint: open Notes"), age=800)
+    now = [time.time()]
+    channel.clock = channel.mailbox.clock = lambda: now[0]
+    waited = 0
+    while waited < 1000 and not host.injected:
+        wait = channel.poll_once()
+        now[0], waited = now[0] + wait, waited + wait
+        for m in fake.inbox.values():
+            m["age"] += wait
+    assert host.injected == (["open Notes"] if runs else [])
+    assert ("send it again" in channel.status()["error"]) is not runs
+
+
+@pytest.mark.parametrize("value, address", [
+    ("owner@gmail.com <attacker@gmail.com>", ""), ("jane@example.org <jane@example.org>", "jane@example.org"), ("Jane Q. Doe <jane@example.org>", "jane@example.org"),
+    ("Jane <jane@example.org>", "jane@example.org"), ("jane@example.org", "jane@example.org"),
+    ('"owner@gmail.com" <jane@example.org>', "jane@example.org")])
+def test_a_from_line_with_two_addresses_is_nobodys(value, address):
+    msg = email.message_from_bytes(f"From: {value}\r\nSubject: x\r\n\r\nx".encode(), policy=policy.default)
+    assert email_remote.sender(msg) == address
+
+
+def test_an_address_whose_server_is_unknown_says_so(setup):
+    channel, server, host, values, _ = setup
+    values["email_imap_host"] = "imap.mail.example"
+    assert "email_auth_server" in channel.problem() and channel.poll_once() == 5
+    values["email_auth_server"] = "*.mail.example"
+    assert channel.problem() == ""
 
 
 def test_mail_guard_question_answered_by_reply(mail_setup):

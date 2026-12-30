@@ -17,7 +17,6 @@ from pathlib import Path
 
 from mint.core import config
 
-SAY_NOTIFICATION = "local.mint.say"
 # Settings the voice session only reads when it connects: its voice and words, and which tools it has.
 RECONNECT_KEYS = ("voice_name", "speaking_style", "reply_language", "personality", "operator_enabled",
                   "see_while_talking", "runs_on")
@@ -94,12 +93,16 @@ def _parse() -> argparse.Namespace:
 # --- helper commands -------------------------------------------------------------
 
 def _say(text: str) -> int:
-    """Post a request to the running instance over a distributed notification."""
-    from Foundation import NSDistributedNotificationCenter
-
-    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(
-        SAY_NOTIFICATION, text, None, True)
-    return 0
+    """Hand a request to the running Mint (or to the Ear, which starts it)."""
+    from mint.core import say_box
+    if say_box.put(text):
+        if say_box.taken():
+            return 0
+        print("Mint hasn't picked that up. Is it open? If it is, it may be an older Hey Mint than this one: restart it, or update "
+              "the app. (It is still done if Mint opens within three minutes.)", file=sys.stderr)
+        return 1
+    print("Nothing was sent: the text is empty or too long, or its folder can't be written.", file=sys.stderr)
+    return 1
 
 
 def _host_app() -> str:
@@ -936,20 +939,26 @@ def main() -> int:
     from mint.app import power
     presence.on("quit", lambda *_: power.quit_fully(reason="menu"))
 
+    from mint.ui import notch_search
+    notch_search.deliver = lambda text: submit(mint.inject_text(text))         # (typed in the notch: the user's own words)
+
     def listen_for_say():
-        """`mint --say "…"` from anywhere lands here."""
+        """`mint --say "…"` lands here: the note says only that something waits; the words are in say_box's folder."""
         from Foundation import NSDistributedNotificationCenter, NSOperationQueue
 
-        def received(note):
-            text = note.object()
-            if text:
+        from mint.core import say_box
+
+        def received(_note=None):
+            if mint.loop is None:
+                return                      # (still starting: read once it is up, below)
+            for text in say_box.take():
                 print(f"  [request: {text}]", flush=True)
-                submit(mint.inject_text(str(text)))
+                submit(mint.inject_text(text, scripted=True))
 
         # Keep the token: if it is garbage-collected, the observer goes with it.
         observers.append(
             NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
-                SAY_NOTIFICATION, None, NSOperationQueue.mainQueue(), received))
+                say_box.NOTE, None, NSOperationQueue.mainQueue(), received))
 
         def debug(note):
             """Test probe: log what the chat holds."""
@@ -965,6 +974,7 @@ def main() -> int:
         observers.append(
             NSDistributedNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
                 "local.mint.debug", None, NSOperationQueue.mainQueue(), debug))
+        return received
 
     observers: list = []
     from mint.core import pools
@@ -1002,7 +1012,7 @@ def main() -> int:
 
     def build():
         presence.build()
-        listen_for_say()
+        read_requests = listen_for_say()
         files_waiting = False
         try:
             from mint.tools import file_ops
@@ -1010,13 +1020,15 @@ def main() -> int:
             file_ops.setup()            # Finder's Quick Action and its requests
         except Exception:
             logging.getLogger("mint").exception("file actions setup")
-        # Our orb and menu are up: Mint Ear (the launcher) hides its own and
-        # passes on any `mint --say` that came while this app was starting.
+        # Our orb and menu are up: Mint Ear (the launcher) hides its own.
         from Foundation import NSDistributedNotificationCenter
         NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(
             "local.mint.ready", None, None, True)
         if ear_link is not None:
             ear_link.send("READY")
+        from PyObjCTools import AppHelper
+        for wait in (0.3, 3.0, 10.0):       # a `mint --say` that came while this app was starting (it may be what started it)
+            AppHelper.callLater(wait, read_requests)
         reason = ear_link.reason if ear_link is not None else os.environ.get("MINT_EAR_REASON", "")
         peek_if_hidden(reason, getattr(presence, "hud", None))
         try:

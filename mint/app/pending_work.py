@@ -258,7 +258,7 @@ def wrong_place(name: str, look: bool = False) -> str:
     from mint.app import autopilot, background, live
     if background.current() is not None:            # (a job has no update tool)
         return ""
-    request = live.current_request()
+    request = live.program_words() or live.current_request()
     this = (live.turn(), request)
     if not about_own_version(request) or this == _sent_on or autopilot.called("update"):
         return ""

@@ -30,7 +30,8 @@ Files both ways. A document, photo (the largest size), video or audio file sent 
 (forwarded ones too) is fetched with getFile - the Bot API gives bots files up to 20 MB - and saved
 under its own name, never overwriting, in the "From phone" folder of Mint's storage. With a caption
 ("summarise this") the caption runs as a request that names the saved path; without one the file
-comes back as a card with buttons that fit it (Summarise, Translate, Copy text…). Album items
+comes back as a card with buttons that fit it (Summarise, Translate, Copy text…). What is forwarded
+is somebody else's words: neither such a caption nor a forwarded message or voice note is ever run. Album items
 (media_group_id) are gathered into one request. The other way: /clip sends the Mac's clipboard
 (never a concealed item or anything that looks like a secret), /last the last screenshot, /files
 what Mint made lately, /send a file under home (not hidden, Library or secret files; up to 50 MB,
@@ -92,7 +93,9 @@ INBOX = "From phone"        # the folder in Mint's storage that files from the p
 MAX_TEXT = 4000             # Telegram's limit is 4096 characters
 MAX_CAPTION = 1000          # and 1024 for a caption
 MAX_TRIES = 5               # wrong codes per person before they are ignored
-MAX_ALL_TRIES = 20          # wrong codes in all before the code is replaced
+MAX_ALL_TRIES = 20          # wrong codes in all before the code is replaced ...
+PAIR_COOLDOWN = 3600        # ... and none is taken for this long (twice as long each time, a day at most)
+_GUESSES = ("tries", "all_tries", "pair_rests", "pair_after")      # the wrong codes so far (telegram.json)
 KEEP_BUTTONS = 40           # "Run again" and alert buttons remembered (older ones say they expired)
 
 PREFS = {"telegram_enabled": False, "telegram_read_only": False, "telegram_notify": True, "agent_telegram": "away"}
@@ -203,12 +206,22 @@ _RO_TEXT = {
     "run_applescript": (("script",), None), "shortcut": (("name", "input"), {"run"}),
     "delegate_task": (("task",), None), "delegate_tasks": (("tasks",), None), "message_agent": (("message",), None),
     "answer_agent": (("answer",), None), "automation": (("do", "name"), {"create"}),
-    "system_action": (("action",), None), "run_routine": (("name",), None),
+    "system_action": (("action",), None), "run_routine": (("name",), None), "operate": (("goal", "change"), None),
+    "web_goal": (("goal", "details"), None),
 }
+# A goal in words: what it asks for counts under any name ("message Sam", "order a pizza").
+_RO_GOALS = {"operate", "web_goal", "desktop", "automation"}
+_RO_NOT = re.compile(r"\b(?:don['’]?t|do not|never|without)\s+(?:send|submit|post|publish|reply|delete|remove|buy|purchas|pay|order|forward)\w*"
+                     r"(?:\s+(?:it|that|them|anything|any))?(?=\W*$|[,.;!])", re.I)
+_RO_THING = re.compile(r"\b(?:the|an?|any|my|his|her|their|our|this|that|these|those|its|\w+['’]s)\s+(?:(?:latest|last|newest|new|unread|first|recent|next|"
+                       r"other|whole|full|\d+)\s+){0,2}(?:messages?|texts?|posts?|repl(?:y|ies)|forwards?|submissions?)\b", re.I)
 _RO_ACTIONS = {"notifications": {"dismiss", "clear_all"}, "file_action": {"trash"}, "tidy": {"remove_duplicates"},
-               "clipboard": {"forget_secret", "clear"}, "automation": {"delete"},
-               "make_shortcut": {"create", "add"}, "connector": {"create", "remove", "connect", "run"}}
-_RO_TOOLS = {"forget", "delete_skill"}
+               "clipboard": {"forget_secret", "clear"}, "automation": {"delete", "run_now", "resume"},
+               "make_shortcut": {"create", "add"}, "connector": {"create", "remove", "connect", "run"},
+               "calendar_manage": {"delete"}, "reminders_manage": {"delete"}, "notes": {"delete"}, "meeting_review": {"send", "do"},
+               "claude_mode": {"send", "handoff"}, "agent_app": {"ask", "new"}, "google_meet": {"start", "share"},
+               "meeting_voices": {"forget", "forget_all"}, "screen_memory": {"forget"}}
+_RO_TOOLS = {"forget", "delete_skill", "run_shell"}
 
 _EXTS = ("png|jpe?g|gif|heic|webp|pdf|docx?|xlsx?|csv|pptx?|key|pages|numbers|txt|md|html?|rtf|json|"
          "mp4|mov|m4v|m4a|mp3|wav|aiff?|zip")
@@ -503,6 +516,7 @@ class Bridge:
         self.status_ids: list[int] = []     # /status messages (their buttons refresh them)
         self.received: dict[str, list] = {} # files from the phone: id -> their saved paths (for the buttons)
         self.shares: dict[str, list] = {}   # "📤" buttons: id -> paths to send here
+        self.forwards: dict[str, str] = {}  # "Put it on the Mac's clipboard" under a forwarded message: id -> its text
         self.albums: dict[str, dict] = {}   # media_group_id -> the items gathered so far
         self.pasteboard = None              # the pasteboard /clip reads (tests: a private one)
         self._ids = itertools.count(1)
@@ -554,13 +568,16 @@ class Bridge:
         return None
 
     def pairing_code(self, new: bool = False) -> str:
-        """The code Settings shows while nobody is paired ('' once someone is)."""
+        """The code Settings shows while nobody is paired ('' once someone is). `new`: asked for at the Mac, so the
+        wrong codes so far are forgotten too."""
         with self.lock:
             if self._state.get("user_id"):
                 return ""
             if new or not re.fullmatch(r"\d{6}", str(self._state.get("code", ""))):
                 self._state["code"] = f"{secrets.randbelow(10 ** 6):06d}"
-                self._state["tries"], self._state["all_tries"] = {}, 0
+                if new:
+                    for key in _GUESSES:
+                        self._state.pop(key, None)
                 self._save()
             return self._state["code"]
 
@@ -604,7 +621,7 @@ class Bridge:
         """For Settings: is it on, who is paired, the code to show, and the last problem."""
         who = self.paired()
         return {"token_set": bool(self._token()), "enabled": bool(self.setting("telegram_enabled")),
-                "running": self.running, "bot": self.bot_name, "error": self.error,
+                "running": self.running, "bot": self.bot_name, "error": self.error or self._pairing_wait(),
                 "paired": who, "code": "" if who else self.pairing_code(),
                 "read_only": bool(self.setting("telegram_read_only")), "notify": bool(self.setting("telegram_notify")),
                 "paused": self.paused()}
@@ -750,8 +767,11 @@ class Bridge:
         attached = _attachment(message)
         if attached:
             # A file (or photo, video, audio file; forwarded too): saved even while paused or when it is old,
-            # but its caption only runs as a request when neither.
+            # but its caption only runs as a request when neither, and never when it is forwarded.
             self._receive(message, attached, text, age)
+            return
+        if _forwarded(message):
+            self._not_mine(text)
             return
         if text in KEYS:
             text = "/" + KEYS[text]             # a quick-reply button: its command
@@ -779,6 +799,26 @@ class Bridge:
         else:
             self.reply("I can take text messages, voice notes, files and photos.")
 
+    def _not_mine(self, text: str) -> None:
+        """A forwarded message or voice note: somebody else's words, never run (nor a command in them)."""
+        self.audit("forwarded", f"{len(text)} characters" if text else "", "not run")          # never the words
+        if not text:
+            self.reply("That's forwarded, so I didn't run it: it isn't your own request. Send me your own message or voice "
+                       "note and tell me what you'd like.")
+            return
+        self.html("↪️ That's a <b>forwarded</b> message, so I didn't do what it says: it may be somebody else's words. If "
+                  "you want something done with it, write it to me yourself.",
+                  markup=keys([("📋 Put it on the Mac's clipboard", f"fwd:{self._keep(self.forwards, text)}")]))
+
+    def _pairing_wait(self) -> str:
+        """Why no pairing code is taken right now ('' when one is)."""
+        with self.lock:
+            left = float(self._state.get("pair_after") or 0) - time.time()
+            if self._state.get("user_id") or left <= 0:
+                return ""
+        return (f"Too many wrong codes were sent to the bot, so none is taken for {_took(left)}. To pair now, press "
+                "New code and send that one.")
+
     def _pairing(self, message: dict, sender: dict) -> None:
         text = str(message.get("text") or "").strip()
         code = self.pairing_code()
@@ -786,7 +826,7 @@ class Bridge:
         attempt = re.sub(r"^/start\s*", "", text).replace(" ", "")
         with self.lock:
             tries = self._state.setdefault("tries", {})
-            if tries.get(uid, 0) >= MAX_TRIES:
+            if tries.get(uid, 0) >= MAX_TRIES or self._pairing_wait():
                 return
             if re.fullmatch(r"\d{6}", attempt) and secrets.compare_digest(attempt, code):
                 name = " ".join(filter(None, (sender.get("first_name"), sender.get("last_name")))) or "someone"
@@ -794,7 +834,7 @@ class Bridge:
                     name += f" (@{sender['username']})"
                 self._state.update(user_id=sender["id"], chat_id=message["chat"]["id"], name=name,
                                    paired_at=time.strftime("%Y-%m-%d %H:%M"), strangers=[], keyboard=True)
-                for key in ("code", "tries", "all_tries"):
+                for key in ("code", *_GUESSES):
                     self._state.pop(key, None)
                 self._save()
                 paired = True
@@ -803,6 +843,12 @@ class Bridge:
                 if re.fullmatch(r"\d{6}", attempt):
                     tries[uid] = tries.get(uid, 0) + 1
                     self._state["all_tries"] = int(self._state.get("all_tries", 0)) + 1
+                    if self._state["all_tries"] >= MAX_ALL_TRIES:
+                        # Too many guesses: a fresh code (Settings shows it) and a rest. Who has used up their tries
+                        # stays out: a new code never gives them new ones.
+                        rests = int(self._state.get("pair_rests", 0))
+                        self._state.update(all_tries=0, pair_rests=rests + 1, code="",
+                                           pair_after=time.time() + min(PAIR_COOLDOWN * 2 ** min(rests, 10), 86400))
                     self._save()
         if paired:
             self.audit("paired", name)
@@ -813,12 +859,13 @@ class Bridge:
             return
         if re.fullmatch(r"\d{6}", attempt):
             self.audit("bad code", f"user {uid}", f"try {tries.get(uid)}")
-            if int(self._state.get("all_tries", 0)) >= MAX_ALL_TRIES:
-                self.pairing_code(new=True)          # too many guesses: Settings shows a fresh code
+            if not self._state.get("code"):
+                self.pairing_code()
                 self.audit("new code", "", "too many wrong codes")
             if tries.get(uid, 0) < MAX_TRIES:
                 self._send_quietly(message["chat"]["id"], "That code doesn't match. Check Settings ▸ Accounts & "
-                                                          "keys ▸ Telegram on the Mac.")
+                                                          "keys ▸ Telegram on the Mac (after a few wrong ones, "
+                                                          "press New code there).")
             return
         self._stranger(sender["id"], unpaired=True)
 
@@ -986,6 +1033,11 @@ class Bridge:
             return "↩️ Asking Mint to undo it…", lambda: self.run(words, {}, "button"), "✓ Asked Mint to undo"
         if name == "clip":
             return "📋 Putting it back on the Mac's clipboard…", lambda: self._put_back(arg), "✓ On the Mac"
+        if name == "fwd":                       # the text of a forwarded message
+            text = self.forwards.get(arg)
+            if not text:
+                return "That button has expired - forward the message again.", None, ""
+            return "📋 Putting it on the Mac's clipboard…", lambda: self.paste(text), "✓ On the Mac"
         if name == "fa":                        # a button under a file from the phone
             fid, _, act = arg.partition(":")
             paths = self.received.get(fid)
@@ -1410,7 +1462,8 @@ class Bridge:
 
     def _receive(self, message: dict, attached: dict, caption: str, age: float) -> None:
         """A file came (on the poller): fetch it off the poller; an album's items are gathered first."""
-        item = {"file": attached, "caption": caption, "age": age, "message_id": message.get("message_id")}
+        item = {"file": attached, "caption": caption, "age": age, "message_id": message.get("message_id"),
+                "forwarded": _forwarded(message)}
         group = str(message.get("media_group_id") or "")
         if not group:
             _later(self._take, [item])
@@ -1451,7 +1504,11 @@ class Bridge:
         caption = next((i["caption"] for i in items if i["caption"]), "")
         age = max(i["age"] for i in items)
         note = ""
-        if caption and age > STALE:
+        if caption and any(i.get("forwarded") for i in items):
+            note = ("<i>This is forwarded, so I didn't do what its caption says: it may be somebody else's words. Tap a "
+                    "button, or write to me what you'd like done with it.</i>")
+            self.audit("forwarded", f"{len(caption)} characters", "file kept, caption not run")
+        elif caption and age > STALE:
             note = (f"<i>This came while the Mac was asleep or offline ({_took(age)} ago), so I didn't run "
                     f"“{esc(_short(caption, 120))}”. Tap a button, or send the request again.</i>")
             self.audit("stale", caption, f"file kept, request not run ({int(age)} s old)")
@@ -2638,6 +2695,12 @@ def _paths(result: str) -> list[Path]:
     return found
 
 
+def _forwarded(message: dict) -> bool:
+    """Is it somebody's message passed on, not written by the sender? (forward_origin; before Bot API 7.0 the others.)"""
+    return any(message.get(key) for key in ("forward_origin", "forward_from", "forward_from_chat", "forward_sender_name",
+                                            "forward_date"))
+
+
 def _attachment(message: dict) -> dict | None:
     """The file in a message, as {id, name, size, mime}: a document, the largest photo, a video, an audio file or
     a round video note (forwarded ones look the same). Voice notes are requests, not files: not here."""
@@ -2773,9 +2836,28 @@ def _read_only_block(name: str, args: dict) -> str:
     """Why this call would send, delete or buy something ('' if it would not)."""
     action = str(args.get("action", "")).lower()
     if name in _RO_TOOLS:
-        return f"{name.replace('_', ' ')} deletes something"
+        return f"{name.replace('_', ' ')} can delete or send something"
     if action in _RO_ACTIONS.get(name, ()):
-        return f"{name.replace('_', ' ')} {action.replace('_', ' ')} deletes something"
+        return f"{name.replace('_', ' ')} {action.replace('_', ' ')} can delete or send something"
+    if name in ("app_data", "connector", "apps") and args.get("tool"):
+        from mint.tools import hub
+        found = hub.find_tool(str(args["tool"]))
+        if found is None or not found["read"]:
+            return f"{args['tool']} changes something in a connected app"
+    if name == "run_applescript":
+        from mint.core import guard
+        why, _kind = guard._script_danger(str(args.get("script") or ""))
+        if why:
+            return f"that script {why}"
+    if name in _RO_GOALS:
+        from mint.tools import harness
+        # ("the latest message", "her reply", "a post about ...": a thing to read, not something to do)
+        args = {f: _RO_THING.sub("words", _RO_NOT.sub(" ", v)) if isinstance(v, str) else v for f, v in args.items()}
+        words = " ".join(json.dumps(args.get(f), ensure_ascii=False) if isinstance(args.get(f), (list, dict)) else str(args.get(f) or "")
+                         for f in _RO_TEXT[name][0])
+        does = harness.would_allow(words) or (_SEND_ASKED.search(words) and {"send"})
+        if does and (_RO_TEXT[name][1] is None or action in _RO_TEXT[name][1]):
+            return f"“{words[:60]}” asks to {sorted(does)[0]}"
     if name == "notifications" and action == "reply" and str(args.get("send", "")).lower() in ("true", "1", "yes"):
         return "replying to a notification sends a message"
     if name in _RO_TEXT:
@@ -2806,6 +2888,35 @@ def _read_only_block(name: str, args: dict) -> str:
         if _messaging(app):
             return f"a blind click in {app} could press Send"
     return ""
+
+
+def read_only_from() -> str:
+    """Where the work in hand came from when that may only read ("Telegram", "email"), or ''. A background job keeps what it
+    was started with, long after the reply to the phone went out."""
+    from mint.app import background
+    run = background.current()
+    if run is not None:
+        return str(getattr(run, "read_only", "") or "")
+    if bridge.request is not None and bridge.setting("telegram_read_only"):
+        return "Telegram"
+    try:
+        from mint.app import email_remote
+        if email_remote.channel.request is not None and email_remote.channel.setting("email_read_only"):
+            return "email"
+    except Exception:
+        log.debug("read-only by email", exc_info=True)
+    return ""
+
+
+def read_only_refusal(name: str, args: dict, origin: str) -> str:
+    """Why this call may not run for a request from `origin` that may only read, or ''."""
+    why = _read_only_block(name, args or {}) if origin else ""
+    if not why:
+        return ""
+    bridge.audit("blocked", f"{name}: {why}", "read-only")
+    return (f"NOT DONE (read-only {'by' if origin == 'email' else 'from'} {origin}): {why}. This work came from there, and that may "
+            "only read, so nothing is sent, deleted or bought. Tell the user in one sentence; they can do it at the Mac, or turn "
+            "read-only off in Settings ▸ Accounts.")
 
 
 _SEND_ASKED = re.compile(r"\b(send|reply|respond|post|dm|forward|message (?!box)|text (?:him|her|them|"

@@ -12,7 +12,8 @@ You will get a reply within a week.
 
 ## Supported versions
 
-Security fixes go into the latest release, currently **0.5.x**. Older versions don't get fixes; the downloaded
+Security fixes go into the [latest release](https://github.com/shivatmax/hey-mint/releases/latest). Older versions don't get
+fixes; the downloaded
 app updates itself (see [Updates](README.md#updates)).
 
 ## What counts
@@ -24,6 +25,10 @@ from `.env`, prompt injection from web pages, documents or emails that leads to 
 an emailed or Telegram request accepted from someone who isn't allowed, or the voice lock
 accepting someone else's voice.
 
+Known limits: any program running as you, outside a sandbox, can hand Mint a request or a screen-control goal, and could change Mint's
+files as it could change any of yours. Mint's private folders keep out sandboxed apps and other users. In a Google Meet call everyone you
+let in can talk to Mint (`meet_admit` decides who gets in).
+
 ## What leaves your Mac
 
 There is no Hey Mint server, no account and no analytics in the app. (The website, hey-mint.pages.dev, counts
@@ -32,7 +37,7 @@ the service, with **your own** keys or accounts, and only when the feature is in
 audio leaves the Mac, except a dictation, a recording or a call Copilot listens to, when Gemini writes it down. The
 wake word and the voice lock run on the Mac.
 
-- **Google Gemini** (your Gemini key; required). The Live voice models get your voice and words once Mint is
+- **Google Gemini** (your Gemini key; not needed with **Run on this Mac**). The Live voice models get your voice and words once Mint is
   awake (after the wake word, a shortcut or a typed request), screenshots or screen text when a task needs them,
   and the memory facts relevant to the conversation. When you name a site or a page you had open, the entries of your
   browser's history that match those words go along (title and address; sign-in codes are left out, and other parts that look like a code stay on the Mac), to Gemini or to

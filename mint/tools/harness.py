@@ -387,7 +387,8 @@ def _utterance() -> str:
     """The request being worked on, told apart from the same words said again ("next slide", ten times)."""
     try:
         from mint.app import live
-        return f"{live.turn()} {live.current_request()}" if live.turn() and live.current_request() else ""
+        words = live.program_words() or live.current_request()
+        return f"{live.turn()} {words}" if live.turn() and words else ""
     except Exception:
         return ""
 
@@ -648,7 +649,7 @@ def _risky(text: str, request: str | None = None, script: bool = False, label: s
     answer = offer = ""
     if request is None:
         from mint.app import live
-        request = live.request() or ""
+        request = live.authority()
         answer, offer = live.yes_to()
     from mint.tools import wanted
     words, names = wanted.label_words(text), wanted.pressed(text) if script else [label or text]
@@ -665,6 +666,17 @@ def _risky(text: str, request: str | None = None, script: bool = False, label: s
                     or wanted.agreed(answer, offer, buys, _BUYS[buys], name)):        # "Shall I place the order?" "Yes"
                 return buys
     return ""
+
+
+def would_allow(text: str) -> set[str]:
+    """The risky things that these words would allow, were they the user's ("Email the files to Sam": send)."""
+    from mint.tools import wanted
+    from mint.tools.connector_maker import RISK_WORDS
+    said, plain = " ".join(str(text or "").lower().replace("’", "'").split()), wanted.plain(str(text or ""))
+    found = {risky for risky, asked in _RISKY.items() if risky not in ("confirm", "close")
+             and any(_asked(said, word) for word in asked) and wanted.wanted(plain, risky, asked)}
+    return found | {kind for kind, words in RISK_WORDS.items() if any(wanted.wanted(plain, word, (word,)) for word in words
+                                                                      if _asked(said, word))}
 
 
 def _risky_label(label: str) -> str:
@@ -780,7 +792,7 @@ def click_refusal(role: str, *labels: str, typing: bool = False) -> str:
         return ""
     role = role if role in _LISTED | _BUTTONS else ""
     title = next((wanted.label_words(label) for label in labels if label), "")
-    plain = wanted.plain(live.request() or "")
+    plain = wanted.plain(live.authority())
     settled = _does(only) if only else set()               # a yes to "Order now" is one to its "Order now, Acme lamp" too
     for label in dict.fromkeys(labels):
         words = wanted.label_words(label)
@@ -1170,8 +1182,8 @@ def _would_lose(path: Path, content: str) -> str:
     if not lost:
         return ""
     from mint.app import live
-    request = " ".join(live.request().lower().replace("’", "'").split())
-    if not request or any(_asked(request, word) for word in _REPLACE_ASKED):
+    request = " ".join(live.asked_for().lower().replace("’", "'").split())      # (the user's own words, not a job's text)
+    if not live.request() or any(_asked(request, word) for word in _REPLACE_ASKED):
         return ""
     return (f"FAILED: {_short(path)} already exists and overwriting would lose {len(lost)} line(s) the user "
             f"did not ask to replace (e.g. {lost[0][:80]!r}). Keep them: use mode=append to add below, or "
@@ -1206,7 +1218,7 @@ def _other_format(query: str, folder: Path | None) -> str:
 def _asked_fresh() -> bool:
     """The user asked for a new, empty or replaced file ("a fresh plan.md", "start over", "replace it")."""
     from mint.app import live
-    request = (live.request() or "").lower()
+    request = live.asked_for().lower()                 # (the user's own words, in a job too)
     return any(_asked(request, w) for w in ("overwrite", "replace", "start over", "from scratch", "fresh",
                                              "new file", "wipe", "instead of"))
 
@@ -1998,6 +2010,9 @@ def file_action(args: dict) -> str:
         return f"FAILED: {why}"
     workspace = AppKit.NSWorkspace.sharedWorkspace()
     if action == "open":
+        from mint.core import safe_paths
+        if safe_paths.runs(path):
+            return safe_paths.RUNS_SAY.format(name=_short(path))
         stale = _textedit_stale(path)
         app_name = str(args.get("to") or "").strip()
         if app_name:
@@ -2119,7 +2134,7 @@ def read_url(args: dict) -> str:
     url = str(args.get("url", "")).strip()
     if not url:
         return "FAILED: no url."
-    if not re.match(r"^https?://", url):
+    if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
     try:
         return agent_tools.fetch_url(url, max(1000, min(int(args.get("max_chars") or 8000), 30000)))
@@ -2140,17 +2155,31 @@ def _osascript(script: str, timeout: float = 20.0) -> tuple[bool, str]:
     return True, (done.stdout or "").rstrip("\n")
 
 
-_NEVER = re.compile(r"\b(do\s+shell\s+script|run\s+script|load\s+script|store\s+script|"
-                    r"keychain|password|call\s+method|ObjC\.|current\s+application's|use\s+framework)", re.I)
+# A shell, other scripts, code in a page, files read or written past Mint's own file tools, and the keyboard (press_key and
+# type_text do that, with their checks). \u00ab\u00bb: a command by its raw code, under any name.
+_NEVER = re.compile(r"\b(do\s+shell\s+script|do\s+script|run\s+script|load\s+script|store\s+script|scripting\s+additions?\s+folder|"
+                    r"write\b|execute\b[^\n]*\bjavascript|do\s+javascript|open\s+for\s+access|"
+                    r"(?<!been )read\b(?!\s+status\b)|"
+                    r"command\b(?!\s+(?:down|up|key)\b)|(?:input|initial)\s+(?:text|input)|"       # (a terminal's)
+                    r"key\s*stroke|key\s+(?:code|down|up)|"
+                    r"keychain|password|call\s+method|ObjC\.|current\s+application's|use\s+(?:framework|scripting)|system\s+attribute)|"
+                    r"[\u00ab\u00bb]", re.I)
+
+
+def never_in_a_script(script: str) -> str:
+    """What in this AppleScript Mint never runs, or ''."""
+    from mint.core import guard
+    m = _NEVER.search(guard.script_code(script))
+    return " ".join(m[0].split()) if m else ""
 
 
 def run_applescript(args: dict) -> str:
     script = str(args.get("script", ""))
     if not script.strip():
         return "FAILED: no script."
-    if _NEVER.search(script):
-        return ("REFUSED: scripts that run shell commands, other scripts, Objective-C, or touch passwords are "
-                "not allowed. Use the dedicated tools instead.")
+    if found := never_in_a_script(script):
+        return (f"REFUSED ({found[:40]}): scripts that run shell commands, other scripts, JavaScript or Objective-C, that read or "
+                "write files, press keys, or touch passwords are not allowed. Use the dedicated tools instead.")
     risky = _risky(script, script=True)
     if risky:
         return (f"REFUSED: the script would '{risky}', which the user did not ask for. Ask them first, or "
@@ -3367,6 +3396,20 @@ def _url(text: str) -> str:
     return "https://" + text
 
 
+def page_refusal(target: str) -> str:
+    """Why this address may not open in a tab, or ''. A file: page is read back like any other, so only a file that read_file
+    may open does."""
+    import urllib.parse
+    url = str(target or "").strip()
+    while m := re.match(r"(?:view-source|blob|filesystem|feed|jar):", url, re.I):
+        url = url[m.end():]
+    if not re.match(r"file:", url, re.I):
+        return ""
+    path = Path(urllib.parse.unquote(urllib.parse.urlsplit(re.sub(r"[\t\r\n]", "", url)).path or "/"))
+    why = _blocked(path)
+    return f"NOT DONE: {why}" if why else ""
+
+
 def _close_tab(name: str, window: int, tab: int) -> str:
     """The script that closes a tab; the only one of its window goes with the window (Brave 159 crashed otherwise)."""
     return (f'tell application "{name}"\nif (count of tabs of window {window}) is 1 then\nclose window {window}\nelse\n'
@@ -3461,6 +3504,8 @@ def _browser_tabs(app, action: str, target: str) -> str:
     if action == "new_tab":
         if not target:
             return "FAILED: new_tab needs the address in `target`."
+        if refused := page_refusal(target):
+            return refused
         url = _url(target)
         from mint.app import live
         from mint.tools import browser_choice
@@ -3505,6 +3550,8 @@ def _browser_tabs(app, action: str, target: str) -> str:
     if action == "go":
         if not target:
             return "FAILED: go needs the address in `target`."
+        if refused := page_refusal(target):
+            return refused
         url = _url(target)
         tab = "active tab" if family == "chrome" else "current tab"
         ok, output = _osascript(f'tell application "{name}" to set URL of {tab} of front window to {_as_string(url)}', 8)

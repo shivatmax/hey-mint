@@ -132,7 +132,7 @@ def handed_over(host: str, why: str) -> str:
     from mint.app import live
     from mint.screen import operator
     from mint.tools import harness
-    request = live.current_request() if live.turn() and not harness.scripted.get() else ""
+    request = (live.program_words() or live.current_request()) if live.turn() and not harness.scripted.get() else ""
     if not request or not operator.enabled() or operator.busy() or operator.of_this_turn() is not None:
         return ""                                      # (one that failed or was stopped in this turn isn't started again)
     if harness.changed_something() or live.said_yes() or live.newest() != request or not _names(host, request):

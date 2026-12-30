@@ -470,6 +470,9 @@ def verify(new: Path, current: Path, version: str = "") -> dict:
     if version and str(info.get("CFBundleShortVersionString")) != version:
         raise UpdateError(f"the download is version {info.get('CFBundleShortVersionString')}, not {version}")
     mine, theirs = signer(current), signer(new)
+    if mine["adhoc"] and not mine.get("known", True):
+        raise UpdateError("this app's own signature can't be read just now, so there is nothing to compare the new "
+                          "one with; not installing it")
     if mine["adhoc"]:
         if not theirs["adhoc"]:
             # Nothing to compare an ad-hoc app with; from now on the certificate is pinned.

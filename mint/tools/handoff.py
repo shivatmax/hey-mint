@@ -408,6 +408,9 @@ def hand_to_app(args: dict) -> str:
     paths, why = _paths(args.get("paths") or args.get("path") or "")
     if not paths:
         return f"FAILED: {why}. Find them first (find_files), then hand over the full paths."
+    from mint.core import safe_paths
+    if runs := next((p for p in paths if not os.path.isdir(p) and safe_paths.runs(Path(p))), ""):
+        return safe_paths.RUNS_SAY.format(name=os.path.basename(runs))
     how = str(args.get("how") or "").lower()
     if how not in ("open", "drag"):
         how = "drag" if re.search(r"\b(drag|drop)", _request().lower()) else "open"

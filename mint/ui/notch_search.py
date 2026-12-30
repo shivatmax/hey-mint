@@ -24,7 +24,7 @@
   Return opens (an app launches), Space previews, drag copies the file (or the selection) anywhere.
   Right-click: Open, Open With ▸, Show in Finder, Quick Look, Copy, Copy Path, Add to Shelf, Share,
   AirDrop. Nothing here deletes, moves or renames anything.
-* "Ask Mint" sends the typed words to Mint as a request (the same notification `mint --say` posts).
+* "Ask Mint" sends the typed words to Mint as a request (as if typed in the chat).
 * Keys in the field: ↓ or Tab goes into the results, Return opens the selection (or the first result),
   Esc clears the field. In the results: arrows move (⇧ extends), Return opens, Space previews, ⌘A/⌘C/
   ⌘O/⌘R, Esc or Tab or ↑ from the top row goes back to the field, typing goes on searching.
@@ -71,7 +71,6 @@ from mint.ui import gfx, notch_shelf
 log = logging.getLogger("mint.ui.notch_search")
 
 HOME = str(Path.home())
-SAY_NOTIFICATION = "local.mint.say"          # mint.main.SAY_NOTIFICATION (main is not imported: it is the app)
 GRID_PREF = "notch_search_grid"
 SCOPES = ("all", "apps", "files", "folders")
 LAYOUTS = {"3x1": (3, 1), "3x2": (3, 2), "3x3": (3, 3), "list": (1, 0)}
@@ -693,10 +692,16 @@ def _request(text: str) -> str:
     return f"Find my files matching “{text}” and show them in the notch"
 
 
+deliver = None          # main.py: hands words typed here to the session as the user's own
+
+
 def _post_say(text: str) -> None:
-    """How `mint --say` reaches the running app (mint.main); tests replace this."""
-    AppKit.NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(
-        SAY_NOTIFICATION, text, None, True)
+    """To the session as the user's own words. Without one here, the way `mint --say` does; tests replace this."""
+    if deliver is not None:
+        deliver(text)
+        return
+    from mint.core import say_box
+    say_box.put(text)
 
 
 def ask(text: str) -> bool:

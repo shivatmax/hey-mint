@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) { AppModel.shared.start() }
-    func applicationWillTerminate(_ notification: Notification) { AppModel.shared.shutdown() }
+    func applicationWillTerminate(_ notification: Notification) { GoalBox().close(); AppModel.shared.shutdown() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         AppModel.shared.openMainInterface()
@@ -121,13 +121,13 @@ final class AppModel: ObservableObject {
                 self?.targetName = app.localizedName ?? "your current app"
             }
         }
-        // Local command line entry: same path as the typed command box in Settings.
+        // Mint's goals (GoalBox): same path as the typed command box in Settings.
         commandObserver = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("local.jev-use.command"), object: nil, queue: .main
-        ) { [weak self] notification in
-            guard let command = notification.object as? String else { return }
-            MainActor.assumeIsolated { self?.runTyped(command) }
+            forName: Notification.Name(GoalBox.note), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { for command in GoalBox().take() { self?.runTyped(command) } }
         }
+        GoalBox().open()
         // Mint's "stop": abandon whatever command is running.
         cancelObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("local.jev-use.cancel"), object: nil, queue: .main

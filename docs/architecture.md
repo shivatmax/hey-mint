@@ -982,7 +982,18 @@ its words are kept out of what Mint's voice model reads (`operator.status()`, th
   writers.
 - Sending, submitting, deleting and quitting need an explicit request, and the same message is
   never sent twice within two minutes.
-- AppleScript cannot run shell commands; the shell tool is off unless `MINT_ALLOW_SHELL=1`.
+- AppleScript cannot run shell commands; the shell tool is off unless `MINT_ALLOW_SHELL=1`. `harness.never_in_a_script`
+  refuses, `guard._script_danger` asks; both read the script with its lines joined, with and without comments
+  (`guard.script_texts`).
+- Permission is the user's own words: `live.authority()`, never `live.request()`, which in a background job is the
+  model's text. `background.remember_asker` keeps those words (`live.permission()`), a yes to Mint's offer and a read-only
+  origin with the job; `heard_more` adds what the user says to it. Automations start with none.
+- Paths are compared in the form the disk compares them (`safe_paths.same_case`): case and Unicode form don't matter.
+  `safe_paths.runs` tells a file that runs when opened.
+- `tools/web_reach.py`: an address that a model or a page chose never leads to this Mac or its network; each redirect and
+  the address that answered are checked. `named()` lets through one the user said.
+- Read-only: `telegram.read_only_from()` / `read_only_refusal()`, asked by the conversation, by each call of a job and by
+  the screen operator before a risky step.
 - "Stop" (`mint.app.control`) cancels queued clicks and keys immediately.
 
 ## Numbers, pointing and the picture on a question

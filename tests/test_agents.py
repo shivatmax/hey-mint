@@ -372,7 +372,7 @@ def test_telegram_reply_is_typed_into_the_session(monkeypatch):
     bridge = _FakeBridge()
     bridge.agent_msgs[55] = "claude:r1"
     typed = []
-    monkeypatch.setattr(agent_remote, "send", lambda key, text: typed.append((key, text)) or "Sent to it.")
+    monkeypatch.setattr(agent_remote, "send", lambda key, text, typed=False, seen=typed: seen.append((key, text)) or "Sent to it.")
     monkeypatch.setattr(agent_watch, "get", lambda key: _session())
     runs = []
     monkeypatch.setattr(sys.modules[telegram_agents.__name__.replace("telegram_agents", "telegram")], "_later",

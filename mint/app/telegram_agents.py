@@ -212,7 +212,7 @@ def on_reply(bridge, message: dict, text: str, age: float) -> bool:
 def _send(bridge, key: str, text: str) -> None:
     from mint.tools import agent_remote, agent_watch
     bridge._action("typing")
-    said = agent_remote.send(key, text)
+    said = agent_remote.send(key, text, typed=True)
     bridge.audit("agent reply", f"{key} ({len(text)} chars)", said[:100])
     s = agent_watch.get(key)
     ok = said.startswith("Sent")

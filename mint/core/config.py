@@ -124,7 +124,9 @@ def storage(kind: str = "") -> Path:
         folder.mkdir(parents=True, exist_ok=True)
     return folder
 JEV_SUBSYSTEM = "local.jev-use"
-# The screen-control engine listens for goals on this distributed notification.
+# The screen-control engine is told on this distributed notification that a goal waits for it (tools/desktop.py)...
+JEV_GOAL_NOTIFICATION = "local.jev-use.goal"
+# ... and one from before that gets the goal itself on this one.
 JEV_COMMAND_NOTIFICATION = "local.jev-use.command"
 # The engine ships inside Mint.app (built from launcher/engine). The separate Desktop Voice
 # app it came from (jev-use) still works when it is all there is.

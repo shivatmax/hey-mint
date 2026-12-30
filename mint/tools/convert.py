@@ -648,7 +648,11 @@ def _tables_from_url(url: str, what: str) -> tuple[str, list[dict]]:
     from mint.agents.tools import UA
     if not url.lower().startswith(("http://", "https://")):
         url = "https://" + url
-    response = httpx.get(url, timeout=25, headers={"User-Agent": UA}, follow_redirects=True)
+    from mint.tools import web_reach
+    try:
+        response = web_reach.get(url, timeout=25, headers={"User-Agent": UA})
+    except web_reach.Inside as error:
+        raise RuntimeError(str(error)) from None
     if response.status_code >= 400:
         raise RuntimeError(f"HTTP {response.status_code} for {url}")
     kind = response.headers.get("content-type", "").lower()

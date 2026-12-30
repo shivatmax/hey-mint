@@ -8,18 +8,28 @@ on:
     branches: [main]
     paths: ["mint-apps/**"]
   workflow_dispatch:
-permissions: {contents: write}
+permissions: {}
 concurrency: {group: mint-apps, cancel-in-progress: false}
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26            # as in ci.yml, with the same Xcode: an older Swift refuses code that passed there
     timeout-minutes: 20
+    permissions: {contents: write}
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {persist-credentials: false}
+      - name: What is published now
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          # The list that is out names the files people's Macs may still ask for: go on without it only when there is none.
+          if gh api "repos/$GH_REPO/releases/tags/mint-apps" --jq '.assets[].name' > assets.txt 2> error.txt; then
+            if grep -qx index.json assets.txt; then gh release download mint-apps --pattern index.json --dir old; fi
+          elif ! grep -q "HTTP 404" error.txt; then
+            cat error.txt; echo "::error::Can't tell what is published."; exit 1
+          fi
       - name: Import the signing certificate
         env:
           CERT: ${{ secrets.MACOS_CERT_P12 }}
@@ -41,20 +51,12 @@ jobs:
         env:
           SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
-          # The list that is out names the files people's Macs may still ask for: go on without it only when there is none.
+          # Nothing from PyPI here: this machine has the certificate, and the script needs only Python itself.
           old=()
-          if gh api "repos/$GH_REPO/releases/tags/mint-apps" --jq '.assets[].name' > assets.txt 2> error.txt; then
-            if grep -qx index.json assets.txt; then
-              gh release download mint-apps --pattern index.json --dir old
-              old=(--old old/index.json)
-            fi
-          elif ! grep -q "HTTP 404" error.txt; then
-            cat error.txt; echo "::error::Can't tell what is published."; exit 1
-          fi
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q "$(grep '^pyobjc-framework-ApplicationServices' requirements.txt)"
-          "$RUNNER_TEMP/venv/bin/python" scripts/mint_apps.py publish "${old[@]}"
+          if [[ -f old/index.json ]]; then old=(--old old/index.json); fi
+          python3 scripts/mint_apps.py publish ${old[@]+"${old[@]}"}
       - name: Publish (the files first, then the list that names them)
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           gh release view mint-apps >/dev/null 2>&1 || gh release create mint-apps --prerelease --latest=false --title "Mint apps" \
             --notes "The add-on apps of Hey Mint. Don't download these by hand: open Settings > Mint apps in Hey Mint and click Install."

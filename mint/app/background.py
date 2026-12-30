@@ -94,6 +94,66 @@ def current():
     return _job.get()
 
 
+def remember_asker(run, asked: dict | None = None) -> None:
+    """What the user themselves had said when this job was asked for, and whether that came from a phone or an email that may
+    only read: both stay with the job until it ends (a reply sent meanwhile doesn't lift them). `asked`: {} for work nobody
+    just asked for, which then allows nothing risky by itself."""
+    from mint.app import live, telegram
+    run.asked = live.permission() if asked is None else {"text": "", "yes": ("", ""), **asked}
+    run.read_only = telegram.read_only_from()
+    run.asked_turn = live.utterances()
+
+
+def asks(run) -> None:
+    """The job asks the user something now: what they said before is no answer to it."""
+    from mint.app import live
+    run.asked_turn = live.utterances()
+
+
+_RISK_VERBS = set("send email message reply post publish delete remove trash erase buy order pay purchase book submit confirm forward also "
+                  "please then ahead yes yeah yep sure now okay fine great and also too done when you your can could just right away the".split())
+_POINTING = set("them they that this these those one ones all task job agent".split())
+_TO_THE_JOB = re.compile(r"\b(?:tell|ask)\s+(?:(?:the|that|this|my|your)\s+(?:background\s+)?(?:job|task|agent)|claude|codex)\b", re.I)
+
+
+def _about(words: str, passed: str, *texts) -> bool:
+    """Do these words, which ask for something risky, belong to the job? What they speak of has to be, by half at least, in what the
+    model passed on to it, its question or its task ("send it" speaks of nothing else; "delete them" only where the job's own words are of that, or it was told so)."""
+    from mint.tools import harness
+    if not harness.would_allow(words):
+        return True
+    mine = _TO_THE_JOB.sub(" ", words)
+    says = {w for w in _words(mine) if len(w) > 2} - _RISK_VERBS
+    if harness.would_allow(words) <= harness.would_allow(texts[-1] if texts else ""):         # ("those", to its question about just that)
+        says -= _POINTING
+    if not says:
+        points = set(re.findall(r"\w+", mine.casefold())) & _POINTING
+        return not points or harness.would_allow(words) <= set().union(*(harness.would_allow(t) for t in (passed, *texts) if t))
+    here = len(says & set().union(*(_words(t) for t in (passed, *texts))))
+    return here * 2 >= len(says)
+
+
+def heard_more(run, offer: str = "", answer: str = "", relayed: bool = True, passed: str = "") -> None:
+    """The user changed the job or answered its question: their words now (or `answer`, typed on its card) count for it too. `relayed`: the
+    model passed them on from the request in hand, as `passed`; on a card or in the Agents panel the user did it themselves.
+    Passed on, they count only when they are newer than the job's question or its last change, and about the same thing."""
+    from mint.app import live, telegram
+    old, new = getattr(run, "asked", None), live.permission()
+    if old is None:
+        return
+    if source := relayed and telegram.read_only_from():       # (from a phone or an email that may only read: it allows nothing, and
+        run.read_only = source                    # the job may only read from here on)
+        return
+    words = answer or new["text"]
+    if relayed and not answer:
+        now, last = live.utterances(), getattr(run, "asked_turn", -1)
+        if now == last or not _about(new["text"], passed, getattr(run, "task", ""), offer):
+            return
+        run.asked_turn = now
+    text = old["text"] if words and words in old["text"] else ". ".join(filter(None, (old["text"], words)))
+    run.asked = {**old, "text": text, "yes": (words, offer) if offer else new["yes"] if any(new["yes"]) else old["yes"]}
+
+
 def needs_screen(name: str, args: dict | None = None) -> bool:
     if name in SCREEN:
         return True
@@ -550,8 +610,16 @@ async def call(run, name: str, args: dict, on_wait=None) -> str:
         name, args, unusable = tool_diet.unwrap(name, args)     # use_tool: the real tool, before any check
         if unusable:
             return unusable
+        from mint.app import telegram
+        asked = getattr(run, "asked", None)
+        refused = telegram.read_only_refusal(name, args, getattr(run, "read_only", ""))
+        if not refused and asked is not None:
+            refused = telegram.send_guard(name, args, asked["text"])         # no sending in a chat app unless asked, here too
+        if refused:
+            return refused
         who = f"Mint (background job: {getattr(run, 'title', run.task)[:50]})"
-        refused = await guard.check(name, args, who=who)
+        with live.background(run.task, run.__dict__.setdefault("_live", {}), asked):
+            refused = await guard.check(name, args, who=who)
         if refused:
             return refused
         if name == "mac" and str(args.get("control", "")).lower() == "window" and \
@@ -562,7 +630,7 @@ async def call(run, name: str, args: dict, on_wait=None) -> str:
             return f"NOT AVAILABLE in a background job: {name}. Do it another way, or say what is left for the user."
         if name == "operate":
             _begin_step(run, name)
-            with live.background(run.task, run.__dict__.setdefault("_live", {})):
+            with live.background(run.task, run.__dict__.setdefault("_live", {}), asked):
                 result = await _operate(run, args, on_wait)
             _log_step(run, name, args, result)
             return result + _stuck_note(run, name, result)
@@ -578,7 +646,7 @@ async def call(run, name: str, args: dict, on_wait=None) -> str:
                 _begin_step(run, name)
                 note = held.note or note
                 return str((await tools.dispatch(name, args))[0])
-        with live.background(run.task, run.__dict__.setdefault("_live", {})):
+        with live.background(run.task, run.__dict__.setdefault("_live", {}), asked):
             result = await guard.ask_for_click(await once(), name, args, once, who)     # (the screen is free while they are asked)
         if result.startswith("STOPPED: the user said stop just now"):
             return result
@@ -949,9 +1017,9 @@ def _meant_for_a_running_one(task: str) -> str:
     return ""
 
 
-def start(task: str, context: str = "", title: str = "", on_end=None) -> str:
+def start(task: str, context: str = "", title: str = "", on_end=None, asked: dict | None = None) -> str:
     """The `background_task` tool (any thread). on_end(status, result): the job's end goes there
-    instead of to the conversation (an automation passes its result on itself)."""
+    instead of to the conversation (an automation passes its result on itself). `asked`: see remember_asker()."""
     global last_started
     last_started = time.monotonic()
     from mint.agents.runtime import Run, hub
@@ -976,6 +1044,7 @@ def start(task: str, context: str = "", title: str = "", on_end=None) -> str:
     run.id = f"task-{run.id.split('-')[-1]}"
     run.title = (title or task)[:60]
     run.on_end = on_end
+    remember_asker(run, asked)
     hub.prune()                              # finished jobs are not kept for ever (with their messages)
     hub.runs[run.id] = run
 

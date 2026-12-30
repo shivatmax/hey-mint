@@ -1165,7 +1165,7 @@ async def wrap(core, name: str, args: dict):
             _skill_asked["at"] = time.monotonic()
         return await asyncio.to_thread(HANDLERS[name], args), None
 
-    if name == "quit_app" and not re.search(r"\b(quit|close|exit|kill|shut)\b", live.request(), re.I):
+    if name == "quit_app" and not re.search(r"\b(quit|close|exit|kill|shut)\b", live.asked_for(), re.I):
         # In testing Gemini "fixed" a stuck page by quitting Chrome - every
         # window the user had open. Quitting is only for when they ask.
         return ("NOT RUN: quitting an app closes all of the user's windows in it, and the user did not "

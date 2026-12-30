@@ -395,7 +395,7 @@ DEFAULTS: dict = {
     "email_read_only": False,
     "email_imap_host": "",             # "" = from the address (Gmail, iCloud, Fastmail, Yahoo; else imap.<domain>)
     "email_smtp_host": "",             # "host" or "host:port"; "" = from the address
-    "email_auth_server": "",           # whose Authentication-Results to trust; "" = mx.google.com for Gmail
+    "email_auth_server": "",           # whose Authentication-Results to trust; "" = known for Gmail, iCloud, Yahoo, Fastmail
     "email_backend": "auto",           # "auto" (app password saved: IMAP, else Mail) | "imap" | "mail"
     "email_mail_account": "",          # the Mail account watched; "" = every inbox
     "stop_words": ["stop", "stop it", "stop everything", "cancel", "cancel that", "abort",

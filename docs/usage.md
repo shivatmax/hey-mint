@@ -79,7 +79,7 @@ optionally `OPENAI_API_KEY` / `OPENROUTER_API_KEY` (sub-agents) and `EXA_API_KEY
 | Send it to sleep | "bye", "that's all", "good night"; it also sleeps after 12 quiet seconds |
 | Type instead | ⌘J opens the chat; typing never opens the microphone |
 | From another AI app | "use Mint to …" (see *Let other AI apps use Mint*; off until you turn it on) |
-| From a script | `.venv/bin/python -m mint --say "what's on my calendar today?"` |
+| From a script | `.venv/bin/python -m mint --say "what's on my calendar today?"` (done like any request, but never your permission: sending, deleting, buying or updating still asks you) |
 
 **When the connection drops** Mint keeps listening for "Hey Mint" while it reconnects, and sends what you said in
 the last few seconds once it is back. Words held on fn+⌃ with no connection are kept for 30 seconds and sent when
@@ -392,10 +392,13 @@ minutes, Mint uses `wait_until_done` instead (section 8).
 Reminders, Calendar, Mail drafts, Safari/Chrome, System Events. Examples: "how much free
 space do I have?" (Finder), "which apps are open?" (System Events), "how many tabs are
 in my Chrome window?", "how many tracks are in my Focus playlist?". Multi-line scripts
-work; errors come back as text. Refused: `do shell script` (even split up), running or
-loading other scripts, Objective-C (`use framework`, `current application's`), anything
-touching passwords or the keychain, and sending, deleting, closing or quitting unless
-you asked. macOS asks once per app before Mint may control it.
+work; errors come back as text. Refused: a shell in any form (`do shell script`, Terminal's
+`do script`, iTerm's `write text`, raw `«event»` codes), running or loading other scripts,
+JavaScript in a page, Objective-C (`use framework`, `current application's`), reading or
+writing files, pressing keys, anything touching passwords or the keychain, and sending,
+deleting, closing or quitting unless you asked. A script that only reads runs at once; one
+that opens, copies, saves, clicks, makes or changes something is shown on the guard's card
+first. macOS asks once per app before Mint may control it.
 
 ### Screenshots
 
@@ -1892,11 +1895,22 @@ and if anything hangs Mint exits anyway after 15 seconds.
   chat apps and when you said not to send.
 - Never quits or closes your apps unless you asked; never deletes files (Trash
   only, and only when asked); never overwrites a file without a backup.
-- Private folders (keys, keychains, browser profiles, Mail, Messages) are off
-  limits; writing stays in normal folders.
+- Private folders (keys, keychains, browser profiles, Mail, Messages, shell histories) are off
+  limits, however their name is written (`~/.SSH`), and in a browser tab too (`file://`); writing stays in normal folders.
+- A file that would run when it is opened (`.command`, `.terminal`, `.pkg`, an app, a script marked as a program) is
+  shown in Finder, never opened.
 - AppleScript cannot run shell commands; shell access is off unless
   `MINT_ALLOW_SHELL=1`.
-- Browser JavaScript cannot read cookies or storage, send data out, or submit forms.
+- Browser JavaScript that Mint wrote is shown to you before it runs, and is refused when it plainly reads cookies or
+  storage, sends data out or submits a form. Links that open another kind of app than a browser, a chat or System
+  Settings (`ssh:`, `vnc:`) are asked about too.
+- Pages Mint reads by itself come from the internet: an address on this Mac or your network (your router) is read only
+  when you named it, and a page can't send Mint there.
+- **Your words, not the model's.** A background job's text is written by the model, so it allows nothing: whether a job
+  may send, delete or buy goes by what you said when you asked for it, or answered since. An automation never does
+  any of that by itself (quitting an app or replacing a file it does when you asked for it), and one about sending, deleting or buying that you didn't ask for in those words needs your yes to be saved.
+- **Read-only from Telegram / by email** covers sending, deleting and buying in every way: connected apps, screen work,
+  website tasks and scripts, and the background jobs such a request starts, also after the reply. `/meet` is off then.
 - "Stop" halts everything at once, including queued clicks and keys.
 
 ## 16. Configuration and files
@@ -1939,6 +1953,9 @@ Run any tool directly, with the app's permissions, and read the result in the lo
 open -g -n -W ~/Applications/Mint.app --args --tool menu '{"action":"list","path":"View"}'
 open -g -n -W ~/Applications/Mint.app --args --script steps.json   # [["tool", {args}], ["sleep", 1], …]
 ```
+
+This works in an app built with `./install.sh` from a checkout. The downloaded app ignores arguments and `MINT_…` variables given
+with `open`; put settings in `.env`.
 
 Diagnostics not offered to the model: `harness_probe {"target": "…"}` (how a
 target is found in the front window), `harness_probe_attrs {"role": "AXRow"}`,

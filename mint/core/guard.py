@@ -59,6 +59,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from mint.core import logs
+from mint.core.safe_paths import same_case
 
 log = logging.getLogger("mint.core.guard")
 
@@ -128,13 +129,154 @@ _SHELL = [
     (r"\b(shutdown|reboot|halt)\b", "restarts or shuts down the Mac", "system"),
 ]
 
+# Before a command's name: a new command, maybe by its full path ("/bin/rm"), escaped ("\\rm") or through "command".
+_AT = r"(?:^|[;&|`(\s])(?:command\s+|builtin\s+|exec\s+|\\)?(?:[\w.~-]*/)*"
+_SHELL = [(re.sub(r"^\(\^\|\[;&\|`\(\\s\]\)", lambda _: _AT, pattern), why, kind) for pattern, why, kind in _SHELL]
+_PIPED = re.compile(r"(?<!\|)\|&?(?!\|)\s*(?:sudo\s+|command\s+|exec\s+|env\s+)?(?:[\w.~-]*/)*(?:ba|z|da|k|c|tc|fi)?sh\b(?!\s+[\w./~-]+\.\w+)",
+                    re.I)
+# A helper's command, or one of --allow-shell: what says too little about what it does, or sends a file out, is asked about too.
+_SHELL_HIDDEN = [
+    (r"(?:^|[;&|`(\s])(?:[\w.~-]*/)*(?:python[\d.]*|perl|ruby|node|php|osascript|(?:ba|z|da)?sh)\s+(?:-\w+\s+)*-(?:c|e|ec|lc|ic|ne|pe|r|-eval)\b",
+     "runs code written into the command", "system"),
+    # (curl's one-letter options, alone or behind others that take no value: -d, -sSF; and what a command puts into the address)
+    (r"\bcurl\b[^;&|]*?\s[\"']?(?:(?-i:-[0-46aBfgGiIjJklLMnNOpqRsSvZ#]*[dFTK])|--(?:da|form|up|js|url-q|conf)|\S*(?:\$\(|`))|"
+     r"\bwget\b[^;&|]*\s[\"']?(?:--(?:post|body|method)|\S*(?:\$\(|`))", "sends data to a website", "system"),
+    (r"(?:^|[;&|`(\n]|\b(?:sudo|env|time|nohup|xargs|exec|command|then|do|else)\s)\s*(?:-\S+\s+|\w+=\S*\s+)*(?:[\w.~-]*/)*"
+     r"(?:(?:nc|ncat|scp|sftp|ssh|ftp|telnet|socat)\s|rsync\s[^;&|]*(?:[\w@-]:|::|\s-e))", "connects to another computer", "system"),
+    (r"(?:^|[;&|`({]|\b(?:then|do|else|builtin|command)\s)\s*eval\s|(?:^|[;&|])\s*[\"']?(?:\$[^\w{]|\$\{\w*[^\w}]|\$\{?(?:SHELL|BASH|ZSH_NAME|0|_)\b|`)|"
+     r"(?:^|[;&|\s])\w+(?:''|\"\")\w|(?:^|[;&|])\s*\w*[\"']\w+[\"']\w*\s", "hides which command it runs", "system"),
+]
+# What came from the internet and is run at once, or lands where the shell or the Mac reads it at every start; and a key in an address.
+_SHELL_HIDDEN += [
+    (r"(?<!\|)\|&?(?!\|)\s*(?:sudo\s+|env\s+)?(?:[\w.~-]*/)*(?:python[\d.]*|perl|ruby|node|php|osascript)\s*(?:-\s*)?(?:$|[;&|)\n])|"
+     r"(?:^|[;&|`(\s])(?:(?:ba|z|da|k)?sh|source|\.|python[\d.]*|perl|ruby|node)\s+(?:-\w+\s+)*(?:<\(|<<<)", "runs whatever another command prints", "system"),
+    (r"(?:>|\btee\s+(?:-a\s+)?|\s-o\s*|--output[=\s]\s*)\s*[\"']?(?:~|\$\{?HOME\}?|/Users/[\w.-]+)/(?:\.|Library/Launch)",
+     "writes a hidden file of settings", "system"),
+    (r"\b(?:curl|wget)\b[^;&|\n]*\$\{?\w*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH)\w*", "sends a key to a website", "system"),
+]
+_FETCHED = re.compile(r"\b(?:curl|wget)\b([^;&|\n]*)")
+_FETCHED_AS = re.compile(r"(?:\s-[a-zA-Z]*[oO]\s*|--output(?:-document)?[=\s]\s*|>\s*)([^\s;&|\"']+)|https?://[^\s\"']*/([\w.-]+)")
+
+
+def _runs_what_it_fetched(command: str) -> bool:
+    """curl ... -o x && bash x"""
+    for m in _FETCHED.finditer(command):
+        after = command[m.end():]
+        for saved, last in _FETCHED_AS.findall(m[1]):
+            name = re.escape((saved or last).rsplit("/", 1)[-1])
+            if name and re.search(rf"(?:^|[;&|\n]\s*)(?:sudo\s+)?(?:(?:[\w.~-]*/)*(?:(?:ba|z|da)?sh|source|\.|python[\d.]*|perl|ruby|node|open|"
+                                  rf"osascript|chmod|installer)\s[^;&|\n]*|(?:[\w.~-]*/)+){name}(?![\w.-])", after):
+                return True
+    return False
+
+
+_OWN_NAME = re.compile(r"(?:^|[;&|])\s*[\"']?\$\{?(\w+)", re.M)       # a command by a name that the same text gave a value
+
+
+def _outside_quotes(command: str) -> str:
+    """A shell command without its comments and the text in its quotes, which are words and not commands. Quotes with a command
+    inside ("$(...)") stay, and all of it does where telling them apart takes more than this ($'...', <<)."""
+    if "$'" in command or "<<" in command:
+        return command
+    out, at = [], 0
+    while at < len(command):
+        c = command[at]
+        if c == "\\":
+            out.append(command[at:at + 2])
+            at += 2
+        elif c == "'":
+            end = command.find("'", at + 1)
+            if end < 0:
+                return command
+            out.append("''")
+            at = end + 1
+        elif c == '"':
+            m = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S).match(command, at)
+            if m is None or "$(" in m[1] or "`" in m[1]:
+                return command
+            out.append('""')
+            at = m.end()
+        elif c == "#" and (at == 0 or command[at - 1] in " \t\n;&|("):
+            at = command.find("\n", at)
+            if at < 0:
+                break
+        else:
+            out.append(c)
+            at += 1
+    return "".join(out)
+
+# What a window or the sound is like: changing that harms nothing.
+_HARMLESS_SET = r"(?:position|size|bounds|miniaturized|zoomed|sound volume|player position|active tab index)\s+of\b"
 _SCRIPT = [
     (r"\bempty\s+(the\s+)?trash\b", "empties the Trash", "delete"),
     (r"\bdelete\b", "deletes something", "delete"),
     (r"\bmove\b[^\n]*\bto\s+(the\s+)?trash\b", "moves things to the Trash", "delete"),
     (r"with administrator privileges", "runs as administrator", "system"),
     (r"\b(restart|shut down|log out)\b", "restarts, shuts down or logs out", "system"),
+    (r"\b(make|add)\b[^\n]*\blogin items?\b", "changes what starts with the Mac", "system"),
+    (r"\bopen\s+location\b(?!\s*\"web\"\s*$)", "opens a web address", "system"),    # ("web": see script_code)
+    (r"\brun\s+shortcut\b", "runs one of your shortcuts", "system"),
+    (r"\bsend\b", "sends something", "system"),
+    (r"\b(open(?!\s+location\b)|launch)\b", "opens a file or an app", "system"),
+    (r"\b(property list|XML)\s+(file|data|item|element)\b", "reads what is in a file", "system"),
+    (r"\bset\s+(?:(?!\bto\b)[^\n])*\bURL\b(?![^\n]*\bto\s*\"web\"\s*$)|\{[^}\n]*\bURL\s*:(?!\s*\"web\"\s*[,}])|\bget\s*URL\s*(\"|\()", "opens a web address", "system"),
+    (r"\b(click|perform\s+action|AXPress)\b", "presses something in an app", "system"),
+    (r"\b(duplicate|move|save|mount|eject|copy\s+file|upload|import|export|replace)\b", "copies, moves or saves files", "system"),
+    (r"\bmake\s+(a\s+)?new\b", "makes something new in an app", "change"),
+    # (not a list being filled, a date's own parts or AppleScript's settings: those change nothing outside the script)
+    (r"\bset\s+(?:the\s+)?(?!(?:end|beginning|item\s+\w+)\s+of\s+(?!selection\b)\w+\s+to\b|"
+     r"(?:time|hours|minutes|seconds|day|month|year)\s+of\s+\w+\s+to\b|text\s+item\s+delimiters\s+of\s+AppleScript\b|" + _HARMLESS_SET + r")[^\n]{1,120}?\b(?:of|in)\b[^\n]{1,120}?(?<!\bequal\s)\bto\b(?!\s+(?:thru|through)\b)", "changes something in an app", "change"),
 ]
+
+# Scripts that do one plain thing, whole: with the user's own verb for it, and its target named by them, they need no second yes.
+_S = r'"([^"\\\n]*)"'
+_PLACE = r"(?: (?:of|in) (?:the )?(?:home|desktop|documents folder|downloads folder|path to [a-z]+ folder|startup disk))?"
+_ONE_THING = [
+    (rf"tell app(?:lication)? {_S} to launch", r"open|launch|start"),
+    (rf'tell app(?:lication)? "Finder" to open (?:folder|file|disk) {_S}{_PLACE}', r"open|show|go to"),
+    (rf'tell app(?:lication)? "Messages" to send "[^"\\\n]*" to (?:buddy|participant) {_S}', r"message|text|send|tell|write"),
+    (rf'tell app(?:lication)? "Finder" to duplicate (?:file|folder) {_S}{_PLACE} to (?:desktop|home|(?:the )?desktop folder)', r"copy|duplicate"),
+    (r'tell app(?:lication)? "Reminders" to make new reminder with properties \{name:"[^"\\\n]*"\}', r"remind|reminder"),
+    (r'tell app(?:lication)? "Notes" to make new note with properties \{(?:(?:name|body):"[^"\\\n]*",? ?)+\}', r"note"),
+]
+
+def script_code(script: str) -> str:
+    """The commands of an AppleScript: its lines joined, without its comments, its strings and |names| emptied. Read as
+    AppleScript itself does, once from the start: a string may only look like a comment, a comment like a string. (In a (* *)
+    comment, strings, |names| and -- still count as such, # does not; checked against osascript.) One that isn't closed doesn't
+    run at all: then what is left of it stays. A string that is a plain address on the web (nothing after a ?, not a number) becomes "web"."""
+    text = str(script or "").replace("\r\n", "\n").replace("\r", "\n")
+    out, at, depth = [], 0, 0
+    while at < len(text):
+        c, two = text[at], text[at:at + 2]
+        if c in '"|':
+            m = re.compile(r'"(?:[^"\\]|\\.)*"' if c == '"' else r"\|(?:[^|\\]|\\.)*\|", re.S).match(text, at)
+            if m is None:
+                return "".join(out) + text[at:]
+            if not depth:
+                out.append('"web"' if re.fullmatch(r'"https?://(?!localhost|[\d.]+[:/"]|\[)[^\s"\\?#@]+"', m[0], re.I) else c + c)
+            at = m.end()
+        elif two == "--" or (c == "#" and not depth):
+            at = text.find("\n", at)
+            if at < 0:
+                break
+        elif two in ("(*", "*)") and (depth or c == "("):
+            depth += 1 if c == "(" else -1
+            out.append(" ")
+            at += 2
+        else:
+            if not depth:
+                out.append(c)
+            at += 1
+    if depth:
+        return text
+    return re.sub(r"\u00ac[ \t]*\n?", " ", "".join(out))
+
+
+# Links that open the app they name and nothing more. Any other kind can start a shell session, a script or a screen share.
+_LINKS = {"http", "https", "about", "chrome", "tg", "slack", "whatsapp", "discord", "spotify", "x-apple.systempreferences", "zoommtg",
+          "zoomus", "msteams", "notion", "obsidian", "things", "music", "facetime", "sms", "imessage", "mailto", "maps", "tel", "webcal",
+          "itms-apps", "macappstore", "vscode", "cursor", "linear", "figma", "x-apple.systemsettings"}
 
 # "format" only for disks (VS Code's "Format Document" just re-indents, and undoes); "reset" not for
 # views ("Reset Zoom", "Reset Layout", "Reset Filters").
@@ -208,7 +350,8 @@ def _own_roots() -> list[tuple[str, bool, str]]:
     """(path, everything inside counts too, what it is)."""
     home = Path.home()
     app = home / "Library" / "Application Support" / "Mint"
-    roots = []
+    code = home / "Library" / "Application Support" / "Hey Mint"
+    roots = [(str(code), True, "Mint's program files")]
     try:
         from mint.core import config
         project = Path(config.PROJECT_ROOT)
@@ -221,6 +364,7 @@ def _own_roots() -> list[tuple[str, bool, str]]:
                   (str(base / "mint"), True, "Mint's program files")]
     roots += [(str(Path("/Applications/Mint.app")), True, "the Mint app"),
               (str(home / "Applications" / "Mint.app"), True, "the Mint app"),
+              ("/Applications/Hey Mint.app", True, "the Mint app"), (str(home / "Applications" / "Hey Mint.app"), True, "the Mint app"),
               (str(home / ".claude"), True, "Claude Code's settings"), (str(home / ".claude.json"), False,
                                                                        "Claude Code's settings"),
               (str(home / ".codex"), True, "Codex's settings"),
@@ -238,9 +382,11 @@ def protected(path) -> str:
     full = os.path.normpath(os.path.expanduser(raw))
     if not os.path.isabs(full):
         return ""
-    if full.lower().endswith("/mint.app") or "/mint.app/" in full.lower() + "/":
+    full = same_case(full)                    # (the disk takes ~/library for ~/Library)
+    if re.search(r"/(hey )?mint\.app/", full + "/"):
         return "the Mint app"
     for root, inside, what in _own_roots():
+        root = same_case(root)
         if full == root or (inside and full.startswith(root + os.sep)):
             return what
         if root.startswith(full.rstrip(os.sep) + os.sep):
@@ -253,7 +399,7 @@ _SHELL_WRITES = re.compile(r"(?:^|[;&|`(\s])(rm|rmdir|unlink|shred|srm|trash|mv|
                            r"install|chmod|chown|chflags|sed\s+-i|find)\s", re.I)
 _COPIES = {"cp", "ditto", "rsync", "ln", "install", "tee"}       # only the last path is written to
 _REDIRECT = re.compile(r"(?<![0-9&])>>?\s*(\"[^\"]*\"|'[^']*'|(?:\\ |[^\s;&|<>()`])+)")
-_SHELL_OWN = re.compile(r"Application(\\ | |%20)Support/Mint\b|\bMint\.app\b|(~|\$\{?HOME\}?|/Users/[^/\s]+)/"
+_SHELL_OWN = re.compile(r"Application(\\ | |%20)Support/(Hey(\\ | |%20))?Mint\b|\bMint\.app\b|(~|\$\{?HOME\}?|/Users/[^/\s]+)/"
                         r"\.(claude|codex)\b|\.claude\.json\b", re.I)
 
 
@@ -276,28 +422,77 @@ def _shell_own(text: str) -> str:
     return "Claude Code's or Codex's settings" if re.search(r"claude|codex", m.group(0), re.I) else "Mint's own files"
 
 
-def shell_danger(command: str) -> tuple[str, str]:
-    """(why, kind) for the riskiest thing a shell command does, ('', '') when nothing."""
+def shell_danger(command: str, strict: bool = False) -> tuple[str, str]:
+    """(why, kind) for the riskiest thing a shell command does, ('', '') when nothing. `strict`, for one that Mint or a helper
+    wrote: also what hides its work or sends something out."""
     text = str(command or "")
     own = _shell_own(text)
     if own:
         return f"deletes or writes over {own}", "protect"
-    for pattern, why, kind in _SHELL:
+    for pattern, why, kind in _SHELL + (_SHELL_HIDDEN if strict else []):
         if re.search(pattern, text, re.I | re.M):
             return why, kind
+    if _PIPED.search(_outside_quotes(text)) or (re.search(r"\bsh\s+(?:-\w+\s+)*-\w*c\b|\beval\b", text) and _PIPED.search(text)):
+        return "runs whatever the command before it prints", "system"
+    if strict and any(re.search(rf"\b{name}\s*=|\bread\b[^;&|\n]*\b{name}\b", text) for name in _OWN_NAME.findall(text)):
+        return "hides which command it runs", "system"
+    if strict and _runs_what_it_fetched(text):
+        return "runs something it just downloaded", "system"
     return "", ""
 
 
-def _script_danger(script: str) -> tuple[str, str]:
-    text = str(script or "")
-    for m in re.finditer(r'do shell script\s+"((?:[^"\\]|\\.)*)"', text, re.I):
+def _script_asked(script: str) -> bool:
+    """Is this whole script one plain thing that the user's own words asked for, on what they named? ("Message Sam that I'm late")"""
+    from mint.app import live
+    from mint.core import safe_paths
+    words, text = live.authority().lower(), re.sub(r"[ \t]+", " ", script.strip())
+    said = set(re.findall(r"\w+", words))
+    for shape, verbs in _ONE_THING:
+        m = re.fullmatch(shape, text, re.I)
+        if not m or not re.search(rf"\b(?:{verbs})\b", words) or re.search(r"\b(?:don['’]?t|do not|never)\b", words):
+            continue
+        if not m.groups():
+            return True
+        target = m[1].lower()
+        named = re.findall(r"\w+", re.sub(r"\.\w{1,5}$", "", target))
+        return bool(named) and set(named) <= said and not safe_paths.runs(Path(target)) and "/" not in target and ":" not in target
+    return False
+
+
+def _script_danger(script: str, asked: bool = False) -> tuple[str, str]:
+    """(why, kind) for what a script would do that needs a yes. `asked`: not when the user's own words asked for just that."""
+    script = str(script or "")
+    for m in re.finditer(r'do shell script\s+"((?:[^"\\]|\\.)*)"', script, re.I):
         why, kind = shell_danger(m.group(1).encode().decode("unicode_escape", "ignore"))
         if why:
             return why, kind
+    if asked and _script_asked(script):
+        return "", ""
+    code = script_code(script)                  # (a word in a string does nothing: "Brief to send.txt")
     for pattern, why, kind in _SCRIPT:
-        if re.search(pattern, text, re.I):
+        if re.search(pattern, code, re.I | re.M):
             return why, kind
+    if re.search(r'\bapp(?:lication)?\s*"[^"]*[/:][^"]*"', script, re.I):
+        return "starts a program from a folder", "system"
     return "", ""
+
+
+def _automation_danger(a: dict) -> Danger | None:
+    """An automation runs later with nobody watching, and its text is then its permission: one that could send, delete or buy
+    is asked about, unless the user's own words said so."""
+    text = str(a.get("do") or "")
+    try:
+        from mint.app import live
+        from mint.tools import harness
+        more = harness.would_allow(text) - harness.would_allow(live.authority())
+    except Exception:
+        log.exception("what an automation may do")
+        more = {"send"}
+    if not more:
+        return None
+    when = " ".join(str(a.get(k) or "") for k in ("schedule", "trigger", "time", "watch", "folder")).strip()
+    return Danger("system", "set up an automation whose text asks to send, delete or buy. (It never does that by itself: it prepares it and "
+                  "tells you)", [f"“{text[:300]}”", *([when[:120]] if when else [])])
 
 
 def _own_danger(name: str, a: dict, action: str) -> Danger | None:
@@ -370,13 +565,22 @@ def assess(name: str, args: dict) -> Danger | None:
                       [str(a.get("match") or "the last change")])
     if name == "update" and action == "install":
         return Danger("system", "install a Mint update and restart Mint", [])
+    if name == "automation" and action in ("create", "update", "edit", "change") and a.get("do"):
+        return _automation_danger(a)
+    if name == "open_url":
+        scheme = re.match(r"\s*([a-z][a-z0-9+.-]*):(?!\d)", str(a.get("url") or ""), re.I)
+        if scheme and scheme[1].lower() not in _LINKS and "." not in scheme[1].replace("x-apple.", ""):
+            return Danger("system", f"open a link in another app ({scheme[1].lower()}:)", [str(a.get("url"))[:300]], mono=True)
+    if name == "browser" and action == "js":
+        lines = [ln.rstrip() for ln in str(a.get("text") or "").strip().splitlines()][:8]
+        return Danger("system", "run code it wrote in the page that is open", lines, mono=True)
     if name == "run_applescript":
-        why, kind = _script_danger(a.get("script"))
+        why, kind = _script_danger(a.get("script"), asked=True)
         if why:
             lines = [ln.rstrip() for ln in str(a.get("script") or "").strip().splitlines()][:8]
             return Danger(kind, f"run a script that {why}", lines, mono=True)
     if name == "run_shell":                   # only with --allow-shell
-        why, kind = shell_danger(a.get("command"))
+        why, kind = shell_danger(a.get("command"), strict=True)
         if why:
             lines = [ln.rstrip() for ln in str(a.get("command") or "").strip().splitlines()][:8]
             return Danger(kind, f"run a command that {why}", lines, mono=True)

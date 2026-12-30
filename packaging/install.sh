@@ -22,13 +22,17 @@
 # Options: --yes, -y               ask nothing, keep the defaults
 # (environment)  HEYMINT_DEST=<folder>   where to install (default /Applications, or ~/Applications)
 #                HEYMINT_NO_OPEN=1      don't open it afterwards
-#                HEYMINT_DMG=<file>     install from this DMG instead of downloading
+#                HEYMINT_DMG=<file>     install from this DMG instead of downloading (your own build: it needn't be
+#                                       signed like a release, and says so when it isn't)
 #                MINT_ASK=1             ask even without a terminal (answers piped in, for tests)
 set -euo pipefail
 
 REPO="shivatmax/hey-mint"
 NAME="Hey Mint"
 DATA="$HOME/Library/Application Support/$NAME"     # where the app keeps its .env and settings (Packaged.swift)
+# What every release is signed as: this app, by the "Hey Mint Release" certificate. A checksum comes from the same place
+# as the download, so it only finds damage; nobody else can make this signature. The app's own updater asks the same.
+SIGNED='identifier "io.github.shivatmax.heymint" and certificate root = H"504c163bab857534fd470c7674d8343f5a28c404"'
 say()  { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
 die()  { printf '\033[31mCould not install %s: %s\033[0m\n' "$NAME" "$*" >&2; exit 1; }
@@ -85,11 +89,11 @@ newest() {        # sets LATEST, FILE, WANT (empty if GitHub can't be reached); 
   if [[ -z "$LATEST" || -z "$FILE" ]]; then
     # The newest release may still be building (no latest.json yet): ask GitHub's API for its DMG instead.
     api="$(curl -fsSL -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null)" || return 0
-    LATEST="$(printf '%s' "$api" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("vV"))' 2>/dev/null || true)"
-    FILE="$(printf '%s' "$api" | /usr/bin/python3 -c 'import json,sys
+    LATEST="$(printf '%s' "$api" | /usr/bin/python3 -I -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("vV"))' 2>/dev/null || true)"
+    FILE="$(printf '%s' "$api" | /usr/bin/python3 -I -c 'import json,sys
 for a in json.load(sys.stdin).get("assets", []):
     if a["name"].endswith("-arm64.dmg"): print(a["name"]); break' 2>/dev/null || true)"
-    WANT="$(printf '%s' "$api" | /usr/bin/python3 -c 'import json,sys
+    WANT="$(printf '%s' "$api" | /usr/bin/python3 -I -c 'import json,sys
 for a in json.load(sys.stdin).get("assets", []):
     if a["name"].endswith("-arm64.dmg") and str(a.get("digest","")).startswith("sha256:"): print(a["digest"][7:]); break' 2>/dev/null || true)"
   fi
@@ -100,7 +104,7 @@ older() {         # older A B: is version A older than B?
   [[ "$1" != "$2" ]] && [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" == "$1" ]]
 }
 
-SRC=""
+SRC="" DOWNLOADED=0
 DMG="${HEYMINT_DMG:-}"
 if [[ -z "$DMG" && -n "${BASH_SOURCE[0]:-}" && -d "$(dirname "${BASH_SOURCE[0]}")/$NAME.app" ]]; then
   BESIDE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$NAME.app"
@@ -119,14 +123,16 @@ if [[ -z "$SRC" ]]; then
     [[ -n "$LATEST" ]] || { note "Finding the latest release…"; newest; }
     [[ -n "$LATEST" ]] \
       || die "could not reach GitHub. Check the internet connection, or download the DMG from https://github.com/$REPO/releases/latest"
+    [[ "$WANT" =~ ^[0-9a-fA-F]{64}$ ]] \
+      || die "GitHub didn't say what the download's checksum is, so it can't be checked. Try again in a few minutes."
+    WANT="$(printf '%s' "$WANT" | tr 'A-F' 'a-f')"
     note "Downloading $NAME ${LATEST}…"
     curl -fL --progress-bar "https://github.com/$REPO/releases/download/v$LATEST/$FILE" -o "$WORK/$FILE" \
       || die "the download failed."
-    if [[ -n "$WANT" ]]; then
-      have="$(shasum -a 256 "$WORK/$FILE" | cut -d' ' -f1)"
-      [[ "$have" == "$WANT" ]] || die "the download is corrupt (its checksum doesn't match). Try again."
-    fi
+    have="$(shasum -a 256 "$WORK/$FILE" | cut -d' ' -f1)"
+    [[ "$have" == "$WANT" ]] || die "the download is corrupt (its checksum doesn't match). Try again."
     DMG="$WORK/$FILE"
+    DOWNLOADED=1
   fi
   MOUNT="$WORK/mount"
   mkdir -p "$MOUNT"
@@ -155,6 +161,18 @@ note "Approving it with macOS (it is not notarized: Apple charges developers for
 xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
 xattr -dr com.apple.provenance "$NEW" 2>/dev/null || true
 codesign --verify --deep --strict "$NEW" >/dev/null 2>&1 || die "the app's signature didn't check out, so it was not installed."
+if ! codesign --verify --strict -R="$SIGNED" "$NEW" >/dev/null 2>&1; then
+  # The latest release always has it. A disk image you have could be a build of your own: only you know, so it says so.
+  (( DOWNLOADED == 0 )) || die "the download wasn't signed by Hey Mint's maker, so it was not installed. Please report it: https://github.com/$REPO/security"
+  say "Careful: this copy is not signed as an official Hey Mint release."
+  note "Fine if you built it yourself. If you downloaded it, delete it and get the real one: https://github.com/$REPO/releases/latest"
+  if (( ASK )); then
+    printf '  Install it anyway? [y/N] '
+    IFS= read -r REPLY || true
+    [[ -t 0 ]] || printf '%s\n' "$REPLY"
+    case "$REPLY" in y|Y|yes|Yes|YES) ;; *) die "you chose not to install it. Nothing was changed." ;; esac
+  fi
+fi
 
 # A running copy is asked to quit first (its settings, voice and memory live in ~/Library and stay).
 running() { ps -axo comm= | grep -Fx "$DEST/Contents/MacOS/Mint" >/dev/null; }

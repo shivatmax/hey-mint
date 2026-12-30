@@ -3,8 +3,9 @@
 """Build the guide: guide/src/index.html -> guide/index.html, and the docs:
 guide/src/docs.html + guide/src/docs/*.html -> guide/docs.html (the overview) and one page per
 docs group, guide/docs/<slug>.html. Also the search index (assets/docs-index.js), the sitemap,
-robots.txt, _redirects (the old one-page-per-topic addresses point into the docs) and 404.html (without that file
-Cloudflare answers every wrong address with the front page, which a search engine takes for copies of it).
+robots.txt, _redirects (the old one-page-per-topic addresses point into the docs), _headers (what a page may load and
+run; Cloudflare sends it with every page) and 404.html (without that file Cloudflare answers every wrong address with
+the front page, which a search engine takes for copies of it).
 
 Each top-level source page starts with a JSON comment: <!--{"title": ..., "description": ..., "hello": ...}-->
 Shortcuts inside pages:
@@ -25,6 +26,8 @@ address, title and blurb, in reading order); a new group gets a page of its own 
 between sections are written as href="#id" (or "docs#id" on the landing page) and point at the right
 page in the built site.
 """
+import base64
+import hashlib
 import html
 import json
 import re
@@ -478,6 +481,46 @@ def read_docs():
     return meta, head, pages
 
 
+# Where a page may load each kind of thing from, besides this site. A new badge or service needs its address here:
+# the build stops when a page loads something else, because the visitor's browser would refuse it.
+ALLOWED = {
+    "script-src": ("https://static.cloudflareinsights.com",),            # Cloudflare adds its visit counter to every page
+    "style-src": ("'unsafe-inline'", "https://fonts.googleapis.com"),    # (style="..." is all over the pages)
+    "font-src": ("https://fonts.gstatic.com",),
+    "img-src": ("data:", "https://www.opensourcealternatives.to", "https://macappindex.com", "https://www.trymacapps.com"),
+    "media-src": (),
+    "connect-src": ("https://api.github.com", "https://cloudflareinsights.com"),     # the newest version; the visit counter
+}
+INLINE_SCRIPT = re.compile(r"<script\b(?![^>]*\bsrc=)(?![^>]*application/ld\+json)[^>]*>(.*?)</script>", re.S | re.I)
+HANDLER = re.compile(r"<[a-z][^<>]*?\s(on[a-z]+)\s*=", re.I)
+LOADED = re.compile(r'<(script|img|video|source|iframe)\b[^>]*?\s(?:src|poster)="(https?://[^/"]+)', re.I)
+
+
+def headers(pages: dict) -> str:
+    """The _headers file for these pages (name -> html): only the scripts that are in them now can run, by their sha256."""
+    hashes = set()
+    for name, page in pages.items():
+        for code in INLINE_SCRIPT.findall(page):
+            hashes.add("'sha256-" + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode() + "'")
+        rest = INLINE_SCRIPT.sub("", page)
+        if found := HANDLER.search(rest):
+            raise SystemExit(f"{name}: {found[1]}= in a tag would not run (the site's Content-Security-Policy): use a script")
+        for tag, address in LOADED.findall(rest):
+            kind = {"script": "script-src", "img": "img-src"}.get(tag.lower(), "media-src")
+            if address not in ALLOWED[kind] and address + "/" != SITE:
+                raise SystemExit(f"{name}: a visitor's browser would not load {address} (add it to ALLOWED, {kind})")
+    parts = ["default-src 'self'"]
+    for kind, more in ALLOWED.items():
+        parts.append(" ".join((kind, "'self'", *more, *(sorted(hashes) if kind == "script-src" else ()))))
+    parts += ["object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"]
+    policy = "Content-Security-Policy: " + "; ".join(parts)
+    if len(policy) > 1900:                                       # Cloudflare ignores a line over 2,000 characters
+        raise SystemExit("the Content-Security-Policy is too long: move an inline script into assets/")
+    return "\n  ".join(("/*", policy, "X-Frame-Options: DENY",
+                        "Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+                        "Strict-Transport-Security: max-age=31536000")) + "\n"
+
+
 def main():
     written = []
     docs_meta, docs_head, pages = read_docs()
@@ -622,6 +665,7 @@ def main():
     (HERE / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE}sitemap.xml\n")
     (HERE / "_redirects").write_text("".join(f"/{old} /docs/{where[new]}#{new} 301\n/{old}.html /docs/{where[new]}#{new} 301\n"
                                              for old, new in MOVED.items()))
+    (HERE / "_headers").write_text(headers({name: (HERE / name).read_text() for name in written}))
     print(f"built {len(written)} pages ({', '.join(written)}); {len(index)} docs entries indexed; "
           f"{len(MOVED)} old addresses redirected")
 
