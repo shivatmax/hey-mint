@@ -1087,6 +1087,13 @@ click it to open the chat.
   - **When it is silent:** while an app uses the microphone; in apps you choose; everywhere but in headphones, if you like. Keys that Mint or another program presses make no sound. In
     password fields macOS tells no app about keys, so there it is silent too.
   - **By voice:** "set the keyboard to marimba", "keyboard louder", "keyboard sounds off".
+- **Mint Ports** (from Get apps; macOS 14.2 or later): what is running on your Mac, and a Stop button. Click its sign in the menu bar, press ⌃⌥N, or ask Mint what is on port 3000.
+  - **Ports:** every server and database that waits for connections, named by its project, such as "shop / web", with its ports, processor (100 % is one core), memory and how long it runs. Click one for everything else: since when, who started it, its folder, how many are connected, and whether other devices in your network can reach it. Type a port into the search to see who has it, or that it is free.
+  - **Stop** asks first, then ends it the polite way. If it doesn't end, **End it at once** is there; what it hasn't saved is lost then. If something starts it again, or another program still has one of its ports, you see what, and can stop that too.
+  - **Docker:** all containers by project (and Kubernetes pods that run in Docker), with Start, Stop, Restart and the live log.
+  - **VMs:** virtual machines on this Mac, and the servers in your `~/.ssh/config`. **How is it doing?** shows a server's load, memory and disk; **Connect** opens it in the Terminal. **Add a server** writes it into that file.
+  - What belongs to macOS is behind **Show macOS's own** and has a lock: stopping it could take something from your Mac. AirPlay, for example, has ports 5000 and 7000; the line says where to switch it off.
+  - Programs of other users may not show, since newer macOS keeps them to itself. Its sign in the menu bar can be switched off on its page.
 - **Mint Face ID** (from Get apps): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
   **Faces and password** on the app's page.
   - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks

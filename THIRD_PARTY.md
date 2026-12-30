@@ -94,6 +94,10 @@ sounds of its parts, and that those are short bands of noise rather than tones, 
 [Clatterbox](https://github.com/zordhalo/clatterbox) (Apache-2.0); the code is written anew. It reads the sound packs people made for
 [Mechvibes](https://github.com/hainguyents13/mechvibes) by Hai Nguyen, whose list (`config.json`) is described there. Packs belong to those who made them, and none is part of Mint.
 
+**Ideas:** Mint Ports (`mint-apps/ports`, added too) looks at what BarCtl (no source published that we found), [PortKiller](https://github.com/productdevbook/port-killer) (MIT)
+and [LeftOpen](https://github.com/SonghaiFan/leftopen) (MIT) show: ports beside containers and servers, the project's name instead of the program's, and a
+second, clearer question before something is ended at once. No code of theirs is in it.
+
 **Adapted:** the way "ask my meetings" (`mint/tools/meeting_ask.py`) fuses word and meaning search by reciprocal rank
 and tidies the answer's `[n]` citations (unknown numbers dropped, runs merged, a pile over many meetings dropped), and its
 prompt rules, are re-implemented from `app/src/main/library/retrieve.ts`, `agentPrompt.ts` and `app/src/shared/citations.ts`

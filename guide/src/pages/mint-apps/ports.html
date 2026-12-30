@@ -1,0 +1,76 @@
+<!--{"full_title": "See what is on a port and free it on Mac: Mint Ports", "crumb": "Mint Ports", "field": "pale",
+"description": "Port 3000 is already in use? See every server, Docker container and VM on your Mac, with its memory and since when, and stop it. Free and open source.",
+"h1": "Who is on port 3000?",
+"lead": "Mint Ports shows every server, container and virtual machine that runs on your Mac: which project it belongs to, how much memory it takes, and since when. Stop one with a click."}-->
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>It says “shop / web”, not “node”.</h2>
+      <p class="body">You start a project and hear that its port is already in use. Press ⌃⌥N, and there it is: a server you started on Monday and forgot, with the name of its project, its memory and its processor time.</p>
+      <p class="body">Click Stop. It asks first, ends the server politely, and tells you when the port is free. If something starts it again, you see what that is, and can stop that too.</p></div>
+    {{pic ports}}
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-three"><h2>Three pages, all clean.</h2>
+    <ul><li><b>Ports</b>Every server and database: its ports, memory, processor, how long it runs, who started it, and whether others in your network can reach it.</li>
+      <li><b>Docker</b>Your containers by project, and the Kubernetes pods that run in Docker. Start, stop, restart, and read the live log.</li>
+      <li><b>VMs</b>Virtual machines on your Mac, and the servers in your SSH settings. See how one is doing, or connect.</li></ul></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Your Mac's own stay safe</h2><p>What macOS needs is kept apart, with a lock, and can't be stopped. AirPlay has port 5000, for example: Mint Ports says so, and where to switch it off. The passwords and keys it recognises in a command are hidden.</p></div>
+    <div class="pg-b"><h2>Or ask</h2><p>“What is on port 3000?” opens it at the right line. In the notch, one tile each opens Ports, Docker and VMs. A small sign in the menu bar is there if you like it, and it does nothing until you click.</p></div>
+  </div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2>Next to BarCtl and PortKiller.</h2>
+      <p class="body">Both gave us ideas, and both are good. BarCtl has ports, Docker and SSH servers in the menu bar. PortKiller goes further with port forwarding and tunnels, and runs on Windows too.</p></div>
+    <div class="cmp cmp-3"><table><caption class="vh">Mint Ports, BarCtl and PortKiller compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">Mint Ports</th><th scope="col">BarCtl</th><th scope="col">PortKiller</th></tr></thead><tbody>
+      <tr><th scope="row">Price</th><td class="c1">Free</td><td>Free</td><td>Free</td></tr>
+      <tr><th scope="row">Source code</th><td class="c1">Open, <span class="nb">GPL-3.0</span></td><td class="u">Not listed</td><td>Open, MIT</td></tr>
+      <tr><th scope="row">Find a port and stop its server</th><td class="c1">{{yes}}</td><td>{{yes}}</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Memory and processor of each server</th><td class="c1">{{yes}}</td><td>For containers</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Since when it runs</th><td class="c1">{{yes}}</td><td class="u">Not listed</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Says what starts it again</th><td class="c1">{{yes}}</td><td class="u">Not listed</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Docker containers with their live log</th><td class="c1">{{yes}}</td><td>{{yes}}</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Servers over SSH</th><td class="c1">{{yes}}</td><td>{{yes}}</td><td class="u">Not listed</td></tr>
+      <tr><th scope="row">Kubernetes port forwarding</th><td class="c1">No</td><td class="u">Not listed</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Cloudflare tunnels</th><td class="c1">No</td><td class="u">Not listed</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Tells you when a port changes</th><td class="c1">No</td><td class="u">Not listed</td><td>{{yes}}</td></tr>
+      <tr><th scope="row">Runs on</th><td class="c1">Apple silicon, macOS 14.2+</td><td>Apple silicon and Intel, macOS 14+</td><td>macOS 15+, Windows 10+</td></tr>
+    </tbody></table></div>
+    <p class="src">Checked on 31 December 2026 against <a href="https://barctl.geekyharsh.dev/">BarCtl’s page</a> and <a href="https://github.com/productdevbook/port-killer">PortKiller on GitHub</a>. “Not listed” means those pages don't mention it. Something out of date? <a href="{{repo}}/issues">Tell us</a>.</p>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Pick Mint Ports if</h2>
+      <ul><li>you want to know which project a server belongs to</li><li>your Mac feels full, and you want to see what a forgotten server takes</li><li>you want ports, Docker and your servers in one window</li></ul></div>
+    <div class="pg-b"><h2>Pick the other one if</h2>
+      <ul><li>you forward ports from Kubernetes or use Cloudflare tunnels: that’s PortKiller</li><li>your Mac has an Intel chip: that’s BarCtl</li><li>you want nothing but a small menu: both are apps of their own, without Hey Mint</li></ul></div>
+  </div>
+</section>
+
+{{steps Mint Ports | Press ⌃⌥N, click a line and choose Stop.}}
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>How do I see what is using a port on my Mac?<i aria-hidden="true"></i></summary><p>Open Mint Ports with ⌃⌥N and type the number into its search. You see who has it, or that it is free. For a program of macOS or another user you may only see that it is taken. Without an app, type <code>lsof -i :3000</code> in Terminal.</p></details>
+      <details><summary>How do I free port 3000?<i aria-hidden="true"></i></summary><p>Click the server that has it, then Stop. It gets the chance to save and end by itself. If it doesn’t, “End it at once” is there, and what it hasn’t saved is lost then.</p></details>
+      <details><summary>Why is port 5000 taken on my Mac?<i aria-hidden="true"></i></summary><p>AirPlay Receiver uses ports 5000 and 7000. Switch it off in System Settings ▸ General ▸ AirDrop &amp; Handoff if you need them.</p></details>
+      <details><summary>Why does my server come back after I stop it?<i aria-hidden="true"></i></summary><p>Something watches it and starts it again, such as pm2 or a background service. Mint Ports shows which one, and can stop that too.</p></details>
+      <details><summary>Does it work with OrbStack, Colima and Podman?<i aria-hidden="true"></i></summary><p>It talks to them the same way as to Docker Desktop. So far we have tried it with Docker Desktop only. If yours doesn’t show, <a href="{{repo}}/issues">tell us</a>.</p></details>
+      <details><summary>Does it see every program?<i aria-hidden="true"></i></summary><p>It sees every one of yours that waits for connections (over TCP), and your containers and virtual machines. Newer versions of macOS keep the programs of other users to themselves, so those may not show. A port they use still counts as taken.</p></details>
+    </div></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap"><div class="cmp-head"><h2>Goes well with.</h2></div>
+    {{pals clean switches quit}}</div>
+</section>

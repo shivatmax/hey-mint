@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function(d){try{var t=localStorage.getItem('mint-theme');if(t)d.dataset.theme=t}catch(e){}})(document.documentElement)</script>
+<title>See what is on a port and free it on Mac: Mint Ports</title><meta name="description" content="Port 3000 is already in use? See every server, Docker container and VM on your Mac, with its memory and since when, and stop it. Free and open source.">
+<link rel="canonical" href="https://hey-mint.pages.dev/mint-apps/ports"><meta name="theme-color" content="#000000">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="../assets/og.png">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Hey Mint">
+<meta property="og:title" content="See what is on a port and free it on Mac: Mint Ports"><meta property="og:description" content="Port 3000 is already in use? See every server, Docker container and VM on your Mac, with its memory and since when, and stop it. Free and open source.">
+<meta property="og:url" content="https://hey-mint.pages.dev/mint-apps/ports"><meta property="og:image" content="https://hey-mint.pages.dev/assets/share/mint-apps-ports.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="“Who is on port 3000?”, written in a black notch, with Hey Mint&#x27;s round face below it.">
+<meta name="author" content="Shiv Awasthi"><meta name="twitter:creator" content="@ShivAwasthi007">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="See what is on a port and free it on Mac: Mint Ports">
+<meta name="twitter:description" content="Port 3000 is already in use? See every server, Docker container and VM on your Mac, with its memory and since when, and stop it. Free and open source."><meta name="twitter:image" content="https://hey-mint.pages.dev/assets/share/mint-apps-ports.png">
+<meta name="twitter:image:alt" content="“Who is on port 3000?”, written in a black notch, with Hey Mint&#x27;s round face below it.">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Hey Mint", "item": "https://hey-mint.pages.dev/"}, {"@type": "ListItem", "position": 2, "name": "Mint apps", "item": "https://hey-mint.pages.dev/mint-apps"}, {"@type": "ListItem", "position": 3, "name": "Mint Ports", "item": "https://hey-mint.pages.dev/mint-apps/ports"}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I see what is using a port on my Mac?", "acceptedAnswer": {"@type": "Answer", "text": "Open Mint Ports with ⌃⌥N and type the number into its search. You see who has it, or that it is free. For a program of macOS or another user you may only see that it is taken. Without an app, type lsof -i :3000 in Terminal."}}, {"@type": "Question", "name": "How do I free port 3000?", "acceptedAnswer": {"@type": "Answer", "text": "Click the server that has it, then Stop. It gets the chance to save and end by itself. If it doesn’t, “End it at once” is there, and what it hasn’t saved is lost then."}}, {"@type": "Question", "name": "Why is port 5000 taken on my Mac?", "acceptedAnswer": {"@type": "Answer", "text": "AirPlay Receiver uses ports 5000 and 7000. Switch it off in System Settings ▸ General ▸ AirDrop & Handoff if you need them."}}, {"@type": "Question", "name": "Why does my server come back after I stop it?", "acceptedAnswer": {"@type": "Answer", "text": "Something watches it and starts it again, such as pm2 or a background service. Mint Ports shows which one, and can stop that too."}}, {"@type": "Question", "name": "Does it work with OrbStack, Colima and Podman?", "acceptedAnswer": {"@type": "Answer", "text": "It talks to them the same way as to Docker Desktop. So far we have tried it with Docker Desktop only. If yours doesn’t show, tell us."}}, {"@type": "Question", "name": "Does it see every program?", "acceptedAnswer": {"@type": "Answer", "text": "It sees every one of yours that waits for connections (over TCP), and your containers and virtual machines. Newer versions of macOS keep the programs of other users to themselves, so those may not show. A port they use still counts as taken."}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Mint Ports", "operatingSystem": "macOS 14.2 or later", "applicationCategory": "UtilitiesApplication", "description": "Port 3000 is already in use? See every server, Docker container and VM on your Mac, with its memory and since when, and stop it. Free and open source.", "url": "https://hey-mint.pages.dev/mint-apps/ports", "downloadUrl": "https://github.com/shivatmax/hey-mint/releases/latest", "author": {"@type": "Person", "name": "Shiv Awasthi", "url": "https://github.com/shivatmax", "sameAs": ["https://github.com/shivatmax", "https://www.linkedin.com/in/shivawasthi/", "https://x.com/ShivAwasthi007"]}, "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isPartOf": {"@type": "SoftwareApplication", "name": "Hey Mint", "url": "https://hey-mint.pages.dev/", "operatingSystem": "macOS", "applicationCategory": "UtilitiesApplication", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<link rel="preload" href="../assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/mint.css"><link rel="stylesheet" href="../assets/landing.css">
+<noscript><style>[data-copy]{display:none}</style></noscript><link rel="stylesheet" href="../assets/pages.css"></head>
+<body class="pg">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="bezel"><div class="bezel-in"><a class="brand" href="../">Hey Mint</a>
+<nav aria-label="Site"><a href="../mint-apps">Mint apps</a><a href="../compare">Compare</a><a href="../docs">Docs</a></nav>
+<span class="gap"></span>
+<a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
+<main id="main">
+<section class="pg-hero f-pale"><div class="hero-notch island"><h1>Who is on port 3000?</h1><p class="lead">Mint Ports shows every server, container and virtual machine that runs on your Mac: which project it belongs to, how much memory it takes, and since when. Stop one with a click.</p>
+<p class="pg-line">Install it: paste this into Terminal</p>
+<div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
+<div class="pg-get"><a class="btn dark" href="https://github.com/shivatmax/hey-mint/releases/latest" data-download>Or download it</a><a class="btn dark" href="https://github.com/shivatmax/hey-mint">See the code</a></div>
+<p class="pg-need">Free, with a free Gemini API key or no key at all. macOS 14.2+, Apple silicon.</p>
+<div class="orb-slot"><span class="orb" aria-hidden="true"><span class="face"><span class="eyes"><span class="eye"></span><span class="eye"></span></span><span class="mouth"></span><span class="cheek l"></span><span class="cheek r"></span><span class="brows"></span><span class="shades"></span></span><span class="hand l"></span><span class="hand r"></span></span></div></div></section>
+
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>It says “shop / web”, not “node”.</h2>
+      <p class="body">You start a project and hear that its port is already in use. Press ⌃⌥N, and there it is: a server you started on Monday and forgot, with the name of its project, its memory and its processor time.</p>
+      <p class="body">Click Stop. It asks first, ends the server politely, and tells you when the port is free. If something starts it again, you see what that is, and can stop that too.</p></div>
+    <div class="pg-pic"><div class="ad-pic ad-ports" aria-hidden="true"><div><p><i></i><b>shop / web</b><em>3000</em></p><p><i></i><b>orders</b><em>8080</em></p><p class="off"><i></i><b>old-api</b><em>5001</em></p></div></div></div>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-three"><h2>Three pages, all clean.</h2>
+    <ul><li><b>Ports</b>Every server and database: its ports, memory, processor, how long it runs, who started it, and whether others in your network can reach it.</li>
+      <li><b>Docker</b>Your containers by project, and the Kubernetes pods that run in Docker. Start, stop, restart, and read the live log.</li>
+      <li><b>VMs</b>Virtual machines on your Mac, and the servers in your SSH settings. See how one is doing, or connect.</li></ul></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Your Mac's own stay safe</h2><p>What macOS needs is kept apart, with a lock, and can't be stopped. AirPlay has port 5000, for example: Mint Ports says so, and where to switch it off. The passwords and keys it recognises in a command are hidden.</p></div>
+    <div class="pg-b"><h2>Or ask</h2><p>“What is on port 3000?” opens it at the right line. In the notch, one tile each opens Ports, Docker and VMs. A small sign in the menu bar is there if you like it, and it does nothing until you click.</p></div>
+  </div>
+</section>
+
+<section class="compare" id="compare">
+  <div class="wrap">
+    <div class="cmp-head"><h2>Next to BarCtl and PortKiller.</h2>
+      <p class="body">Both gave us ideas, and both are good. BarCtl has ports, Docker and SSH servers in the menu bar. PortKiller goes further with port forwarding and tunnels, and runs on Windows too.</p></div>
+    <div class="cmp cmp-3"><table><caption class="vh">Mint Ports, BarCtl and PortKiller compared</caption><thead><tr><th scope="col"><span class="vh">What</span></th><th scope="col" class="c1">Mint Ports</th><th scope="col">BarCtl</th><th scope="col">PortKiller</th></tr></thead><tbody>
+      <tr><th scope="row">Price</th><td data-of="Mint Ports" class="c1">Free</td><td data-of="BarCtl">Free</td><td data-of="PortKiller">Free</td></tr>
+      <tr><th scope="row">Source code</th><td data-of="Mint Ports" class="c1">Open, <span class="nb">GPL-3.0</span></td><td data-of="BarCtl" class="u">Not listed</td><td data-of="PortKiller">Open, MIT</td></tr>
+      <tr><th scope="row">Find a port and stop its server</th><td data-of="Mint Ports" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="BarCtl"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="PortKiller"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Memory and processor of each server</th><td data-of="Mint Ports" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="BarCtl">For containers</td><td data-of="PortKiller" class="u">Not listed</td></tr>
+      <tr><th scope="row">Since when it runs</th><td data-of="Mint Ports" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="BarCtl" class="u">Not listed</td><td data-of="PortKiller" class="u">Not listed</td></tr>
+      <tr><th scope="row">Says what starts it again</th><td data-of="Mint Ports" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="BarCtl" class="u">Not listed</td><td data-of="PortKiller" class="u">Not listed</td></tr>
+      <tr><th scope="row">Docker containers with their live log</th><td data-of="Mint Ports" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="BarCtl"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="PortKiller" class="u">Not listed</td></tr>
+      <tr><th scope="row">Servers over SSH</th><td data-of="Mint Ports" class="c1"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="BarCtl"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td><td data-of="PortKiller" class="u">Not listed</td></tr>
+      <tr><th scope="row">Kubernetes port forwarding</th><td data-of="Mint Ports" class="c1">No</td><td data-of="BarCtl" class="u">Not listed</td><td data-of="PortKiller"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Cloudflare tunnels</th><td data-of="Mint Ports" class="c1">No</td><td data-of="BarCtl" class="u">Not listed</td><td data-of="PortKiller"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Tells you when a port changes</th><td data-of="Mint Ports" class="c1">No</td><td data-of="BarCtl" class="u">Not listed</td><td data-of="PortKiller"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16.5 6"/></svg>Yes</td></tr>
+      <tr><th scope="row">Runs on</th><td data-of="Mint Ports" class="c1">Apple silicon, macOS 14.2+</td><td data-of="BarCtl">Apple silicon and Intel, macOS 14+</td><td data-of="PortKiller">macOS 15+, Windows 10+</td></tr>
+    </tbody></table></div>
+    <p class="src">Checked on 31 December 2026 against <a href="https://barctl.geekyharsh.dev/">BarCtl’s page</a> and <a href="https://github.com/productdevbook/port-killer">PortKiller on GitHub</a>. “Not listed” means those pages don't mention it. Something out of date? <a href="https://github.com/shivatmax/hey-mint/issues">Tell us</a>.</p>
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-pick">
+    <div class="pg-a"><h2>Pick Mint Ports if</h2>
+      <ul><li>you want to know which project a server belongs to</li><li>your Mac feels full, and you want to see what a forgotten server takes</li><li>you want ports, Docker and your servers in one window</li></ul></div>
+    <div class="pg-b"><h2>Pick the other one if</h2>
+      <ul><li>you forward ports from Kubernetes or use Cloudflare tunnels: that’s PortKiller</li><li>your Mac has an Intel chip: that’s BarCtl</li><li>you want nothing but a small menu: both are apps of their own, without Hey Mint</li></ul></div>
+  </div>
+</section>
+
+<section class="pg-row" id="how"><div class="wrap pg-steps"><h2>Three steps, no account.</h2><ol><li><b>Get Hey Mint</b>Paste one line into Terminal, or run <code>brew install --cask shivatmax/tap/hey-mint</code>.</li><li><b>Add Mint Ports</b>Settings ▸ Mint apps ▸ Get more ▸ Install. Or say “install Mint Ports”.</li><li><b>Use it</b>Press ⌃⌥N, click a line and choose Stop.</li></ol></div></section>
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>How do I see what is using a port on my Mac?<i aria-hidden="true"></i></summary><p>Open Mint Ports with ⌃⌥N and type the number into its search. You see who has it, or that it is free. For a program of macOS or another user you may only see that it is taken. Without an app, type <code>lsof -i :3000</code> in Terminal.</p></details>
+      <details><summary>How do I free port 3000?<i aria-hidden="true"></i></summary><p>Click the server that has it, then Stop. It gets the chance to save and end by itself. If it doesn’t, “End it at once” is there, and what it hasn’t saved is lost then.</p></details>
+      <details><summary>Why is port 5000 taken on my Mac?<i aria-hidden="true"></i></summary><p>AirPlay Receiver uses ports 5000 and 7000. Switch it off in System Settings ▸ General ▸ AirDrop &amp; Handoff if you need them.</p></details>
+      <details><summary>Why does my server come back after I stop it?<i aria-hidden="true"></i></summary><p>Something watches it and starts it again, such as pm2 or a background service. Mint Ports shows which one, and can stop that too.</p></details>
+      <details><summary>Does it work with OrbStack, Colima and Podman?<i aria-hidden="true"></i></summary><p>It talks to them the same way as to Docker Desktop. So far we have tried it with Docker Desktop only. If yours doesn’t show, <a href="https://github.com/shivatmax/hey-mint/issues">tell us</a>.</p></details>
+      <details><summary>Does it see every program?<i aria-hidden="true"></i></summary><p>It sees every one of yours that waits for connections (over TCP), and your containers and virtual machines. Newer versions of macOS keep the programs of other users to themselves, so those may not show. A port they use still counts as taken.</p></details>
+    </div></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap"><div class="cmp-head"><h2>Goes well with.</h2></div>
+    <div class="ad-grid"><article class="ad" data-in><div class="ad-pic ad-clean" aria-hidden="true"><i></i><i></i><i></i><div><b></b></div></div>
+        <h3><a href="../mint-apps/clean">Mint Clean</a></h3><p>Finds caches, big files and copies, and uninstalls apps with all they kept. You see everything first, and can put it back.</p></article>
+<article class="ad" data-in><div class="ad-pic ad-sw" aria-hidden="true"><p class="on">Dark mode<i></i></p><p>Hidden files<i></i></p><p class="on">Keep awake<i></i></p></div>
+        <h3><a href="../mint-apps/switches">Mint Switches</a></h3><p>Dark mode, keep awake, hidden files and more, one click away in the notch.</p></article>
+<article class="ad" data-in><div class="ad-pic ad-quit" aria-hidden="true"><div><span><i></i><i></i><i></i></span></div><p><em></em><em class="on"></em><em></em></p></div>
+        <h3><a href="../mint-apps/quit">Mint Quit</a></h3><p>Close an app's last window and the app quits too, instead of staying open in the Dock.</p></article></div></div>
+</section>
+<section class="start" id="get"><div class="start-notch island"><div class="start-in">
+<div class="start-text"><h2>Say hey.</h2><p class="lead">Paste this line into Terminal, pick a free Gemini key or “Run on this Mac”, say “Hey Mint”.</p>
+<div class="cmd"><code>curl -fsSL https://hey-mint.pages.dev/<wbr><span class="nb">install.sh | bash</span></code><button type="button" data-copy>Copy</button></div>
+<p class="line">Rather download it? Drag it to Applications. The first time, macOS wants one extra yes: <b>Open Anyway</b> in Privacy &amp; Security.</p></div>
+<div class="pg-end"><a class="btn" href="#get" data-install>Install on your Mac</a><a class="btn dark" href="../docs/start">Read how to install it</a></div></div></div></section>
+</main>
+<footer class="end"><div class="wrap">
+<div class="mark" aria-label="Hey Mint" role="img"><span style="--i:0" class="k0"><b>H</b></span><span style="--i:1" class="k1"><b>e</b></span><span style="--i:2" class="k2"><b>y</b></span><span style="--i:3" class="k3"><b>M</b></span><span style="--i:4" class="k4"><b>i</b></span><span style="--i:5" class="k5"><b>n</b></span><span style="--i:6" class="k6"><b>t</b></span></div>
+<div class="end-grid"><ul><li><a href="../docs/start">Install</a></li><li><a href="../docs">Docs</a></li><li><a href="https://github.com/shivatmax/hey-mint/releases">What's new</a></li></ul>
+<ul><li><a href="https://github.com/shivatmax/hey-mint">GitHub</a></li><li><a href="https://github.com/shivatmax/hey-mint/issues">Report a problem</a></li><li><a href="https://github.com/shivatmax/hey-mint/blob/main/CONTRIBUTING.md">Contribute</a></li></ul>
+<ul><li><a href="../docs/safety">Safety and privacy</a></li><li><a href="https://github.com/shivatmax/hey-mint/blob/main/LICENSE">GPL-3.0 licence</a></li><li><a href="https://youtu.be/dmxK-wFhuow">Launch film</a></li></ul>
+<ul><li><a href="../skydive-alternative">Skydive alternative</a></li><li><a href="../local-voice-assistant">Local voice assistant</a></li><li><a href="../wispr-flow-alternative">Wispr Flow alternative</a></li><li><a href="../granola-alternative">Granola alternative</a></li><li><a href="../notch-app">Notch app</a></li><li><a href="../mint-apps">Mint apps</a></li><li><a href="../compare">Compare</a></li></ul>
+<p>The notch in Hey Mint grew out of <a href="https://github.com/TheBoredTeam/boring.notch">Boring Notch</a>, also GPL-3.0. Thank you. Skydive, ChatGPT, Claude, Gemini and the other names belong to their owners, who have nothing to do with this page.</p></div>
+<p class="seen"><a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" width="378" height="28" loading="lazy"></a>
+<a href="https://macappindex.com/apps/hey-mint?ref=badge" target="_blank" title="Hey Mint on Mac App Index"><img class="b-index" src="https://macappindex.com/apps/hey-mint/badge.svg?theme=dark&amp;height=40" alt="Hey Mint on Mac App Index" width="160" height="40" loading="lazy"></a>
+<a href="https://www.trymacapps.com" target="_blank" rel="noopener"><img class="b-try" src="https://www.trymacapps.com/badge-dark.png" alt="Featured on TryMacApps" width="120" height="40" loading="lazy"></a></p>
+<p class="maker">Made by Shiv Awasthi <a rel="me author" href="https://www.linkedin.com/in/shivawasthi/" aria-label="Shiv Awasthi on LinkedIn">LinkedIn</a> <a rel="me author" href="https://github.com/shivatmax" aria-label="Shiv Awasthi on GitHub">GitHub</a> <a rel="me author" href="https://x.com/ShivAwasthi007" aria-label="Shiv Awasthi on X">X</a></p>
+<p class="copy">© 2026 shivatmax and the Hey Mint contributors</p></div></footer>
+<script src="../assets/install.js"></script><script src="../assets/pages.js"></script>
+</body></html>
