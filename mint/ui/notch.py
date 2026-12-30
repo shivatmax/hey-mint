@@ -2639,7 +2639,8 @@ class Notch:
         count = board.changeCount()
         if count == self._drag_count:
             return                               # the button is down, but no drag started
-        near = abs(mouse.x - self.cx) < HOME_W / 2 + 40 and mouse.y > self.top - self.nh - 160
+        deep = self._scene[1].frame().size.height + 20 if self._scene_ctl("drop") is not None else 0.0      # (many actions: it is taller)
+        near = abs(mouse.x - self.cx) < HOME_W / 2 + 40 and mouse.y > self.top - self.nh - max(160.0, deep)
         shelf = self._mod("notch_shelf")
         if near and shelf is not None and shelf.accepts_drag(board):
             if time.monotonic() >= self.drag_until:

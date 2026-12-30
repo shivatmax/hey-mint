@@ -87,9 +87,10 @@ convert it or zip it, right there.
 
 ## Add-ons: take what you want, or make your own
 
-Small apps that stay out of Hey Mint until you click Install, in **Settings ▸ Mint apps ▸ Get more**. They are free, each one is
+Small apps that stay out of Hey Mint until you click Install, in **Settings ▸ Mint apps ▸ Get apps**. They are free, each one is
 reviewed first, and one that is off uses no memory. They update themselves, and the ones you **pin** stay in the sidebar.
-Search them by what you want to do, or show one kind at a time.
+Search them by what you want to do, or look through the categories, the featured ones and what is new.
+Drag a file to the notch and the apps that can open it are there: let a video go on Studio, a picture on Sketch.
 Dictation, Meetings, Clipboard and Files come with Hey Mint.
 
 **Rather type than talk?** Turn off **Voice** in Settings ▸ General: nothing listens any more, and the notch and the chat stay.
@@ -277,7 +278,7 @@ volume and brightness overlays.
 <details>
 <summary><b>Can it replace Rectangle?</b></summary>
 <br>
-For most people, yes, with Mint Windows (Settings ▸ Mint apps ▸ Get more ▸ Install): halves, corners, thirds, the next display, the same shortcuts, dragging to an edge, and all windows
+For most people, yes, with Mint Windows (Settings ▸ Mint apps ▸ Get apps ▸ Install): halves, corners, thirds, the next display, the same shortcuts, dragging to an edge, and all windows
 of an app in a grid or side by side. Hey Mint takes over your choices. It has no Todo mode, list of ignored apps or
 <code>rectangle://</code> links.
 </details>
@@ -285,7 +286,7 @@ of an app in a grid or side by side. Hey Mint takes over your choices. It has no
 <details>
 <summary><b>Can I add more small apps, or make one?</b></summary>
 <br>
-Yes. Settings ▸ Mint apps ▸ Get more has apps that are there only when you click Install: Mint Windows,
+Yes. Settings ▸ Mint apps ▸ Get apps has apps that are there only when you click Install: Mint Windows,
 Mint Switches, Mint Peek (your windows as pictures from the Dock, and ⌥Tab through all of them), Mint Widgets (22 soft
 widgets on your desktop, in the colours of your wallpaper), Mint Quit (close an app's last window and the app quits),
 Mint Clean (frees up storage and memory, and uninstalls apps with all their files),

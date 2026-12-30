@@ -300,7 +300,7 @@ SEARCH = [
     ("clipboard", "", "Mint Clipboard", "clipboard copy copied paste history screenshot screenshots clear shortcut keys days "
                                           "how long keep pause formatting plain secrets never apps pictures space"),
     ("mint_apps", "", "Mint apps", "mint apps small apps tools windows switches files dictation clipboard meetings"),
-    ("mint_apps", "get_more", "Mint apps ▸ Get more", "get add more install apps add-ons addons extensions store"),
+    ("mint_apps", "get_more", "Mint apps ▸ Get apps", "get add more install apps add-ons addons extensions store featured categories new discover"),
     ("mint_apps", "", "Mint apps ▸ Pin an app", "pin unpin favourite favorite sidebar shortcut app quick"),
     ("mint_apps", "make_own", "Mint apps ▸ Make your own", "make build create own app develop guide"),
     ("shortcuts", "", "Shortcuts ▸ Keyboard shortcuts", "shortcut shortcuts hotkey keys keyboard"),
@@ -2792,7 +2792,7 @@ class SettingsWindow:
 
         page.section("Drag to the notch")
         self._row_switch(page, "notch_shelf", "File shelf", "Drag files to the notch to keep them handy; AirDrop, share or open them.")
-        self._row_switch(page, "notch_drag_files", "Actions for a dragged file", "Next to the file shelf: AirDrop, make smaller, convert, zip...")
+        self._row_switch(page, "notch_drag_files", "Actions for a dragged file", "Next to the file shelf: AirDrop, your Mint apps, make smaller, convert, zip...")
         self._drop_rows(page)
         if parts.has("windows") and prefs.assistant():             # (their row in Mint Windows needs the notch as well)
             self._row_buttons(page, "Layouts for a dragged window", [("Choose", 90, lambda: self.select("windows"), False)],
@@ -2818,8 +2818,8 @@ class SettingsWindow:
     def _drop_rows(self, page) -> None:
         """Which of the things that can be done with a dragged file are offered (mint/drops)."""
         from mint import drops
-        every = drops.every()
-        self._check_boxes(page, [(d.id, d.title, d.about) for d in every], lambda: {d.id for d in every if drops.is_on(d.id)}, drops.turn)
+        rows = drops.switches()
+        self._check_boxes(page, rows, lambda: {ident for ident, _, _ in rows if drops.is_on(ident)}, drops.turn)
 
     def _check_boxes(self, page, rows, on, turn) -> None:
         """A row of check boxes: [(key, title, tooltip)]. on() -> the keys that are on now; turn(key, on) when one is clicked, and then

@@ -14,6 +14,8 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate, NSApplicationD
     @Published var trouble: String? { didSet { if let editor, let trouble { editor.say(trouble, bad: true); self.trouble = nil } } }
     @Published var saving = false { didSet { editor?.takesFiles = !saving } }
     @Published private(set) var opening = false
+    /// Files that were let go on the notch while others were still being opened: they come after those.
+    private var next: [[URL]] = [], missed: [String] = []
     let save = Save()
     /// The last thing that is still being written after a project was closed.
     static var last: Task<Void, Never>?
@@ -50,7 +52,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate, NSApplicationD
             let files = (said["files"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             show()
             if said["refused"] as? Bool == true { trouble = "Mint may not ask Finder what you picked: System Settings ▸ Privacy & Security ▸ Automation. Dropping works without it." }
-            else if !files.isEmpty { open(files) }
+            else if !files.isEmpty { take(files) }
         default: break
         }
     }
@@ -212,20 +214,26 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate, NSApplicationD
         do { try Works.trash(entry.folder); entries.removeAll { $0.id == entry.id } } catch { trouble = error.localizedDescription }
     }
 
+    /// Files from the notch or Finder.
+    func take(_ files: [URL]) { if opening { next.append(files) } else { open(files) } }
+
     /// Files become a project of their own; `quick`: the job they are for. (To add them to the open one: Add, or drop them on it.)
     func open(_ urls: [URL], for quick: String? = nil) {
         guard !opening else { return }
-        guard !save.works else { trouble = "It is still saving. Open this when it is done."; return }
+        guard !save.works else { missed.append("It is still saving. Open this when it is done."); next = []; return tell() }
         (opening, trouble) = (true, nil)
         Task {
-            defer { opening = false }
+            defer {
+                opening = false
+                if next.isEmpty { tell() } else { open(next.removeFirst()) }
+            }
             var found: [Source] = [], wrong: String?
             for url in urls { do { found.append(try await Works.take(url)) } catch { wrong = error.localizedDescription } }
             if let job = Quick.all.first(where: { $0.id == quick }) {
                 if let no = found.compactMap({ job.refuses($0) }).first { wrong = no }
                 found.removeAll { job.refuses($0) != nil }
             }
-            guard let first = found.first else { trouble = wrong ?? "There is nothing in it that can be opened."; return }
+            guard let first = found.first else { missed.append(wrong ?? "There is nothing in it that can be opened."); return }
             // (pictures and videos together: one after the other. Each on its own only when it is one)
             if quick != "join", quick != nil { found = [first] }
             do {
@@ -233,9 +241,17 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate, NSApplicationD
                 try Works.save(project, in: folder)
                 begin(project, folder)
                 if let quick { start(quick) }
-                if let wrong { editor?.say(wrong, bad: true) }
-            } catch { trouble = error.localizedDescription }
+                if let wrong { missed.append(wrong) }
+            } catch { missed.append(error.localizedDescription) }
         }
+    }
+
+    /// What couldn't be opened, of everything that came one after the other.
+    private func tell() {
+        var said: [String] = []
+        for words in missed where !said.contains(words) { said.append(words) }
+        missed = []
+        if !said.isEmpty { trouble = said.joined(separator: "\n") }
     }
 
     nonisolated static func project(_ sources: [Source], _ quick: String?) -> Project {

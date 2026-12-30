@@ -1,0 +1,19 @@
+{
+  "featured": ["studio", "keyboard", "shots", "sound", "peek", "clean", "widgets", "touch"],
+  "added": {
+    "clean": "2026-12-26",
+    "compress": "2026-12-25",
+    "drops": "2026-12-25",
+    "face": "2026-12-25",
+    "keyboard": "2026-12-30",
+    "peek": "2026-12-24",
+    "quit": "2026-12-25",
+    "shots": "2026-12-27",
+    "sketch": "2026-12-27",
+    "sound": "2026-12-27",
+    "studio": "2026-12-27",
+    "touch": "2026-12-26",
+    "video": "2026-12-26",
+    "widgets": "2026-12-25"
+  }
+}

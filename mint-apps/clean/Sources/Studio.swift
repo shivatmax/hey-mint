@@ -54,6 +54,9 @@ final class Studio: NSObject, MintApp, NSWindowDelegate {
         case "apps": show(.apps)
         case "memory": show(.memory)
         case "quick", "free", "low": small(Quick.Kind(rawValue: parts[0]) ?? .quick)
+        case "uninstall" where parts.count > 1:
+            show(.apps)
+            model.apps.review(at: command.dropFirst(10).split(separator: "\0").map(String.init))
         case "gone" where parts.count > 2: small(.gone, bundle: parts[1], name: parts[2...].joined(separator: "|"))
         default: show(window == nil ? .home : model.page)
         }

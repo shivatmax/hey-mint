@@ -942,8 +942,14 @@ class Wheel:
         self.run(item, self.paths, self.point, collapse=True)
 
     def do(self, item, paths, point) -> None:
-        """An action for these files, from the wheel or a tile of the notch they were dropped on. Merging asks for the order first."""
-        if item.op == "merge":
+        """An action for these files, from the wheel or a tile of the notch they were dropped on. Merging asks for the order first;
+        one that needs a value ("Under a size") opens the wheel at the point with its box ready."""
+        if item.ask:
+            self.close()                                  # (open() closes a wheel that is there, instead of opening one)
+            self.open(paths, point)
+            if self.view is not None:
+                self._ask(item)
+        elif item.op == "merge":
             from mint.ui import file_order
             file_order.ask(list(paths), lambda ordered: self.run(item, ordered, point))
         else:

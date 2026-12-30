@@ -32,6 +32,7 @@ USUAL = ("left_half", "right_half", "top_half", "bottom_half", "maximize", "almo
          "left_third", "center_third", "right_third", "left_two_thirds", "right_two_thirds", "center_half")
 MOST = 16                           # layouts in the notch: two rows of eight
 GAP, SHELF_W = 8.0, 190.0
+FILE_ACROSS, TILE_H = 4, 71.0       # a file's tiles: four next to each other, then one more row (the notch grows for the third)
 SHORT = {"left_half": "Left", "right_half": "Right", "top_half": "Top", "bottom_half": "Bottom", "center_half": "Middle",
          "maximize": "Full", "almost_maximize": "Almost full", "left_third": "1st third", "center_third": "2nd third",
          "right_third": "3rd third", "left_two_thirds": "Left ⅔", "center_two_thirds": "Middle ⅔", "right_two_thirds": "Right ⅔",
@@ -52,7 +53,7 @@ def chosen_layouts() -> list[str]:
 
 
 class MintDropTiles(AppKit.NSView):
-    """Tiles to let something go on: [(key, words, picture, tint)] in one or two rows."""
+    """Tiles to let something go on: [(key, words, picture, tint)] in one or more rows."""
 
     def initWithFrame_(self, frame):
         self = objc.super(MintDropTiles, self).initWithFrame_(frame)
@@ -67,9 +68,9 @@ class MintDropTiles(AppKit.NSView):
         return None                                 # (only something that is being dragged comes here)
 
     @objc.python_method
-    def show(self, tiles, widest: float = 116.0) -> None:
+    def show(self, tiles, widest: float = 116.0, rows: int = 0) -> None:
         size = self.bounds().size
-        rows = 1 if len(tiles) <= 4 else 2
+        rows = rows or (1 if len(tiles) <= 4 else 2)
         across = max(1, -(-len(tiles) // rows))
         w = min(widest, (size.width - GAP * (across - 1)) / across)
         h = (size.height - GAP * (rows - 1)) / rows
@@ -95,7 +96,7 @@ class MintDropTiles(AppKit.NSView):
     def drawRect_(self, rect):
         for (key, words, picture, tint), box in self.tiles:
             x, y, w, h = box.origin.x, box.origin.y, box.size.width, box.size.height
-            lit, rgb = key == self.lit, kit.TINTS.get(tint, kit.TINTS["mint"])
+            lit, rgb = key == self.lit, kit.rgb(tint, "mint")
             card_view.fill(x, y, w, h, 13, AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*rgb, 0.30) if lit else
                            AppKit.NSColor.colorWithWhite_alpha_(1.0, 0.075))
             if lit:
@@ -104,13 +105,17 @@ class MintDropTiles(AppKit.NSView):
                 edge.setLineWidth_(1.5)
                 AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*rgb, 0.95).set()
                 edge.stroke()
-            art = card_view.symbol(picture, 19 if h < 90 else 24, (1, 1, 1) if lit else rgb)
-            middle = y + h / 2 - 9
+            two = " " in words and card_view.measure(words, "s") > w - 10        # ("Remove background": on two lines)
+            middle = y + h / 2 - (13 if two else 9)
+            app, side = picture.startswith("app:"), 28.0 if h < 90 else 36.0
+            if app:
+                card_view.fill(x + (w - side) / 2, middle - side / 2 - 1, side, side, side * 0.25, AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*rgb, 1.0))
+            art = card_view.symbol(picture.removeprefix("app:"), side * 0.5 if app else 19 if h < 90 else 24, (1, 1, 1) if lit or app else rgb)
             if art is not None:
                 size = art.size()
-                card_view.draw_image(art, x + (w - size.width) / 2, middle - size.height / 2, size.width, size.height)
-            card_view.draw_words(words, x + 4, y + h / 2 + 11, w - 8, 15, "s", color=AppKit.NSColor.colorWithWhite_alpha_(1.0, 1.0 if lit else 0.72),
-                                 align="center")
+                card_view.draw_image(art, x + (w - size.width) / 2, middle - size.height / 2 - app, size.width, size.height)
+            card_view.draw_words(words, x + 4, y + h / 2 + (5 if two else 11), w - 8, 29 if two else 15, "s", align="center", lines=2 if two else 1,
+                                 color=AppKit.NSColor.colorWithWhite_alpha_(1.0, 1.0 if lit else 0.72))
 
 
 class _Scene:
@@ -144,12 +149,15 @@ class FileDrop(_Scene):
     """The shelf on the left (letting go anywhere outside a tile is the shelf too), the actions on the right."""
 
     def __init__(self, w: float, h: float, offers) -> None:
+        rows = -(-len(offers) // FILE_ACROSS)
+        h = max(h, rows * (TILE_H + GAP) - GAP)
         super().__init__(w, h)
         self.offers = {f"{drop.id} {choice.key}": (drop, choice) for drop, choice in offers}
         _, self.shelf = notch_fx.drop_zone(SHELF_W, h, "Keep it here")
         self.view.addSubview_(self.shelf.view)
         self.tiles = MintDropTiles.alloc().initWithFrame_(AppKit.NSMakeRect(SHELF_W + GAP, 0, w - SHELF_W - GAP, h))
-        self.tiles.show([(key, choice.label, choice.symbol, choice.tint) for key, (_, choice) in self.offers.items()], 130)
+        self.tiles.show([(key, choice.label, ("app:" if choice.app else "") + choice.symbol, choice.tint)
+                         for key, (_, choice) in self.offers.items()], 130, rows)
         self.view.addSubview_(self.tiles)
 
     def over(self, point) -> None:

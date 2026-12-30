@@ -8,6 +8,8 @@ import pytest
 from mint.core import prefs
 from mint.tools import windows
 from mint.ui import settings, settings_apps
+from mint.ui import settings_apps_find as find
+from mint.ui import settings_apps_store as store
 from test_settings_redesign import _built, _fake_facts, _window, agy, fresh_prefs  # noqa: F401
 
 
@@ -16,7 +18,7 @@ def _all(view, kind) -> list:
 
 
 def _tiles_of(page) -> dict:
-    return {str(t.accessibilityLabel()).split(",")[0]: t for t in _all(page.doc, settings_apps.MintAppTile)}
+    return {str(t.accessibilityLabel()).split(",")[0]: t for t in _all(page.doc, store.MintAppCell)}
 
 
 def test_the_lists_agree():
@@ -27,20 +29,22 @@ def test_the_lists_agree():
     assert len({settings.PAGE_TINTS[key] for key in keys}) == len(keys)          # each has a colour of its own
 
 
-def test_a_tile_opens_its_app_and_all_of_them_fit_the_window(fresh_prefs, monkeypatch, agy):  # noqa: F811
+def test_an_app_in_the_store_opens_its_page_and_all_of_it_shows(fresh_prefs, monkeypatch, agy):  # noqa: F811
     prefs.set("mint_parts", {"windows": True, "switches": True})
     win = _window()
     page = _built(win, "mint_apps")
     tiles = _tiles_of(page)
-    assert list(tiles) == [f"Mint {n}" for n in ("Windows", "Switches", "Files", "Dictation", "Clipboard", "Meetings")]
+    assert list(tiles) == [f"Mint {n}" for n in ("Windows", "Clipboard", "Files", "Dictation", "Meetings", "Switches")]     # by category
     opened = []
     monkeypatch.setattr(win, "select", lambda key, anchor="": opened.append(key))
     for tile in tiles.values():
         frame = tile.frame()
         assert frame.origin.x >= 0 and frame.origin.x + frame.size.width <= page.width + 0.5
-        assert frame.origin.y + frame.size.height <= settings.H - 70 - 8         # no scrolling
+        about = next(v for v in tile.subviews() if hasattr(v, "stringValue") and str(v.toolTip() or ""))
+        room = about.frame().size
+        assert about.cell().cellSizeForBounds_(((0, 0), (room.width, 999))).height <= room.height, about.stringValue()
         tile.on_click(tile)
-    assert opened == [key for key, _ in settings_apps.APPS]
+    assert opened == ["windows", "clipboard", "files", "speech", "meetings", "switches"]
 
 
 def _front(win):
@@ -133,17 +137,17 @@ def test_what_there_is_to_get_always_has_its_place(fresh_prefs, monkeypatch, agy
     opened = []
     monkeypatch.setattr(settings, "_open", opened.append)
     page = _built(win, "mint_apps")
-    assert 0 < win._anchors["get_more"] < win._anchors["make_own"] < page.y
+    assert 0 <= win._anchors["get_more"] < win._anchors["make_own"] < page.y
     button = next(b for b in _all(page.doc, AppKit.NSButton) if b.title() == "Open the guide")
     button.target().performSelector_withObject_(button.action(), button)
     assert opened == [settings_apps.GUIDE]
-    prefs.set("mint_parts", {"windows": True, "switches": True})                  # nothing to get: it stays, and says so
+    prefs.set("mint_parts", {"windows": True, "switches": True})                  # nothing to get: it stays, and says why
     page = _built(win, "mint_apps")
-    assert 0 < win._anchors["get_more"] < win._anchors["make_own"]
+    assert 0 <= win._anchors["get_more"] < win._anchors["make_own"]
     assert settings_apps.nothing_to_get() in [str(v.stringValue()) for v in _all(page.doc, AppKit.NSTextField)]
 
 
-def test_it_says_nothing_more_only_when_it_has_seen_the_list(fresh_prefs, monkeypatch, agy):  # noqa: F811
+def test_it_says_why_only_mints_own_are_there(fresh_prefs, monkeypatch, agy):  # noqa: F811
     import AppKit
 
     from mint.tools import mint_apps
@@ -158,11 +162,12 @@ def test_it_says_nothing_more_only_when_it_has_seen_the_list(fresh_prefs, monkey
     def said() -> list:
         return [str(v.stringValue()) for v in _all(_built(win, "mint_apps").doc, AppKit.NSTextField)]
     monkeypatch.setattr(settings_apps, "_look", lambda owner: None)
-    assert settings_apps.LOOKING in said() and settings_apps.NOTHING_MORE not in said()
+    assert settings_apps.LOOKING in said()
     monkeypatch.setattr(mint_apps, "_failed", [1000.0])
     assert settings_apps.NO_LIST in said()
-    monkeypatch.setattr(mint_apps, "catalogue", lambda: {"peek": object()})
-    assert settings_apps.NOTHING_MORE in said()                                   # an old list will do
+    from test_settings_apps_find import REPO
+    monkeypatch.setattr(mint_apps, "catalogue", lambda: REPO)
+    assert not {settings_apps.LOOKING, settings_apps.NO_LIST} & set(said())        # an old list will do
 
 
 def test_a_look_that_fails_is_said_once(fresh_prefs, monkeypatch, agy):  # noqa: F811
@@ -237,7 +242,7 @@ def test_the_sidebar_counts_what_the_page_offers(fresh_prefs, monkeypatch, agy):
     for talks, n in ((True, 1), (False, 0)):                                       # Mint Switches lives in the notch
         monkeypatch.setattr(prefs, "assistant", lambda talks=talks: talks)
         page = _built(_window(), "mint_apps")
-        offered = [t for t in _all(page.doc, settings_apps.MintAppTile) if str(t.accessibilityLabel()).endswith(", Install")]
+        offered = [t for t in _all(page.doc, store.MintAppCell) if str(t.accessibilityLabel()).endswith(", Install")]
         assert settings_apps.to_get() == len(offered) == n
 
 
@@ -473,7 +478,7 @@ def shown(fresh_prefs, monkeypatch, agy):  # noqa: F811
     _fake_facts(monkeypatch)
     monkeypatch.setattr(settings.SettingsWindow, "_front", lambda self: None)
     monkeypatch.setattr(settings.SettingsWindow, "_perm_watch", lambda self, gen: None)
-    added = {f"a{n}": SimpleNamespace(id=f"a{n}", name=f"Mint A{n}", symbol="sparkles", tint=(0.4, 0.5, 0.9), about="", words="", mac_app="")
+    added = {f"a{n}": SimpleNamespace(id=f"a{n}", name=f"Mint A{n}", symbol="sparkles", tint=(0.4, 0.5, 0.9), about="", words="", kind="", mac_app="")
              for n in range(20)}
     monkeypatch.setattr(mint_apps, "installed", lambda: added)
     monkeypatch.setattr(mint_apps, "more", list)
@@ -509,20 +514,25 @@ def test_an_app_is_pinned_from_its_page_and_opens_from_the_sidebar(shown):
     assert prefs.get("mint_apps_pinned") == ["meetings"] and _front(win)._chosen()
 
 
-def test_a_tile_pins_and_shows_it(shown):
+def test_an_app_in_the_list_is_pinned_and_shows_it(shown):
     win, _added = shown
-    win.select("mint_apps")
-    tile = next(t for t in _all(win.window.contentView(), settings_apps.MintAppTile) if str(t.accessibilityLabel()).startswith("Mint Dictation"))
-    assert tile.pin.isHidden()
-    tile.mouseEntered_(None)
-    assert not tile.pin.isHidden()
-    tile.mouseExited_(None)
-    assert tile.pin.isHidden()
-    _press(win, tile.pin)
+    find.shown(win).view = "here"
+    win.select("mint_apps", anchor="apps_auto")
+
+    def row_and_pin():
+        row = next(t for t in _all(win.window.contentView(), store.MintAppRow) if str(t.accessibilityLabel()).startswith("Mint Dictation"))
+        return row, next(b for b in _all(row, settings.AppKit.NSButton) if str(b.accessibilityLabel()) in ("Pin Mint Dictation", "Unpin Mint Dictation"))
+    row, pin = row_and_pin()
+    assert pin.isHidden()
+    row.mouseEntered_(None)
+    assert not pin.isHidden()
+    row.mouseExited_(None)
+    assert pin.isHidden()
+    _press(win, pin)
     assert win.page_key == "mint_apps" and prefs.get("mint_apps_pinned") == ["speech"]               # the page stays
-    tile = next(t for t in _all(win.window.contentView(), settings_apps.MintAppTile) if str(t.accessibilityLabel()).startswith("Mint Dictation"))
-    tile.mouseExited_(None)
-    assert not tile.pin.isHidden() and str(tile.pin.accessibilityLabel()) == "Unpin Mint Dictation"
+    row, pin = row_and_pin()
+    row.mouseExited_(None)
+    assert not pin.isHidden() and str(pin.accessibilityLabel()) == "Unpin Mint Dictation"
 
 
 def test_only_what_is_on_this_mac_is_pinned(shown):

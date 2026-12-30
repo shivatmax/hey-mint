@@ -78,6 +78,15 @@ final class Convert: MintApp {
         }
     }
 
+    /// Dragged to the notch.
+    func open(_ files: [URL], as key: String) {
+        asking += 1                                         // (an answer of Finder that is still on its way counts no more)
+        nothing = nil
+        window.show()
+        ready()
+        add(files.map(\.path))
+    }
+
     private func ready() { if Engine.isHere { presets.load {} } }
     func openSettings() { mint?.openSettings() }
     func closed() { nothing = nil }

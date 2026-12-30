@@ -1,7 +1,7 @@
 {
   "id": "studio",
   "name": "Mint Studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "mint": "1.9.0",
   "macos": "14.2",
@@ -30,6 +30,7 @@
   "asks": {"camera": "Your face, in the videos you record. They stay on your Mac."},
   "run": "MintStudio",
   "mac_app": "window",
+  "files": [{"key": "open", "title": "Studio", "types": ["video", "picture", "sound"]}],
   "commands": [
     {"key": "window", "title": "Open Mint Studio"},
     {"key": "record", "title": "Record the screen, or stop"},

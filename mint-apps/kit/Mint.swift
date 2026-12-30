@@ -17,6 +17,8 @@ protocol MintApp: AnyObject {
     func run(_ command: String, keys: String)
     /// A command that `takes` words, by voice ("Spotify 30"). -> What it did, for the user ("FAILED: …" when it couldn't); nil: it doesn't know the command.
     func asked(_ command: String, words: String) -> String?
+    /// Files were dragged to the notch and let go on the app's tile. `key` is the one of "files" in app.json that they fit.
+    func open(_ files: [URL], as key: String)
     /// Mint's own voice got another volume, or was switched on or off as a whole (nil): only for an app that says `"voice": true`.
     func changed(voice: Voice?)
     /// Mint is about to end the app: put back what it changed.
@@ -28,6 +30,7 @@ extension MintApp {
     func changed(voice: Voice?) {}
     func run(_ command: String, keys: String) {}
     func asked(_ command: String, words: String) -> String? { nil }
+    func open(_ files: [URL], as key: String) {}
     func stop() {}
 }
 
@@ -134,6 +137,9 @@ final class Mint {
             let answer = app.asked(message["command"] as? String ?? "", words: message["words"] as? String ?? "")
             say(["type": "answer", "ask": message["ask"] as? Int ?? 0, "text": answer ?? "FAILED: it can't do that."])
         case "do" where started: app.run(message["command"] as? String ?? "", keys: message["keys"] as? String ?? "")
+        case "files" where started:
+            let files = (message["files"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
+            if !files.isEmpty { app.open(files, as: message["do"] as? String ?? "") }
         case "quit": end()
         default: break
         }

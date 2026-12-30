@@ -11,7 +11,11 @@ import AppKit
 NSApplication.shared.setActivationPolicy(.prohibited)
 MainActor.assumeIsolated {
     let given = ProcessInfo.processInfo.environment
-    guard let films = given["STUDIO_CHECK_FILMS"] else { Checks.logic(); Checks.end() }
+    guard let films = given["STUDIO_CHECK_FILMS"] else {
+        Checks.logic()
+        Task { @MainActor in await Checks.drops(); Checks.end() }
+        return
+    }
     let real = Real(films, pictures: given["STUDIO_CHECK_PICTURES"].flatMap { $0.isEmpty ? nil : $0 })
     Task { @MainActor in
         do {

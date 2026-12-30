@@ -18,6 +18,17 @@ enum Checks {
         exit(wrong == 0 ? 0 : 1)
     }
 
+    /// Files let go on the notch while others are still being opened come after those.
+    static func drops() async {
+        let studio = Studio()
+        studio.take([URL(fileURLWithPath: "/nowhere/first.mov")])
+        that(studio.opening, "it opens the first")
+        studio.take([URL(fileURLWithPath: "/nowhere/second.mov")])
+        studio.take([URL(fileURLWithPath: "/nowhere/third.mov")])
+        for _ in 0..<500 where studio.opening || studio.trouble?.contains("third") != true { try? await Task.sleep(nanoseconds: 10_000_000) }
+        that(!studio.opening && ["first", "second", "third"].allSatisfy { studio.trouble?.contains($0) == true }, "then the others, and none is left out: \(studio.trouble ?? "nothing")")
+    }
+
     static func logic() {
         clips()
         cuts()

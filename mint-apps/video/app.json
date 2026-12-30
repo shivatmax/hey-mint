@@ -1,7 +1,7 @@
 {
   "id": "video",
   "name": "Mint Video",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "api": 1,
   "mint": "1.7.0",
   "macos": "14.2",
@@ -26,6 +26,8 @@
   "needs": [],
   "run": "MintVideo",
   "mac_app": "window",
+  "files": [{"key": "convert", "title": "Convert", "most": 500, "types": ["video", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".f4v", ".mpg", ".mpeg", ".m2v",
+    ".vob", ".m2ts", ".mts", ".3gp", ".3g2", ".ogv", ".ogm", ".asf", ".divx", ".dv", ".mxf", ".rmvb"]}],
   "commands": [
     {"key": "go", "title": "Convert the videos picked in Finder"},
     {"key": "now", "title": "Convert them at once, as the last time"},

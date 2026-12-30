@@ -30,6 +30,7 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 from mint.core import config, prefs
@@ -43,7 +44,16 @@ NEEDS = {"accessibility": "Move, close and bring forward your windows", "screen"
          "calendar": "Show your events and birthdays",
          "camera": "Use the camera. macOS asks for it in this app's own name, once"}
 KINDS = {"windows": "Windows & desktop", "files": "Files & clipboard", "voice": "Voice & calls", "pictures": "Pictures & video",
-         "mac": "Mac controls"}              # what an app is for: the menu above the tiles, in this order
+         "sound": "Sound & music", "write": "Writing & text", "focus": "Focus & time", "mac": "Mac controls",
+         "dev": "For developers", "fun": "Just for fun"}     # what an app is for: the categories, in this order (one without an app doesn't show)
+FILE_KINDS = {                               # "files": the kinds of file that have a word; others are said by their ending (".mkv")
+    "video": ("mp4", "mov", "m4v"), "picture": ("png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "gif", "webp", "bmp", "avif"),
+    "sound": ("mp3", "m4a", "wav", "aif", "aiff", "aac", "caf", "flac"),
+    "archive": ("zip", "7z", "rar", "tar", "tgz", "tbz", "tbz2", "txz", "gz", "bz2", "xz", "lzma", "cab", "lha", "lzh"),
+    "folder": (), "any": ()}
+FILES_MOST = 500                             # files an app is given at once
+FEATURED_MOST = 12                           # apps in the list's "featured"
+NEW_DAYS = 45                                # an app that came to the list this lately is new
 ONCE_USED = ("calendar",)                    # only parts of an app need it: asked for when the app says it misses it
 LOOK_AGAIN = 20.0                            # s; after a try that failed
 ITS_OWN = ("camera",)                        # the app has this permission itself, not Mint: the app says when it misses it
@@ -56,6 +66,9 @@ OWN_PAGES = {"windows", "switches", "files", "speech", "clipboard", "meetings", 
 _ID = re.compile(r"[a-z][a-z0-9]{1,23}")
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _VERSION = re.compile(r"\d{1,4}\.\d{1,4}(\.\d{1,4})?")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ENDING = re.compile(r"(\.[a-z0-9]{1,12}){1,2}")
+_PART = re.compile(r"\.\d{3}\Z")
 _BUNDLE = re.compile(r"[A-Za-z0-9._-]{1,155}")
 APPS_MOST = 200                              # apps in one list
 
@@ -102,6 +115,16 @@ class Part:
 
 
 @dataclass(frozen=True)
+class Files:
+    """Files the app takes when they are dragged to the notch: one tile there."""
+    key: str                                 # comes back in its open(files, as: key)
+    title: str
+    types: tuple                             # of FILE_KINDS, or endings such as ".mkv"
+    symbol: str = ""                         # "" = the app's own
+    most: int = 100
+
+
+@dataclass(frozen=True)
 class App:
     id: str
     name: str
@@ -131,6 +154,8 @@ class App:
     takes: tuple = ()                        # ((command, the words it takes by voice), ...)
     voice: bool = False                      # it is told how loud Mint speaks, and may change it
     mac_app: str | None = None               # what its icon in Applications opens: a command, "settings" (its page), "" = it has none, None = it doesn't say
+    added: str = ""                          # in the list: the day it came there, 2026-12-30
+    files: tuple = ()                        # what it takes from the notch: (Files, ...); the first that fits is offered
 
     @property
     def rows(self) -> tuple:
@@ -204,6 +229,18 @@ def _part_of_widget(item, commands, switches) -> Part:
     return Part(key, _text(item, "title", 14), _text(item, "symbol", 60), switch)
 
 
+def _files(item) -> Files:
+    if not isinstance(item, dict) or not isinstance(item.get("key"), str) or not _KEY.fullmatch(item["key"]):
+        raise ValueError("files: each has a key, a title and types")
+    types = tuple(_list(item, "types", 40))
+    if not types or not all(isinstance(t, str) and (t in FILE_KINDS or _ENDING.fullmatch(t)) for t in types):
+        raise ValueError(f"files: types are {', '.join(FILE_KINDS)}, or endings such as .mkv (small letters)")
+    most = item.get("most", 100)
+    if type(most) is not int or not 1 <= most <= FILES_MOST:
+        raise ValueError(f"files: most is a number from 1 to {FILES_MOST}")
+    return Files(item["key"], _text(item, "title", 14), types, _text(item, "symbol", 60, need=False), most)
+
+
 def _mac_app(data: dict, commands: list) -> str | None:
     if "mac_app" not in data:
         return None
@@ -259,6 +296,9 @@ def parse(data, folder: Path | None = None) -> App:
     widget = tuple(_part_of_widget(item, names, switches) for item in _list(data, "widget", 8))
     if len({(part.key, part.switch) for part in widget}) != len(widget):
         raise ValueError("widget: the same thing twice")
+    files = tuple(map(_files, _list(data, "files", 6)))
+    if len({one.key for one in files}) != len(files):
+        raise ValueError("files: the same key twice")
     features = tuple(str(line)[:120] for line in _list(data, "features", 12))
     size, sha256, file = data.get("size", 0), data.get("sha256", ""), data.get("file", "")
     return App(ident, _text(data, "name", 24), version, _text(data, "about", 48), _text(data, "symbol", 60),
@@ -268,7 +308,8 @@ def parse(data, folder: Path | None = None) -> App:
                api, folder, file if isinstance(file, str) else "", sha256 if isinstance(sha256, str) else "",
                size if isinstance(size, int) and not isinstance(size, bool) else 0,
                _text(data, "words", 240, need=False), data["kind"] if data.get("kind") in tuple(KINDS) else "",
-               tuple(takes), data.get("voice") is True, _mac_app(data, [key for key in names if key not in dict(takes)]))
+               tuple(takes), data.get("voice") is True, _mac_app(data, [key for key in names if key not in dict(takes)]),
+               day if isinstance(day := data.get("added"), str) and _DAY.fullmatch(day) else "", files)
 
 
 def _maker_tries(app: App) -> bool:
@@ -319,6 +360,24 @@ def get(ident: str) -> App | None:
     return _read(folder() / ident) if isinstance(ident, str) and _ID.fullmatch(ident) else None
 
 
+def _fits(path: str, types: tuple) -> bool:
+    if "any" in types:
+        return True
+    name = os.path.basename(path).lower()
+    end = os.path.splitext(name)[1]
+    first = _PART.sub(".001", name)                       # (".7z.001" is said for every part: .7z.002, .7z.003 …)
+    if any(kind.startswith(".") and (name.endswith(kind) or first.endswith(kind)) and name != kind for kind in types):
+        return True
+    if any(end[1:] in FILE_KINDS.get(kind, ()) for kind in types):
+        return not os.path.isdir(path)
+    return "folder" in types and end != ".app" and os.path.isdir(path)
+
+
+def takes_files(app: App, paths: list[str]) -> Files | None:
+    """What the app offers for all of these files together; None: nothing. Looks at their names only."""
+    return next((one for one in app.files if 0 < len(paths) <= one.most and all(_fits(path, one.types) for path in paths)), None)
+
+
 # --- the list of what there is ------------------------------------------------------------------------------------------------
 
 def _index_file() -> Path:
@@ -334,7 +393,7 @@ def _meant_for_later(item) -> App | None:
     try:
         return parse(item)
     except ValueError:
-        return parse({key: value for key, value in item.items() if key not in ("needs", "settings", "mac_app")})
+        return parse({key: value for key, value in item.items() if key not in ("needs", "settings", "mac_app", "files")})
 
 
 def _parse_index(raw: bytes) -> dict[str, App]:
@@ -354,16 +413,39 @@ def _parse_index(raw: bytes) -> dict[str, App]:
     return apps
 
 
-def catalogue() -> dict[str, App]:
-    """The list as last fetched (from its file: no network)."""
+def _parse_featured(raw: bytes) -> tuple:
+    """The ids the list puts first (Mint's own may be among them). A list that says something else has none."""
+    ids = json.loads(raw).get("featured")
+    return tuple(dict.fromkeys(i for i in ids if isinstance(i, str) and _ID.fullmatch(i)))[:FEATURED_MOST] if isinstance(ids, list) else ()
+
+
+def _last_list() -> dict:
+    """The list as last fetched (from its file: no network): {"apps", "featured"}."""
     try:
         path = _index_file()
         at = path.stat().st_mtime_ns
         if _index_seen.get("at") != (str(path), at):
-            _index_seen.update(at=(str(path), at), apps=_parse_index(path.read_bytes()))
-        return dict(_index_seen["apps"])
+            raw = path.read_bytes()
+            _index_seen.update(apps=_parse_index(raw), featured=_parse_featured(raw), at=(str(path), at))
+        return _index_seen
     except (OSError, ValueError):
-        return {}
+        return {"apps": {}, "featured": ()}
+
+
+def catalogue() -> dict[str, App]:
+    return dict(_last_list()["apps"])
+
+
+def featured() -> tuple:
+    """Ids, the first one first."""
+    return _last_list()["featured"]
+
+
+def is_new(app: App, today: date | None = None) -> bool:
+    try:
+        return ((today or date.today()) - date.fromisoformat(app.added)).days < NEW_DAYS
+    except ValueError:                           # (it doesn't say)
+        return False
 
 
 def look(every: float = LOOK_EVERY) -> bool:
@@ -374,12 +456,12 @@ def look(every: float = LOOK_EVERY) -> bool:
     from mint.app import updater
     try:
         raw = updater._get(RELEASE + "index.json")
-        fresh = _parse_index(raw)
+        fresh = _parse_index(raw), _parse_featured(raw)
     except Exception as error:                   # offline, or nothing published yet: the list of last time stands
         log.info("the list of Mint apps: %s", error)
         _looked[0], _failed[0] = -1e9, time.monotonic()
         return False
-    before = catalogue()
+    before = catalogue(), featured()
     path = _index_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(f".index.{os.getpid()}.{threading.get_ident()}")
@@ -389,9 +471,16 @@ def look(every: float = LOOK_EVERY) -> bool:
 
 
 def kind_of(ident: str) -> str:
-    """What it says itself, else what the list says (one that was installed before apps said it)."""
+    """Its category. The list knows it for one that was installed before apps said it, and may move the version that is here to another."""
     here, listed = get(ident), catalogue().get(ident)
-    return (here.kind if here is not None else "") or (listed.kind if listed is not None else "")
+    return category(here, listed) if here is not None else listed.kind if listed is not None else ""
+
+
+def category(here: App, listed: App | None) -> str:
+    """Of the one on this Mac. (A category this Mint doesn't know is "" in the list: that says nothing.)"""
+    if listed is not None and listed.kind and (not here.kind or listed.version == here.version and not _maker_tries(here)):
+        return listed.kind
+    return here.kind
 
 
 def mac_app(app: App) -> str:
@@ -853,7 +942,7 @@ def _own_part(key: str, title: str, action: str) -> str:
             return f"{title} is already installed" + ("." if parts.on(key) else ", but switched off.")
         if setting.level == own_settings.WORDS and not own_settings.asked_to_install(setting, own_settings.user_words()):
             return (f"NOT DONE: {title} is installed only when the user asks in their own words ('install {title}'), or in Settings ▸ "
-                    "Mint apps ▸ Get more. Ask them; don't do it for them.")
+                    "Mint apps ▸ Get apps. Ask them; don't do it for them.")
         parts.add(key)
         return f"{title} is installed and on. Its options are in Settings ▸ Mint apps ▸ {title}."
     if not parts.has(key):

@@ -1,6 +1,6 @@
 # Mint apps: add-ons for Hey Mint
 
-Small apps that people add to Hey Mint in **Settings ▸ Mint apps ▸ Get more**. Each folder here is one app. They are not part
+Small apps that people add to Hey Mint in **Settings ▸ Mint apps ▸ Get apps**. Each folder here is one app. They are not part
 of Hey Mint's download: an app is fetched when someone clicks Install, and only the ones that are on use any memory.
 
 You can make one. When your pull request is merged, GitHub builds it, signs it, and it shows up in everyone's Hey Mint.
@@ -139,6 +139,33 @@ puts "Mint Hello" in Applications. It opens with ⌘Space, and can be dragged to
 
 The apps that come with Mint say the same in `mint/core/own_apps.py` (`mac_app`).
 
+## Let people drag files to your app
+
+When somebody drags files to the notch, Mint shows a tile for every app that takes them: *Studio* and *Sketch* for a video, *Compress* for
+anything. They let go on it, and your app gets the files. Two steps:
+
+```json
+"files": [{"key": "open", "title": "Hello", "types": ["picture", "video", ".mkv"]}]
+```
+
+```swift
+func open(_ files: [URL], as key: String) { … }
+```
+
+- `types`: `video` (mp4, mov, m4v), `picture` (png, jpg, heic, tiff, gif, webp, bmp, avif), `sound` (mp3, m4a, wav, aiff, aac, caf, flac),
+  `archive` (zip, 7z, rar, tar and others), `folder`, `any` (everything, folders too), or an ending in small letters, such as `.mkv`
+  (`.zip.001` stands for all the parts of a split zip). Name only what your app really opens: the tile is a promise.
+- The tile shows only if **all** the files fit, and no more than `most` of them (100 if you don't say, 500 at most).
+- `title` is its name, one word if it can be (14 characters at most). It has your app's `symbol` and `tint`; `"symbol"` in the entry is
+  another picture for this tile.
+- An app shows one tile at a time. With several entries, the first that fits counts: Mint Compress says `unpack` for archives, then `pack` for
+  `any`. `key` tells you which it was.
+- Your app is running then, but nothing of it may be on the screen: show your window, and bring it to the front.
+- Leave the files as they are. What you make is a new file.
+
+People can switch it off on your app's page and in Settings ▸ Customize notch. It works from Mint 1.20.0; an older Mint leaves the line out, so
+you needn't raise `mint` for it.
+
 ## What `app.json` can say
 
 | Key | |
@@ -147,7 +174,7 @@ The apps that come with Mint say the same in `mint/core/own_apps.py` (`mac_app`)
 | `name`, `about` | Its name (24 characters at most) and one line for its tile (about 38 fit; a test looks whether yours does) |
 | `text`, `features`, `privacy` | For its page: a few sentences, a list of what it does (each fits one line: about 60 characters), and what happens to what it sees |
 | `words` | Words people may look for it by, in Settings' search and by voice |
-| `kind` | What it is for, in the menu above the tiles: `"windows"` (Windows & desktop), `"files"` (Files & clipboard), `"voice"` (Voice & calls), `"pictures"` (Pictures & video) or `"mac"` (Mac controls). Changing it needs no new version |
+| `kind` | Its category in the store: `"windows"` (Windows & desktop), `"files"` (Files & clipboard), `"voice"` (Voice & calls), `"pictures"` (Pictures & video), `"sound"` (Sound & music), `"write"` (Writing & text), `"focus"` (Focus & time), `"mac"` (Mac controls), `"dev"` (For developers) or `"fun"` (Just for fun). Changing it needs no new version. A category shows once an app is in it |
 | `version` | `1.0.0`. **A change reaches people only when this goes up.** Then it goes in by itself while they are away |
 | `api` | `1` |
 | `mint`, `macos` | The oldest Mint and macOS it works with |
@@ -159,6 +186,7 @@ The apps that come with Mint say the same in `mint/core/own_apps.py` (`mac_app`)
 | `run` | The program's name |
 | `commands` | What it can be asked to do: by a shortcut, or by voice ("Mint, *say hello* with Mint Hello"). One with `takes` ("the app and a number, such as: set Spotify 30") gets those words in `asked`, and what you return is said back; from Mint 1.13.0 |
 | `mac_app` | The command its icon in Applications gives, `"settings"` for its page, or `false`: see [above](#let-people-use-it-as-a-mac-app). A command with `takes` can't be one |
+| `files` | The files it takes when they are dragged to the notch: see [above](#let-people-drag-files-to-your-app); from Mint 1.20.0 |
 | `voice` | `true`: your app is told how loud Mint speaks (`mint.voice`, `changed(voice:)`) and may change it (`mint.speak`). For an app about sound; from Mint 1.13.0 |
 | `widget` | Your app's [widget in the notch](../mint/widgets/README.md): up to 8 buttons, each a `command` or a `switch` of yours with a `title` of one or two short words (14 characters at most) and a `symbol`. The most useful first: the usual size shows four, the smallest one. Mint draws it in your `tint`. Without it Mint shortens the names of your commands |
 | `settings` | Sections with rows: `switch` (true or false), `choice` (`options`: `[value, words]` pairs), `shortcut` (gives a `command`), `button` (a `label`, gives a `command`), `apps` (a list of apps the user picks: bundle identifiers; from Mint 1.8.0, so say `"mint": "1.8.0"`) |
@@ -170,9 +198,13 @@ Tell Mint with `status(…, needs: ["camera"])` when it was refused, and its pag
 Mint keeps the settings, records the shortcuts and holds them. Your app is told: `mint.settings` at the start, `changed` after
 that, `run` for a command.
 
+**New and featured.** An app is under *New* for 45 days from the day it is published; you have nothing to do for that. The large pictures on top
+of the store are the ids in `featured` in [`store.json`](store.json), 12 at most: Mint shows three a day and starts with those a person
+doesn't have yet. We choose them, so please leave that file alone in a pull request for an app.
+
 ## What the kit gives you
 
-- `Mint.run { … }`, `MintApp`: start, settings, commands, the end. `mint.status("Watching", needs: ["screen"])` puts words on
+- `Mint.run { … }`, `MintApp`: start, settings, commands, files from the notch, the end. `mint.status("Watching", needs: ["screen"])` puts words on
   the app's page; `mint.data` is a folder of your own; `mint.openSettings()` opens the page; `mint.log("…")` writes to Mint's log
   (never what the user has on the screen).
 - `settings.on("key")`, `.choice("key")`, `.apps("key")`: what the user chose.
@@ -211,6 +243,7 @@ The kit is Swift, but what goes over the wire is simple: one JSON object a line,
 | `{"type": "hello", "api": 1, "name": "Mint", "settings": {…}, "data": "/path"}` | First, once |
 | `{"type": "settings", "settings": {…}}` | An option changed |
 | `{"type": "do", "command": "hello", "keys": "ctrl+option+h"}` | A command; `keys` is empty when it came by voice |
+| `{"type": "files", "do": "open", "files": ["/path", …]}` | Files let go on the app's tile in the notch; `do` is the `key` of the entry they fit |
 | `{"type": "voice", "voice": {"level": 0.8, "silent": false}}` | Only with `"voice": true`, and `hello` has it too: how loud Mint speaks now, `null` while its voice is switched off |
 | `{"type": "quit"}` | End now. So does the input closing |
 

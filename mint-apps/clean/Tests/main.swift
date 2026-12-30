@@ -23,6 +23,7 @@ MainActor.assumeIsolated {
     memoryTests()
     goneTests()
     modelTests()
+    dropTests()
     flowTests()
     pictures()
 }

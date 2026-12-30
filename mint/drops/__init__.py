@@ -19,7 +19,7 @@ from mint.drops.kit import Choice, Drop
 log = logging.getLogger("mint.drops")
 
 OFF = "notch_drops_off"
-MOST = 8                            # tiles in the notch
+MOST = 12                           # tiles in the notch: three rows of four
 _ID = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _found: dict[str, Drop | None] = {}
 
@@ -58,8 +58,19 @@ def turn(ident: str, on: bool) -> None:
     prefs.set(OFF, rest if on else [*rest, ident])
 
 
+def switches() -> list[tuple[str, str, str]]:
+    """The check boxes in Settings: (id, title, about)."""
+    out = []
+    for drop in every():
+        try:
+            out += drop.switches()
+        except Exception:
+            log.warning("the drop %s: switches() failed", drop.id, exc_info=True)
+    return out
+
+
 def offers(paths: list[str]) -> list[tuple[Drop, Choice]]:
-    """The tiles for these files, at most MOST."""
+    """The tiles for these files, at most MOST. Too many: the drop with the most gives some up, but keeps its last one ("All actions")."""
     out: list[tuple[Drop, Choice]] = []
     for drop in every() if paths else ():
         if is_on(drop.id):
@@ -67,4 +78,11 @@ def offers(paths: list[str]) -> list[tuple[Drop, Choice]]:
                 out += [(drop, choice) for choice in drop.choices(list(paths)) if isinstance(choice, Choice)]
             except Exception:
                 log.warning("the drop %s: choices() failed", drop.id, exc_info=True)
-    return out[:MOST]
+    while len(out) > MOST:
+        ids = [drop.id for drop, _ in out]
+        longest = max(dict.fromkeys(ids), key=ids.count)
+        mine = [n for n, ident in enumerate(ids) if ident == longest]
+        if len(mine) < 2:
+            return out[:MOST]
+        del out[mine[-2]]
+    return out

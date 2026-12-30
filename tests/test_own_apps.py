@@ -11,7 +11,7 @@ import pytest
 
 from mint.core import own_apps, own_settings, parts, prefs
 from mint.tools import mint_apps
-from mint.ui import settings, settings_apps
+from mint.ui import settings, settings_apps, settings_apps_store
 from test_mint_apps import _all, _words
 from test_settings_redesign import _built, _fake_facts, _window, agy, fresh_prefs  # noqa: F401
 
@@ -81,7 +81,7 @@ def test_its_page_says_the_version_and_removes_it_after_asking(monkeypatch, agy,
     assert not parts.has(key) and forgot == []
     words = _words(_built(win, key))
     assert all(line in words for line in app.features) and f"Remove {app.name}" not in words
-    tiles = [str(t.accessibilityLabel()) for t in _all(_built(win, "mint_apps").doc, settings_apps.MintAppTile)]
+    tiles = [str(t.accessibilityLabel()) for t in _all(_built(win, "mint_apps").doc, settings_apps_store.MintAppCell)]
     assert any(t.startswith(app.name) and t.endswith("Install") for t in tiles)
     _built(win, "general"), _built(win, "shortcuts")
     _press(_built(win, key), "Install")

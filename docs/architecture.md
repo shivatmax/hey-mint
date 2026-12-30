@@ -644,14 +644,16 @@ on with; the ready looks are files in `mint/widgets/looks`.
 
 **Dragging to the notch.** `mint.ui.notch_drop` has the two scenes. A *file*: the notch's own drop target asks `mint.drops.offers(paths)` once per
 drag; a drop (`mint/drops/<id>`) says which tiles it has for these files and does the one that was picked, after the drag has ended. The
-shelf stays the default everywhere outside a tile. A *window*: `WindowDrag` is the same listener that Mint Lite uses for the screen's edges
+shelf stays the default everywhere outside a tile. The drop `mint_apps` speaks for the added apps: `files` in an `app.json` names the kinds an
+app takes (`tools.mint_apps.takes_files`, by name alone), the tile sends the paths to Mint Lite (`mint_app_files` over `lite.sock`), and Lite
+gives them to the running app as one line (`lite_apps.Service.give`), which the kit turns into `open(_:as:)`. A *window*: `WindowDrag` is the same listener that Mint Lite uses for the screen's edges
 (`mint.ui.window_snap.Drag`), with other places to let go. It runs in the full Mint because the notch does, opens only when the pointer
 reaches the notch itself, and its tiles lie below the menu bar, so they never compete with an edge. The window itself is placed by Mint Lite
 (`windows.do(key, drop=...)`), which remembers where windows were: so "Put it back" works, and Lite listens too, also without edge dragging, to give
 a window its old size when it is dragged away again. Between drags neither costs anything.
 
 The small apps inside Mint (windows, switches, files, dictation, clipboard, meetings) are one entry in the Settings
-sidebar: `settings.MINT_APPS`, drawn as tiles by `mint.ui.settings_apps`. A new one needs its page in `settings.PAGES`, a
+sidebar: `settings.MINT_APPS`, with their pages and scenes in `mint.ui.settings_apps`. A new one needs its page in `settings.PAGES`, a
 colour, a line and a scene in `settings_apps`, and its version and words in `mint.core.own_apps`.
 
 **Optional parts.** Mint Windows and Mint Switches are for who installs them (`mint.core.parts`, setting `mint_parts`; who used one
@@ -673,9 +675,12 @@ Settings is drawn from its `app.json` (`settings_apps.app_page`). The card above
 (`settings_apps.front_card`) counts what is there from the files alone. Under it come `settings.SIDE_ROWS` and the pinned apps
 (`settings_apps.pins`, setting `mint_apps_pinned`), which scroll when there are many. At the bottom, always in sight, are the
 blocks: `SIDE_BLOCKS` and `SIDE_FOOT`. `settings.TABS` puts two pages under one name (Voice: Listening and Speaking). The welcome window's `extras` page offers the same apps
-with the same pictures, and asks for the list too. The search, the views and the kinds above the tiles are in
-`mint.ui.settings_apps_find`: they draw only what is below them again (`SettingsWindow.redraw_page`), so typing is never interrupted.
-An app's kind (`mint_apps.KINDS`) is in its `app.json` or in `own_apps`; for one that doesn't say, the list's word counts. New versions go in from the loop that updates Mint (`updater.start` ▸
+with the same pictures, the featured ones first, and asks for the list too. The search, the two
+sides and the menus are in `mint.ui.settings_apps_find`: they draw only what is below them again (`SettingsWindow.redraw_page`), so typing
+is never interrupted. Below them, `mint.ui.settings_apps_store` draws the store (`front`) and what is on this Mac (`library`) from the same
+`Item`s. It is made for a hundred apps: a row is a few views, and only the three featured ones have a scene. Which are featured and since when
+there was an app comes with the list (`featured`, and `added` of each), from `mint-apps/store.json`; `publish` gives a new app its day.
+An app's category (`mint_apps.KINDS`) is in its `app.json` or in `own_apps`; for one that doesn't say, the list's word counts. New versions go in from the loop that updates Mint (`updater.start` ▸
 `mint_apps.keep_up`, once a minute, no thread of its own): the list is fetched when the one on disk is 12 hours old, and an app is
 replaced after 3 minutes without input, with nothing being recorded, and only if its program has no child process (a job it
 started), asked before the download and again before the swap. A failure waits 1, 4, then 12 hours; a version with a new permission is left for the Update button. Settings:

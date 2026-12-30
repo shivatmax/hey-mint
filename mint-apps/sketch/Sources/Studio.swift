@@ -76,6 +76,7 @@ final class Studio {
         switch order["do"] as? String {
         case "go": go(front)
         case "window": choose(front)
+        case "files": open(files: order["files"] as? [String] ?? [], front)
         case "offer":
             let file = (order["file"] as? String).flatMap { Found(URL(fileURLWithPath: $0)) }, at = order["at"] as? [Double] ?? []
             offer(file ?? Found.copied(), front, at.count == 2 ? .drop(CGPoint(x: at[0], y: at[1])) : .paste)
@@ -106,6 +107,12 @@ final class Studio {
         }
         if seen.contains(meant.key), let desk = desks.last(where: { $0.paper.isNew }) ?? desks.last { desk.meant(for: front ?? desk.target); return desk.show() }
         open([meant], target: front)
+    }
+    /// Dragged to the notch. (A link stands for the file it leads to.)
+    func open(files: [String], _ front: NSRunningApplication?) {
+        let all = files.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }, found = all.compactMap { Found($0) }
+        if !found.isEmpty { open(found, target: front) }
+        if let bad = all.first(where: { Found($0) == nil }) { tell("“\(bad.lastPathComponent)” can't be opened") }
     }
     private func shot(_ file: URL, _ front: NSRunningApplication?) {
         let data = try? Data(contentsOf: file)

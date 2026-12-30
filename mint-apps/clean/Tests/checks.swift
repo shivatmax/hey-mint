@@ -522,6 +522,38 @@ func appTests() {
     check(Say.ago(Date().addingTimeInterval(-7300)) == "2 hours ago" && Say.place("/Homes/Alex/Documents/Trip/a.jpg", home: "/Homes/Alex") == "Documents ▸ Trip", "words")
 }
 
+/// An app let go on Mint Clean's tile in the notch: what goes with it shows, and nothing goes by itself.
+@MainActor func dropTests() {
+    let house = House(), model = Model(folder: house.folder, home: house.home, trash: house.trash, finder: { _ in false }), apps = model.apps
+    house.plist("Downloads/One.app/Contents/Info.plist", ["CFBundleIdentifier": "com.one.app", "CFBundleName": "One"])
+    house.plist("Applications/Mint.app/Contents/Info.plist", ["CFBundleIdentifier": "com.apple.Safari", "CFBundleName": "Mint"])
+    let kept = house.file("Library/Caches/com.one.app/x", 5_000), one = house.home + "/Downloads/One.app"
+    apps.elsewhere = { _ in [one] }
+    apps.review(at: [one])
+    apps.review(at: [house.home + "/Applications/Mint.app"])
+    check(model.note != nil, "a second one that comes too early is told so")
+    model.note = nil
+    check(until { apps.stage == .review }, "looked at")
+    check(apps.plans.map(\.name) == ["One"] && apps.plans[0].traces.map(\.path) == [house.home + "/Library/Caches/com.one.app"], "what goes with it: \(apps.plans)")
+    check(house.has(one) && house.has(kept) && model.note == nil, "nothing went")
+    apps.review(at: [house.home + "/Applications/Mint.app"])
+    check(apps.stage == .list && model.note?.words == "Mint stays: Mint Clean doesn't remove it.", "one that stays says so: \(model.note?.words ?? "")")
+    model.note = nil
+    apps.review(at: [house.home + "/Downloads/nothing.app"])
+    check(apps.stage == .list && model.note != nil && apps.picked.isEmpty, "one that isn't there")
+    model.note = nil
+    house.plist("Desktop/One.app/Contents/Info.plist", ["CFBundleIdentifier": "com.one.app", "CFBundleName": "One"])
+    apps.elsewhere = { _ in [one, house.home + "/Desktop/One.app"] }
+    apps.review(at: [one])
+    check(until { apps.stage == .review } && apps.plans[0].traces.isEmpty && apps.ticked == [one], "another copy is still there: its files stay: \(apps.plans)")
+    check(model.note?.words == "Another One is in Desktop, so its files stay.", "and it says why: \(model.note?.words ?? "")")
+    model.note = nil
+    apps.stage = .list
+    check(apps.picked.isEmpty, "after Cancel nothing is ticked that isn't in the list")
+    apps.review(at: [house.home + "/Applications/Mint.app", one])
+    check(until { apps.stage == .review } && apps.plans.map(\.name) == ["One"] && model.note != nil, "the one that can go")
+}
+
 @MainActor func flowTests() {
     let house = House(), model = Model(folder: house.folder, home: house.home, trash: house.trash, finder: { _ in false })
     // deleted at once and to the Trash, both ticked

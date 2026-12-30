@@ -45,6 +45,8 @@ final class Keeper: MintApp {
         if window != nil { say(["type": "settings", "settings": values()]) }
     }
     func run(_ command: String, keys: String) { show(command) }
+    /// Apps that were dragged to the notch: what goes with them, to look at first.
+    func open(_ files: [URL], as key: String) { show("uninstall|" + files.map(\.path).joined(separator: "\0")) }
     func stop() {
         try? to?.close()
         let end = Date().addingTimeInterval(0.8)                   // (it finishes the thing it is at, and writes that down)

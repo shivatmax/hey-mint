@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Settings ▸ Mint apps: finding one among many. The bar above the tiles (it stays while they scroll): a search field beside the
-page's title, and under it All | On your Mac | Get more and a menu with the kinds (mint_apps.KINDS).
+"""Settings ▸ Mint apps: finding one among many. The bar above the apps (it stays while they scroll): a search field beside the
+page's title, and under it Get apps | On your Mac, a menu with the categories (mint_apps.KINDS) and one with filters (ONLY). What is
+below it is drawn by settings_apps_store.py.
 
 A change draws only the page below the bar again (SettingsWindow.redraw_page), so the field is never taken away while someone types
 in it. What is chosen stays while the window is open: an app's page and back is the same list."""
@@ -17,36 +18,57 @@ from mint.tools import mint_apps
 from mint.ui import settings as _sw
 from mint.ui import settings_art
 
-VIEWS = (("all", "All"), ("here", "On your Mac"), ("more", "Get more"))
+VIEWS = (("get", "Get apps"), ("here", "On your Mac"))                    # (Get apps has all of them; the ones here can be opened)
+ONLY = {"get": (("", "All apps"), ("away", "Not on your Mac"), ("new", "New")),
+        "here": (("", "All apps"), ("on", "Switched on"), ("off", "Switched off"), ("update", "New version"), ("pinned", "Pinned"))}
+GREY = (0.5, 0.54, 0.62)
+NO_STAR = 999
 BAR_H = 38.0
+TABS_W, ONLY_W = 190.0, 150.0
 FIELD_W = 200.0
 KIND_ICONS = {"windows": ("macwindow.on.rectangle", (0.36, 0.52, 0.96)), "files": ("doc.on.doc.fill", (0.18, 0.66, 0.79)),
               "voice": ("waveform", (0.95, 0.45, 0.45)), "pictures": ("photo.on.rectangle.angled", (0.62, 0.42, 0.93)),
-              "mac": ("slider.horizontal.3", (0.95, 0.62, 0.18))}
+              "sound": ("speaker.wave.2.fill", (0.93, 0.36, 0.56)), "write": ("text.cursor", (0.30, 0.62, 0.42)),
+              "focus": ("timer", (0.35, 0.45, 0.85)), "mac": ("slider.horizontal.3", (0.95, 0.62, 0.18)),
+              "dev": ("chevron.left.forwardslash.chevron.right", (0.40, 0.46, 0.55)), "fun": ("gamecontroller.fill", (0.85, 0.42, 0.75))}
 
 
 @dataclass
 class Shown:
     """What the page shows of all the apps."""
-    view: str = "all"
+    view: str = "get"
     kind: str = ""
     query: str = ""
+    only: str = ""
 
     @property
     def asked(self) -> bool:
         """Is it a list of what was found, rather than the page as it is?"""
-        return bool(self.kind or self.query.strip())
+        return bool(self.kind or self.only or self.query.strip())
 
 
 @dataclass(frozen=True)
 class Item:
-    """One app, as its tile (settings_apps._tile) and the search need it."""
+    """One app, as the page and the search need it."""
     key: str
     title: str
     here: bool
     kind: str
     words: str                               # what it is found by, besides its name
-    tile: tuple                              # (title, symbol, words, tint, state, on, act)
+    symbol: str = ""
+    about: str = ""                          # one line
+    tint: tuple = ()
+    state: str = ""                          # its shortcut, Install, Update, Off
+    on: bool = False                         # switched on (it may still wait for something: state says it)
+    act: object = None                       # what a click on the state does
+    opens: object = None                     # opens it (None: it has only its page)
+    turn: object = None                      # switches it on or off (None: not from here)
+    update: bool = False                     # there is a new version
+    pinned: bool = False
+    star: int = NO_STAR                      # its place among the featured ones
+    day: str = ""                            # when it came to the list, if it is new
+    busy: bool = False                       # it is being installed or updated: state says how it goes
+    why: str = ""                            # it can't be installed here: why
 
 
 def shown(owner) -> Shown:
@@ -68,9 +90,10 @@ def everything(owner) -> None:
 def reveal(owner, anchor: str) -> str:
     """Before the page opens at a part of it (a search in the sidebar): that part is there. -> the anchor to scroll to."""
     everything(owner)
+    if anchor in ("apps_auto", "mac_apps"):
+        owner._apps_shown.view = "here"
     if anchor != "get_more":
         return anchor
-    owner._apps_shown.view = "more"
     return ""
 
 
@@ -111,12 +134,21 @@ def _fitting(items: list, words: list) -> list:
     return [item for _, item in sorted(begins or scored, key=lambda pair: -pair[0])]
 
 
+def newest(items: list) -> list:
+    """The new ones, the newest first (of the same day: by name)."""
+    return sorted(sorted((item for item in items if item.day), key=lambda item: item.title.lower()), key=lambda item: item.day, reverse=True)
+
+
+FITS = {"away": lambda item: not item.here, "new": lambda item: bool(item.day), "on": lambda item: item.on, "off": lambda item: not item.on,
+        "update": lambda item: item.update, "pinned": lambda item: item.pinned}
+
+
 def found(items: list, state: Shown) -> list:
     """The items to show, the best first when something is typed."""
-    left = [item for item in items if (state.view == "all" or (state.view == "here") == item.here)
-            and (not state.kind or item.kind == state.kind)]
+    left = [item for item in items if (state.view == "get" or item.here) and (not state.kind or item.kind == state.kind)
+            and (not state.only or FITS[state.only](item))]
     if not state.query.strip():
-        return left
+        return newest(left) if state.only == "new" else sorted(left, key=lambda item: (item.star if state.view == "get" else 0, item.title.lower()))
     words = [word for word in (typed.strip("'") for typed in _sw.search_words(state.query)) if word]
     if not words:                            # (only signs)
         return []
@@ -131,7 +163,7 @@ def found(items: list, state: Shown) -> list:
 def kinds(items: list, chosen: str) -> list:
     """[(value, words, icon)] for the menu: the kinds that have an app, and the chosen one."""
     have = {item.kind for item in items} | {chosen}
-    return [("", "All kinds", ("square.grid.2x2.fill", (0.5, 0.54, 0.62)))] + [
+    return [("", "All categories", ("square.grid.2x2.fill", GREY))] + [
         (key, title, KIND_ICONS[key]) for key, title in mint_apps.KINDS.items() if key in have]
 
 
@@ -171,35 +203,46 @@ def typed(owner, control) -> None:
 
 
 def bar(owner, view, x: float, y: float, w: float, items: list) -> None:
-    """All | On your Mac | Get more, and the kinds."""
+    """Get apps | On your Mac, the categories, and the filters."""
     state = shown(owner)
     switch = AppKit.NSSegmentedControl.segmentedControlWithLabels_trackingMode_target_action_(
         [title for _, title in VIEWS], AppKit.NSSegmentSwitchTrackingSelectOne, None, None)
-    switch.setFrame_(AppKit.NSMakeRect(x, y, 300, 26))
-    switch.setSegmentDistribution_(AppKit.NSSegmentDistributionFillEqually)
+    switch.setFrame_(AppKit.NSMakeRect(x, y, TABS_W, 26))
+    switch.setSegmentDistribution_(AppKit.NSSegmentDistributionFillProportionally)
     names = [key for key, _ in VIEWS]
     switch.setSelectedSegment_(names.index(state.view))
     switch.setAccessibilityLabel_("Which apps")
 
     def viewed(control) -> None:
         state.view = names[control.selectedSegment()]
-        owner.redraw_page()
+        if state.only not in dict(ONLY[state.view]):
+            state.only = ""
+        owner.refresh()                      # (the filters are others)
     owner._on(switch, viewed)
     view.addSubview_(switch)
     owner._apps_views = switch
 
-    options = kinds(items, state.kind)
-    popup = _sw._menu(settings_art.popup(AppKit.NSMakeRect(x + w - 150, y, 150, 26)), options)
-    settings_art.fit(popup, 150)
-    popup.selectItemAtIndex_([value for value, *_ in options].index(state.kind))
-    popup.setAccessibilityLabel_("Kind of app")
+    def menu(options: list, name: str, words: str, right: float, least: float):
+        popup = _sw._menu(settings_art.popup(AppKit.NSMakeRect(right - least, y, least, 26)), options)
+        settings_art.fit(popup, least)       # (wide enough for its longest choice: it doesn't change with what is chosen)
+        popup.selectItemAtIndex_([value for value, *_ in options].index(getattr(state, name)))
+        popup.setAccessibilityLabel_(words)
 
-    def chosen(control) -> None:
-        state.kind = options[control.indexOfSelectedItem()][0]
-        owner.redraw_page()
-    owner._on(popup, chosen)
-    view.addSubview_(popup)
-    owner._apps_kinds = popup
+        def chosen(control) -> None:
+            setattr(state, name, options[control.indexOfSelectedItem()][0])
+            owner.redraw_page()
+        owner._on(popup, chosen)
+        view.addSubview_(popup)
+        return popup
+    owner._apps_only = menu(list(ONLY[state.view]), "only", "Which apps", x + w, ONLY_W)
+    owner._apps_kinds = menu(kinds(items, state.kind), "kind", "Category", owner._apps_only.frame().origin.x - 8, 150)
+
+
+def start_again(owner) -> None:
+    """All of the apps of this view, from the top."""
+    view = shown(owner).view
+    everything(owner)
+    reset(owner, view=view)
 
 
 def reset(owner, **change) -> None:
@@ -214,23 +257,22 @@ def nothing(owner, page, items: list) -> None:
     """Nothing to show: say so, and the way on."""
     state = shown(owner)
     query, also = state.query.strip(), ""
-    wider = found(items, Shown(query=state.query)) if state.asked else []
+    wider = found(items, Shown(query=state.query)) if query else []
     if not state.asked:
-        said, button, act = "Nothing on your Mac yet.", "Get more", lambda: reset(owner, view="more")
-    elif wider and query:
+        said, button, act = "Nothing on your Mac yet.", "Get apps", lambda: reset(owner, view="get")
+    elif wider:
         n = len(wider)
         said = f"Not here, but {n} other Mint app{'s fit' if n > 1 else ' fits'}."
-        button, act = "Show it" if n == 1 else "Show them", lambda: reset(owner, view="all", kind="")
+        button, act = "Show it" if n == 1 else "Show them", lambda: reset(owner, view="get", kind="", only="")
     else:
         short = query if len(query) <= 24 else query[:23].rstrip() + "…"
-        said = f"No Mint app for “{short}”." if query else "None of this kind here."
+        said = f"No Mint app for “{short}”." if query else "Everything is up to date." if state.only == "update" and not state.kind else "No app here."
         if not mint_apps.catalogue():        # (it may be in the list that isn't here yet)
             from mint.ui import settings_apps
             also = settings_apps.nothing_to_get()
 
         def act() -> None:
-            everything(owner)
-            owner.refresh()
+            start_again(owner)
         button = "Show all"
     page.gap(56)
     for words, size, alpha in ((said, 14, 0.7), (also, 12, 0.6)) if also else ((said, 14, 0.7),):

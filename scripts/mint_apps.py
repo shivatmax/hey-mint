@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import types
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +49,8 @@ from mint.tools import mint_apps  # noqa: E402
 
 APPS, BUILD, DIST = ROOT / "mint-apps", ROOT / "build" / "mint-apps", ROOT / "dist" / "mint-apps"
 KIT = "kit"
-FOR_LIST = ("file", "sha256", "size")
+STORE = APPS / "store.json"                              # what Settings ▸ Mint apps puts first, and since when there was an app (see shelf())
+FOR_LIST = ("file", "sha256", "size", "added")
 ONLY_FOR_LIST = ("kind", "mac_app")
 RUNTIME = Path.home() / "Library" / "Application Support" / "Hey Mint"
 
@@ -59,6 +61,24 @@ def every() -> list[str]:
 
 def manifest(ident: str) -> dict:
     return json.loads((APPS / ident / "app.json").read_text(encoding="utf-8"))
+
+
+def shelf() -> dict:
+    """mint-apps/store.json: {"featured": [id, ...], "added": {id: day}}. `added` is only for the apps that were out before the list
+    said it: a new one gets its day when it is published."""
+    from mint.core import own_apps
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    chosen, added, known = data.get("featured"), data.get("added"), {*every(), *own_apps.APPS}
+    if not isinstance(chosen, list) or len(chosen) > mint_apps.FEATURED_MOST or len({*map(str, chosen)}) != len(chosen) \
+            or any(ident not in known for ident in chosen):
+        raise ValueError(f"store.json: featured is a list of ids, {mint_apps.FEATURED_MOST} at most, each once and each one of the apps")
+    try:
+        right = all(ident in known and mint_apps._DAY.fullmatch(day) and date.fromisoformat(day) for ident, day in added.items())
+    except (AttributeError, TypeError, ValueError):
+        right = False
+    if not right:
+        raise ValueError("store.json: added has the day of an app, such as 2026-12-30")
+    return data
 
 
 def problems(ident: str) -> list[str]:
@@ -91,6 +111,8 @@ def problems(ident: str) -> list[str]:
         found.append("Sources/main.swift is missing")
     found += [f"{path.relative_to(ROOT)}: no licence header" for path in sources
               if "SPDX-License-Identifier: GPL-3.0-or-later" not in path.read_text(encoding="utf-8")[:400]]
+    if app.files and not any(re.search(r"func open\(_ \w+: \[URL\], as ", path.read_text(encoding="utf-8")) for path in sources):
+        found.append("app.json: files are named, but nothing in Sources takes them: func open(_ files: [URL], as key: String)")
     extra = [p for p in place.rglob("*") if p.is_file() and p.suffix in (".dylib", ".a", ".framework", ".o", ".zip", ".so")]
     found += [f"{path.relative_to(ROOT)}: only sources, no built files" for path in extra]
     models = [p.name for p in place.glob("Models/*") if p.suffix != ".mlpackage" and p.name not in ("README.md", "LICENSES.txt", "convert.py")]
@@ -218,25 +240,27 @@ def publish(old: dict) -> Path:
     shutil.rmtree(DIST, ignore_errors=True)
     DIST.mkdir(parents=True)
     out = {item["id"]: item for item in old.get("apps", []) if isinstance(item, dict) and item.get("id")}
-    rows = []
+    rows, store = [], shelf()
     for ident in every():
         data = manifest(ident)
         if data.get("example"):
             continue
         before = out.get(ident)
+        day = (before or {}).get("added") or store["added"].get(ident) or ("" if before else date.today().isoformat())
+        since = {"added": day} if day else {}
         if before and number(before.get("version")) >= number(data["version"]):      # (higher: an old run, started again)
             same = before.get("version") == data["version"]           # (these are read from the list too: no new version needed)
-            rows.append({**before, **for_list(data, before)} if same else before)
+            rows.append({**before, **for_list(data, before), **since} if same else before)
             continue
         bundle = build(ident)
         file = f"{ident}-{data['version']}.zip"
         subprocess.run(["ditto", "-c", "-k", "--keepParent", "--norsrc", "--noextattr", "--noqtn", str(bundle), str(DIST / file)],
                        check=True)
         raw = (DIST / file).read_bytes()
-        rows.append({**data, "file": file, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+        rows.append({**data, "file": file, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), **since})
         print(f"{file}: {len(raw) / 1000:.0f} KB")
     index = DIST / "index.json"
-    index.write_text(json.dumps({"api": mint_apps.API, "apps": rows}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    index.write_text(json.dumps({"api": mint_apps.API, "featured": store["featured"], "apps": rows}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     if len(mint_apps._parse_index(index.read_bytes())) != len(rows):
         raise SystemExit("Mint can't read the list that was made")
     return index
@@ -272,6 +296,11 @@ def main() -> None:
     bad = {ident: found for ident in ids if (found := problems(ident))}
     for ident, found in bad.items():
         print("\n".join(f"{ident}: {line}" for line in found), file=sys.stderr)
+    try:
+        shelf()
+    except (OSError, ValueError) as error:
+        bad["store.json"] = [str(error)]
+        print(error, file=sys.stderr)
     if bad:
         raise SystemExit(1)
     if args.what == "check":

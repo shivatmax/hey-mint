@@ -1,7 +1,7 @@
 {
   "id": "compress",
   "name": "Mint Compress",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "api": 1,
   "mint": "1.7.0",
   "macos": "14.2",
@@ -24,6 +24,11 @@
   "needs": [],
   "run": "MintCompress",
   "mac_app": "window",
+  "files": [
+    {"key": "unpack", "title": "Unpack", "types": ["archive", ".lz", ".z", ".tlz", ".cpio", ".xar", ".cbz", ".cbr", ".cb7", ".xpi",
+      ".7z.001", ".zip.001", ".rar.001", ".tar.001", ".tgz.001", ".gz.001", ".bz2.001", ".xz.001"], "most": 500, "symbol": "shippingbox.fill"},
+    {"key": "pack", "title": "Compress", "types": ["any"], "most": 500}
+  ],
   "commands": [
     {"key": "go", "title": "Compress or open what is picked in Finder"},
     {"key": "now", "title": "Compress it at once, without asking"},

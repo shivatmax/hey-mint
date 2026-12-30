@@ -14,7 +14,7 @@ from mint.core import own_settings, prefs
 from mint.drops import kit
 from mint.tools import file_ops, windows
 from mint.ui import notch, notch_drop, notch_shelf
-from mint.widgets.kit import TINTS
+from mint.widgets.kit import _HEX, TINTS
 
 
 def _file(tmp_path, *names):
@@ -34,7 +34,7 @@ def test_every_drop_describes_itself_and_offers_real_tiles(ident, tmp_path):
     assert drop is not None and drop.title and drop.about.endswith(".")
     for names in (["a.png"], ["a.pdf"], ["a.png", "b.png"], ["a.zip"], ["a.xyz"], ["a.mp4"]):
         for choice in drop.choices(_file(tmp_path, *names)):
-            assert choice.key and 0 < len(choice.label) <= 20 and choice.tint in TINTS
+            assert choice.key and 0 < len(choice.label) <= 20 and (choice.tint in TINTS or _HEX.fullmatch(choice.tint))
             assert AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(choice.symbol, None) is not None, choice.symbol
     source = Path(drops.__path__[0], ident, "__init__.py").read_text(encoding="utf-8")
     top = [n for n in ast.parse(source).body if isinstance(n, (ast.Import, ast.ImportFrom))]
@@ -54,7 +54,7 @@ def test_offers_leaves_out_what_is_off_and_what_fails(monkeypatch, tmp_path):
         id, title, about = "one", "One", "One."
 
         def choices(self, paths):
-            return [kit.Choice(str(n), "Tile", "star") for n in range(6)]
+            return [kit.Choice(str(n), "Tile", "star") for n in range(9)]
 
     class Bad(One):
         id = "bad"
@@ -66,7 +66,8 @@ def test_offers_leaves_out_what_is_off_and_what_fails(monkeypatch, tmp_path):
         id, order = "two", 60
     monkeypatch.setattr(drops, "every", lambda: [One(), Bad(), Two()])
     got = drops.offers(["/a"])
-    assert len(got) == drops.MOST and [d.id for d, _ in got] == ["one"] * 6 + ["two"] * 2
+    assert len(got) == drops.MOST and [d.id for d, _ in got] == ["one"] * 6 + ["two"] * 6
+    assert [c.key for _, c in got] == ["0", "1", "2", "3", "4", "8"] * 2          # (the last one of each stays: "All actions")
     drops.turn("one", False)
     assert not drops.is_on("one") and {d.id for d, _ in drops.offers(["/a"])} == {"two"}
     drops.turn("one", True)
@@ -74,12 +75,11 @@ def test_offers_leaves_out_what_is_off_and_what_fails(monkeypatch, tmp_path):
     assert drops.offers([]) == []
 
 
-def test_file_actions_offers_nothing_that_needs_typing(tmp_path, monkeypatch):
+def test_file_actions_offers_the_wheel_and_a_way_to_all_the_others(tmp_path, monkeypatch):
     monkeypatch.setattr(file_ops, "enabled", lambda: True)
     keys = [c.key for c in drops.get("file_actions").choices(_file(tmp_path, "a.png"))]
-    assert "compress:medium" in keys and "compress:target" not in keys and len(keys) == len(set(keys))
-    asks = [w for w in file_ops.wheel_ops([Path(p) for p in _file(tmp_path, "a.png")]) if w.ask]
-    assert asks                                                         # (the wheel itself still has it)
+    wheel = [w.key for w in file_ops.wheel_ops([Path(p) for p in _file(tmp_path, "a.png")]) if w.op]
+    assert keys == [*wheel, "all"] and "compress:target" in keys
     monkeypatch.setattr(file_ops, "enabled", lambda: False)
     assert drops.get("file_actions").choices(_file(tmp_path, "a.png")) == []
 
@@ -94,6 +94,15 @@ def test_file_actions_runs_the_action_that_was_picked(tmp_path, monkeypatch):
     drop.do("zip", _file(tmp_path, "a.png"), "here")
     drop.do("merge", _file(tmp_path, "a.png", "b.png"), "here")
     drop.do("no such action", _file(tmp_path, "a.png"), "here")
+    panels, opened, values = [], [], []
+    monkeypatch.setattr(file_ops, "open_panel", lambda files: panels.append([p.name for p in files]))
+    monkeypatch.setattr(file_wheel.wheel, "close", lambda *a, **k: None)
+    monkeypatch.setattr(file_wheel.wheel, "open", lambda paths, point: opened.append(([p.name for p in paths], point)))
+    monkeypatch.setattr(file_wheel.wheel, "view", object(), raising=False)
+    monkeypatch.setattr(file_wheel.wheel, "_ask", lambda item: values.append(item.key))
+    drop.do("all", _file(tmp_path, "a.png"), "here")
+    drop.do("compress:target", _file(tmp_path, "a.png"), "here")        # needs a number: the wheel opens there, with its box
+    assert panels == [["a.png"]] and opened == [(["a.png"], "here")] and values == ["compress:target"]
     assert ran == [("zip", ["a.png"], "here"), ("merge", ["b.png", "a.png"], "here")] and len(asked) == 1
 
 
@@ -146,6 +155,30 @@ def test_a_file_lights_its_tile_and_the_shelf_everywhere_else(monkeypatch, tmp_p
     _, plain = notch_drop.file_drop(616, 150, _file(tmp_path, "a.png"))
     assert not hasattr(plain, "under")                                  # switched off: the drop zone as it was
     plain.close()
+
+
+@pytest.mark.parametrize("count", [1, 4, 5, 8, 9, 12])
+def test_the_card_grows_so_that_every_tile_for_a_file_has_room(monkeypatch, tmp_path, count):
+    class Many(kit.Drop):
+        id, title, about = "many", "Many", "Many."
+
+        def choices(self, paths):
+            return [kit.Choice(str(n), "Remove background", "star", "#22B07D", app=n % 2 == 0) for n in range(count)]
+    monkeypatch.setattr(drops, "every", lambda: [Many()])
+    view, scene = notch_drop.file_drop(616, 150, _file(tmp_path, "a.png"))
+    room, boxes = scene.tiles.bounds().size, [box for _, box in scene.tiles.tiles]
+    assert len(boxes) == count and view.frame().size.height == max(150, -(-count // 4) * 79 - 8) == room.height
+    for n, box in enumerate(boxes):
+        assert box.size.width >= 97 and box.size.height >= 70.9 and box.origin.x >= 0
+        assert AppKit.NSMaxX(box) <= room.width + .01 and AppKit.NSMaxY(box) <= room.height + .01
+        assert not any(AppKit.NSIntersectsRect(box, other) for other in boxes[n + 1:])
+    scene.tiles.light(scene.tiles.tiles[0][0][0])
+    picture = scene.tiles.bitmapImageRepForCachingDisplayInRect_(scene.tiles.bounds())
+    scene.tiles.cacheDisplayInRect_toBitmapImageRep_(scene.tiles.bounds(), picture)      # (it draws)
+    first, side = boxes[0], picture.pixelsWide() / room.width
+    colour = picture.colorAtX_y_(int((AppKit.NSMidX(first) - 11) * side), int((AppKit.NSMidY(first) - 24) * side))
+    assert colour.greenComponent() > colour.redComponent() + 0.2                         # the app's icon has the app's colour
+    scene.close()
 
 
 # --- in the notch --------------------------------------------------------------------------------------------------------------------------------

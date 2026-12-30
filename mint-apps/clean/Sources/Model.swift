@@ -575,19 +575,39 @@ final class Uninstall: ObservableObject {
     }
 
     /// What goes with the picked apps, to look at first.
-    func review() {
-        let tool = tool, some = all.filter { picked.contains($0.path) }
+    func review() { review(all.filter { picked.contains($0.path) }) }
+    /// The same for apps that were dragged to the notch, wherever they are.
+    func review(at paths: [String]) {
+        guard stage != .going, stage != .reading else { model.note = .init(words: "It is still at the last one. Drop it again in a moment."); return }
+        let found = paths.compactMap(Apps.read), can = found.filter(tool.canGo)
+        if can.isEmpty { stage = .list }
+        tab = .apps
+        if let stays = found.first(where: { !can.contains($0) }) { model.note = .init(words: "\(stays.name) stays: Mint Clean doesn't remove it.") }
+        else if found.isEmpty { model.note = .init(words: "That isn't an app Mint Clean can remove.") }
+        review(can, elsewhere: elsewhere)
+    }
+    /// Where macOS knows apps with this identifier. An old copy in Downloads must not take the files of the one on the Desktop along.
+    var elsewhere: @Sendable (String) -> [String] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0).map(\.path).filter { !$0.contains("/.Trash") } }
+    nonisolated private static func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+    private func review(_ some: [App], elsewhere: (@Sendable (String) -> [String])? = nil) {
+        let tool = tool, going = Set(some.map { Self.real($0.path) })
         guard !some.isEmpty else { return }
         stage = .reading
-        work({ () -> [Plan] in
+        work({ () -> [(Plan, String?)] in
             let every = tool.all()
             return some.map { app in
-                let traces = tool.traces(bundle: app.bundle, names: app.names, others: every.filter { $0.path != app.path })
+                let copies = (elsewhere?(app.bundle) ?? []).filter { !going.contains(Self.real($0)) }.compactMap(Apps.read)
+                let traces = tool.traces(bundle: app.bundle, names: app.names, others: every.filter { $0.path != app.path } + copies)
                 var app = app
                 if app.size == 0 { app.size = Disk.size(app.path) }
-                return Plan(app: app, name: app.name, bundle: app.bundle, traces: traces.map { Trace(path: $0.path, size: Disk.size($0.path)) })
+                return (Plan(app: app, name: app.name, bundle: app.bundle, traces: traces.map { Trace(path: $0.path, size: Disk.size($0.path)) }),
+                        copies.first { $0.bundle.lowercased() == app.bundle.lowercased() }?.path)
             }
-        }) { self.see($0) }
+        }) { found in
+            self.see(found.map(\.0))
+            let stay = found.compactMap { plan, copy in copy.map { "Another \(plan.name) is in \(Say.place($0, home: tool.home)), so its files stay." } }
+            if !stay.isEmpty { self.model.note = .init(words: ([self.model.note?.words].compactMap { $0 } + stay.prefix(2)).joined(separator: " "), receipt: self.model.note?.receipt) }
+        }
     }
     /// The same for an app that was thrown away already.
     func review(gone bundle: String, name: String, then: @escaping @MainActor (Int64) -> Void) {

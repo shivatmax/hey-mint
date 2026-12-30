@@ -2145,8 +2145,9 @@ class Onboarding:
         from mint.ui import settings, settings_apps
         every = {**mint_apps.catalogue(), **mint_apps.installed()}
         titles = {key: (title, symbol) for key, title, symbol in settings.PAGES}
+        first = {ident: n for n, ident in enumerate(mint_apps.featured())}        # (there is room for six: the featured ones)
         return [(settings.ADDED + a.id, a.name, a.symbol, a.tint, a.about, a)
-                for a in sorted(every.values(), key=lambda a: a.name)] + \
+                for a in sorted(every.values(), key=lambda a: (first.get(a.id, len(first)), a.name))] + \
             [(key, *titles[key], settings.PAGE_TINTS[key], words, None) for key, words in settings_apps.APPS
              if key in parts.OPTIONAL or not parts.has(key)]
 

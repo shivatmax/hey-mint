@@ -1,7 +1,7 @@
 {
   "id": "clean",
   "name": "Mint Clean",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "mint": "1.9.0",
   "macos": "14.2",
@@ -25,6 +25,7 @@
   "needs": [],
   "run": "MintClean",
   "mac_app": "open",
+  "files": [{"key": "uninstall", "title": "Uninstall", "types": [".app"], "most": 20, "symbol": "trash.fill"}],
   "commands": [
     {"key": "open", "title": "Open Mint Clean"},
     {"key": "quick", "title": "Clean up quickly"},
