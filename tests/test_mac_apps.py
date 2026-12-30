@@ -26,6 +26,12 @@ from test_settings_redesign import _built, _window, agy, fresh_prefs  # noqa: F4
 LISTENS = "#!/bin/sh\nexec cat > \"$(dirname \"$0\")/heard\"\n"
 
 
+def _here(win):
+    """Settings ▸ Mint apps ▸ On your Mac."""
+    settings_apps.find.shown(win).view = "here"
+    return _built(win, "mint_apps")
+
+
 @pytest.fixture(autouse=True)
 def opener(monkeypatch, tmp_path):
     path = tmp_path / "MintOpener"
@@ -106,6 +112,7 @@ def test_the_list_says_it_for_an_app_that_was_installed_before(tool, monkeypatch
     monkeypatch.setattr(tool, "every", lambda: ["tally"])
     monkeypatch.setattr(tool, "manifest", lambda _ident: said(kind="mac", mac_app="open"))
     monkeypatch.setattr(tool, "DIST", tmp_path / "dist")
+    monkeypatch.setattr(tool, "shelf", lambda: {"featured": [], "added": {}})
     before = {**said(), "file": "tally-1.0.0.zip", "size": 9, "sha256": "a" * 64}
     row = json.loads(tool.publish({"apps": [before]}).read_text())["apps"][0]
     assert (row["mac_app"], row["kind"], row["sha256"]) == ("open", "mac", "a" * 64)
@@ -437,13 +444,13 @@ def test_all_at_once(monkeypatch, signs, agy):  # noqa: F811
 
     def button(words: str):
         import AppKit
-        found = [b for b in _all(_built(win, "mint_apps").doc, AppKit.NSButton) if str(b.accessibilityLabel()) == f"{words}: Show as Mac apps"]
+        found = [b for b in _all(_here(win).doc, AppKit.NSButton) if str(b.accessibilityLabel()) == f"{words}: Show as Mac apps"]
         return found[0] if found else None
     names = mac_apps.offered()
     assert set(names) == {"speech", "files", "meetings", "tally"} and button("Take all away") is None
     button("Add all").performClick_(None)
     assert _until(lambda: all(mac_apps.where(*row) for row in names.items()))
-    assert button("Add all") is None and "4 of 4 have one" in _words(_built(win, "mint_apps"))
+    assert button("Add all") is None and "4 of 4 have one" in _words(_here(win))
     button("Take all away").performClick_(None)
     assert _until(lambda: not any(mac_apps.where(*row) for row in names.items()))
 
@@ -465,7 +472,7 @@ def test_an_icon_can_go_when_its_app_no_longer_offers_one(monkeypatch, signs, ag
     icon = mac_apps.add("tally", "Mint Tally", b"")
     place(said(mac_app=False))
     win = _window()
-    assert "tally" not in mac_apps.offered() and "1 of 4 have one" in _words(_built(win, "mint_apps"))
+    assert "tally" not in mac_apps.offered() and "1 of 4 have one" in _words(_here(win))
     _switch(_built(win, "app:tally"), "Show as a Mac app").performClick_(None)
     assert _until(lambda: not icon.exists())
     assert _switch(_built(win, "app:tally"), "Show as a Mac app") is None
@@ -510,11 +517,11 @@ def test_what_did_not_work_is_said_as_long_as_it_is_true(monkeypatch, signs, agy
     (home / "Mint Tally.app").mkdir(parents=True)
     with pytest.raises(mac_apps.Refused):
         mac_apps.add("tally", "Mint Tally", b"")
-    assert "Mint Tally: There is another Mint Tally in Applications." in _words(_built(win, "mint_apps"))
+    assert "Mint Tally: There is another Mint Tally in Applications." in _words(_here(win))
     (home / "Mint Tally.app").rmdir()                                    # the other one is gone: nothing to tell any more
-    assert "There is another" not in _words(_built(win, "mint_apps"))
+    assert "There is another" not in _words(_here(win))
     icon = mac_apps.add("tally", "Mint Tally", b"")
-    assert "There is another" not in _words(_built(win, "mint_apps"))
+    assert "There is another" not in _words(_here(win))
     os.chmod(home, 0o555)
     try:
         with pytest.raises(mac_apps.Refused):
@@ -562,7 +569,7 @@ def test_all_away_while_all_are_being_made(monkeypatch, signs, agy):  # noqa: F8
 
     def press(words: str) -> None:
         import AppKit
-        next(b for b in _all(_built(win, "mint_apps").doc, AppKit.NSButton)
+        next(b for b in _all(_here(win).doc, AppKit.NSButton)
              if str(b.accessibilityLabel()) == f"{words}: Show as Mac apps").performClick_(None)
     press("Add all")
     assert drawing.wait(20)                                              # one is there, the others are on their way

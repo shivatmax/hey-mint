@@ -21,7 +21,7 @@ import pytest
 from mint.app import lite_apps, lite_client, updater
 from mint.core import extras, prefs
 from mint.tools import mint_apps, windows
-from mint.ui import settings, settings_apps
+from mint.ui import settings, settings_apps, settings_apps_store
 from test_settings_redesign import _built, _window, agy, fresh_prefs  # noqa: F401
 
 FETCH = extras.fetch                                    # (conftest puts one that refuses in its place)
@@ -1085,16 +1085,16 @@ def _words(page) -> str:
     return "\n".join(str(v.stringValue()) for v in _all(page.doc, AppKit.NSTextField))
 
 
-def test_tiles_to_get_more_and_a_page_before_and_after(monkeypatch, tmp_path, agy):  # noqa: F811
+def test_the_store_and_a_page_before_and_after(monkeypatch, tmp_path, agy):  # noqa: F811
     monkeypatch.setattr(settings_apps, "_look", lambda owner: None)
     prefs.set("mint_parts", {"windows": True, "switches": True})
     win = _window()
     page = _built(win, "mint_apps")                                              # nothing to get, as far as it knows
-    assert "Get more" in _words(page) and settings_apps.LOOKING in _words(page) and "get_more" in win._anchors
+    assert "Categories" in _words(page) and settings_apps.LOOKING in _words(page) and "get_more" in win._anchors
     offer(monkeypatch, tmp_path)
     page = _built(win, "mint_apps")
-    tiles = {str(t.accessibilityLabel()): t for t in _all(page.doc, settings_apps.MintAppTile)}
-    assert settings_apps.NOTHING_MORE not in _words(page) and list(tiles)[-1] == "Mint Tally, Counts words, Install" and len(tiles) == 7
+    tiles = {str(t.accessibilityLabel()): t for t in _all(page.doc, settings_apps_store.MintAppCell)}
+    assert settings_apps.LOOKING not in _words(page) and list(tiles)[-1] == "Mint Tally, Counts words, Install" and len(tiles) == 7
     opened = []
     monkeypatch.setattr(win, "select", lambda key, anchor="": opened.append(key))
     list(tiles.values())[-1].on_click(None)
@@ -1104,8 +1104,10 @@ def test_tiles_to_get_more_and_a_page_before_and_after(monkeypatch, tmp_path, ag
         str(b.title()) for b in _all(_built(win, "app:tally").doc, __import__("AppKit").NSButton)]
     app = mint_apps.install("tally")
     page = _built(win, "mint_apps")
-    assert settings_apps.NOTHING_MORE in _words(page)
-    assert str(_all(page.doc, settings_apps.MintAppTile)[-1].accessibilityLabel()) == "Mint Tally, Counts words, ⌃⌥T"
+    assert str(_all(page.doc, settings_apps_store.MintAppCell)[-1].accessibilityLabel()) == "Mint Tally, Counts words, On your Mac"
+    settings_apps.find.shown(win).view = "here"
+    page = _built(win, "mint_apps")
+    assert str(_all(page.doc, settings_apps_store.MintAppRow)[-1].accessibilityLabel()) == "Mint Tally, Counts words, ⌃⌥T"
     monkeypatch.setattr(settings_apps, "app_facts", lambda key: {"helper": True, "allowed": {"accessibility": "ask"},
                                                                  "now": {"ready": True, "text": "", "taken": ["open_keys"]}})
     settings._FACTS_CACHE.clear()
@@ -1147,14 +1149,20 @@ def test_a_page_opened_first_is_not_drawn_over_and_over(key, changed, monkeypatc
 
 
 @pytest.mark.parametrize("manifest", sorted((ROOT / "mint-apps").glob("*/app.json")), ids=lambda path: path.parent.name)
-def test_the_line_on_its_tile_is_not_cut_off_and_it_has_a_scene(manifest, monkeypatch):
+def test_its_line_is_never_cut_off_and_it_has_a_scene(manifest, monkeypatch):
     monkeypatch.setattr(settings_apps, "_look", lambda owner: None)
     app = place(json.loads(manifest.read_text(encoding="utf-8")) | {"mint": "1.0.0"})
-    tile = [t for t in _all(_built(_window(), "mint_apps").doc, settings_apps.MintAppTile)
-            if str(t.accessibilityLabel()).startswith(app.name)][0]
-    line = [v for v in _all(tile, __import__("AppKit").NSTextField) if str(v.stringValue()) == app.about][0]
-    assert line.cell().cellSize().width <= line.frame().size.width, app.about
-    assert tile.scene is not None
+    monkeypatch.setattr(mint_apps, "catalogue", lambda: {app.id: app})           # (with others beside it, so that it is a tile once, then the large one)
+    win, seen = _window(), 0
+    for featured in ((app.id, "windows", "files"), ("windows", app.id, "files")):
+        monkeypatch.setattr(mint_apps, "featured", lambda featured=featured: featured)
+        for view in ("get", "here"):
+            settings_apps.find.shown(win).view = view
+            doc = _built(win, "mint_apps").doc
+            for line in [v for v in _all(doc, __import__("AppKit").NSTextField) if str(v.stringValue()) == app.about]:
+                seen, room = seen + 1, line.frame().size
+                assert line.cell().cellSizeForBounds_(((0, 0), (room.width, 999))).height <= room.height + 1, (app.about, view)
+    assert seen >= 4 and settings.ADDED + app.id in settings_apps.ADDED_SCENES
 
 
 def test_settings_has_a_switch_for_the_updates_of_all_and_of_each(monkeypatch, tmp_path, agy):  # noqa: F811
@@ -1165,6 +1173,7 @@ def test_settings_has_a_switch_for_the_updates_of_all_and_of_each(monkeypatch, t
     win = _window()
 
     def switch(key, title):
+        settings_apps.find.shown(win).view = "here"
         found = [v for v in _all(_built(win, key).doc, __import__("AppKit").NSView)
                  if v.isAccessibilityElement() and str(v.accessibilityLabel()) == title and hasattr(v, "performClick_")]
         return found[0] if found else None

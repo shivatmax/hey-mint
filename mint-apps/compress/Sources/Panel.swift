@@ -23,6 +23,7 @@ final class Panel {
     private(set) var waits = false
     /// It waits for a password: nothing else starts until that is answered or closed.
     private(set) var asks = false
+    private var told = false, shown = false  // files came meanwhile and weren't taken; the line that says so is in view
     private static let parts: [(String, Int64)] = [("In one file", 0), ("In parts of 10 MB", 10_000_000), ("In parts of 25 MB", 25_000_000),
                                                    ("In parts of 100 MB", 100_000_000), ("In parts of 1 GB", 1_000_000_000), ("In parts of 4 GB", 4_000_000_000)]
 
@@ -49,6 +50,7 @@ final class Panel {
 
     func drop() {
         clear()
+        told = false
         head("Mint Compress")
         let zone = Zone(frame: .zero)
         zone.translatesAutoresizingMaskIntoConstraints = false
@@ -62,6 +64,7 @@ final class Panel {
 
     func choose(_ first: Choice, more: Bool, files: [String]) {
         clear()
+        told = false
         choice = first
         let icon = NSImageView(image: files.count == 1 ? NSWorkspace.shared.icon(forFile: files[0]) : NSImage(named: NSImage.multipleDocumentsName) ?? NSImage())
         icon.widthAnchor.constraint(equalToConstant: 36).isActive = true
@@ -152,9 +155,24 @@ final class Panel {
         below.lineBreakMode = .byTruncatingMiddle
         below.widthAnchor.constraint(equalToConstant: Panel.wide - 160).isActive = true
         self.below = below
-        row([below, Panel.gap(), Pill("Hide") { [weak self] in self?.close() }, Pill("Cancel", act: cancel)])
+        row([below, Panel.gap(), Pill("Hide") { [weak self] in self?.close() }, Pill("Cancel") { [weak self] in self?.told = false; cancel() }])
+        if told { note(Panel.later); shown = true }
         escape = { [weak self] in self?.close() }              // (it goes on; the shortcut shows it again)
         if shows { present(keys: asked) }
+    }
+
+    private static let later = "One thing at a time: drop the new files again after this."
+    /// Said once more at the end: the line may have been there for a moment only.
+    private func again(_ words: String) -> String {
+        defer { told = false }
+        return told ? words + "\nYou can drop the other files again now." : words
+    }
+
+    /// Files came while it is at something else.
+    func busy() {
+        if !shown { note(Panel.later) }
+        (told, shown) = (true, true)
+        present(keys: true)
     }
 
     func part(_ part: Double, _ name: String) {
@@ -164,9 +182,10 @@ final class Panel {
 
     /// `stays`: there is something to read, so it doesn't go by itself.
     func done(_ title: String, _ words: String, stays: Bool = false, show: @escaping () -> Void) {
+        let stays = stays || told
         clear()
         head(title)
-        note(words)
+        note(again(words))
         row([Panel.gap(), Pill("Show in Finder", main: true) { [weak self] in show(); self?.close() }])
         enter = { [weak self] in show(); self?.close() }
         escape = { [weak self] in self?.close() }
@@ -193,7 +212,7 @@ final class Panel {
     func sorry(_ title: String, _ words: String) {
         clear()
         head(title)
-        note(words)
+        note(again(words))
         escape = { [weak self] in self?.close() }
         enter = escape
         present()
@@ -225,7 +244,7 @@ final class Panel {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         (cards, bar, below, name, secret, size, tip, lighter, each, escape, enter, onGo) = ([], nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
         onFiles = nil
-        (waits, asks) = (false, false)
+        (waits, asks, shown) = (false, false, false)
         hint = ""
     }
 
@@ -335,7 +354,7 @@ final class Panel {
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         panel.hide()
-        if bar == nil { clear() }                              // (a password doesn't stay in memory; what still works keeps its bar)
+        if bar == nil { clear(); told = false }                              // (a password doesn't stay in memory; what still works keeps its bar)
     }
 
     /// Goes by itself, but not from under the pointer.

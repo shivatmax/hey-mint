@@ -27,6 +27,9 @@ final class Agent: MintApp {
         tell(["do": command])
     }
 
+    /// Dragged to the notch: one project with all of them.
+    func open(_ files: [URL], as key: String) { tell(["do": "open", "files": files.map(\.path)]) }
+
     private func tell(_ message: [String: Any]) {
         if let studio { if isLeaving { waiting.append(message) } else { studio.say(message) }; return }
         isLeaving = false

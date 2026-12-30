@@ -390,12 +390,11 @@ def available_keys(paths: list[Path], cfg: dict | None = None, every_format: boo
     return keys
 
 
-def wheel_ops(paths: list[Path], cfg: dict | None = None, asks: bool = True) -> list[WheelItem]:
+def wheel_ops(paths: list[Path], cfg: dict | None = None) -> list[WheelItem]:
     """The wedges for these files: the user's own wheel for this kind of selection (settings), else the default.
     Actions that don't fit, whose tool is missing or that are AI while AI is off are skipped. At most the number of
-    slots (4-8, default 6). asks=False: without the ones that need something typed ("Under a size" becomes "Smaller"), for a
-    file that is let go on an action. No files: one wedge, "Choose files". A kind that is switched off: nothing (the wheel
-    says so: wheel_blocked)."""
+    slots (4-8, default 6). No files: one wedge, "Choose files". A kind that is switched off: nothing (the wheel says
+    so: wheel_blocked). The notch shows the same ones for a file that is dragged to it (mint/drops/file_actions)."""
     c = {**SETTINGS, **(cfg if cfg is not None else settings())}
     if not paths:
         return [WheelItem("choose", "Choose files", "Choose files", "folder", "Files")]
@@ -416,8 +415,6 @@ def wheel_ops(paths: list[Path], cfg: dict | None = None, asks: bool = True) -> 
             if not isinstance(key, str):
                 continue
             item = _item(key, paths, c) or (_item(_STAND_IN[key], paths, c) if key in _STAND_IN else None)
-            if item is not None and item.ask and not asks:
-                item = _item("compress:medium", paths, c) if item.key == "compress:target" else None
             if item is None or any(w.key == item.key for w in out):
                 continue
             out.append(item)

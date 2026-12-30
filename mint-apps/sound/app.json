@@ -19,7 +19,7 @@
     "Other apps get quieter during a call, if you like",
     "By voice: “set Spotify to 30”"
   ],
-  "kind": "mac",
+  "kind": "sound",
   "uses": ["microphone"],
   "symbol": "slider.vertical.3",
   "tint": "#E0567F",

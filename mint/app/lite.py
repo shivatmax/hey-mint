@@ -46,7 +46,7 @@ from mint.app import lite_client
 log = logging.getLogger("mint.app.lite")
 
 EXIT_ALREADY_RUNNING = 78          # another Lite holds the key: the Ear tries again later (with its backoff)
-MAX_LINE = 64 * 1024
+MAX_LINE = 2 * 1024 * 1024       # (the names of 500 files)
 PING_WAIT = 5.0                    # the ping is answered by the main thread: a wedged main loop fails it
 JOBS = ("dictation", "clipboard", "clipboard_key", "files", "meetings", "menubar", "windows")   # what Lite owns (lite.pid): the full Mint does these only when Lite is gone
 CLIPBOARD_FILE = pathlib.Path.home() / "Library" / "Application Support" / "Mint" / "clipboard" / "history.json"    # (clipboard.STORE, not imported for this)
@@ -216,7 +216,7 @@ class Server:
                 conn.settimeout(2.0)
                 data = b""
                 while b"\n" not in data and len(data) < MAX_LINE:
-                    piece = conn.recv(4096)
+                    piece = conn.recv(65536)
                     if not piece:
                         break
                     data += piece

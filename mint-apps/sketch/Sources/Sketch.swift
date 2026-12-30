@@ -54,10 +54,18 @@ final class Sketch: MintApp {
         mint?.status("Ready", needs: misses)
     }
 
-    func run(_ command: String, keys: String) {
-        // (the app that is in front now gets the result; not the windows themselves, and not Mint)
+    /// The app that is in front now gets the result; not the windows themselves, and not Mint.
+    private var front: pid_t {
         let front = NSWorkspace.shared.frontmostApplication, name = front?.bundleIdentifier ?? "", ours = name.hasPrefix("io.github.shivatmax.heymint")
-        let pid = ours || front?.processIdentifier == windows.pid ? 0 : front?.processIdentifier ?? 0
+        return ours || front?.processIdentifier == windows.pid ? 0 : front?.processIdentifier ?? 0
+    }
+    /// Dragged to the notch: each in a window of its own.
+    func open(_ files: [URL], as key: String) {
+        tell()
+        if !windows.send(["do": "files", "files": files.map(\.path), "front": Int(front)]) { mint?.log("the windows didn't start") }
+    }
+    func run(_ command: String, keys: String) {
+        let pid = front
         tell()
         if command == "snap" { return snap(pid) }
         if !windows.send(["do": command, "front": Int(pid)]) { mint?.log("the windows didn't start") }

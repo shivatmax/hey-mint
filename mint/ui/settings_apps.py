@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Settings ▸ Mint apps: the parts of Mint that are small apps of their own (windows, switches, files, dictation, the
-clipboard, meetings), each a tile with a little scene that moves under the pointer. A click opens the app's own page.
+clipboard, meetings), and what each app says on the page (items). A click opens the app's own page. The page itself is drawn by
+settings_apps_store.py; a featured app has a little scene that moves under the pointer.
 
 A new one needs a line in APPS, its page in settings.PAGES, its version and words in core/own_apps.py, and a scene here (one
-without gets its symbol). Each can be removed and installed again (core/parts.py): one that isn't there has its tile in "Get
-more", and its page says what it does.
+without gets its symbol). Each can be removed and installed again (core/parts.py): one that isn't there is in "Get
+apps" with Install, and its page says what it does.
 
-With them are the apps that were added (tools/mint_apps.py) and, in "Get more", the ones that can be. Their pages are drawn from
+With them are the apps that were added (tools/mint_apps.py) and, in "Get apps", the ones that can be. Their pages are drawn from
 what each says about itself (app_page): nothing in this file knows one by name, but for its scene."""
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from mint.core import hotkeys, own_apps, parts, prefs
 from mint.tools import mint_apps
 from mint.ui import settings as _sw
 from mint.ui import settings_apps_find as find
+from mint.ui import settings_apps_store as store
 from mint.ui.settings_apps_find import Item
 
 # (page key, what it does, in the order of the page)
@@ -126,6 +128,21 @@ class Scene:
             self._place(layer, hover)
         for layer, _rest, hover, _after in self.lines:
             self._trace(layer, hover)
+
+    def again(self) -> None:
+        """For a scene that is shown as it is in the end: from the start, once more."""
+        from mint.ui import kinetics
+        if kinetics.reduce_motion():
+            return
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        for layer, rest, _hover in self.moves:
+            self._place(layer, rest)
+        for layer, rest, _hover, _after in self.lines:
+            self._trace(layer, rest)
+        Quartz.CATransaction.commit()
+        Quartz.CATransaction.flush()             # (or the move would start from where it ends)
+        self.play(True)
 
     def play(self, on: bool, still: bool = False) -> None:
         """`still`: at once, as it is in the end (a picture on a page)."""
@@ -467,7 +484,6 @@ ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.
 CARD_H, ICON, ICONS = 88.0, 24.0, 6                  # (as many small icons as fit beside each other)
 MINT, SEA = (0.08, 0.60, 0.50), (0.18, 0.45, 0.93)
 GUIDE = "https://github.com/shivatmax/hey-mint/blob/main/mint-apps/README.md"
-NOTHING_MORE = "Nothing more to add right now. New apps show up here."
 LOOKING, NO_LIST = "Looking for new apps…", "Couldn't get the list of apps. Is the Mac online?"
 
 
@@ -484,8 +500,8 @@ def own_to_get() -> list:
 
 
 def nothing_to_get() -> str:
-    """The words where the apps to get would be. No list yet isn't "nothing"."""
-    return NOTHING_MORE if mint_apps.catalogue() else NO_LIST if mint_apps.no_answer() else LOOKING
+    """Why the store has only Mint's own apps: there is no list yet. ("": there is one.)"""
+    return "" if mint_apps.catalogue() else NO_LIST if mint_apps.no_answer() else LOOKING
 
 
 def to_get() -> int:
@@ -643,12 +659,13 @@ class MintAppTile(_sw._SettingsTile):
             self.scene.play(False)
 
 
-def _band(tile, key: str, symbol: str, rgb: tuple, w: float):
-    """The tile's upper part. -> its Scene (None: the symbol alone)."""
-    band = _sw._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, SCENE_H))
+def _band(tile, key: str, symbol: str, rgb: tuple, w: float, h: float = SCENE_H, scale: float = 1.0, middle: float | None = None):
+    """The tile's upper part, its scene (`scale` times as large) around `middle`. -> its Scene (None: the symbol alone)."""
+    middle = w / 2 if middle is None else middle
+    band = _sw._SettingsFlipped.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, h))
     band.setWantsLayer_(True)
     colours = Quartz.CAGradientLayer.layer()
-    colours.setFrame_(Quartz.CGRectMake(0, 0, w, SCENE_H))
+    colours.setFrame_(Quartz.CGRectMake(0, 0, w, h))
     light = tuple(c + (1 - c) * 0.22 for c in rgb)
     colours.setColors_([Quartz.CGColorCreateSRGB(*light, 1), Quartz.CGColorCreateSRGB(*(c * 0.86 for c in rgb), 1)])
     colours.setStartPoint_((0.0, 0.0))
@@ -657,13 +674,18 @@ def _band(tile, key: str, symbol: str, rgb: tuple, w: float):
     tile.addSubview_(band)
     draw = SCENES.get(key) or ADDED_SCENES.get(key)
     if draw is None:
-        picture = AppKit.NSImageView.alloc().initWithFrame_(AppKit.NSMakeRect(w / 2 - 22, SCENE_H / 2 - 22, 44, 44))
+        size = 44 * scale
+        picture = AppKit.NSImageView.alloc().initWithFrame_(AppKit.NSMakeRect(middle - size / 2, (h - size) / 2, size, size))
         picture.setImage_(AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, None))
+        if scale != 1.0:
+            picture.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
         picture.setContentTintColor_(AppKit.NSColor.whiteColor())
         band.addSubview_(picture)
         return None
     stage = Quartz.CALayer.layer()
-    stage.setFrame_(Quartz.CGRectMake((w - STAGE[0]) / 2, (SCENE_H - STAGE[1]) / 2, *STAGE))
+    stage.setFrame_(Quartz.CGRectMake(middle - STAGE[0] / 2, (h - STAGE[1]) / 2, *STAGE))
+    if scale != 1.0:
+        stage.setAffineTransform_(Quartz.CGAffineTransformMakeScale(scale, scale))
     band.layer().addSublayer_(stage)
     scene = Scene(stage)
     draw(scene, rgb)
@@ -688,8 +710,23 @@ def _tile_pin(owner, tile, key: str, title: str, w: float):
     return button
 
 
-def _tile(owner, page, n: int, key: str, title: str, symbol: str, words: str, rgb: tuple, state: str, on: bool, act=None) -> None:
-    """The n-th tile from page.y on. `act`: its corner is a button."""
+def row_pin(owner, view, key: str, title: str, x: float, y: float, on: bool):
+    """The same, in a row."""
+    button = AppKit.NSButton.alloc().initWithFrame_(AppKit.NSMakeRect(x, y, 22, 22))
+    button.setBordered_(False)
+    button.setTitle_("")
+    _pin_look(button, on, 11)
+    button.setContentTintColor_(AppKit.NSColor.secondaryLabelColor())
+    button.setToolTip_("Take it out of the sidebar" if on else "Keep it in the sidebar")
+    button.setAccessibilityLabel_(f"{'Unpin' if on else 'Pin'} {title}")
+    owner._on(button, lambda _control: _pin_click(owner, key))
+    view.addSubview_(button)
+    return button
+
+
+def _tile(owner, page, n: int, item) -> None:
+    """The n-th tile from page.y on."""
+    key, title, symbol, words, rgb = item.key, item.title, item.symbol, item.about, item.tint
     w = (page.width - GAP) / 2
     tile = MintAppTile.alloc().initWithFrame_(AppKit.NSMakeRect((n % 2) * (w + GAP), page.y + (n // 2) * (TILE_H + GAP), w, TILE_H))
     tile.setWantsLayer_(True)
@@ -700,14 +737,8 @@ def _tile(owner, page, n: int, key: str, title: str, symbol: str, words: str, rg
     if key in {row[0] for row in owner._apps_here}:
         tile.pinned = key in owner._pinned
         tile.pin = _tile_pin(owner, tile, key, title, w)
-    chip_w = 0.0
-    if state:
-        chip_w = min(_sw._text_width(state, 11, bold=True) + 20, w * 0.48)
-        chip = owner._chip(tile, state, w - 12, SCENE_H + 20, rgb if on or act else "off", handler=act, max_w=chip_w)
-        if act is not None:
-            chip.layer().setBackgroundColor_(_sw._cgc(_sw._rgb(rgb)))
-            chip.label.setTextColor_(AppKit.NSColor.whiteColor())
-            chip.button.setAccessibilityLabel_(f"{state} {title}")
+    chip = store.pill(owner, tile, item, w - 12, SCENE_H + 20)
+    chip_w = chip.frame().size.width if chip is not None else 0.0
     name = owner._label(tile, title, 14, SCENE_H + 11, w - 14 - 12 - chip_w - 6, h=19, size=14, bold=True)
     name.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
     small = owner._label(tile, words, 14, SCENE_H + 32, w - 26, h=16, size=12, alpha=0.62)
@@ -715,35 +746,44 @@ def _tile(owner, page, n: int, key: str, title: str, symbol: str, words: str, rg
     tile.on_click = lambda _tile: owner.select(key)
     tile.setAccessibilityElement_(True)
     tile.setAccessibilityRole_(AppKit.NSAccessibilityButtonRole)
-    tile.setAccessibilityLabel_(f"{title}, {words}, {state}")
+    tile.setAccessibilityLabel_(f"{title}, {words}, {store.state_words(item)}")
     page.doc.addSubview_(tile)
 
 
 def _tiles(owner, page, shown: list) -> None:
+    """The featured ones that aren't the first: two beside each other, each with its scene."""
     for n, item in enumerate(shown):
-        _tile(owner, page, n, item.key, *item.tile)
+        _tile(owner, page, n, item)
     page.gap((len(shown) + 1) // 2 * (TILE_H + GAP))
 
 
 def items(owner) -> list:
     """Every app as the page shows it: the ones here, then the ones to get."""
     titles = {key: (title, symbol) for key, title, symbol in _sw.PAGES}
+    stars, listed, kept = {ident: n for n, ident in enumerate(mint_apps.featured())}, mint_apps.catalogue(), set(owner._pinned)
     made = []
 
-    def own(key: str, words: str, here: bool, *state) -> None:
-        made.append(Item(key, titles[key][0], here, own_apps.APPS[key].kind, f"{words} {find.own_words(key)}",
-                         (*titles[key], words, _sw.PAGE_TINTS[key], *state)))
+    def own(key: str, words: str, here: bool, state: str, on: bool, act=None) -> None:
+        title, symbol = titles[key]
+        on = parts.on(key) if here and key in parts.SWITCHED else on        # ("No shortcut" and "Needs setup" aren't "off")
+        made.append(Item(key, title, here, own_apps.APPS[key].kind, f"{words} {find.own_words(key)}", symbol, words, _sw.PAGE_TINTS[key],
+                         state, on, act, store.opener(owner, key, None) if here else None, store.turner(owner, key) if here else None,
+                         pinned=key in kept, star=stars.get(key, find.NO_STAR)))
 
-    def added(app, here: bool, words: str, *state) -> None:
-        kind = getattr(app, "kind", "") or find.kind_of(_sw.ADDED + app.id)
-        made.append(Item(_sw.ADDED + app.id, app.name, here, kind, f"{app.about} {app.words}", (app.name, app.symbol, words, app.tint, *state)))
+    def added(app, here: bool, words: str, state: str, on: bool, act=None, update: bool = False) -> None:
+        key, there = _sw.ADDED + app.id, listed.get(app.id)
+        made.append(Item(key, app.name, here, mint_apps.category(app, there) if here else app.kind, f"{app.about} {app.words}", app.symbol, words,
+                         app.tint, state, on, act, store.opener(owner, key, app) if here else None, store.turner(owner, key) if here else None, update,
+                         key in kept, stars.get(app.id, find.NO_STAR), there.added if there is not None and mint_apps.is_new(there) else "",
+                         app.id in mint_apps.working, "" if here else mint_apps.why_not(app)))
     for key, words in APPS:
         if parts.has(key):
-            own(key, words, True, *status(key), None)
+            own(key, words, True, *status(key))
     for app in mint_apps.installed().values():
         fresh, on, doing = mint_apps.update_for(app), mint_apps.is_on(app.id), mint_apps.working.get(app.id)
-        added(app, True, app.about, doing or ("Update" if fresh else _keys(app) if on else "Off"), on,
-              functools.partial(get, owner, app.id) if fresh and not doing else None)
+        failed = mint_apps.errors.get(app.id) if fresh and not doing else ""
+        added(app, True, f"Couldn't update: {failed}" if failed else app.about, doing or ("Update" if fresh else _keys(app) if on else "Off"), on,
+              functools.partial(get, owner, app.id) if fresh and not doing else None, bool(fresh))
     for key, words in own_to_get():
         own(key, words, False, "Install", False, functools.partial(put_in, owner, key))
     for app in mint_apps.more():
@@ -756,48 +796,11 @@ def items(owner) -> list:
 def page(owner, page) -> None:
     """Settings ▸ Mint apps, below its bar (settings_apps_find.py)."""
     read(owner)
-    state, every = find.shown(owner), items(owner)
     owner._apps_said = nothing_to_get()
     for key in WATCHED:                      # a change elsewhere (by voice, in the menu) shows here
         owner._drawn[key] = prefs.get(key)
     _look(owner)
-    if state.asked:                          # what fits, in one list
-        fits = find.found(every, state)
-        owner._apps_first = fits[0].key if fits and state.query.strip() else ""
-        _tiles(owner, page, fits) if fits else find.nothing(owner, page, every)
-        return
-    owner._apps_first = ""
-    ours, there = [item for item in every if item.here], [item for item in every if not item.here]
-    if state.view != "more":
-        _tiles(owner, page, ours) if ours or state.view == "all" else find.nothing(owner, page, every)
-        page.gap(8)
-    if state.view != "here":
-        owner._anchor(page, "get_more")
-        top = 0
-        if state.view == "all":
-            owner._label(page.doc, "Get more", 4, page.y, page.width - 8, h=20, size=15, bold=True)
-            top = 21
-        owner._label(page.doc, "Free, and checked before they show here. What you don't install never runs." if there
-                     else owner._apps_said, 4, page.y + top, page.width - 8, h=18, size=12, alpha=0.65)
-        page.gap(top + 29)
-        _tiles(owner, page, there)
-    if state.view != "more":
-        owner._anchor(page, "apps_auto")
-        page.section()
-        owner._row_switch(page, mint_apps.AUTO, "Update apps automatically",
-                          "New versions go in while you're away from the Mac. Each app's page has a switch of its own too.") \
-            .setAccessibilityLabel_("Update apps automatically")
-        owner._anchor(page, "mac_apps")
-        icons_row(owner, page)
-        page.end()
-    if state.view == "here":
-        return
-    owner._anchor(page, "make_own")
-    page.section()
-    owner._row_buttons(page, "Make your own", [("Open the guide", 120, lambda: _sw._open(GUIDE))],
-                       hint="A Mint app is a small folder on GitHub. The guide starts with one you can build in five minutes.",
-                       icon=_sw._symbol_icon("hammer.fill", MINT))
-    page.end()
+    store.page(owner, page, items(owner))
 
 
 # --- Mint's own: installed, removed, and their versions (core/parts.py, core/own_apps.py) ----------------------------------------------------------------
@@ -1100,8 +1103,22 @@ def app_page(owner, page, facts: dict) -> None:
         for row in rows:
             _option(owner, page, app, row, facts)
         page.end(note)
+    _from_the_notch(owner, page, app)
     _about(owner, page, app)
     _look(owner)
+
+
+def _from_the_notch(owner, page, app) -> None:
+    """The app takes files that are dragged to the notch (mint/drops/mint_apps)."""
+    if not app.files or not prefs.get("notch_mode") or prefs.get("notch_shelf") is False or prefs.get("notch_drag_files") is False:
+        return
+    from mint import drops
+    switch = f"app:{app.id}"
+    page.section("Drag to the notch", icon=(app.symbol, app.tint))
+    card, top, x, h = page.row("Show it when I drag a file it can open", "Let the file go on its tile in the notch.", control_w=38)
+    owner._switch(card, x, top + (h - 22) / 2, drops.is_on(switch), lambda on: drops.turn(switch, on)).setAccessibilityLabel_(
+        "Show it when I drag a file it can open")
+    page.end()
 
 
 def _scene_card(page, key: str, symbol: str, tint: tuple) -> None:

@@ -4,7 +4,7 @@
 
 Four are there from the start - Dictation, Clipboard, Files and Meetings. Each can be switched off (`on`): its page stays and nothing
 of it runs; or removed: it is gone from Settings and the menus too. Mint Windows and Mint Switches are there only for who installs
-them. Settings ▸ Mint apps offers what isn't installed under "Get more", like the apps that are downloaded (tools/mint_apps.py);
+them. Settings ▸ Mint apps offers what isn't installed under "Get apps", like the apps that are downloaded (tools/mint_apps.py);
 the code comes with Mint, so Install is at once and works offline.
 
 What people say works either way for windows and switches ("put Chrome on the left", "dark mode"): that is Mint, not one of these."""
@@ -54,7 +54,7 @@ def title(key: str) -> str:
 def off_words(key: str) -> str:
     """What Mint answers when something of one that is off is asked for."""
     if not has(key):
-        return f"{NAMES[key]} isn't installed. Settings ▸ Mint apps ▸ Get more has it."
+        return f"{NAMES[key]} isn't installed. Settings ▸ Mint apps ▸ Get apps has it."
     return f"{NAMES[key]} is off. Turn it on in Settings ▸ Mint apps ▸ {NAMES[key]}."
 
 

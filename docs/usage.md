@@ -779,21 +779,24 @@ click it to open the chat.
 | "stop screen recording" | `screen_record action=stop` (also stops by itself after two hours) |
 
 - **Mint apps have their own card** at the top of the Settings sidebar: the icons of the ones on your Mac, and how many more
-  you can add. **Get more** on its page shows those; **Make your own** opens the guide for building one.
-- **Find an app among many:** the Mint apps page has a search field at the top. Type its name or what it is for ("zip", "volume",
-  "screenshot") and only what fits is left, the best first; Return opens the first one. **All | On your Mac | Get more** shows only the
-  ones you have, or only the ones you can add, and the menu beside it only one kind: Windows & desktop, Files & clipboard, Voice &
-  calls, Pictures & video, or Mac controls. It stays that way while you look at an app and come back; click the Mint apps card in the
-  sidebar to see all of them again.
+  you can add. A click opens the page, which has two sides:
+  - **Get apps** is a store where everything is free: a few featured ones, which change every day, the categories, what is new, and a short
+    shelf for each category (**See all** has the rest). **Make your own** at the end opens the guide for building one.
+  - **On your Mac** lists the ones you have, by category, each with its shortcut and a switch. Point at one to open or pin it; click it for its
+    page. New versions are on top, with **Update all**.
+- **Find an app among many:** type its name or what it is for ("zip", "volume", "screenshot") in the search field and only what fits is
+  left, the best first; Return opens the first one. The first menu shows one category, such as Files & clipboard or Sound & music. The
+  second filters: not on your Mac or new under Get apps; switched on, switched off, new version or pinned under On your Mac. It stays that
+  way while you look at an app and come back; click the Mint apps card in the sidebar to see all of them again.
 - **Use one as a Mac app:** turn on **Show as a Mac app** at the bottom of its page, and it gets its own icon in Applications. Find it
   with ⌘Space, or drag it to the Dock or the desktop. A click opens the app: the window of Mint Studio, Clean, Video, Compress or
   Sketch, your meeting notes, the files card, the volumes, a screenshot. One without a window opens its page in Settings, and so does one that is
   switched off. If Hey Mint isn't running, it starts first. **Show as Mac apps ▸ Add all** on the Mint apps page does it for all of them, and
   **Take all away** removes them. The icon takes about half a megabyte and no memory. You can throw it away like any app; the Mint app stays. When
   you remove the Mint app, its icon goes too. Not for the clipboard, which opens with its shortcut.
-- **Pin an app** (the **Pin** button at the top of its page, or the pin on its tile): it gets a row of its own in the Settings sidebar,
+- **Pin an app** (the **Pin** button at the top of its page, or the pin that shows when you point at it under On your Mac): it gets a row of its own in the Settings sidebar,
   under the pages, and opens with one click. Works for Dictation, Meetings and every other app on your Mac; Pinned takes it out.
-- **Mint Windows and Mint Switches are optional:** Settings ▸ Mint apps ▸ Get more ▸ **Install** (or say "install Mint Windows"),
+- **Mint Windows and Mint Switches are optional:** Settings ▸ Mint apps ▸ Get apps ▸ **Install** (or say "install Mint Windows"),
   ready at once and offline. Without them there are no tabs, menu or shortcuts of them; asking by voice works either way.
 - **Switches in the notch** (Mint Switches): the open notch has a Switches tab with these as tiles (dark mode, keep awake, hidden
   files, the Dock, the menu bar, desktop icons, Do Not Disturb, mute, Night Shift, screen off, lock). A tile shows what
@@ -870,25 +873,28 @@ click it to open the chat.
 - **Drag a window to the notch**: it opens with layouts. Hold the window over one and a tint shows where it will be; let go and it goes there.
   Dragging it away again gives it its old size back. Which layouts (up to 16): Settings ▸ Mint apps ▸ Windows ▸ **Layouts in the notch**. It needs Mint
   Windows and Accessibility, and works next to dragging to a screen edge.
-- **Drag a file to the notch**: let go on the left to keep it on the shelf, or on a tile to AirDrop it or run one of your File actions (make
-  smaller, convert, copy the text, zip...). The result is a new file next to the old one. The tiles are AirDrop and your File actions wheel
-  for that kind of file, 8 at most. Actions that need something typed stay on the wheel ("Under a size" is "Smaller" here). Above 200
-  files there is only the shelf and AirDrop. It needs the file shelf to be on. Which ones: Settings ▸ Customize notch ▸ **Actions for a dragged file**.
-- **More Mint apps** (Settings ▸ Mint apps ▸ Get more): small programs that aren't part of Mint until you click **Install**,
+- **Drag a file to the notch**: let go on the left to keep it on the shelf, or on a tile to AirDrop it, open it in a Mint app or run one of your File
+  actions (make smaller, convert, copy the text, zip...). You can drag several at once. It needs the file shelf to be on.
+  - **Your Mint apps** show for the files they can open: Studio, Sketch and Convert (Mint Video) for a video, Shots and Sketch for a picture, Compress
+    for anything, Unpack for a zip, and Uninstall (Mint Clean) for an app. Only those that are installed and on, and only if they take all of the files.
+  - **File actions** are the ones on your wheel for that kind of file; the result is a new file next to the old one. One that needs a number, such as
+    *Under a size*, opens the wheel to ask. **All actions** opens the window with everything. Above 200 files there are none.
+  - At most 12 tiles. Which ones: Settings ▸ Customize notch ▸ **Actions for a dragged file**, or the switch on an app's own page.
+- **More Mint apps** (Settings ▸ Mint apps ▸ Get apps): small programs that aren't part of Mint until you click **Install**,
   or say "install Mint Peek". Each gets its own page with an on/off switch, its options and **Remove**. One that is off uses no
   memory. They work with the permissions Mint has; the page says which one is missing.
   - **They update themselves** (on by default): Mint looks for new versions twice a day while it is loaded, and one goes in when
     nobody has touched the Mac for three minutes, nothing is being recorded and the app has no job running. The app
     starts again in a second, with its settings and data. Switch it off for all in Settings ▸ Mint apps ▸ **Update apps
-    automatically**, or for one on its page; then its tile says **Update**. A version that wants a permission the old one didn't
+    automatically**, or for one on its page; then **Update** is beside it. A version that wants a permission the old one didn't
     always waits for you.
-- **Mint Peek** (from Get more): rest the pointer on an open app in the Dock and its windows show as pictures. Click one to go
+- **Mint Peek** (from Get apps): rest the pointer on an open app in the Dock and its windows show as pictures. Click one to go
   there; the two small buttons on a picture close or minimise it. ⌥Tab goes through all windows, the last used first, and ⌥` through
   the ones of the app you are in: hold ⌥, press Tab again (⇧ goes back) or use the arrow keys, let go to open. Type to find a
   window by name; Esc closes. While you use ⌘Tab, the windows of the app you are on show under the row. Windows on other
   desktops show too: you can go to them, but macOS lets no app close them from afar. A window on a desktop you haven't visited
   for long may show its app's icon instead of a picture. Quit DockDoor or AltTab first if you use them, or both will show.
-- **Mint Widgets** (from Get more): 22 widgets that lie on your wallpaper, under your windows. Time: clock, world clock, calendar,
+- **Mint Widgets** (from Get apps): 22 widgets that lie on your wallpaper, under your windows. Time: clock, world clock, calendar,
   countdown, days since, year progress. Your day: up next, to do, note, habit, focus timer, birthdays. Outside: weather, on this
   day, moon. This Mac: battery, storage, internet use, processor and memory. For fun: calculator, photo, magic ball. The first time
   three are there and **Add widgets** opens; later it is on the app's page and in every widget's menu.
@@ -913,13 +919,13 @@ click it to open the chat.
   - Internet use counts while it is on your desktop: what went over Wi-Fi and cable, with all apps together. After an hour or more
     in which Mint was off, it starts anew from there.
   - What you remove last can be put back from Add widgets.
-- **Mint Quit** (from Get more): close an app's last window with the red button or ⌘W, and the app quits, instead of staying open in
+- **Mint Quit** (from Get apps): close an app's last window with the red button or ⌘W, and the app quits, instead of staying open in
   the Dock. It quits the normal way, so you are still asked to save, and Cancel keeps it open. Windows that are minimised, hidden or on
   another desktop count as open. An app that plays sound or is in a call stays, and so do the apps you list (Claude and Docker to
   begin with, which work without a window), Finder, and apps that live in the menu bar. It can also wait 5 seconds or a minute: open a
   window again before that and the app stays. A mail or chat app that has quit brings no notifications: add it to the list if you
   want those. Quit Swift Quit or RedQuits first if you use them.
-- **Mint Compress** (from Get more): pick files or folders in Finder and press ⌃⌥Z. With nothing picked, the same
+- **Mint Compress** (from Get apps): pick files or folders in Finder and press ⌃⌥Z. With nothing picked, the same
   shortcut shows a window to drop files on. The first time, macOS asks if Mint may look at Finder.
   - **Zip** opens on every computer. **7z** is the smallest: often a third smaller than a zip for a folder of code or documents, less for a
     single file, and far smaller when the same things are in it many times. Settings can also offer tar.gz and tar.xz.
@@ -938,7 +944,7 @@ click it to open the chat.
     very old files have, don't go along in an archive.
   - Compressed files can go to the Trash by themselves (off at first): only after the archive was read back, every file in it is the same, and
     nothing changed meanwhile. With lighter copies in it, your files stay.
-- **Mint Video** (from Get more): pick videos in Finder, or a folder of them, and press ⌃⌥X. With nothing picked, the same shortcut shows a window to
+- **Mint Video** (from Get apps): pick videos in Finder, or a folder of them, and press ⌃⌥X. With nothing picked, the same shortcut shows a window to
   drop them on. The first time, click **Get the engine**: HandBrake's own free program is fetched once from its page on GitHub (40 MB). It is for videos and the sound in them; for music, pictures and documents use Mint's File actions (⌃⌥F).
   - **Four choices:** **Plays anywhere** (MP4, H.264, at most 1080p and 30 pictures a second), **Smallest** (H.265, up to 4K, for devices since about 2017), **Best picture** (big, and
     takes longer), and **To send**, which fits in 10, 25, 50 or 100 MB, or a size of your own. The next videos start with what you chose last.
@@ -953,7 +959,7 @@ click it to open the chat.
   - **In its settings:** where new videos go, how many at a time, whether other apps go first (on), the old video to the Trash (off; only after the new one was
     read back, is as long as the old one and has all of its sound tracks and subtitles), and sleep when all is done.
   - Bought DVDs and films from shops are locked against copying: those can't be read. The engine takes about 45 MB; **Remove** on the app's page takes it away.
-- **Mint Studio** (from Get more): records your screen, and edits videos, pictures and sound. Press ⌃⌥O to record; for its window, click **Open** on the app's
+- **Mint Studio** (from Get apps): records your screen, and edits videos, pictures and sound. Press ⌃⌥O to record; for its window, click **Open** on the app's
   page or say "open Mint Studio".
   - **Record:** ⌃⌥O shows a small bar. Choose the whole screen, a window or an area, and whether your microphone, your face and the Mac's sound are recorded. The same keys
     stop it. You can pause, or throw it away and start again. The first time, macOS asks for the camera, if you want your face in it.
@@ -969,7 +975,7 @@ click it to open the chat.
   - **Your files stay as they are.** Projects are kept in Movies ▸ Mint Studio, also when you remove the app. What you type is never recorded; only shortcuts such as ⌘S can be shown,
     if you want. Nothing is sent anywhere.
   - The window uses memory only while it is open. It is not for joining an hour of film with ten tracks: iMovie or DaVinci Resolve do that. To make a video smaller or play elsewhere, use Mint Video.
-- **Mint Drops** (from Get more): copy two things within a minute (a screenshot is one too) and a small mint drop hangs at the top of the
+- **Mint Drops** (from Get apps): copy two things within a minute (a screenshot is one too) and a small mint drop hangs at the top of the
   screen, until the second of them is forgotten. One copy alone brings no drop; ⌃⌥B shows it all the same. The number on the drop is how
   many things are there. Click it for the last two minutes (1, 5 or 10 in its settings): texts, links, colours, pictures, files and screenshots.
   - **Click one** and it is pasted where you were typing. **For several**, click the circle on each (or ⇧-click), then Paste: they go in
@@ -983,7 +989,7 @@ click it to open the chat.
     macOS may ask once if Mint may look at the folder they go to, usually the Desktop.
   - **Not shown:** what a password app marks as hidden, and what comes from your iPhone's clipboard. Other things that look like a
     password, key or card number show as dots. It is all in memory: nothing is saved. Mint Clipboard (⌃⌥V) is the one that remembers.
-- **Mint Clean** (from Get more): frees up storage and memory. You see everything before it goes, it goes to the Trash, and **Put it back** undoes it.
+- **Mint Clean** (from Get apps): frees up storage and memory. You see everything before it goes, it goes to the Trash, and **Put it back** undoes it.
   - **Clean up:** caches, logs, installers in Downloads older than a week, developer downloads (npm, Homebrew, Xcode builds...) and iPhone
     backups. Ticked is only what comes back by itself. Apps that are open aren't ticked: quit them first. **Free the space now** then deletes what it
     just put into the Trash, and nothing else that is in there. Prefer that caches and logs are deleted at once? Choose it on its page.
@@ -998,7 +1004,7 @@ click it to open the chat.
   - **Look:** Mint, Sky, Soap bubble, Sunset or Rose, dark, light or as your Mac.
   - For everything on your disk, switch on Hey Mint in System Settings ▸ Privacy & Security ▸ Full Disk Access. Without it, what some apps keep for
     themselves is left out.
-- **Mint Shots** (from Get more): press ⌃⌥4 and the screen stands still. **Click a window** to take it, **drag** for a part, or click the desktop (or press
+- **Mint Shots** (from Get apps): press ⌃⌥4 and the screen stands still. **Click a window** to take it, **drag** for a part, or click the desktop (or press
   Return) for the whole screen. Esc cancels, Shift makes a square, and holding Space moves the area. The bar at the bottom has more: **Picture**, **Copy text**,
   **Long page** and **Record** (keys 1 to 4).
   - **Straight there:** ⌃⌥3 takes the whole screen, ⌃⌥2 copies text (and what a QR code says), ⌃⌥5 records, and stops. The shortcuts for a long page and for the same area again are yours to set.
@@ -1013,7 +1019,7 @@ click it to open the chat.
   - **Record** makes an MP4 with the Mac's sound (not your voice), up to two hours. If the disk fills up it stops, and what was recorded until then is saved. **GIF** on its card makes one of up to 90 seconds.
   - **Rather ⇧⌘4?** In System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Screenshots, switch the Mac's own off, then record it on the Mint Shots page. The **Open** button there takes you.
   - By voice: "take a screenshot with Mint Shots", "copy text from the screen", "hide the private things in my last screenshot".
-- **Mint Touch** (from Get more): the edges and corners of the trackpad, and the frame of your screen, do what you choose. Its window opens the
+- **Mint Touch** (from Get apps): the edges and corners of the trackpad, and the frame of your screen, do what you choose. Its window opens the
   first time; later it is under **Edges, corners and taps** on the app's page.
   - **Slide along an edge:** the right one is the volume and the bottom one the brightness. Any edge can also be the keyboard light, the next or last
     track, or another desktop. Rest the finger on the edge for half a second, feel the small tick, then slide: a touch in passing changes nothing.
@@ -1028,7 +1034,7 @@ click it to open the chat.
   - **Try it:** the window shows your fingers and what it understood. With **Only show it, do nothing** ticked, nothing happens.
   - **In its settings:** how wide an edge is, the small tick under your finger, the level on the screen, how hard a tap has to be, and apps in which it does nothing.
   - The sensor is only on once you taught it, and off while the Mac is locked or asleep, or its lid is shut. The first web page may make macOS ask if Mint may look at your browser's tabs.
-- **Mint Sketch** (from Get more): draw and write on any picture or video, to explain something before you send it.
+- **Mint Sketch** (from Get apps): draw and write on any picture or video, to explain something before you send it.
   - **The Edit button.** Paste a picture or a video in a chat, a mail or a website, or drop a file there, and **Edit** shows in the picture's top right corner. Click it, draw, press
     Return: the sketch takes the place of the picture. Where an app or a website asks you to choose a file, click a picture in that window and **Edit** shows above it; Return
     saves your sketch beside the picture and picks it there. If Mint can't see where the picture is, the button is in the corner of the window for a few seconds. If the app
@@ -1049,7 +1055,7 @@ click it to open the chat.
     **Stop the video meanwhile** makes the video stand still while the mark shows. What you hide is hidden from beginning to end, but it doesn't follow things that move.
     Pull the green ends to cut the video. Space plays it with your marks. The new video is an MP4, at most 3840 pixels wide or high.
   - **In its settings:** the shortcuts, where new files go, and whether the window closes after Copy. macOS asks for Screen Recording for ⌃⌥A, and Accessibility for pasting.
-- **Mint Sound** (from Get more; macOS 14.4 or later): a volume of its own for every app. Click the sliders in the menu bar, or press ⌃⌥M.
+- **Mint Sound** (from Get apps; macOS 14.4 or later): a volume of its own for every app. Click the sliders in the menu bar, or press ⌃⌥M.
   - **Drag an app's slider.** The mark is 100 %, its own volume; past it the app is louder than it can be by itself, up to 150 %. Double-click goes back to
     100 % (on the same speakers). The speaker beside it makes only that app silent. On top is the Mac's own volume, and a click on its name changes where the Mac plays.
   - **The first time**, macOS asks whether Mint may record system audio. That is its name for changing an app's sound: nothing is recorded. While an
@@ -1064,7 +1070,7 @@ click it to open the chat.
   - **Shortcuts** for the app in front (quieter, louder, silent) are on its page, without keys until you choose some. By voice: "set Spotify to 30", "mute Chrome".
   - **What it can't:** FaceTime calls keep their volume, macOS plays those itself. On a Multi-Output Device macOS can't change one app alone. Screen recorders
     hear an app twice while its volume isn't 100 %, so set it back before you record the screen with sound (Mint's meeting recorder is fine).
-- **Mint Keyboard** (from Get more; macOS 14.2 or later): your typing sounds like a mechanical keyboard, in every app. Its window opens the first time; later with
+- **Mint Keyboard** (from Get apps; macOS 14.2 or later): your typing sounds like a mechanical keyboard, in every app. Its window opens the first time; later with
   **Open** on its page, from the notch's widget, or as a Mac app. ⌃⌥Y turns the sounds on and off.
   - **Keyboards:** 14 of them, and ten things that never were one (typewriter, bubbles, raindrops, woodblocks, marimba, music box, felt piano, glasses, arcade, drum machine). A click
     chooses one and plays it. The drawn keyboard moves as you type, and its keys can be clicked.
@@ -1076,7 +1082,7 @@ click it to open the chat.
   - **When it is silent:** while an app uses the microphone; in apps you choose; everywhere but in headphones, if you like. Keys that Mint or another program presses make no sound. In
     password fields macOS tells no app about keys, so there it is silent too.
   - **By voice:** "set the keyboard to marimba", "keyboard louder", "keyboard sounds off".
-- **Mint Face ID** (from Get more): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
+- **Mint Face ID** (from Get apps): unlocks your Mac when it sees you and you blink. Its window opens the first time; later it is under
   **Faces and password** on the app's page.
   - **Set up:** enter your Mac's password once (macOS has no other way in, so Mint Face ID types it for you), then add your face: macOS asks
     once if Mint Face ID may use the camera (as long as it may not, there is **Allow** on top of its window, and beside **Camera** on its page); look straight ahead and move your head in a circle, about 15 seconds. **Try it** looks as
@@ -1793,7 +1799,7 @@ does nothing, its row in the menu bar icon's menu is gone, and nothing listens o
 
 Dictation, Clipboard, Files and Meetings are Mint apps like the others: each page ends with **About**, with the app's own version, what
 that version brought, and **Remove**. A removed one is gone from Settings, the menu and the shortcuts. For Clipboard and Dictation you
-can tick a box to delete what they kept too; meeting notes and your files always stay. **Settings ▸ Mint apps ▸ Get more ▸ Install**
+can tick a box to delete what they kept too; meeting notes and your files always stay. **Settings ▸ Mint apps ▸ Get apps ▸ Install**
 brings it back at once, also offline. By voice: "remove Mint Meetings", "install Mint Clipboard". Their new versions come with
 Mint's own updates.
 

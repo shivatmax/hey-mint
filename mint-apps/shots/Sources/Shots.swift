@@ -295,6 +295,19 @@ final class Shots: MintApp {
         guard let source = file.flatMap({ CGImageSourceCreateWithURL($0 as CFURL, nil) }) ?? data.flatMap({ CGImageSourceCreateWithData($0 as CFData, nil) }), let image = Keep.upright(source) else {
             return Say.words("There is no picture on the clipboard", symbol: "doc.on.clipboard", color: Look.warm)
         }
+        markUp(image, source)
+    }
+    /// Pictures that were dragged to the notch: each in an editor of its own. The files stay as they are.
+    func open(_ files: [URL], as key: String) {
+        for file in files {
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let image = Keep.upright(source) else {
+                Say.words("“\(file.lastPathComponent)” couldn't be opened", symbol: "exclamationmark.triangle.fill", color: Look.warm)
+                continue
+            }
+            markUp(image, source)
+        }
+    }
+    private func markUp(_ image: CGImage, _ source: CGImageSource) {
         let shot = Shot(unit: Keep.unit(source), screen: NSScreen.under, home: home)
         guard shot.hold(image) else { return Say.words("The picture couldn't be opened", symbol: "exclamationmark.triangle.fill", color: Look.warm) }
         edit(shot)

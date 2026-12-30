@@ -19,7 +19,7 @@
     "Silent while an app uses the microphone",
     "By voice: “set the keyboard to typewriter”"
   ],
-  "kind": "mac",
+  "kind": "sound",
   "symbol": "keyboard.fill",
   "tint": "#7C6BE0",
   "author": "Hey Mint",

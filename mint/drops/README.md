@@ -3,6 +3,9 @@
 Drag a file to the notch. On the left is the shelf; next to it are tiles: AirDrop, Smaller, To JPG, Zip. Each tile comes from a **drop**,
 and each drop is one folder here. Add a folder and its tiles are there; nothing has to be registered.
 
+A **Mint app** needs no folder here: it says in its `app.json` which files it takes
+([how](../../mint-apps/README.md#let-people-drag-files-to-your-app)), and `mint_apps` shows its tile.
+
 ## Make one
 
 `mint/drops/copy_path/__init__.py`:
@@ -34,9 +37,10 @@ DROP = CopyPath()
 |---|---|
 | `id` | the folder's name |
 | `title`, `about` | shown in Settings, where a person can switch your drop off |
-| `order` | a whole number; lower is nearer to the start; the notch shows 8 tiles at most |
+| `order` | a whole number; lower is nearer to the start; the notch shows 12 tiles at most. With more, the drop that has the most loses some, but never its last one |
 | `choices(paths)` | the tiles for these files; `[]` when there is nothing to do with them |
-| `Choice(key, label, symbol, tint)` | `symbol` is an [SF Symbol](https://developer.apple.com/sf-symbols/), `tint` one of `mint.widgets.kit.TINTS` |
+| `Choice(key, label, symbol, tint)` | `symbol` is an [SF Symbol](https://developer.apple.com/sf-symbols/), `tint` one of `mint.widgets.kit.TINTS`, or a colour such as `#22B07D` |
+| `switches()` | only for a drop with several check boxes in Settings |
 | `do(key, paths, point)` | the files were let go on your tile, at `point` on the screen |
 
 ## Rules

@@ -11,7 +11,7 @@ import pytest
 from mint.app import lite_windows
 from mint.core import own_settings, parts, prefs
 from mint.tools import mint_apps, windows
-from mint.ui import menubar, notch, settings, settings_apps
+from mint.ui import menubar, notch, settings, settings_apps, settings_apps_store
 from test_mint_apps import Hot, _all, _words
 from test_settings_redesign import _built, _fake_facts, _window, agy, fresh_prefs  # noqa: F401
 
@@ -138,16 +138,15 @@ def test_settings_offers_them_and_a_page_has_install_or_remove(monkeypatch, agy)
     monkeypatch.setattr(settings.AppHelper, "callAfter", lambda fn, *a: None)
     win = _window()
 
-    def tiles() -> list:
-        return [str(t.accessibilityLabel()) for t in _all(_built(win, "mint_apps").doc, settings_apps.MintAppTile)]
-    assert [t.split(",")[0] for t in tiles()] == ["Mint Files", "Mint Dictation", "Mint Clipboard", "Mint Meetings",
-                                                 "Mint Windows", "Mint Switches"]
-    assert all(t.endswith("Install") for t in tiles()[4:]) and "Get more" in _words(_built(win, "mint_apps"))
+    def tiles() -> dict:
+        return dict(str(t.accessibilityLabel()).split(",", 1) for t in _all(_built(win, "mint_apps").doc, settings_apps_store.MintAppCell))
+    assert set(tiles()) == {"Mint Files", "Mint Dictation", "Mint Clipboard", "Mint Meetings", "Mint Windows", "Mint Switches"}
+    assert {name for name, words in tiles().items() if words.endswith("Install")} == {"Mint Windows", "Mint Switches"}
     page = _built(win, "windows")
     assert "A Windows tab" in _words(page) and "Keyboard shortcuts" not in _words(page)
     press = next(b for b in _all(page.doc, AppKit.NSButton) if str(b.title()) == "Install")
     press.target().performSelector_withObject_(press.action(), press)
-    assert parts.has("windows") and [t.split(",")[0] for t in tiles()][0] == "Mint Windows"
+    assert parts.has("windows") and not tiles()["Mint Windows"].endswith("Install")
     page = _built(win, "switches")
     settings_apps.put_in(win, "switches")
     page = _built(win, "switches")

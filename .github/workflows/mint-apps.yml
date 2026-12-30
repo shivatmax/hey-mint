@@ -1,6 +1,6 @@
 name: Mint apps
 # Builds the apps in mint-apps/ when a reviewed change lands on main, signs them with the certificate Mint's releases have, and
-# publishes them on the release named "mint-apps" with the list Mint reads (Settings > Mint apps > Get more).
+# publishes them on the release named "mint-apps" with the list Mint reads (Settings > Mint apps > Get apps).
 # Only an app with a new version is built; the others keep the file they have. Without the certificate nothing is published:
 # Mint installs only what its own maker signed (mint/tools/mint_apps.py).
 on:

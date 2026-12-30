@@ -40,11 +40,22 @@ final class Compress: MintApp {
         }
     }
 
+    /// Dragged to the notch.
+    func open(_ files: [URL], as key: String) {
+        if job != nil || panel.asks { return panel.busy() }
+        let paths = files.map(\.path)
+        if key == "unpack", Unpack.archives(paths) == nil {
+            return panel.sorry("That didn't work", "The first part of it is missing. All parts have to be in one folder.")
+        }
+        choose(paths, packs: key == "pack")
+    }
+
     func stop() { job?.cancel() }
 
     // --- into an archive
 
-    private func choose(_ files: [String]) {
+    /// `packs`: they were let go on "Compress", so archives among them are packed, too, and not opened.
+    private func choose(_ files: [String], packs: Bool = false) {
         guard job == nil else { return }
         asking += 1
         self.files = files
@@ -53,7 +64,7 @@ final class Compress: MintApp {
             panel.onFiles = { [weak self] in self?.choose($0) }
             return
         }
-        if let archives = Unpack.archives(files) { return open(archives) }
+        if !packs, let archives = Unpack.archives(files) { return open(archives) }
         let clean = settings.on("clean"), now = asking
         panel.choose(Choice(name: Compress.name(files), kind: Kind(rawValue: settings.choice("kind")) ?? .zip), more: settings.on("more"), files: files)
         panel.onFiles = { [weak self] in self?.choose($0) }

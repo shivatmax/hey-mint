@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Drag a file to the notch and open it in a Mint app.** Next to AirDrop and your File actions there is now a tile for every app that can open
+  it: *Studio* and *Sketch* for a video or a picture, *Shots* for a picture, *Convert* (Mint Video) for a video, *Compress* for anything, *Unpack* for
+  a zip, *Uninstall* (Mint Clean) for an app. Drag several files at once and they go in together. Only apps you have installed and switched on show;
+  each has a switch for it on its page.
+- **All your File actions are there, too,** also those that ask for a number, such as *Under a size*, and *All actions* opens the rest. The notch
+  grows for them.
+- **For makers of Mint apps:** `files` in `app.json` says what your app opens, and Mint shows its tile.
+  [How it works](mint-apps/README.md#let-people-drag-files-to-your-app).
+- **The Mint apps page is a store.** *Get apps* opens with a few featured apps, the categories and what is new, then a short shelf for each
+  category. New categories: Sound & music, Writing & text, Focus & time, For developers, Just for fun. A second menu shows only what you don't
+  have or what is new.
+- **On your Mac is a tidy list,** made for many apps: by category, each app with its shortcut and a switch. Point at one to open or pin it. New
+  versions are on top, with *Update all*, and a menu shows what is switched on, switched off or pinned.
+- **Install with Homebrew:** `brew install --cask shivatmax/tap/hey-mint`.
+- **A page for every Mint app** on the website, with what it does, how it compares and who should pick something else. And
+  [comparisons](https://hey-mint.pages.dev/compare) with Superwhisper, MacWhisper, Otter, Raycast, Siri and NotchNook.
+
 ## 1.19.0 (2026-12-31)
 
 **A security release.** We read the whole of Hey Mint the way an attacker would, and closed what we found. We know of nobody who was
@@ -25,9 +42,6 @@ harmed. Please update.
 - **Installing and updating:** the installer checks Hey Mint's signature on a download before it installs it. Everything the app is built from
   is pinned to exact, checked versions. The helper for online videos is fetched once more (about 75 MB) the next time you use it.
 - **The website** sends the security headers browsers look for.
-- **Install with Homebrew:** `brew install --cask shivatmax/tap/hey-mint`.
-- **A page for every Mint app** on the website, with what it does, how it compares and who should pick something else. And
-  [comparisons](https://hey-mint.pages.dev/compare) with Superwhisper, MacWhisper, Otter, Raycast, Siri and NotchNook.
 
 ## 1.18.0 (2026-12-31)
 

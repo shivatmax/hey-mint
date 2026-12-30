@@ -17,7 +17,8 @@ class Choice:
     key: str                        # comes back in do()
     label: str                      # a word or two, under the picture
     symbol: str                     # an SF Symbol
-    tint: str = "mint"              # one of mint.widgets.kit.TINTS
+    tint: str = "mint"              # one of mint.widgets.kit.TINTS, or a colour such as "#22B07D"
+    app: bool = False               # drawn as an app's icon: a white symbol on its colour
 
 
 class Drop:
@@ -25,6 +26,10 @@ class Drop:
     title = ""                      # in Settings
     about = ""                      # one line, in Settings
     order = 50                      # lower: nearer to the start
+
+    def switches(self) -> list[tuple[str, str, str]]:
+        """Its check boxes in Settings: (id, title, about). A drop with several looks itself which of them are on (drops.is_on)."""
+        return [(self.id, self.title, self.about)]
 
     def choices(self, paths: list[str]) -> list[Choice]:
         """The tiles for these files, the most useful first; [] when there is nothing to do with them. Main thread, while the person

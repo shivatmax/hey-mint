@@ -100,7 +100,8 @@ it needs no AppKit. `widget.py show` makes a picture of every size and `widget.p
 is a JSON file in `mint/widgets/ready/`.
 
 **Something to do with a dragged file.** A folder in `mint/drops/` with one small class: which tiles it has for these files, and what each
-does ([mint/drops/README.md](../mint/drops/README.md)). `tests/test_notch_drop.py` tries every folder there by itself.
+does ([mint/drops/README.md](../mint/drops/README.md)). `tests/test_notch_drop.py` tries every folder there by itself. A Mint app needs none: a
+line in its `app.json` is enough ([mint-apps/README.md](../mint-apps/README.md#let-people-drag-files-to-your-app), `tests/test_app_files.py`).
 
 **One of Mint's own apps** (Clipboard, Dictation, Files, Meetings, Windows, Switches) has a version in `mint/core/own_apps.py`. When you
 change what people see of it, raise that version and say what is new in `news`, in plain words: Settings shows both. `mac_app` there is what

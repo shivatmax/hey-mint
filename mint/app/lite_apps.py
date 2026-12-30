@@ -4,7 +4,8 @@
 counts it as part of Mint and it needs no permissions of its own. An app that is off or not installed costs nothing.
 
 They talk in lines of JSON, Mint to the app on its standard input and back on its standard output (mint-apps/README.md):
-    to the app:  hello (settings, folder for its data), settings, do (a command, with the keys that asked for it, or the words it takes), quit
+    to the app:  hello (settings, folder for its data), settings, do (a command, with the keys that asked for it, or the words it takes),
+                 files (dragged to the notch and let go on the app's tile), quit
     from it:     ready, status (words for its page, permissions it misses), settings (open its page), log, answer (to a do with words)
 The app ends when its input closes, so none outlives Lite. One that crashes is started again, a little later each time; after
 RESTARTS crashes in a short time it stays off until it is switched on again. Everything here runs on the main thread, except the
@@ -17,6 +18,7 @@ import itertools
 import json
 import logging
 import os
+import select
 import subprocess
 import threading
 import time
@@ -33,7 +35,9 @@ CALM = 600.0                                 # s without a crash: the count star
 QUIT_WAIT = 1.5                              # s an app has to end by itself
 OPEN_WAIT = 10.0                             # s an app that is opened from its icon has to start (less than MintOpener waits)
 WAIT = "it is starting"
+STOPS = "it keeps stopping"
 ANSWER_WAIT = 2.0                            # s for the answer to a command with words
+READ_WAIT = 1.0                              # s an app may take to read a line longer than its pipe holds (many files)
 LINE_MAX, LOG_MAX = 20_000, 200              # characters a line, lines of its log kept in ours per run
 
 
@@ -49,16 +53,22 @@ class Running:
         self.asked: dict[int, tuple] = {}    # {number: (event, its answer)}: commands with words that wait for one
 
     def send(self, message: dict) -> bool:
-        """Never waits: an app that doesn't read for 64 KB of lines is hung, and ends."""
+        """The whole line, or the app is stopped: one that doesn't read for 64 KB of lines is hung. Waits only for the rest of a line
+        that is longer than that."""
         try:
-            line = (json.dumps(message) + "\n").encode()
-            return os.write(self.process.stdin.fileno(), line) == len(line)
-        except BlockingIOError:
-            log.warning("%s doesn't read what Mint says; stopping it", self.app.id)
-            self.process.kill()
+            line, out, until = memoryview((json.dumps(message) + "\n").encode()), self.process.stdin.fileno(), None
+            while line:
+                try:
+                    line = line[os.write(out, line):]
+                    until = until or time.monotonic() + READ_WAIT
+                except BlockingIOError:
+                    if until is None or not select.select([], [out], [], max(0.0, until - time.monotonic()))[1]:
+                        log.warning("%s doesn't read what Mint says; stopping it", self.app.id)
+                        self.process.kill()
+                        return False
+            return True
         except (OSError, ValueError):
-            pass
-        return False
+            return False
 
 
 class Service:
@@ -364,6 +374,21 @@ class Service:
             return ""
         return self.do(ident, command) if ident in self.running else WAIT
 
+    def give(self, ident: str, key: str, files: list) -> str:
+        """Files that were let go on the app's tile in the notch (main thread). -> "" it has them, WAIT, else why it couldn't."""
+        from mint.tools import mint_apps
+        app = mint_apps.get(ident)
+        if app is None or not mint_apps.is_on(ident) or mint_apps.why_not(app):
+            return "it is switched off" if app is not None else "it isn't installed"
+        if ident in self.given_up:
+            return STOPS
+        now = self.running.get(ident)
+        if now is None or not now.ready:     # (one that is only starting may not read yet, and a long line can't wait)
+            return WAIT
+        if key not in [one.key for one in now.app.files]:
+            return "it can't do that"
+        return "" if now.send({"type": "files", "do": key, "files": files}) else "it doesn't answer"
+
     def ask(self, ident: str, command: str, words: str) -> dict:
         """A command that takes words; waits for what the app says it did. Never on the main thread."""
         number, done, answer = next(self._numbers), threading.Event(), {}
@@ -392,7 +417,8 @@ class Service:
     # --- requests (a socket thread) ---------------------------------------------------------------------------------------------------
 
     def handlers(self) -> dict:
-        return {"mint_apps": self._status, "mint_app": self._do, "mint_app_again": self._again, "open_app": self._open}
+        return {"mint_apps": self._status, "mint_app": self._do, "mint_app_again": self._again, "open_app": self._open,
+                "mint_app_files": self._files}
 
     def _status(self, request: dict) -> dict:
         apps = {ident: {"pid": now.process.pid, "ready": now.ready, "text": now.words, "needs": list(now.needs),
@@ -421,7 +447,25 @@ class Service:
 
     def _open(self, request: dict) -> dict:
         """Asked by MintOpener (launcher/opener), which waits 15 s: also while Mint is still starting."""
-        ident, until = str(request.get("id") or ""), time.monotonic() + OPEN_WAIT
+        ident = str(request.get("id") or "")
+        answer = self._once_started(lambda: self.open(ident))
+        if answer["error"] == WAIT:
+            from mint.tools import file_ops
+            self.main(lambda: file_ops.open_settings(f"app:{ident}"))          # (it says there why it doesn't start)
+            return {"ok": True}
+        return answer
+
+    def _files(self, request: dict) -> dict:
+        from mint.tools import mint_apps
+        ident, key, files = str(request.get("id") or ""), str(request.get("do") or ""), request.get("files")
+        if not isinstance(files, list) or not 0 < len(files) <= mint_apps.FILES_MOST or \
+                not all(isinstance(path, str) and path.startswith("/") for path in files):
+            return {"ok": False, "error": "no files"}
+        return self._once_started(lambda: self.give(ident, key, files))
+
+    def _once_started(self, ask) -> dict:
+        """What `ask` says on the main thread; again while the app's program is only starting, OPEN_WAIT at most."""
+        until = time.monotonic() + OPEN_WAIT
         while True:
             done, answer = threading.Event(), {}
 
@@ -429,7 +473,7 @@ class Service:
                 if answer.get("late"):       # (it was told that nothing opened)
                     return
                 try:
-                    answer["error"] = self.open(ident)
+                    answer["error"] = ask()
                 finally:
                     done.set()
             self.main(job)
@@ -437,12 +481,8 @@ class Service:
                 answer["late"] = True
                 return {"ok": False, "error": "no answer"}
             error = answer.get("error", "it didn't open")
-            if error != WAIT:
+            if error != WAIT or time.monotonic() > until:
                 return {"ok": not error, "error": error}
-            if time.monotonic() > until:
-                from mint.tools import file_ops
-                self.main(lambda: file_ops.open_settings(f"app:{ident}"))      # (it says there why it doesn't start)
-                return {"ok": True}
             time.sleep(0.2)
 
     def _again(self, request: dict) -> dict:
