@@ -36,7 +36,7 @@ def auto(tmp_path, monkeypatch):
     automations._running.clear()
     world = {"page": PAGE, "fetches": 0, "model": [], "replies": [], "alerts": [], "told": [], "jobs": []}
 
-    def fetch(url):
+    def fetch(url, local=True):
         world["fetches"] += 1
         if isinstance(world["page"], Exception):
             raise world["page"]
@@ -241,7 +241,7 @@ def test_a_stalled_job_is_stopped(auto, monkeypatch):
     class FakeRun:
         id, steps, doing, status, active = "task-9", 1, "web search", "working", True
 
-    def start(task, context="", title="", on_end=None):
+    def start(task, context="", title="", on_end=None, asked=None):
         run = FakeRun()
         run.on_end = on_end
         runtime.hub.runs[run.id] = run

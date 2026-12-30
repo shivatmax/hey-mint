@@ -551,7 +551,7 @@ def test_ready_is_said_only_when_the_lock_works(no_model, monkeypatch):
 def test_the_build_leaves_them_out_and_has_a_size_budget():
     build = (ROOT / "packaging" / "build_app.sh").read_text()
     assert 'cp "$CACHE/campplus.onnx"' not in build and 'rm -rf "$SITE/anthropic"' in build
-    assert "MAX_APP_MB=" in build and "MAX_DMG_MB=" in build and '"$PY" -I -B ' in build
+    assert "MAX_APP_MB=" in build and "MAX_DMG_MB=" in (ROOT / "packaging" / "sign_app.sh").read_text() and '"$PY" -I -B ' in build
     spec = importlib.util.spec_from_file_location("check_runtime", ROOT / "packaging" / "check_runtime.py")
     check = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(check)

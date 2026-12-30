@@ -460,7 +460,7 @@ class Hub:
         pool = active or matches
         return max(pool, key=lambda r: r.started) if pool else None
 
-    def steer(self, ref: str, message: str, thinking: str | None = None) -> str:
+    def steer(self, ref: str, message: str, thinking: str | None = None, typed: bool = False) -> str:
         run = self.find(ref)
         if run is not None and not run.active and run.thread_id and registry.is_coder(run.agent):
             from mint.tools import automations
@@ -484,13 +484,16 @@ class Hub:
             run.effort = thinking
         run.inbox.append(message)
         run.said_in = _turn_now() or run.said_in
+        from mint.app import background
+        background.heard_more(run, answer=message if typed else "", relayed=not typed, passed=message)
         self.emit("steered", run, message)
         if run.status == "asking" and run.answer is not None and not run.answer.done():
             # A new instruction while it waits counts as the answer too.
             self.loop.call_soon_threadsafe(run.answer.set_result, f"(new instructions) {message}")
         return f"Sent to {run.name}; it will adapt at its next step."
 
-    def reply(self, ref: str, answer: str) -> str:
+    def reply(self, ref: str, answer: str, typed: bool = False) -> str:
+        """`typed`: `answer` is what the user typed, not the model's report of what they said."""
         run = self.find(ref)
         waiting = [r for r in self.runs.values() if r.status == "asking"]
         if (run is None or run.status != "asking") and len(waiting) == 1:
@@ -499,9 +502,13 @@ class Hub:
             return "No agent is waiting for an answer right now."
         if getattr(run, "asking_why", "") == "risk":     # (the card's own Yes comes through reply_to)
             from mint.screen import operator
+            if not typed and operator.not_the_users_yes(answer):
+                return operator.NOT_THEIRS
             if operator.too_long_to_say(str(getattr(run, "question", "") or "").removesuffix(operator._SAY_YES), answer,
                                         getattr(run, "asking_step", None)):
                 return operator.NOT_HEARD
+        from mint.app import background
+        background.heard_more(run, str(run.question or ""), answer if typed else "", relayed=not typed, passed=answer)
         self.loop.call_soon_threadsafe(run.answer.set_result, answer)
         self.emit("answered", run, answer)
         return f"Passed the answer to {run.name}; it carries on."
@@ -510,6 +517,8 @@ class Hub:
         """A click or typed words on a question's card (any thread): for that question only, never a newer one."""
         if run.status != "asking" or run.answer is not future or future is None or future.done():
             return False
+        from mint.app import background
+        background.heard_more(run, str(run.question or ""), answer, relayed=False)
         self.loop.call_soon_threadsafe(lambda: future.done() or future.set_result(answer))
         self.emit("answered", run, answer)
         return True
@@ -773,6 +782,8 @@ class Hub:
     async def ask(self, run: Run, question: str) -> str:
         """Ask the user (Mint says it aloud) and wait for their answer: "(no answer ...)" after ANSWER_TIMEOUT."""
         run.status, run.question = "asking", question
+        from mint.app import background
+        background.asks(run)
         run.doing = "waiting for your answer"
         run.answer = self.loop.create_future()
         self.emit("ask", run, question)

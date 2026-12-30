@@ -297,7 +297,7 @@
     <tr id="set-email-mail-account"><td><code>email_mail_account</code></td><td><i>empty</i></td><td>With the Mail app: the account watched. Empty = every inbox.</td></tr>
     <tr id="set-email-imap-host"><td><code>email_imap_host</code></td><td><i>empty</i></td><td>The IMAP server. Empty = worked out from the address (Gmail, iCloud, Fastmail, Yahoo; otherwise <code>imap.</code> plus the domain).</td></tr>
     <tr id="set-email-smtp-host"><td><code>email_smtp_host</code></td><td><i>empty</i></td><td>The SMTP server, as <code>host</code> or <code>host:port</code>. Empty = worked out from the address.</td></tr>
-    <tr id="set-email-auth-server"><td><code>email_auth_server</code></td><td><i>empty</i></td><td>Whose Authentication-Results header to trust when checking the sender. Empty = <code>mx.google.com</code> for Gmail.</td></tr>
+    <tr id="set-email-auth-server"><td><code>email_auth_server</code></td><td><i>empty</i></td><td>The mail server whose check of the sender Mint trusts. Empty = known by itself for Gmail, iCloud, Yahoo and Fastmail. Outlook and Microsoft 365 can't be used. Any other provider needs it, or no email is accepted: the first name in the topmost <code>Authentication-Results</code> header of a mail you received, or <code>*.example.com</code> when the provider numbers its servers.</td></tr>
   </table></div>
   <p>Replies only ever go to the verified sender of a request.</p>
 </section>

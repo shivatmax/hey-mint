@@ -7,15 +7,18 @@ on:
   pull_request_target:
     types: [opened, closed, synchronize]
 
-permissions:
-  actions: write
-  contents: write
-  pull-requests: write
-  statuses: write
+permissions: {}
 
 jobs:
   cla:
+    # Never for comments on plain issues. The action reads the pull request through GitHub's API: no code of it is checked out or run.
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
     runs-on: ubuntu-latest
+    permissions:
+      actions: write            # runs the check again once someone has signed
+      contents: write           # the signatures, on the cla-signatures branch
+      pull-requests: write      # its comment
+      statuses: write
     steps:
       - name: CLA check
         if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'

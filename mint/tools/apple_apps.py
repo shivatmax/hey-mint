@@ -92,8 +92,10 @@ _DELETE_ASK = re.compile(r"\b(delete|remove|trash|erase|get rid of|throw (it |th
 
 
 def _asked_to_delete() -> bool:
-    """Deleting only when the user's own words ask for it (never on the model's initiative)."""
-    return bool(_DELETE_ASK.search(_request()))
+    """Deleting only when the user's own words ask for it (never on the model's initiative, nor a job's text)."""
+    from mint.app import live
+    own = live.authority()                      # (in a job _request() is its text)
+    return bool(_DELETE_ASK.search(_request())) and (own == live.request() or bool(_DELETE_ASK.search(own.lower())))
 
 
 def _not_asked(what: str) -> str:

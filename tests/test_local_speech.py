@@ -4,12 +4,15 @@
 dictation and meetings using them, the history. No model is downloaded here: the engine is faked where it runs."""
 import hashlib
 import http.server
+import os
+import sys
 import threading
 import time
 import types
 import wave
 
 import numpy as np
+import pytest
 
 try:
     from mint.voice import local_speech, speech_text, dictation
@@ -63,16 +66,68 @@ def test_long_audio_is_cut_at_pauses_into_short_pieces():
     assert local_speech.pieces(tone[:16000 * 10]) == [(0, 160000)]
 
 
-def test_a_model_handy_downloaded_is_used_where_it_lies(tmp_path, monkeypatch):
+@pytest.fixture
+def handys(tmp_path, monkeypatch):
+    """A small made-up model, and where Handy would keep it: (model, the snapshots folder)."""
+    model = {"id": "shared-model", "name": "S", "repo": "x/y", "revision": "b0", "file": "s.gguf", "size": 5,
+             "sha256": hashlib.sha256(b"right").hexdigest(), "blurb": "", "languages": ["en"]}
+    monkeypatch.setattr(local_speech, "CATALOG", [model])
+    monkeypatch.setattr(local_speech, "HELPERS", [])
     monkeypatch.setattr(local_speech, "FOLDER", tmp_path / "own")
     monkeypatch.setattr(local_speech, "HF_CACHE", tmp_path / "hub")
-    model = local_speech.entry(local_speech.DEFAULT)
+    monkeypatch.setattr(local_speech, "_verdicts", {}, raising=False)
+
+    def put(revision: str, body: bytes):
+        file = tmp_path / "hub" / "models--x--y" / "snapshots" / revision / "s.gguf"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(body)
+        return file
+    return model, put
+
+
+def test_a_model_handy_downloaded_is_used_where_it_lies(handys):
+    model, put = handys
     assert local_speech.path(model["id"]) is None
-    snap = tmp_path / "hub" / ("models--" + model["repo"].replace("/", "--")) / "snapshots" / model["revision"]
-    snap.mkdir(parents=True)
-    (snap / model["file"]).write_bytes(b"x")
-    assert local_speech.path(model["id"]) == snap / model["file"] and local_speech.shared(model["id"])
-    assert "never deletes" in local_speech.remove(model["id"]) and (snap / model["file"]).exists()   # kept
+    file = put(model["revision"], b"right")
+    assert local_speech.path(model["id"]) == file and local_speech.shared(model["id"])
+    assert local_speech.checked(model["id"]) == file
+    assert "never deletes" in local_speech.remove(model["id"]) and file.exists()   # kept
+
+
+def test_another_programs_file_is_checked_before_it_is_loaded(handys, monkeypatch):
+    """Any program can write to ~/.cache/huggingface: only the size was looked at (and not even that in the pinned folder)."""
+    model, put = handys
+    put(model["revision"], b"wrong")
+    good = put("a9", b"right")                                       # Handy may have it under a later revision
+    assert local_speech.checked(model["id"]) == good
+    assert local_speech.path(model["id"]) == good                    # the wrong one is passed over from now on
+    monkeypatch.setattr(local_speech, "_verdicts", {}, raising=False)                # (another process: Mint, or after a restart)
+    assert local_speech.path(model["id"]) == good
+    good.write_bytes(b"wrong")
+    put(model["revision"], b"longer than it should be")
+    os.utime(good, ns=(1, 1))                                        # changed since: checked again
+    assert local_speech.checked(model["id"]) is None and local_speech.path(model["id"]) is None
+    assert not local_speech.ready(model["id"])                       # so Settings offers the download
+
+
+def test_a_shared_file_is_read_through_only_once(handys, monkeypatch):
+    model, put = handys
+    file, real, read = put(model["revision"], b"right"), hashlib.sha256, []
+    monkeypatch.setattr(local_speech.hashlib, "sha256", lambda *a: read.append(1) or real(*a))
+    assert local_speech.path(model["id"]) == file and local_speech.ready(model["id"]) is local_speech.engine_available()
+    assert not read                                                  # looking (Settings, every request) never reads it
+    for _ in range(3):
+        assert local_speech.checked(model["id"]) == file
+    monkeypatch.setattr(local_speech, "_verdicts", {}, raising=False)
+    assert local_speech.checked(model["id"]) == file and read == [1]
+
+
+def test_the_engine_loads_only_checked_files(handys, monkeypatch):
+    model, put = handys
+    put(model["revision"], b"wrong")
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", types.SimpleNamespace(Model=lambda path: pytest.fail("loaded")))
+    with pytest.raises(FileNotFoundError):
+        local_speech._Engine().get(model["id"])
 
 
 class _Files(http.server.BaseHTTPRequestHandler):

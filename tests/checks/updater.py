@@ -282,6 +282,12 @@ try:
     scenario("other-certificate", A, B, "different certificate")
     scenario("signed-to-unsigned", A, None, "not signed")
     scenario("bad-checksum", A, A, "does not match", bad_sha=True)
+    # Its own signature can't be read (a busy disk, a codesign that failed): that is not the same as "not signed by anyone".
+    real = u.signer
+    u.signer = lambda app: real(app) if "Applications" not in str(app) else {"adhoc": True, "known": False, "authority": "",
+                                                                          "leaf": "", "requirement": ""}
+    scenario("unreadable-to-other", A, B, "can't be read")
+    u.signer = real
     scenario("wrong-version-inside", A, A, "not 1.1.0", plist_version="1.0.5")
     scenario("dev-install", A, A, "install.sh", dev=True)
     scenario("adhoc-to-signed", None, A, "installed")

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Preview the guide locally with Cloudflare's clean URLs (/docs -> docs.html), _redirects and 404.html.
+"""Preview the guide locally with Cloudflare's clean URLs (/docs -> docs.html), _redirects, _headers and 404.html.
 Run: python3 guide/serve.py [port]"""
 import http.server
 import sys
@@ -12,11 +12,19 @@ for line in (HERE / "_redirects").read_text().splitlines() if (HERE / "_redirect
     parts = line.split()
     if len(parts) >= 2:
         REDIRECTS[parts[0]] = parts[1]
+HEADERS = []                                     # one block, for every page (guide/build.py)
+for line in (HERE / "_headers").read_text().splitlines()[1:] if (HERE / "_headers").exists() else []:
+    HEADERS.append(line.strip().split(": ", 1))
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(HERE), **kwargs)
+
+    def end_headers(self):
+        for name, value in HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
 
     def do_GET(self):
         path = self.path.split("?")[0]

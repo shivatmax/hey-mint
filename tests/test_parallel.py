@@ -362,13 +362,13 @@ def test_jobs_show_in_the_notch_list(hub, monkeypatch):
     background.notch_event({"run": "task-9", "kind": "ask", "text": "Which week?"})
     assert w.get("mint:task-9").question["text"] == "Which week?"
     said = []
-    monkeypatch.setattr(hub, "steer", lambda ref, text, thinking=None: said.append(("steer", ref, text)) or "ok")
-    monkeypatch.setattr(hub, "reply", lambda ref, text: said.append(("reply", ref, text)) or "ok")
+    monkeypatch.setattr(hub, "steer", lambda ref, text, thinking=None, typed=False: said.append(("steer", ref, text, typed)) or "ok")
+    monkeypatch.setattr(hub, "reply", lambda ref, text, typed=False: said.append(("reply", ref, text, typed)) or "ok")
     r.status = "asking"
     agent_remote.send("mint:task-9", "last week")            # a reply from the notch is the answer
     r.status = "working"
-    agent_remote.send("mint:task-9", "make it shorter")      # ...otherwise new instructions
-    assert said == [("reply", "task-9", "last week"), ("steer", "task-9", "make it shorter")]
+    agent_remote.send("mint:task-9", "make it shorter", typed=True)      # ...otherwise new instructions
+    assert said == [("reply", "task-9", "last week", False), ("steer", "task-9", "make it shorter", True)]
     background.notch_event({"run": "task-9", "kind": "done", "text": "Saved report.md"})
     s = w.get("mint:task-9")
     assert s.state == "done" and s.summary == "Saved report.md" and all(x.status == "ok" for x in s.steps)

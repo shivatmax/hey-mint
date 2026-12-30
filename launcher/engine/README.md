@@ -15,8 +15,9 @@ It comes from [jev-use](https://github.com/savka777/jev-use) by Savva Bojko (MIT
 - Mint starts it the first time a `desktop` goal comes in, as its own child process with
   `-Headless YES`: no window, menu bar item or shortcut of its own, and it uses Mint's
   Accessibility permission. It quits when Mint does.
-- Goals arrive on the distributed notification `local.jev-use.command`; "stop" sends
-  `local.jev-use.cancel`. Progress and results go to the unified log (subsystem
+- Goals arrive as small files in a folder only the user can open (`GoalBox.swift`); the
+  distributed notification `local.jev-use.goal` says "look" and carries nothing, because any
+  program can post one. "Stop" sends `local.jev-use.cancel`. Progress and results go to the unified log (subsystem
   `local.jev-use`), which `mint/tools/desktop.py` reads back.
 - It needs a TypeSafe key (`TYPESAFE_API_KEY`, from Mint's environment or `.env`). Without one,
   Mint does not offer the `desktop` tool and uses `ui_act` instead.
@@ -26,6 +27,7 @@ It comes from [jev-use](https://github.com/savka777/jev-use) by Savva Bojko (MIT
 - The TypeSafe key is read from the environment first, then Mint's `.env`.
 - Headless: no Dock icon even outside an app bundle, and it quits when the Mint process that
   started it (`MINT_PARENT_PID`) has gone.
+- Goals come from an owner-only folder, not in a notification.
 - Messages in headless mode name Mint, whose permissions it uses.
 
 Run standalone (it also has its own push-to-talk widget), build with

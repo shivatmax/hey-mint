@@ -237,6 +237,13 @@
     }, reduce ? 0 : 450);
   }
 
+  // ---------- the Copy buttons of the install commands ----------
+  $$('[data-copy-from]').forEach(b => b.addEventListener('click', async () => {
+    const code = document.getElementById(b.dataset.copyFrom);
+    try { await navigator.clipboard.writeText(code.textContent); b.textContent = 'Copied'; }
+    catch { getSelection().selectAllChildren(code); b.textContent = 'Selected'; }
+  }));
+
   // ---------- "▶ try" examples ----------
   function perform(spec) {
     const [kind, a, b, c] = spec.split(':');

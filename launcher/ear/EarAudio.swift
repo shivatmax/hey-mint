@@ -62,7 +62,7 @@ final class EarAudio {
 
     func start() {
         guard !running else { return }
-        if let path = ProcessInfo.processInfo.environment["MINT_EAR_TEST_AUDIO"] {
+        if let path = testSetting("MINT_EAR_TEST_AUDIO", packaged: Packaged.isPackaged) {
             startTest(path)           // tests: a 16 kHz int16 file instead of the microphone
             return
         }
@@ -516,7 +516,7 @@ final class EarAudio {
 }
 
 enum Log {
-    static let path = ProcessInfo.processInfo.environment["MINT_EAR_LOG"] ?? NSHomeDirectory() + "/Library/Logs/Mint/mint.log"
+    static let path = testSetting("MINT_EAR_LOG", packaged: Packaged.isPackaged) ?? NSHomeDirectory() + "/Library/Logs/Mint/mint.log"
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"

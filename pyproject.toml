@@ -62,7 +62,7 @@ build-backend = "setuptools.build_meta"
 include = ["mint*"]
 
 [tool.setuptools.package-data]
-mint = ["resources/**/*", "widgets/ready/*.json", "widgets/with_apps/*.json", "widgets/looks/*.json"]
+mint = ["core/video-addon.lock.txt", "resources/**/*", "widgets/ready/*.json", "widgets/with_apps/*.json", "widgets/looks/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

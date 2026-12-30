@@ -1036,7 +1036,7 @@ def find_text(query: str, budget: int = 4000) -> str:
 def _request() -> str:
     try:
         from mint.app import live
-        return " ".join((live.request() or "").lower().replace("’", "'").split())
+        return " ".join(live.authority().lower().replace("’", "'").split())      # (the user's own words, in a job too)
     except Exception:
         return ""
 

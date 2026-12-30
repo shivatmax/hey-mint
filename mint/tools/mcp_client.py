@@ -115,10 +115,18 @@ class _SameHost(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_SameHost)
 
 
+_THIS_MAC = re.compile(r"http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(?=[/?#]|$)", re.I)
+
+
+def _may_reach(url: str) -> bool:
+    """https, or plain http to this Mac itself: the whole host, not one that starts like it (localhost.evil.example)."""
+    return url.lower().startswith("https://") or bool(_THIS_MAC.match(url))
+
+
 def request(method: str, url: str, headers: dict | None = None, body: bytes | None = None,
             timeout: float = TIMEOUT) -> Reply:
     """One HTTP request; any status comes back as a Reply (urllib raises for >= 400)."""
-    if not url.lower().startswith(("https://", "http://127.0.0.1", "http://localhost", "http://[::1]")):
+    if not _may_reach(url):
         raise McpError(f"refusing a non-HTTPS address: {url[:80]}")
     req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
     req.add_header("User-Agent", f"{CLIENT_NAME} (MCP client)")
@@ -439,7 +447,7 @@ class Loopback:
 
 def _open_browser(url: str) -> None:
     import subprocess
-    if not url.lower().startswith(("https://", "http://127.0.0.1", "http://localhost")) or url.startswith("-"):
+    if not _may_reach(url):
         raise McpError("refusing to open a sign-in page that isn't a web address")
     subprocess.run(["open", url], check=False, timeout=15)
 

@@ -8,7 +8,8 @@ engine of the Handy dictation app (github.com/cjpais/Handy), through its own Pyt
   benchmark numbers). Parakeet Unified English is the default (~4% word errors, 7 s of speech in ~0.07 s here).
   HELPERS - Silero voice detection and Sortformer speaker labels, for meetings.
 * Files live in ~/Library/Application Support/Mint/speech-models. A model Handy (or any hf-hub app) already
-  downloaded into ~/.cache/huggingface is used where it lies - never downloaded twice, never deleted by Mint.
+  downloaded into ~/.cache/huggingface is used where it lies - never downloaded twice, never deleted by Mint. Other
+  programs write there, so its sha256 is checked before it is first loaded (checked()).
 * download(): Hugging Face, then Handy's mirror; resumes a partial file (Range), checks size and sha256 before the
   file counts as installed, can be cancelled. Progress via status().
 * transcribe(): loads the chosen model on first use (memory-mapped: mostly page cache, not Mint's memory), keeps it
@@ -127,18 +128,77 @@ def _own(model: dict) -> Path:
 
 
 def _hf_cached(model: dict) -> Path | None:
-    """The same file in the Hugging Face cache (Handy downloads there): its pinned revision first, else any."""
+    """The same file in the Hugging Face cache (Handy downloads there): its pinned revision first, else any that has it.
+    Cheap: a file whose sha256 turned out wrong is passed over; one not checked yet is, by checked(), before it is loaded."""
     base = HF_CACHE / ("models--" + model["repo"].replace("/", "--")) / "snapshots"
-    pinned = base / model["revision"] / model["file"]
-    if pinned.is_file():
-        return pinned
     try:
-        for snapshot in sorted(base.iterdir(), reverse=True):
-            candidate = snapshot / model["file"]
-            if candidate.is_file() and candidate.stat().st_size == model["size"]:
-                return candidate
+        others = sorted((p for p in base.iterdir() if p.name != model["revision"]), reverse=True)
     except OSError:
-        pass
+        return None
+    for snapshot in (base / model["revision"], *others):
+        candidate = snapshot / model["file"]
+        try:
+            if candidate.is_file() and candidate.stat().st_size == model["size"] and _verdict(candidate, model) is not False:
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+# A shared file's sha256, worked out once: "path|sha256" -> [mark, right?], where the mark is its size, date and inode.
+_verdicts: dict[str, list] = {}
+
+
+def _mark(file: Path) -> list:
+    info = file.stat()
+    return [info.st_size, info.st_mtime_ns, info.st_ino]
+
+
+def _verdicts_file() -> Path:
+    return FOLDER / "checked.json"
+
+
+def _verdict(file: Path, model: dict) -> bool | None:
+    """What checking this file said (True / False), None when it wasn't checked, or has changed since."""
+    import json
+    key, mark = f"{file}|{model['sha256']}", _mark(file)
+    if (_verdicts.get(key) or [None])[0] != mark:        # (the helper process does the checking: it writes the file)
+        try:
+            found = json.loads(_verdicts_file().read_text())
+            _verdicts.update({k: v for k, v in found.items() if isinstance(v, list) and len(v) == 2})
+        except (OSError, ValueError, AttributeError):
+            pass
+    known = _verdicts.get(key)
+    return bool(known[1]) if known and known[0] == mark else None
+
+
+def checked(model_id: str) -> Path | None:
+    """path(), for loading it now: a file from another app's cache is read through once (a second or two) and compared with
+    the sha256 the catalog has. Only the helper process calls this, never the main thread."""
+    import json
+    model = entry(model_id)
+    while (found := path(model_id)) is not None:
+        if model is None or found == _own(model) or _verdict(found, model):
+            return found
+        mark, digest = _mark(found), hashlib.sha256()
+        with open(found, "rb") as handle:
+            for block in iter(lambda: handle.read(1 << 22), b""):
+                digest.update(block)
+        right = digest.hexdigest() == model["sha256"]
+        _verdicts[f"{found}|{model['sha256']}"] = [mark, right]
+        if not right:
+            log.warning("speech model %s: %s is not the file it should be (sha256); it is not used", model_id, found)
+        try:
+            FOLDER.mkdir(parents=True, exist_ok=True)
+            part = _verdicts_file().with_suffix(f".{os.getpid()}")
+            part.write_text(json.dumps(_verdicts))
+            os.replace(part, _verdicts_file())
+        except OSError:
+            log.debug("couldn't note the checked speech model", exc_info=True)
+        if right:
+            return found
+        if _verdict(found, model) is not False:          # it is being written to: not now
+            return None
     return None
 
 
@@ -383,7 +443,7 @@ class _Engine:
                 self.used_at = time.monotonic()
                 return self.model, self.session
             self.unload()
-            found = path(model_id)
+            found = checked(model_id)
             if found is None:
                 raise FileNotFoundError(f"{model_id} is not downloaded")
             import transcribe_cpp
@@ -647,7 +707,7 @@ def diarize(pcm) -> list[tuple[float, float, int]]:
 def _diarize_here(samples) -> list[tuple[float, float, int]]:
     """Inside the helper: Sortformer loaded for the call and freed after (it is only for meetings)."""
     helper = next(h for h in HELPERS if h["role"] == "diarize")
-    found = path(helper["id"])
+    found = checked(helper["id"])
     if found is None:
         return []
     try:

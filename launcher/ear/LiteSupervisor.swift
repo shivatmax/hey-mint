@@ -61,7 +61,7 @@ final class LiteSupervisor {
         child.executableURL = URL(fileURLWithPath: python)
         child.arguments = ["-m", Self.module(root: Bundled.root)]
         child.currentDirectoryURL = URL(fileURLWithPath: Bundled.root)
-        var environment = ProcessInfo.processInfo.environment
+        var environment = pythonEnvironment(packaged: Packaged.isPackaged)
         environment["PYTHONUNBUFFERED"] = "1"
         environment["MINT_LITE"] = "1"
         environment["MINT_APP_PATH"] = Bundle.main.bundlePath      // MintRecorder, MintScreen, the updater: as for the full Mint

@@ -78,8 +78,8 @@ SHOP = ("<html><head><title>Acme Shop</title></head><body><header><a href='/'>Ac
 
 
 def _get(monkeypatch, body):
-    import httpx
-    monkeypatch.setattr(httpx, "get", lambda url, **k: types.SimpleNamespace(
+    from mint.tools import web_reach
+    monkeypatch.setattr(web_reach, "get", lambda url, **k: types.SimpleNamespace(
         status_code=200, headers={"content-type": "text/html"}, text=body, url="https://shop.example.com/p/mug"))
 
 

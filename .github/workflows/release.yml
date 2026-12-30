@@ -15,22 +15,57 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-permissions: {contents: write}
+# Two jobs, so that what runs while the app is put together (Python libraries, their installers, Swift) is never on the machine
+# that has the certificate or may write to the repository. The second job only signs, makes the DMG and publishes.
+permissions: {}
 jobs:
   app:
     runs-on: macos-15
-    env:
-      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
-      HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
+    permissions: {contents: read}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with: {fetch-depth: 0}
+        with: {fetch-depth: 0, persist-credentials: false}
       - name: Tools (the newest Xcode on the runner, portaudio)
         run: |
           newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
           sudo xcode-select -s "$newest"
           echo "Using $newest"; xcrun swift --version; sw_vers
           brew install portaudio
+      - name: Build the app
+        env: {PHASE: app}
+        run: |
+          set +e
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          echo "::notice title=build::macOS $(sw_vers -productVersion) $(uname -m), $(xcrun swift --version 2>&1 | head -1), python3 $(python3 --version 2>&1)"
+          bash packaging/build_app.sh > build.log 2>&1
+          status=$?
+          cat build.log
+          if [[ $status -ne 0 ]]; then
+            echo "::error title=build::exit $status after $(wc -l < build.log | tr -d ' ') lines: $(tail -c 600 build.log | tr '\n\r' '  ' | sed 's/%/%25/g; s/::/: :/g')"
+            tail -25 build.log | sed 's/%/%25/g' | while IFS= read -r line || [[ -n "$line" ]]; do echo "::error title=build::$line"; done
+          fi
+          exit $status
+      - name: Pack it (an artifact alone loses links and permissions)
+        run: tar -czf app.tar.gz -C dist "Hey Mint.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: app, path: app.tar.gz, if-no-files-found: error, retention-days: 1}
+
+  publish:
+    needs: app
+    runs-on: macos-15
+    permissions: {contents: write}
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: app}
+      - name: Unpack the app
+        run: mkdir -p dist && tar -xzf app.tar.gz -C dist
+      - name: Get the disk image maker (before the certificate is here; without it the DMG is a plain one)
+        run: ROOT="$PWD"; source packaging/tools.sh; install_tools || echo "couldn't get dmgbuild" >&2
       - name: Import the signing certificate
         env:
           CERT: ${{ secrets.MACOS_CERT_P12 }}
@@ -57,22 +92,11 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         if: env.HAS_NOTARY == 'true'
         run: xcrun notarytool store-credentials heymint --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
-      - name: Build the app and DMG
+      - name: Sign the app and make the DMG
         env:
           SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
           NOTARY_PROFILE: ${{ env.HAS_NOTARY == 'true' && 'heymint' || '' }}
-        run: |
-          set +e
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
-          echo "::notice title=build::macOS $(sw_vers -productVersion) $(uname -m), $(xcrun swift --version 2>&1 | head -1), python3 $(python3 --version 2>&1)"
-          bash packaging/build_app.sh > build.log 2>&1
-          status=$?
-          cat build.log
-          if [[ $status -ne 0 ]]; then
-            echo "::error title=build::exit $status after $(wc -l < build.log | tr -d ' ') lines: $(tail -c 600 build.log | tr '\n\r' '  ' | sed 's/%/%25/g; s/::/: :/g')"
-            tail -25 build.log | sed 's/%/%25/g' | while IFS= read -r line || [[ -n "$line" ]]; do echo "::error title=build::$line"; done
-          fi
-          exit $status
+        run: bash packaging/sign_app.sh
       - name: Publish the release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
@@ -91,7 +115,7 @@ jobs:
             ```
             curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash
             ```
-            It downloads this release, checks its sha256, puts Hey Mint in Applications, approves it with macOS and opens it.
+            It downloads this release, checks its sha256 and its signature, puts Hey Mint in Applications, approves it with macOS and opens it.
 
             **Way 2 - download (no Terminal)**
             1. Download **Hey-Mint-…-arm64.dmg** below, open it and drag **Hey Mint** onto **Applications**.

@@ -1092,14 +1092,14 @@ class Call:
                 self.sharing = False
             if st.get("knock") or st.get("waiting"):
                 self._let_in(st, now)
-            self._chat_poll(now)
+            self._chat_poll(now, st.get("people"))
             for key, k in list(self.knocks.items()):
                 if k["answer"] is None and now - k["at"] > KNOCK_WAIT:
                     self._admit(key, False)
 
     # --- Meet's chat: another way to ask (and Mint answers there too) --------------------------------------------
 
-    def _chat_poll(self, now: float) -> None:
+    def _chat_poll(self, now: float, people: int | None = None) -> None:
         try:
             got = self.page.js("__mintMeet.chat()") or {}
         except CDPError:
@@ -1114,7 +1114,9 @@ class Call:
             _trace("chat: %s", text[:120])
             mint = _mint()
             if mint is not None:
-                mint.meet_chat(text[:2000])
+                # (Meet's chat doesn't say who wrote it in a way to rely on. Two are there, Mint and whoever got the link: the user.
+                # With somebody else, or when that can't be told, it is a request like any other and nobody's permission)
+                mint.meet_chat(text[:2000], others=people != 2)
 
     def chat_send(self, text: str) -> bool:
         """Mint's words into the call's chat (any thread)."""
@@ -1611,6 +1613,10 @@ def telegram_command(bridge, rest: str) -> None:
             _telegram_card(_call)
         else:
             bridge.reply(_call.describe())
+        return
+    if bridge.setting("telegram_read_only"):             # what is said in the call would be done, sending and deleting too
+        bridge.reply("Telegram is read-only, so I didn't start a call. Turn that off in Settings ▸ Accounts ▸ Telegram, or start "
+                     "one at the Mac.")
         return
     bridge.reply("📹 Starting a Google Meet - Mint joins it and shares the screen. A few seconds…")
     said = start(asked_from="telegram")
