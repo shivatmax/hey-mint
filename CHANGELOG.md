@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.20.0 (2026-12-31)
+
 - **Drag a file to the notch and open it in a Mint app.** Next to AirDrop and your File actions there is now a tile for every app that can open
   it: *Studio* and *Sketch* for a video or a picture, *Shots* for a picture, *Convert* (Mint Video) for a video, *Compress* for anything, *Unpack* for
   a zip, *Uninstall* (Mint Clean) for an app. Drag several files at once and they go in together. Only apps you have installed and switched on show;
