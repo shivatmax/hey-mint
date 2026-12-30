@@ -110,6 +110,7 @@ to run by hand (`face/Tests/handover.py`).
 
 **Networks**, if it needs some: Core ML packages in `Models/`, with a `README.md` that says where they are from and how they
 were made, and a `LICENSES.txt` (free ones only). They are compiled into the app: `Bundle.main.resourceURL` has `<name>.mlmodelc`.
+Mint Face ID brings `.net` files instead, which it works out itself (`face/Sources/Net.swift`); those are copied as they are.
 
 **Logos**, if it shows some: `.svg` files in `Pictures/`. `Bundle.main.resourceURL` has them.
 

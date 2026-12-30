@@ -82,7 +82,7 @@ final class Eyes {
     private let finder = Finder()
     private let who: Who
 
-    init(_ models: URL, app: URL? = nil, right: @escaping () -> Bool = { true }) throws { who = try Who(models, app: app, right: right) }
+    init(_ models: URL, app: URL? = nil, right: () -> Bool = { true }) throws { who = try Who(models, app: app, right: right) }
     var isSame: Bool { who.isSame() }
 
     static var models: URL { Bundle.main.resourceURL ?? Bundle.main.bundleURL }

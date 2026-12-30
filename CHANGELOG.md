@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Mint Face ID 1.1.0: only Mint Face ID itself can open its safe.** Faces you already taught it move over by themselves.
+- **Mint Face ID 1.1.1: safer, and ready from the first look on.** It now works out its face networks by itself, from memory, and only the
+  exact ones it was made with. macOS no longer has to prepare them first. Please update.
 - **Mint Shots 1.0.1:** if private things couldn't be looked for while quitting, the picture says so in its name and isn't copied.
 
 ## 1.16.0 (2026-12-30)

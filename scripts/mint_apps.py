@@ -78,8 +78,8 @@ def problems(ident: str) -> list[str]:
               if "SPDX-License-Identifier: GPL-3.0-or-later" not in path.read_text(encoding="utf-8")[:400]]
     extra = [p for p in place.rglob("*") if p.is_file() and p.suffix in (".dylib", ".a", ".framework", ".o", ".zip", ".so")]
     found += [f"{path.relative_to(ROOT)}: only sources, no built files" for path in extra]
-    models = [p.name for p in place.glob("Models/*") if p.suffix != ".mlpackage" and p.name not in ("README.md", "LICENSES.txt", "convert.py")]
-    found += [f"Models/{name}: only .mlpackage, README.md, LICENSES.txt and convert.py" for name in models]
+    models = [p.name for p in place.glob("Models/*") if p.suffix not in (".mlpackage", ".net") and p.name not in ("README.md", "LICENSES.txt", "convert.py", "plain.py")]
+    found += [f"Models/{name}: only .mlpackage, .net, README.md, LICENSES.txt, convert.py and plain.py" for name in models]
     found += [f"Pictures/{p.name}: only .svg, 20 KB at most" for p in place.glob("Pictures/*") if p.suffix != ".svg" or p.stat().st_size > 20_000]
     if (place / "Models").is_dir() and not (place / "Models" / "README.md").is_file():
         found.append("Models/README.md is missing: where they are from, their licences and how they were made")
@@ -97,18 +97,23 @@ for path in CommandLine.arguments.dropFirst(2) {
 
 
 def models(ident: str, into: Path) -> None:
-    """Its Models/*.mlpackage as the .mlmodelc macOS runs (the Command Line Tools have no coremlcompiler)."""
-    packages = sorted((APPS / ident / "Models").glob("*.mlpackage"))
-    if not packages:
-        return
+    """Its Models/*.net as they are; its Models/*.mlpackage as the .mlmodelc macOS runs (the Command Line Tools have no coremlcompiler)."""
+    packages, plain = (sorted((APPS / ident / "Models").glob(f"*.{kind}")) for kind in ("mlpackage", "net"))
+    for network in plain:
+        shutil.copy(network, into / network.name)
+    if packages:
+        compiled(packages, into)
+    for name, to in (("README.md", "MODELS.md"), ("LICENSES.txt", "LICENSES.txt")) if packages or plain else ():
+        if (APPS / ident / "Models" / name).is_file():
+            shutil.copy(APPS / ident / "Models" / name, into / to)
+
+
+def compiled(packages: list[Path], into: Path) -> None:
     with tempfile.TemporaryDirectory() as place:
         code = Path(place) / "main.swift"
         code.write_text(COMPILE_MODELS, encoding="utf-8")
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(code), "-o", str(Path(place) / "compile")], check=True)
         subprocess.run([str(Path(place) / "compile"), str(into), *map(str, packages)], check=True)
-    for name, to in (("README.md", "MODELS.md"), ("LICENSES.txt", "LICENSES.txt")):
-        if (APPS / ident / "Models" / name).is_file():
-            shutil.copy(APPS / ident / "Models" / name, into / to)
 
 
 def pictures(ident: str, into: Path) -> None:

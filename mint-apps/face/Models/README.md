@@ -2,21 +2,25 @@
 
 | File | What it says | From | Licence |
 |---|---|---|---|
-| `who.mlpackage` | A face as 512 numbers: the same person points the same way | [GhostFaceNets](https://github.com/HamadYA/GhostFaceNets) by Mohamad Alansari and others, release v1.2, `GhostFaceNet_W1.3_S1_ArcFace.h5` | MIT |
-| `real27.mlpackage` | Real face or picture, from 2.7 times the face | [Silent-Face-Anti-Spoofing](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing) by MiniVision, `2.7_80x80_MiniFASNetV2.pth` | Apache 2.0 |
-| `real40.mlpackage` | The same, from 4 times the face | the same, `4_0_0_80x80_MiniFASNetV1SE.pth` | Apache 2.0 |
+| `who.net` | A face as 512 numbers: the same person points the same way | [GhostFaceNets](https://github.com/HamadYA/GhostFaceNets) by Mohamad Alansari and others, release v1.2, `GhostFaceNet_W1.3_S1_ArcFace.h5` | MIT |
+| `real27.net` | Real face or picture, from 2.7 times the face | [Silent-Face-Anti-Spoofing](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing) by MiniVision, `2.7_80x80_MiniFASNetV2.pth` | Apache 2.0 |
+| `real40.net` | The same, from 4 times the face | the same, `4_0_0_80x80_MiniFASNetV1SE.pth` | Apache 2.0 |
 
-`convert.py` made them from those files (it holds their sha256 sums and refuses others). What was changed: the format (Core ML instead
-of Keras and PyTorch) and the size of the numbers (8 bits). Together 5.3 MB. The first one was trained by its authors on MS1MV3, a
+`convert.py` made Core ML packages from those files (it holds their sha256 sums and refuses others), and `plain.py` wrote these as the `.net`
+files here, which `Sources/Net.swift` reads and works out itself. What was changed: the format (instead of Keras and PyTorch) and the size of
+the numbers (8 bits). Together 5.2 MB. `Sources/Who.swift` has the sha256 sum of each `.net` file and takes no other: whoever makes them
+anew puts the new sums there. The first one was trained by its authors on MS1MV3, a
 collection of pictures of public people that was made for research. No picture of it is in here.
 
 ## Measured
 
 On an M5 MacBook, with the program's own code. The pictures and videos were used to measure only; none is in this repository.
 
-**Speed.** Finding a face 13 to 15 ms, whose it is 2.5 to 4 ms, whether it is real 1.3 ms, on the Neural Engine. macOS prepares a network for
-it the first time, which took between one second and, on a very busy Mac, more than ten. Until then the processor does it: ready within
-0.3 s the first time and a few hundredths after that, and 12 ms for each picture instead of 4.
+**Speed.** Finding a face 13 to 15 ms; whose it is and whether it is real together 8 ms, on the processor. The networks are ready about 10 ms
+after the start, the first time too. The camera gives a picture every 33 ms.
+
+The tables below were measured with the same weights as Core ML packages. On 40 made pictures for each network no number of an answer
+differed by more than 0.01 from theirs, and `Tests/checks.swift` holds the reference numbers.
 
 **Whose face** (6,171 pictures of Labeled Faces in the Wild). 96 people were taught with 8 pictures each; every other picture was a try.
 

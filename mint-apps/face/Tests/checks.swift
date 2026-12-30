@@ -620,7 +620,7 @@ func aboveTests() {
 }
 
 func marksTests() {
-    let files = FileManager.default, top = files.temporaryDirectory.appendingPathComponent("mint-face-marks-\(getpid())"), app = top.appendingPathComponent("face/A.app"), net = app.appendingPathComponent("r/who.mlmodelc")
+    let files = FileManager.default, top = files.temporaryDirectory.appendingPathComponent("mint-face-marks-\(getpid())"), app = top.appendingPathComponent("face/A.app"), net = app.appendingPathComponent("r/who.net")
     defer { try? files.removeItem(at: top) }
     try? files.createDirectory(at: net, withIntermediateDirectories: true)
     try? Data("ours".utf8).write(to: net.appendingPathComponent("w"))
@@ -660,17 +660,48 @@ func modelTests() {
         let picture = context.makeImage()!
         let first = who.print(of: made, in: picture) ?? [], two = who.two(made, in: picture)
         check(first.count == 512 && abs(first.map { $0 * $0 }.reduce(0, +) - 1) < 0.01, "512 numbers of length 1")
-        Thread.sleep(forTimeInterval: 3)                // (the Neural Engine has taken over by now, on a Mac that has one)
-        check(alike(first, who.print(of: made, in: picture) ?? []) > 0.99, "the same picture gives the same numbers, wherever they are worked out")
+        let lock = NSLock()
+        nonisolated(unsafe) var same = 0
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in if who.print(of: made, in: picture) == first && who.two(made, in: picture) == two { lock.withLock { same += 1 } } }
+        check(same == 8, "the same picture gives the same numbers, also when several are looked at at once: \(same) of 8")
         check(two.count == 2 && two.allSatisfy { $0 >= 0 && $0 <= 1 }, "two chances")
         let known: [Float] = [0.0533, -0.0309, -0.0132, 0.0158, -0.0071, 0.0271, -0.0141, -0.0265, 0.0057, 0.0576, -0.0385, 0.0315]
         check(zip(first, known).allSatisfy { abs($0 - $1) < 0.02 }, "the numbers it was measured with: \(first.prefix(12))")
         check(two.count == 2 && abs(two[0] - 0.68) < 0.1 && abs(two[1] - 0.9) < 0.1, "and these: \(two)")
-        let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath), one = here.appendingPathComponent("who.mlmodelc"), away = here.appendingPathComponent("away")
+        let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath), one = here.appendingPathComponent("who.net"), away = here.appendingPathComponent("away")
         do {
             _ = try Who(here, right: { usleep(2000); rename(one.path, away.path); rename(away.path, one.path); return true })
             check(false, "networks that were swapped for others until they were checked are used")
         } catch {}
+        // each network has to be the very file this program was made with, and what was read counts from then on
+        let ours = try Data(contentsOf: one), end = ours.firstIndex(of: 0x0A)!
+        func isUsed(_ other: Data) -> Bool {
+            try? other.write(to: one)
+            defer { try? ours.write(to: one) }
+            check(who.print(of: made, in: picture) == first, "a file that changes later changes no answer")
+            return (try? Who(here)) != nil
+        }
+        var bent = ours
+        bent[end + 1000] ^= 1
+        check(!isUsed(bent), "one number is another one")
+        check(!isUsed(ours + [0]), "something was added")
+        check(!isUsed(ours.dropLast(4)), "the end is missing")
+        check(!isUsed(Data()), "an empty file")
+        check(isUsed(ours), "ours")
+        for (name, other) in [("real27", "real40"), ("real40", "real27"), ("who", "real27")] {
+            check((try? Net(here.appendingPathComponent("\(other).net"), sum: Who.sums[name]!)) == nil, "\(other) instead of \(name)")
+        }
+        let small = Who.patch(64) { _ in }!
+        check(try Net(one, sum: Who.sums["who"]!).says(small) == nil, "a picture of another size")
+        // the smallest network there is, 2 x 2 and one step: a kernel of ones that reaches over the edge sees nothing there
+        var tiny = Data(#"{"side":2,"order":"RGB","scale":1,"shift":0,"steps":[{"do":"conv","from":[0],"shape":[1,1,1],"kernel":3,"stride":2,"pad":[0,1,0,1],"bits":32,"at":0}]}"#.utf8) + [0x0A]
+        for number in [Float](repeating: 1, count: 27) + [0.5] { withUnsafeBytes(of: number) { tiny.append(contentsOf: $0) } }
+        let place = here.appendingPathComponent("tiny.net")
+        try tiny.write(to: place)
+        defer { try? FileManager.default.removeItem(at: place) }
+        let grey = Who.patch(2) { $0.setFillColor(CGColor(srgbRed: 10 / 255, green: 20 / 255, blue: 30 / 255, alpha: 1)); $0.fill(CGRect(x: 0, y: 0, width: 2, height: 2)) }!
+        let sum = try Net(place, sum: SHA256.hash(data: tiny).map { String(format: "%02x", $0) }.joined()).says(grey) ?? []
+        check(sum == [4 * 60 + 0.5], "four places of three colors: \(sum)")
         var none = made
         none.parts = [:]
         check(who.print(of: none, in: picture) == nil, "no eyes, no numbers")
