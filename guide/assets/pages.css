@@ -13,6 +13,7 @@
 .pg .btn.dark{background:var(--panel);color:var(--on-black)}
 .pg-need{margin-top:16px;font-size:var(--step-small);color:var(--on-black-2)}
 .pg-row{padding-top:var(--gap)}
+.pg-row+.start{margin-top:var(--gap)}
 .pg-two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:36px clamp(28px,5vw,80px);align-items:center}
 .pg-two h2+.body{margin-top:24px}.pg-two .body+.body{margin-top:14px}
 .pg-say{margin-top:24px;display:grid;gap:8px}
@@ -34,13 +35,25 @@
 .pg-end{display:grid;gap:10px;justify-items:start}
 .pg .cmp-head h2,.pg .faq h2{overflow-wrap:break-word}
 .pg .ad-grid{margin-top:0}
+/* a Mint app's drawing from its card, as large as its place allows without crushing what is in it */
+.pg-pic{border-radius:0 0 var(--r) var(--r);overflow:hidden;container-type:inline-size}
+.pg-pic .ad-pic{height:210px;margin:0}
+@container (min-width:400px){.pg-pic .ad-pic{zoom:1.25}}
+@container (min-width:520px){.pg-pic .ad-pic{zoom:1.55}}
+@container (min-width:640px){.pg-pic .ad-pic{zoom:1.9}}
+.pg-steps code{font-family:var(--sans);font-weight:600;overflow-wrap:anywhere}
+.pg-to{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.pg-to li{position:relative;background:var(--tile);border-radius:0 0 var(--r) var(--r);padding:28px 28px 36px}
+.pg-to b{display:block;font-size:var(--step-lead);letter-spacing:-.03em;line-height:1.15;margin-bottom:10px}
+.pg-to b a{text-decoration:none}.pg-to b a::after{content:"";position:absolute;inset:0;border-radius:inherit}
 /* as on the landing page, but without "Make your own" at the end: no row has a hole */
+@media (min-width:861px) and (max-width:1440px){.pg-two h2{font-size:min(calc(8vw - 43px),var(--step-head))}.pg .cmp-head h2{font-size:min(calc(6vw - 11px),var(--step-head))}}
 @media (min-width:861px){
   .pg .ad-grid.ad-grid.ad-grid .ad{grid-column:span 2}      /* thrice: must outrank the landing page's own rule for the last row */
   .pg .ad-grid :is(.ad:nth-child(3n+1):nth-last-child(2),.ad:nth-child(3n+1):nth-last-child(2)~.ad,.ad:nth-child(3n+1):nth-last-child(4),.ad:nth-child(3n+1):nth-last-child(4)~.ad){grid-column:span 3}
 }
 @media (max-width:860px){
-  .pg-two,.pg-pick,.pg-three ul,.pg-steps ol{grid-template-columns:minmax(0,1fr)}
+  .pg-two,.pg-pick,.pg-three ul,.pg-steps ol,.pg-to{grid-template-columns:minmax(0,1fr)}
   /* the comparison: one block per row, each answer under its name */
   .pg .cmp thead{position:absolute;width:2px;height:2px;overflow:hidden;clip-path:inset(50%)}
   .pg .cmp :is(table,tbody,tr){display:block}

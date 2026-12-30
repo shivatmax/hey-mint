@@ -5,12 +5,16 @@
 import html
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 GUIDE = Path(__file__).resolve().parent.parent / "guide"
-NAMES = sorted(p.stem for p in (GUIDE / "src/pages").glob("*.html"))
+SOURCES = GUIDE / "src/pages"
+NAMES = sorted(p.relative_to(SOURCES).with_suffix("").as_posix() for p in SOURCES.rglob("*.html"))
+APPS = [n for n in NAMES if n.startswith("mint-apps/")]
+TOP = [n for n in NAMES if "/" not in n]
 SITE = "https://hey-mint.pages.dev/"
 
 
@@ -22,12 +26,37 @@ def built(name: str) -> str:
     return (GUIDE / f"{name}.html").read_text()
 
 
-def test_every_page_is_listed_in_the_sitemap_and_linked_from_the_front_page():
-    assert len(NAMES) >= 5
+def test_every_page_is_listed_in_the_sitemap_and_linked_from_a_page_above_it():
+    assert len(TOP) >= 7 and len(APPS) >= 18 and len(NAMES) >= 31
     sitemap, front = (GUIDE / "sitemap.xml").read_text(), (GUIDE / "index.html").read_text()
     for name in NAMES:
         assert f"<loc>{SITE}{name}</loc>" in sitemap
-        assert f'href="{name}"' in front
+        above = built(name.rpartition("/")[0]) if "/" in name else front
+        assert f'href="{name}"' in above, name
+
+
+def test_every_add_on_has_a_page_and_its_card_leads_there():
+    front = (GUIDE / "index.html").read_text()
+    cards = re.findall(r'<article class="ad"[^>]*>.*?<h3><a href="(mint-apps/[\w-]+)">(.*?)</a></h3>', front, re.S)
+    assert len(cards) == len(re.findall(r'<article class="ad"', front)) and {c for c, _ in cards} <= set(APPS)
+    for address, name in cards:
+        crumb = json.loads(re.match(r"<!--(\{.*?\})-->", (SOURCES / f"{address}.html").read_text(), re.S).group(1))["crumb"]
+        assert crumb == name
+
+
+def test_every_page_has_a_share_picture_of_its_own():
+    """Made by guide/make_share.py from the headline that is on the page now."""
+    from PIL import Image
+    sys.path.insert(0, str(GUIDE))
+    try:
+        import make_share
+    finally:
+        sys.path.remove(str(GUIDE))
+    for name in NAMES:
+        file = make_share.path(name)
+        assert file.exists() and Image.open(file).size == (1200, 630), name
+        assert make_share.current(name), f"{name}: run guide/make_share.py, then make guide"
+        assert f'property="og:image" content="{SITE}assets/share/{file.name}"' in built(name)
 
 
 def test_titles_and_descriptions_are_their_own():
@@ -57,8 +86,11 @@ def test_the_head_is_what_a_search_engine_needs(name):
     assert f'<link rel="canonical" href="{SITE}{name}">' in page
     assert len(html.unescape(re.search(r"<title>(.*?)</title>", page).group(1))) <= 65
     assert 80 <= len(html.unescape(re.search(r'name="description" content="(.*?)"', page).group(1))) <= 180
+    crumbs = 3 if "/" in name else 2
     blocks = {b["@type"]: b for b in map(json.loads, re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S))}
     assert blocks["BreadcrumbList"]["itemListElement"][-1]["item"] == SITE + name
+    assert len(blocks["BreadcrumbList"]["itemListElement"]) == crumbs
+    assert ("SoftwareApplication" in blocks) == name.startswith("mint-apps/")
     asked = [text(q) for q in re.findall(r"<summary>(.*?)</summary>", page, re.S)]
     assert asked and [q["name"].strip() for q in blocks["FAQPage"]["mainEntity"]] == asked
 
@@ -69,19 +101,19 @@ def test_links_and_files_exist(name):
     ids = re.findall(r'\bid="([^"]+)"', page)
     assert len(ids) == len(set(ids))
     for url in re.findall(r'\b(?:src|href|poster)="([^"]+)"', page):
-        if re.match(r"[a-z]+:", url) or url == "./":
+        if re.match(r"[a-z]+:", url):
             continue
         path, _, anchor = url.split("?")[0].partition("#")
         if not path:
             assert anchor in ids, url
             continue
-        file = GUIDE / ("index.html" if path == "./" else path)
-        file = file if file.is_file() else GUIDE / (path + ".html")
+        file = (GUIDE / name).parent.joinpath(path).resolve()
+        file = file / "index.html" if file == GUIDE else file if file.is_file() else file.with_name(file.name + ".html")
         assert file.is_file(), url
         assert not anchor or f'id="{anchor}"' in file.read_text(), url
 
 
-@pytest.mark.parametrize("name", [n for n in NAMES if n not in ("mint-apps", "local-voice-assistant")])
+@pytest.mark.parametrize("name", [n for n in NAMES if n not in ("mint-apps", "local-voice-assistant", "compare")])
 def test_comparisons_say_when_and_where_they_were_checked(name):
     page = built(name)
     note = re.search(r'<p class="src">(.*?)</p>', page, re.S).group(1)
@@ -112,10 +144,11 @@ def test_first_row_keeps_its_name_on_phones():
 @pytest.mark.parametrize("name", ["index", *NAMES])
 def test_the_install_buttons_have_somewhere_to_go_without_the_script(name):
     """assets/install.js copies the line; without it a button goes to #get, where the line is. Both have the same line."""
-    page = built(name)
+    page = built(name) if name != "index" else (GUIDE / "index.html").read_text()
+    up = "../" * name.count("/")
     buttons = re.findall(r"<a [^>]*data-install[^>]*>", page)
     assert len(buttons) == 2 and all('href="#get"' in b for b in buttons)
-    assert 'src="assets/install.js"' in page
+    assert f'src="{up}assets/install.js"' in page
     script = (GUIDE / "assets/install.js").read_text()
     line = re.search(r"LINE = '(.*?)'", script).group(1)
     here = page[page.index('id="get"'):]

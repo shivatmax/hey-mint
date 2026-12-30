@@ -435,7 +435,7 @@ clears it, and every time the card opens nothing is selected.
 | "clear the clipboard" | `clear` |
 
 The history is kept on this Mac only, for 7 days and 500 clips unless you choose otherwise. Anything a password manager marks as
-hidden is never kept. Text that looks like a password, key or card number shows masked for 15 minutes and is never written to
+hidden is never kept. Text that looks like a key, a token or a card number shows masked for 15 minutes and is never written to
 disk. Mint never pastes into a password field.
 
 **In the window:** just type to search, or press the button beside the search box to see only links, pictures, screenshots, files

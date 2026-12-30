@@ -19,6 +19,9 @@ Shortcuts inside pages:
   {{download}} {{repo}} {{agent_speed}}
   {{yes}}                      a tick and "Yes", in a comparison table
   {{addons}}                   the add-on cards of the landing page
+  {{pic peek}}                 the drawing on that Mint app's card, large
+  {{pals peek quit windows}}   the cards of those Mint apps
+  {{steps Mint Peek | ...}}    how to get that app, in three steps; the text is the third one
 The pages people reach from a search (guide/src/pages/*.html -> guide/<name>.html) say their headline, lead and hero
 colour in the JSON comment too; SEARCH_PAGES below is their order.
 Docs sections are <section id=... data-group="Group">. Each group is one page (DOC_PAGES below says its
@@ -94,8 +97,15 @@ DOC_TITLES = {
     "troubleshooting": "Hey Mint not working? Fixes for common problems",
     "architecture": "How Hey Mint works: the architecture of a Mac voice agent",
 }
-# The pages for what people search for: guide/src/pages/<name>.html -> /<name>.
-SEARCH_PAGES = ("skydive-alternative", "local-voice-assistant", "wispr-flow-alternative", "granola-alternative", "notch-app", "mint-apps")
+# The pages for what people search for: guide/src/pages/<name>.html -> /<name>. The first ones are in every footer.
+SEARCH_PAGES = ("skydive-alternative", "local-voice-assistant", "wispr-flow-alternative", "granola-alternative", "notch-app", "mint-apps",
+                "compare")
+# One page per Mint app (/mint-apps/<name>), linked from its card on the front page and on /mint-apps, ...
+APP_PAGES = ("face-id", "peek", "quit", "windows", "switches", "widgets", "compress", "video", "studio", "drops", "shots", "touch",
+             "clean", "sketch", "sound", "keyboard", "clipboard", "files")
+# ... and one per app people ask about most (/compare/<name>), linked from /compare.
+COMPARE_PAGES = ("superwhisper", "macwhisper", "otter", "raycast", "siri", "notchnook")
+FOUND_PAGES = SEARCH_PAGES + tuple(f"mint-apps/{n}" for n in APP_PAGES) + tuple(f"compare/{n}" for n in COMPARE_PAGES)
 START = "pick a free Gemini key or “Run on this Mac”"      # (a page may have its own "need" and "start")
 # Who makes it: the same addresses in the footer (rel="me") and in the data search engines read.
 MAKER = {"@type": "Person", "name": "Shiv Awasthi", "url": "https://github.com/shivatmax",
@@ -227,7 +237,39 @@ def addons() -> str:
     return '<div class="ad-grid">' + "\n".join(cards) + "</div>"
 
 
+def card_of(name: str) -> str:
+    """The front page's card of one Mint app."""
+    page = (HERE / "src" / "index.html").read_text()
+    found = [c for c in re.findall(r'<article class="ad\b.*?</article>', page, re.S) if f'href="mint-apps/{name}"' in c]
+    if len(found) != 1:
+        raise SystemExit(f"the front page has no card that links to mint-apps/{name}")
+    return found[0]
+
+
+def pic(m) -> str:
+    """{{pic NAME}}: that card's drawing, large."""
+    drawing = re.search(r'<div class="ad-pic.*?(?=\s*<h3)', card_of(m.group(1)), re.S).group(0)
+    return f'<div class="pg-pic">{drawing}</div>'
+
+
+def pals(m) -> str:
+    """{{pals NAME NAME NAME}}: the cards of apps that go well with this one."""
+    return '<div class="ad-grid">' + "\n".join(card_of(n) for n in m.group(1).split()) + "</div>"
+
+
+def steps(m) -> str:
+    """{{steps Mint Peek | the third step}}: how to get one Mint app, the same three steps on every app's page."""
+    name, use = m.group(1).strip(), m.group(2).strip()
+    return ('<section class="pg-row" id="how"><div class="wrap pg-steps"><h2>Three steps, no account.</h2><ol>'
+            '<li><b>Get Hey Mint</b>Paste one line into Terminal, or run <code>brew install --cask shivatmax/tap/hey-mint</code>.</li>'
+            f'<li><b>Add {name}</b>Settings ▸ Mint apps ▸ Get more ▸ Install. Or say “install {name}”.</li>'
+            f'<li><b>Use it</b>{use}</li></ol></div></section>')
+
+
 def expand(text):
+    text = re.sub(r"\{\{steps ([^|}]+)\|(.*?)\}\}", steps, text, flags=re.S)
+    text = re.sub(r"\{\{pic ([\w-]+)\}\}", pic, text)
+    text = re.sub(r"\{\{pals ([\w -]+)\}\}", pals, text)
     if "{{addons}}" in text:
         text = text.replace("{{addons}}", addons())
     text = text.replace("{{yes}}", YES)
@@ -338,7 +380,7 @@ PAGE_HEAD = (LANDING_HEAD[:LANDING_HEAD.index("<script>")]
 <body class="pg">
 <a class="skip" href="#main">Skip to the page</a>
 <header class="bezel"><div class="bezel-in"><a class="brand" href="./">Hey Mint</a>
-<nav aria-label="Site"><a href="mint-apps">Mint apps</a><a href="./#compare">Compare</a><a href="docs">Docs</a></nav>
+<nav aria-label="Site"><a href="mint-apps">Mint apps</a><a href="compare">Compare</a><a href="docs">Docs</a></nav>
 <span class="gap"></span>
 <a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
 <main id="main">
@@ -429,6 +471,18 @@ def relink(text: str, depth: int, here: str | None, where: dict, hashes: bool = 
     if depth or hashes:
         text = re.sub(r'href="(#)([\w-]+)"', lambda m: m.group(0) if where.get(m.group(2)) == here else anchor(m), text)
     return text
+
+
+def deeper(page: str) -> str:
+    """A whole page written for guide/, made to work one folder down (guide/mint-apps/, guide/compare/)."""
+    def up(m):
+        attr, url = m.group(1), m.group(2)
+        if re.match(r"[a-zA-Z][\w+.-]*:|#|/", url):
+            return m.group(0)
+        return f'{attr}="../{url[2:] if url.startswith("./") else url}"'
+    scripts = re.split(r"(<script\b[^>]*>.*?</script>)", page, flags=re.S)
+    return "".join(part if i % 2 and " src=" not in part[:part.index(">")] else re.sub(r'\b(href|src|srcset|poster)="([^"]*)"', up, part)
+                   for i, part in enumerate(scripts))
 
 
 def side(pages, here: str | None, root: str, sections=()) -> str:
@@ -550,8 +604,8 @@ def main():
     def letter(i, ch):
         return f'<span style="--i:{i}" class="k{i}"><b>{ch}</b></span>'
     letters = "".join(letter(i, ch) for i, ch in enumerate("HeyMint"))
-    found = {slug: source(HERE / "src" / "pages" / f"{slug}.html") for slug in SEARCH_PAGES}
-    more = "".join(f'<li><a href="{slug}">{html.escape(meta["crumb"])}</a></li>' for slug, (meta, _body) in found.items())
+    found = {slug: source(HERE / "src" / "pages" / f"{slug}.html") for slug in FOUND_PAGES}
+    more = "".join(f'<li><a href="{slug}">{html.escape(found[slug][0]["crumb"])}</a></li>' for slug in SEARCH_PAGES)
     meta, raw = source(HERE / "src" / "index.html")
     body = expand(raw)
     desc = meta["description"]
@@ -575,13 +629,31 @@ def main():
     # ---- the pages people reach from a search ----
     for slug, (meta, raw) in found.items():
         body, url = name_cells(expand(raw)), SITE + slug
+        parent = slug.rpartition("/")[0]
+        trail = [(NAME, SITE)] + ([(found[parent][0]["crumb"], SITE + parent)] if parent else []) + [(meta["crumb"], url)]
+        about = crumbs(*trail) + faq_ld(body)
+        if parent == "mint-apps":
+            about += "\n" + ld({"@context": "https://schema.org", "@type": "SoftwareApplication", "name": meta["crumb"],
+                                "operatingSystem": "macOS 14.2 or later", "applicationCategory": "UtilitiesApplication",
+                                "description": meta["description"], "url": url, "downloadUrl": DOWNLOAD, "author": MAKER,
+                                "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isPartOf": {"@type": "SoftwareApplication",
+                                "name": NAME, "url": SITE, "operatingSystem": "macOS", "applicationCategory": "UtilitiesApplication",
+                                "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
+                                "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}})
         page = PAGE_HEAD.format(
             full_title=html.escape(meta["full_title"]), desc=html.escape(meta["description"]), url=url, site=SITE,
-            jsonld=crumbs((NAME, SITE), (meta["crumb"], url)) + faq_ld(body), og_alt=html.escape(OG_ALT), repo=REPO,
+            jsonld=about, og_alt=html.escape(OG_ALT), repo=REPO,
             download=DOWNLOAD, field=meta["field"], h1=html.escape(meta["h1"]), lead=html.escape(meta["lead"]), orb=ORB,
             need=meta.get("need", NEED))
         page += relink(body, 0, None, where)
         page += PAGE_TAIL.format(start=meta.get("start", START), repo=REPO, download=DOWNLOAD, letters=letters, more=more)
+        share = HERE / "assets" / "share" / f"{slug.replace('/', '-')}.png"       # its own share picture (make_share.py)
+        if share.exists():
+            page = page.replace(f"{SITE}assets/og.png", f"{SITE}assets/share/{share.name}")
+            page = page.replace(html.escape(OG_ALT), html.escape(f"“{meta['h1']}”, written in a black notch, with Hey Mint's round face below it."))
+        if parent:
+            page = deeper(page)
+        (HERE / parent).mkdir(exist_ok=True)
         (HERE / f"{slug}.html").write_text(page)
         written.append(f"{slug}.html")
 
@@ -642,7 +714,7 @@ def main():
 
     # ---- the page for a wrong address, shown at any depth: its links start at the top of the site ----
     links = "".join(f'<li><a href="/{to}">{html.escape(name)}</a></li>' for to, name in
-                    [("", "The front page"), ("docs/start", "Install Hey Mint"), ("docs", "All the docs"), ("mint-apps", "Mint apps")])
+                    [("", "The front page"), ("docs/start", "Install Hey Mint"), ("docs", "All the docs"), ("mint-apps", "Mint apps"), ("compare", "Hey Mint next to other apps")])
     write("404.html", full_title="Page not found · Hey Mint", desc="This address isn't on the Hey Mint site.", url=None, jsonld="",
           hello="I looked everywhere. No such page.", page="404", doc="", depth=0, root="/",
           body=f'<main class="lost"><h1>This page isn’t here.</h1><p>The address may be old or have a typo. Try one of these:</p>'
@@ -658,7 +730,7 @@ def main():
             (HERE / "install.sh").write_text(candidate.read_text())
             break
     today = __import__("datetime").date.today().isoformat()
-    addresses = [SITE] + [SITE + slug for slug in SEARCH_PAGES] + [SITE + "docs"] + [f'{SITE}docs/{p["slug"]}' for p in pages]
+    addresses = [SITE] + [SITE + slug for slug in FOUND_PAGES] + [SITE + "docs"] + [f'{SITE}docs/{p["slug"]}' for p in pages]
     urls = "".join(f"<url><loc>{u}</loc><lastmod>{today}</lastmod></url>" for u in addresses)
     (HERE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                       + urls + "</urlset>\n")

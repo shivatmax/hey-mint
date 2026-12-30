@@ -157,8 +157,13 @@ that need no key and no account.
 curl -fsSL https://raw.githubusercontent.com/shivatmax/hey-mint/main/packaging/install.sh | bash
 ```
 
-This is the quickest way: it opens without the trip to System Settings that a download needs. Or
-[download the app](https://github.com/shivatmax/hey-mint/releases/latest), drag it onto Applications and approve it once.
+This is the quickest way: it opens without the trip to System Settings that a download needs. With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask shivatmax/tap/hey-mint
+```
+
+Or [download the app](https://github.com/shivatmax/hey-mint/releases/latest), drag it onto Applications and approve it once.
 A welcome window does the rest in about two minutes, and asks for the permissions Hey Mint needs.
 
 **Then say:** “Hey Mint, what's on today?” Or press <kbd>⌘J</kbd> and type.

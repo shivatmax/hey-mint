@@ -196,10 +196,18 @@ make guide                                  # rebuilds guide/*.html, the sitemap
 python3 guide/serve.py                      # preview at http://localhost:8765
 ```
 
-The pages for people who arrive from a search (`/skydive-alternative`, `/local-voice-assistant`, `/wispr-flow-alternative`, `/granola-alternative`,
-`/notch-app`, `/mint-apps`) are in `guide/src/pages/`, in the order of `SEARCH_PAGES` in `guide/build.py`. A new file needs its
-name there; the build adds it to the sitemap and the footer. What they say about other apps comes from those apps' own
-pages, with the date it was checked: look again when you edit one.
+The pages for people who arrive from a search are in `guide/src/pages/`. Their names are in three lists in `guide/build.py`: `SEARCH_PAGES`
+(in every footer), `APP_PAGES` (one per Mint app, `/mint-apps/<name>`, linked from its card on the front page) and `COMPARE_PAGES`
+(`/compare/<name>`, linked from `/compare`). A new file needs its name there; the build adds it to the sitemap. Write its links as if it
+were at the top of the site, `mint-apps/peek`: the build makes them work one folder down. `{{pic peek}}`, `{{pals peek quit windows}}` and
+`{{steps Mint Peek | ...}}` put in the app's drawing, the cards of related apps and how to get it. What they say about other apps comes from
+those apps' own pages, with the date it was checked: look again when you edit one.
+
+What people see when they share one of these pages is `guide/assets/share/<name>.png`. After a new page or a new headline, run
+`python guide/make_share.py` (it needs Google Chrome, and makes only what changed), then `make guide`.
+
+`brew install --cask shivatmax/tap/hey-mint` comes from [homebrew-tap](https://github.com/shivatmax/homebrew-tap). A workflow there looks for
+a new release twice a day and updates the cask, so a release needs nothing extra.
 
 The videos are recorded from the real app: `guide/make_scenes.py` plays each scene on a blank
 desktop and records the whole screen at full resolution (the agent scene is a real agent run), and
