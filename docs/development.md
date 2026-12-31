@@ -184,6 +184,13 @@ push to `main`, plus a quick Linux job that checks licence headers and local-onl
 GitHub is often short of Macs: a job that waits about 15 minutes for one is cancelled ("not acquired by Runner") and the
 run turns red without a test having run. `.github/workflows/ci-retry.yml` starts those jobs again, up to five times
 (`scripts/ci_retry_runners.py`). It leaves a run alone when a job really ran and failed, so red then means a real failure.
+
+The status "CLA" on a pull request says whether everyone behind it has signed [CLA.md](../CLA.md). `.github/workflows/cla.yml`
+sets it when CI starts and ends, and after a comment that signs or says `recheck` (`scripts/cla_check.py`, run from `main`).
+Once a day it looks at every open pull request that is not green: CI does not run while a pull request has conflicts. It does not use
+`pull_request_target`: GitHub blocks that event in public repositories unless a policy in the repository's settings allows it. A change to
+this workflow only works once it is on `main`, so its own pull request cannot show it.
+
 Keep tests fast: wait on an event or poll instead of sleeping a fixed time, shrink a timeout with `monkeypatch` instead of waiting it out, and stop test servers with `serve_forever(0.02)` (its default poll makes `shutdown()` take 0.5 s). `pytest -m serial` imports only the serial files (`SERIAL_FILES` in `tests/conftest.py`). The checks
 are scripts in `tests/checks/` that print PASS/FAIL lines; `tests/test_checks.py` runs them
 under pytest. Add a check next to the code you changed when you can.
