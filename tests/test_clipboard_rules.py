@@ -596,3 +596,178 @@ def test_where_it_opens_and_how_big(place, size):
     frame, _at = w._frame()
     screens = [s.visibleFrame() for s in AppKit.NSScreen.screens()]
     assert frame.size.height == w.h >= 480 and any(AppKit.NSContainsRect(s, frame) for s in screens)
+
+
+# --- a copied password --------------------------------------------------------------------------------------------------------
+
+PASSWORDS = ["P@ssw0rd!2024", "Xk9#mQ2$vL7p", "Welcome1!", "Summer2024!", "Summer#2024", "correct-Horse7*battery", "aB3$efgh", "Tr0ub4dor&3",
+             "x9$Kd.vL7p", "Xk9#mQ2.vL7p", "my.Dog$12", "a1!B" * 16, "Überraschung7!", "  Xk9#mQ2$vL7p\n",
+             "Alex.smith#2024", "Pass.word?2Secure", "Tr0ub4dor&3.ok", "Monkey!A1b2", "Budget2024!B12",
+             "Pa55!=Word", "Xk9??mQvLp", "Monkey&&Banana1", "My.App#2024Pass", "John.Me#2024x", "Passw0rd!.com", "S$9xKqLmPz"]
+NO_PASSWORDS = [
+    "Thursday", "Hello!", "Really?!", "iPhone15ProMax", "WELCOME!2024", "summer2024!", "SummerTime!", "#Summer2024", "#Trip2024#Rome", "**Step2**",
+    "aB3$efg", "a1!B" * 16 + "x", "Meet at 5PM, ok?", "Q3 Plan & Budget",
+    "Q1&Q2-Results.xlsx", "Report#2_Final.pdf", "Take#2-Alex.mp4", "Backup~2026.ZIP", "Notes2.Txt~1.md", "IMG#1234.JPEG",
+    "https://example.com/?id=Ab12", "https://Example.com?id=Ab12", "example.com?id=Ab12", "acme.io:8080?Tab=2", "README.md#Step2",
+    "localhost:3000?Tab=2", "page=2&sortBy=Name", "?tab=Settings2&x=1", "My%20File%202", "~/Desktop/Shot#2", "/Volumes/Work/Take#2",
+    "alex@example.com", "Alex.Smith+news2@Example.com", "mailto:Alex2@example.com?subject=Hi",
+    "1.2.3-Beta~4", "v2.0.0-RC1~3", "^18.2.0-Beta1", "Flask~=2.0.1", "Django!=4.2.1", "2.36.1-8+deb11u1~Bpo",
+    "getUserById2", "com.acme.shop.Order$Item2", "user1?.homeCity", "isReady2&&hasName", "myVar1!==otherVar", "$myVar1Name", "items[0]!.Name",
+    "Sheet1!A1", "=Sheet2!B4", "Sheet1!$A$1:$C$20", "Costs2!$B$4", "Notes#2.markdown", "Deck#3.Key", "Draft#2.Pages", "Backup#2.sqlite3",
+    "C:\\Work\\Alex2\\R&D", "AT&T5GPlus", "R&D-Budget2024", "US$5million", "Order#12345", "Issue#42", "Room#204b", "user2!!.homeCity",
+    "新しいiPhone15はもう発売された?", "请确认Windows11的更新时间!", "iPhone15ราคาเท่าไหร่?", "Data2!B2:C9", "=Price*Qty2", "=A1*Rate2",
+    "user!.homeCity2", "nav#mainNav2", "section#heroV2", "std::Vec2!", "**Note2:**", "%APPDATA%\\Code\\User2", "\\\\server\\Share$\\File1",
+    "100%Cotton", "watch?v=dQw4w9WgXcQ", "page2?sortBy=Name", "Setup#2.exe", "Fix#2.patch",
+    "#München2024#Köln", "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "550E8400-e29b-41d4-a716-446655440000", "#FF8800aa"]
+
+
+@pytest.mark.parametrize("text", PASSWORDS)
+def test_what_looks_like_a_password_is_a_secret(text):
+    assert clip._secret(text)
+
+
+@pytest.mark.parametrize("text", NO_PASSWORDS)
+def test_ordinary_text_is_no_password(text):
+    assert not clip._password(text) and not clip._secret(text)
+
+
+def test_a_copied_password_shows_nothing_of_itself_and_is_never_on_disk(store):
+    board = SimpleNamespace(types=lambda: ["public.utf8-plain-text"], stringForType_=lambda kind: "Xk9#mQ2$vL7pQ",
+                            readObjectsForClasses_options_=lambda *a: [])
+    entry = clip._snapshot(board)
+    assert entry["secret"] and entry["label"] == "Secret"           # not its ends: they are most of a short one
+    clip._remember(entry)
+    keep("a note")
+    assert set(texts()) == {"a note", "Xk9#mQ2$vL7pQ"} and on_disk(store) == ["a note"]
+    assert "Xk9#" not in (store / "history.json").read_text()
+
+
+def test_a_password_saved_by_an_older_mint_leaves_the_disk(store):
+    keep("a note")
+    keep("Xk9#mQ2$vL7p")                                             # (put there as plain text, as it was before)
+    assert "Xk9#mQ2$vL7p" in on_disk(store)
+    clip._loaded = False
+    clip._load()
+    assert texts() == ["a note"] and on_disk(store) == ["a note"]
+
+
+def test_a_password_is_left_out_of_a_file_the_copies_go_into(monkeypatch):
+    from mint.tools import harness
+    written = []
+    monkeypatch.setattr(harness, "write_file", lambda args: written.append(args["content"]) or "Wrote it.")
+    keep("hello")
+    clip._remember({"kind": "text", "text": "Xk9#mQ2$vL7p", "label": "Secret", "secret": True})
+    said = clip._to_file({"path": "~/Documents/x.txt", "count": 2})
+    assert written == ["hello\n"] and "Left out 1" in said
+    assert clip._to_file({"path": "~/Documents/x.txt", "count": 1}).startswith("FAILED") and len(written) == 1
+
+
+def board_with(text):
+    return SimpleNamespace(types=lambda: ["public.utf8-plain-text"], stringForType_=lambda kind: text, readObjectsForClasses_options_=lambda *a: [])
+
+
+@pytest.mark.parametrize("text", ["Xk9#mQ2$vL7p", "4111 1111 1111 1111", "sk-" + "abcdefghij123456", "password: hunter2", "api_key=Zx81kqLmn02",
+                                  "ghp_" + "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5"])
+def test_what_is_on_the_clipboard_is_not_read_out_when_it_is_a_password_or_key(text):
+    said = clip._describe(board_with(text))
+    assert "looks like a password or key" in said and not any(part in said for part in text.split() if part != "password:")
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("Hi Alex, the guest Wi-Fi password: correct horse battery\nBring your card to the front desk.", "Bring your card to the front desk."),
+    ("use Xk9#mQ2$vL7p to log in to the router today", "to log in to the router today"),
+    ("here is the new token ghp_" + "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5 for the deploy", "for the deploy"),
+    ("pw Xk9#mQ2$vL7p", "pw "), ("Login details below.\nPassword:\nhorse battery\nServer: example.com port 22", "Server: example.com port 22"),
+    ("use Summer2024! to log in to the router", "to log in to the router"), ("The wifi one is `Xk9#mQ2$vL7p` for the guests", "for the guests"),
+    ('{"user": "alex", "password": "horse", "x": 1}', '"user": "alex"'), ("send Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc123DEF456ghi now", "now"), ("The new iPhone15? It costs US$5million, see Q1&Q2-Results.xlsx", "iPhone15? It costs US$5million, see Q1&Q2-Results.xlsx")])
+def test_a_longer_text_is_read_out_without_the_password_in_it(text, kept):
+    said = clip._describe(board_with(text))
+    assert kept in said and not any(part in said for part in ("horse", "Xk9", "ghp_", "Summer", "eyJ"))
+
+
+def test_a_password_pinned_before_is_never_named_and_can_be_unpinned(monkeypatch):
+    from mint.tools import cards
+    shown = []
+    monkeypatch.setattr(cards, "show", lambda *a, **k: shown.append(k["items"]))
+    long = "correcthorsebatterystaplecorrect#horseXY9z"                 # (its first 40 characters alone look like none)
+
+    def pin(text, name):
+        return {"kind": "text", "text": text, "label": text, "name": name, "at": time.time()}
+    clip._save_pins({name.lower(): pin(text, name) for text, name in
+                     (("Xk9#mQ2$vL7p", "Xk9#mQ2$vL7p"), (long, long[:40]), ("1 Main St", "address"), ("Tr0ub4dor&3", "wifi"))})
+    said = clip._pin_action("pins", {}) + clip._pin_action("unpin", {"label": "nothing"})
+    assert "hidden password 1" in said and "hidden password 2" in said and "address" in said and "wifi" in said and "1 Main St" in str(shown)
+    assert not any(part in said + str(shown) for part in ("Xk9", "horse", "Tr0ub"))
+    assert clip._pin_action("unpin", {"label": "Hidden password 2"}) == \
+        "Unpinned 'hidden password 2'. Still pinned, numbered anew: hidden password 1."
+    assert clip._pin_action("unpin", {"label": "Xk9"}) == "Unpinned 'hidden password 1'."
+    assert sorted(clip._pins()) == ["address", "wifi"]
+
+
+def test_no_answer_names_a_password_inside_a_sentence(monkeypatch):
+    from mint.tools import cards
+    monkeypatch.setattr(cards, "show", lambda *a, **k: None)
+    monkeypatch.setattr(clip, "_put_back", lambda h: "")
+    keep("use Xk9#mQ2$vL7p to log in")
+    pinned = clip._pin_action("pin", {"label": "router", "index": 1})
+    clip._save_pins({"use xk9": dict(clip.HISTORY[0], name="use Xk9#mQ2$vL7p to log in")})        # (as the window names it)
+    said = pinned + clip._clipboard({"action": "history"}) + clip._clipboard({"action": "restore", "index": 1}) + clip._pin_action("pins", {})
+    assert "Xk9" not in said and said.count("use [hidden] to log in") >= 4
+    assert texts() == ["use Xk9#mQ2$vL7p to log in"]                 # only the answers change
+
+
+def test_the_setting_is_still_found_by_its_old_name():
+    from mint.core import own_settings
+    assert own_settings.find("show keys and tokens for") == own_settings.find("show passwords and keys for") is not None
+
+
+def test_telegram_never_sends_a_copied_password():
+    from mint.app import telegram
+    keep("hello")
+    clip._remember({"kind": "text", "text": "Xk9#mQ2$vL7p", "label": "Secret", "secret": True})
+    card = telegram.Bridge._clipboard_card(SimpleNamespace())[0]
+    assert "hello" in card and "Xk9" not in card and "hidden" in card
+    me = SimpleNamespace(pasteboard=lambda: board_with("Xk9#mQ2$vL7p"))
+    assert telegram.Bridge._clipboard_now(me) == {"kind": "secret"}
+
+
+@pytest.mark.parametrize("text", [
+    "Compass: head North for two miles then turn", "read the doc [here](https://docs.example.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit) today",
+    "open docs.example.com/sheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74 before the call", "see <https://example.com/a/AbCd1234EfGh5678IjKl90> for more on it",
+    "the branch is Feature/JIRA-1234-AddOAuth2Login for the release", "it is in Documents/Projects2026/AcmeLaunch-Q4 on the shared disk",
+    "the branch user/alex/JIRA-1234-AddOAuth2 is ready", "open github.com:8443/Acme/WebApp2-Core and localhost:3000/api/v1/getUserById2 now",
+    "it runs as arn:aws:iam::12345678901:role/AcmeDeploy2-Role there", "is it Python3.12? or iPhone15? nobody knows here"])
+def test_an_ordinary_text_is_read_out_whole(text):
+    assert text in clip._describe(board_with(text))
+
+
+def test_a_pin_works_by_the_name_mint_says(monkeypatch):
+    from mint.tools import cards
+    monkeypatch.setattr(cards, "show", lambda *a, **k: None)
+    pins = {f"use {word} to log in".lower(): {"kind": "text", "text": f"Use {word} to log in", "label": f"Use {word} to log in",
+                                              "name": f"Use {word} to log in", "at": time.time()} for word in ("Xk9#mQ2$vL7p", "Yk9#mQ2$vL7p")}
+    clip._save_pins(pins)
+    assert clip._pin_action("pins", {}) == "Pinned: Use [hidden] to log in (text); Use [hidden] to log in (2) (text)"
+    assert clip._pin_action("unpin", {"label": "Use [hidden] to log in (2)"}).startswith("Unpinned") and list(clip._pins()) == ["use xk9#mq2$vl7p to log in"]
+    assert clip._pin_action("unpin", {"label": "use [hidden] to log in"}).startswith("Unpinned") and not clip._pins()
+
+
+def test_a_password_cut_in_two_by_the_label_is_not_said(tmp_path):
+    text = "x" * 34 + " the word for the guests on the floor is Xk9#mQ2$vL7pTz, ok?"
+    keep(text)
+    assert clip.HISTORY[0]["label"].endswith("Xk9#m")
+    assert "Xk9" not in clip._history_lines([(1, clip.HISTORY[0])])
+    keep("use Xk9#mQ2$vL7p to log in")
+    saved, _why = clip.save_clip(clip.HISTORY[0], tmp_path / "out")
+    assert "Xk9" not in saved[0].name and saved[0].read_text() == "use Xk9#mQ2$vL7p to log in"
+
+
+@pytest.mark.parametrize("secret", [
+    "PGPASSWORD=horse psql", "dbpassword=horse and accessToken=abc123xyz", '{"clientSecret": "horse2abc", "dbPassword": "abc123xyz"}',
+    "userPassword: horse battery", "refresh 1//0gLx9fKq2mWc7Rt5Yb8Nd3Hs6Jv1" + "Zp4X2345 for", "use q8Zk3/Tn5vXw+9LmPq2RsYd7AbC1eF4gH= there",
+    "DBPASS=horse99", "PGPASS=horse99 psql",
+    "SECRET_KEY=horse99horse", "passwd: horse99", "secretkey wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCY3X4MPL3KEY for"])
+def test_a_key_or_password_under_another_name_is_left_out(secret):
+    said = clip._describe(board_with("Settings for the new server in the office\n" + secret + "\nBring your card."))
+    assert "[hidden]" in said and "Bring your card." in said
+    assert not any(part in said for part in ("horse", "abc123", "1//0", "q8Zk3", "wJalr"))

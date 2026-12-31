@@ -34,10 +34,11 @@ class OwnApp:
 
 APPS = {
     "clipboard": OwnApp(
-        "Mint Clipboard", "2.0.0",
+        "Mint Clipboard", "2.0.1",
         ("Everything you copied: text, pictures and files", "Pick one or several and paste them again",
          "Pins for what you use all the time"),
-        ("Choose how long copies are kept: from 1 day to 1 year, or until you delete them",
+        ("A copied password that looks like one is hidden and never saved, like keys already were",
+         "Choose how long copies are kept: from 1 day to 1 year, or until you delete them",
          "More clips, and a limit for how much space pictures take",
          "Leave out some apps, pictures or files, or pause it for a while",
          "Show only links, pictures or one app; right-click a clip for more",

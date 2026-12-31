@@ -93,12 +93,13 @@ CHOICES = (
     ("clipboard_days", "Keep copies", "clipboard", "CLIP_DAYS", ""),
     ("clipboard_most", "Keep at most", "clipboard", "CLIP_MOST", ""),
     ("clipboard_space", "Space for pictures", "clipboard", "CLIP_SPACE", ""),
-    ("clipboard_secret_minutes", "Show keys and tokens for", "clipboard", "CLIP_SECRETS", ""),
+    ("clipboard_secret_minutes", "Show passwords and keys for", "clipboard", "CLIP_SECRETS", ""),
 )
 # What people call some of them.
 ALSO = {"notch_home_side": ("calendar in the notch", "notch calendar", "home in the notch"),
         "voice_on": ("hey mint", "wake word"), "file_actions_on": ("files", "file actions"), "dictation_on": ("dictation",),
-        "clipboard_on": ("clipboard", "clipboard history"), "meetings_on": ("meetings", "meeting notes")}
+        "clipboard_on": ("clipboard", "clipboard history"), "meetings_on": ("meetings", "meeting notes"),
+        "clipboard_secret_minutes": ("show keys and tokens for", "keys and tokens")}
 _IDS = {"mic": "microphone", "instant_commands": "instant_commands", "storage_folder": "storage_folder"}
 _ALL = (SWITCHES + [Setting(key, title, page, FIXED, old) for key, title, page, _, old in CHOICES]
         + [Setting("mic", "Microphone", "voice", old="microphone"),

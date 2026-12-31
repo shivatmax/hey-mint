@@ -180,7 +180,97 @@ def _image(board):
 
 def _secret(text: str) -> bool:
     from mint.core.safe_paths import has_secret
-    return has_secret(text) or _token(text)
+    return has_secret(text) or _password(text) or _token(text)
+
+
+_SIGNS = set("!#$%^&*?~")
+# What has a small letter, a capital, a digit and a sign too, but is no password. File and link endings are named one by one: any
+# ending at all would let passwords with a full stop through.
+_FILES = ("7z ai aac app avi bak bash bib bin bmp c cc cfg conf cpp cs css csv dart db deb diff dmg doc docm docx dotx eml env eps epub exe fig flac gif go "
+          "gz h heic heif hpp htm html icns ico ics ini ipa ipynb iso jar java jpeg jpg js json jsonl jsx key kt log lua m m4a m4v markdown md "
+          "mdx mkv mm mobi mov mp3 mp4 mpeg mpg msg numbers odp ods odt ogg otf pages patch pdf php pkg plist png potx ppt pptx ps1 psd py r rar raw "
+          "rb rs rst rtf sass scss sh sketch sql sqlite sqlite3 srt svelte svg swift tar tex tgz tif tiff toml ts tsv tsx ttf txt vcf vtt vue "
+          "wav webarchive webloc webm webp wma wmv woff woff2 xcodeproj xhtml xls xlsm xlsx xml xz yaml yml zip zsh").replace(" ", "|")
+_SITES = "com|org|net|edu|gov|io|ai|co|app|dev|me|info|biz|page|site|blog|shop|store|tech|cloud|uk|us|eu|de|fr|in|jp|br|ca|au|nl|es|it|ch|se|pl"
+_NO_PASSWORD = re.compile(
+    rf".*\.(?i:{_FILES})~?"                                          # a file name: Q1&Q2-Results.xlsx
+    rf"|(?:[\w-]+\.)+(?:{_SITES}|{_FILES})(?::\d+)?(?:\?[\w.-]+=.*|\#[\w-]+)|localhost(?::\d+)?[?#].*"     # a link without https://: example.com?id=Ab12
+    r"|(?:mailto|tel|sms|magnet):.*|(?:[A-Za-z]:|\\|%\w+%)\\.*"      # ..., C:\Work\Alex2\R&D
+    r"|[\w.-]+\?[\w.-]+=[\w.%+-]*|[?&]?[\w.-]+=[\w.%+-]*(?:&[\w.-]+=[\w.%+-]*)+"                # the end of a link: watch?v=Ab12, page=2&sortBy=Name
+    r"|(?:[\w.-]|%[23][0-9A-F])+"                                    # words from a link: My%20File%202
+    r"|[v^~=]*\d+(?:\.\d+)+(?:[-+~._#][0-9A-Za-z]+)*"                # a version: 1.2.3-Beta~4
+    r"|[A-Za-z][\w.-]*[~!^]=\d+(?:\.\d+)+[\w.-]*"                    # a package: Flask~=2.0.1
+    r"|=?(?:Sheet\d+!\$?[A-Z]{1,3}\$?\d+|\w+!\$[A-Z]{1,3}\$\d+)(?::\$?[A-Z]{1,3}\$?\d+)?"        # a cell: Sheet1!A1, Costs!$B$4
+    r"|\w+!\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+|=[A-Za-z][\w.$!]*(?:[-+*^&][\w.$!]+)+"     # Data2!B2:C9, =Price*Qty2
+    r"|(?i:issue|pr|order|invoice|room|ticket|task|bug|item|case|part|page|step)#\w+"            # Order#12345
+    r"|(?:div|span|nav|section|main|header|footer|article|aside|form|input|button|img|table|ul|ol|li|a|p|h[1-6])#[\w-]+"   # nav#mainNav2
+    r"|(?:US|CA|AU|NZ|HK|SG|C|A|S)\$\d[\d.]*(?i:k|m|bn|million|billion)?|\d+%[A-Za-z]+|(?:R&D|AT&T|Q&A)[\w-]*"   # US$5million, R&D-Budget2024
+    r"|(?:[a-z_]\w*\.){2,}[A-Za-z_][\w$]*"                           # code: com.acme.shop.Order$Item2
+    r"|\w+(?:::\w+)+[!&*?]?|[a-z_][\w$]*(?:\.[\w$]+)*(?:(?:\?\.|\?\?|!!?\.|&&|!==?)[A-Za-z_$][\w$]*(?:\.[\w$]+)*)+"        # user1?.homeCity
+    r"|(?:#\w+)+|(\*\*?|~~)[\w.:-]+\1")                               # #Trip2024#Rome, **Step2**
+
+
+def _unspaced(text: str) -> bool:
+    """Chinese, Japanese, Thai...: a whole sentence there has no spaces, so it only looks like one word."""
+    import unicodedata
+    return any(unicodedata.category(c) == "Lo" for c in text if not c.isascii())
+
+
+def _password(text: str) -> bool:
+    """One short word with a small letter, a capital, a digit and a sign inside: how a password looks. The shape is
+    the one Mint Drops hides (Words.looksSecret in mint-apps/drops/Sources/Board.swift); Drops saves nothing, so it makes no exceptions."""
+    t = str(text or "").strip()
+    if not 8 <= len(t) <= 64 or not _SIGNS.intersection(t[1:]) or any(c.isspace() or c in "()[]{}<>\"'`,;/" for c in t):
+        return False
+    if not (any(c.islower() for c in t) and any(c.isupper() for c in t) and any(c.isdigit() for c in t)):
+        return False
+    return not _unspaced(t) and not _NO_PASSWORD.fullmatch(t)
+
+
+def _read_out(text: str) -> str | None:
+    """The text as an answer may hold it (it goes to the AI, and into the chat history on disk): None when it is a password or key
+    and little else; in a longer text only what looks like one is left out."""
+    if "PRIVATE KEY" in text or _token(text) or len(text) < 500 and len(text.split()) <= 4 and _secret(text):
+        return None
+    return _redacted(text)
+
+
+_LINK = re.compile(r"://|\]\(|^(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?/", re.I)
+
+
+def _random(word: str) -> bool:
+    """Whether a word with a / in it is a key rather than a path, a branch or an address: letters and digits made by chance change
+    their kind every other character, words and numbers do not ("Projects2026/AcmeLaunch" is 4 pieces in 22 characters)."""
+    pieces = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", word)
+    return len(pieces) >= 0.4 * sum(map(len, pieces)) or bool(_KEY_PREFIX.match(word))
+
+
+def _redacted(text: str) -> str:
+    """The text without the words that look like a password or key, without the rest of the line after "password:" and without the
+    word after "token:". Links stay whole: the answer may be used to write the text anew."""
+    from mint.core.safe_paths import SECRET_RE
+
+    def word(found) -> str:
+        w = found.group().strip(".,;:()[]<>\"'`")
+        hide = _password(w) and not re.fullmatch(r"[A-Za-z]+\d[\d.]*\?", w) or not _LINK.search(w) and _token(w) and ("/" not in w or _random(w))       # (iPhone15? is a question)
+        return "[hidden]" if hide else found.group()
+
+    def key(found) -> str:
+        return found.group() if found.group(1)[-1] in ":=" else "[hidden]"              # (the names before a value are done by then)
+    text = re.sub(r"(?:password|passcode|passwd|(?<![A-Za-z])pass|pass(?=\s*=))[\"']?\s*[:=]\s*[^\n]*", "[hidden]", str(text), flags=re.I)
+    text = re.sub(r"(?:api[_ -]?key|access[_-]?key|secret(?:[_-]?key)?|token)[\"']?\s*[:=]\s*(?:bearer\s+)?\S*", "[hidden]", text, flags=re.I)
+    text = re.sub(rf"{SECRET_RE.pattern}\S*", key, text, flags=re.I)
+    return re.sub(r"\S+", word, text)
+
+
+def _said(entry: dict, name: str) -> str:
+    """A clip's label or name as an answer says it. One made of the text's beginning is made again from the text without its
+    passwords, or one that was cut in two would not look like one."""
+    if entry.get("kind") == "text" and not entry.get("secret"):
+        words = " ".join(str(entry.get("text") or "")[:400].split())
+        if name and words.startswith(name):
+            return _redacted(words)[:len(name)]
+    return _redacted(name)
 
 
 _KEY_PREFIX = re.compile(r"^(ghp_|gho_|ghs_|ghr_|github_pat_|xox[abpr]-|sk-|sk_live_|rk_live_|pk_live_|AKIA[0-9A-Z]{12}|"
@@ -197,7 +287,7 @@ def _token(text: str) -> bool:
         return False
     if _KEY_PREFIX.match(t) and len(t) >= 24:
         return True
-    if t.startswith(("http://", "https://", "/", "~", "www.", "file:")) or "@" in t:
+    if t.startswith(("http://", "https://", "/", "~", "www.", "file:")) or "@" in t or _unspaced(t):
         return False
     if re.fullmatch(r"[0-9a-fA-F-]+", t):
         return False                                    # a commit hash or a UUID
@@ -225,7 +315,10 @@ def _describe(board) -> str:
     text = board.stringForType_("public.utf8-plain-text")
     if text:
         text = str(text)
-        return f"text ({len(text)} characters): {text[:1500]}" + (" …" if len(text) > 1500 else "")
+        shown = _read_out(text[:6000])
+        if shown is None:
+            return "something that looks like a password or key (Mint does not read it out; copying and pasting it works)"
+        return f"text ({len(text)} characters): {shown[:1500]}" + (" …" if len(shown) > 1500 else "")
     image = _image(board)
     if image is not None:
         rep = image.representations()[0] if image.representations() else None
@@ -354,7 +447,9 @@ def _drop_cleared() -> None:
 
 
 def mask(text: str) -> str:
-    """A key or token as the list shows it: its ends only."""
+    """A key or token as the list shows it: its ends only. Nothing of a password: the ends would be most of it."""
+    if _password(text):
+        return "Secret"
     text = "".join(str(text).split())
     return f"Secret · {text[:4]}…{text[-4:]}" if len(text) > 12 else "Secret"
 
@@ -1440,7 +1535,7 @@ def _clipboard(args: dict) -> str:
             return problem
         # Say which item went back (not the newest), with its neighbours, so a wrong number shows at once.
         rows = list(enumerate(HISTORY, 1))[:max(5, index + 1)]
-        return (f"Put back on the clipboard: #{index} {chosen['label']}. The history, newest first (the order "
+        return (f"Put back on the clipboard: #{index} {_said(chosen, chosen['label'])}. The history, newest first (the order "
                 f"does not change):\n{_history_lines(rows, mark=index)}\nIf that is not the one the user meant, "
                 "restore the right number.")
 
@@ -1479,7 +1574,7 @@ def _history_lines(rows: list, mark: int = 0) -> str:
     for i, h in rows:
         age = int(time.time() - h["at"])
         when = f"{age // 3600} h ago" if age >= 3600 else f"{age // 60} min ago" if age >= 60 else "just now"
-        lines.append(f"{i}. [{h.get('source') or h['kind']}] {h['label']}  ({when})"
+        lines.append(f"{i}. [{h.get('source') or h['kind']}] {_said(h, h['label'])}  ({when})"
                      + ("  <- put back now" if i == mark else ""))
     return "\n".join(lines)
 
@@ -1551,6 +1646,10 @@ def _to_file(args: dict) -> str:
         count = max(1, min(int(args.get("count") or 1), 20))
         picked = [h for h in HISTORY if h.get("kind") == "text"][:count]
         picked.reverse()                      # oldest first, the order they were copied in
+    hidden = sum(1 for h in picked if h.get("secret"))
+    picked = [h for h in picked if not h.get("secret")]
+    if hidden and not picked:
+        return "FAILED: passwords and keys are never written to a file - save_secret keeps one in the Keychain."
     texts = [full_text(h) for h in picked if h.get("kind") == "text" and h.get("text")]
     if not texts:
         return "FAILED: no copied text to write (pictures and files can't go into a text file)."
@@ -1559,7 +1658,8 @@ def _to_file(args: dict) -> str:
         return "FAILED: to_file needs `path`."
     from mint.tools import harness as harness_tools
     result = harness_tools.write_file({"path": path, "content": "\n".join(texts) + "\n", "mode": "append"})
-    return f"{result} Wrote {len(texts)} copied item(s), exactly as copied, oldest first."
+    return (f"{result} Wrote {len(texts)} copied item(s), exactly as copied, oldest first."
+            + (f" Left out {hidden} that looks like a password or key: those are never written to a file." if hidden else ""))
 
 
 def downloads() -> Path:
@@ -1652,12 +1752,12 @@ def save_clip(h: dict, folder: Path | None = None) -> tuple[list[Path], str]:
     import shutil
     folder = folder or downloads()
     if h.get("secret"):
-        return [], "keys and tokens are never written to a file"
+        return [], "passwords and keys are never written to a file"
     if h.get("kind") == "text":
         text = full_text(h)
         if not any(ch.isprintable() and not ch.isspace() for ch in text):
             return [], "that text is blank"
-        path = _claim(folder, f"{_name_from_text(text)}.txt")
+        path = _claim(folder, f"{_name_from_text(_redacted(text[:400]))}.txt")
         try:
             path.write_text(text, encoding="utf-8", errors="replace")
         except Exception:
@@ -1794,7 +1894,7 @@ def _paste_many(args: dict) -> str:
         _put_items(board, saved)              # the user's own clipboard back, whatever kind it was
         _not_a_copy(board)
     where = front.localizedName() if front is not None else "the front app"
-    return (f"Pasted {done} item(s) into {where}, oldest first: " + "; ".join(h["label"][:40] for h in picked)
+    return (f"Pasted {done} item(s) into {where}, oldest first: " + "; ".join(_said(h, h["label"])[:40] for h in picked)
             + ". Check the chat box before sending - Mint never sends by itself.")
 
 
@@ -1828,22 +1928,44 @@ def _save_pins(pins: dict) -> None:
     tmp.replace(path)
 
 
+def _secret_pin(pin: dict) -> bool:
+    return pin.get("kind") == "text" and _secret(full_text(pin))
+
+
+def _pin_names(pins: dict) -> dict:
+    """{key: the name an answer may say}. The window names a pin after its text, so a password pinned before Mint knew it for
+    one has itself as its name: that one is "hidden password 1" (and can be unpinned as that)."""
+    names, n = {}, 0
+    for key, pin in pins.items():
+        name = str(pin.get("name") or key)
+        if _secret(name) or _secret_pin(pin) and " ".join(full_text(pin).split()).startswith(name):
+            n += 1
+            name = f"hidden password {n}"
+        else:
+            name = _said(pin, name)
+            if name != pin.get("name") and name in names.values():
+                name += f" ({sum(other.startswith(name) for other in names.values()) + 1})"              # two that differ only in what is hidden
+        names[key] = name
+    return names
+
+
 def _pin_action(action: str, args: dict) -> str:
     _load()
     pins = _pins()
     label = str(args.get("label") or "").strip()
     key = label.lower()
+    shown = _pin_names(pins)
     if action == "pins":
         if not pins:
             return "No pinned clips. Say 'pin this as …' to keep one."
         try:
             from mint.tools import cards
             cards.show("Pinned clips", len(pins), "pinned", icon="pin.fill", tint="orange",
-                       items=[{"title": p["name"], "detail": p["label"][:50], "path": p.get("image", ""),
-                               "icon": "pin.fill"} for p in pins.values()])
+                       items=[{"title": shown[k], "detail": "" if _secret_pin(p) else p["label"][:50], "path": p.get("image", ""),
+                               "icon": "pin.fill"} for k, p in pins.items()])
         except Exception:
             pass
-        return "Pinned: " + "; ".join(f"{p['name']} ({p['kind']})" for p in pins.values())
+        return "Pinned: " + "; ".join(f"{shown[k]} ({p['kind']})" for k, p in pins.items())
     if not label:
         return "FAILED: give the pin a name (label)."
     if action == "pin":
@@ -1859,32 +1981,34 @@ def _pin_action(action: str, args: dict) -> str:
             if entry.get("png") is not None:
                 entry["image"] = _png_file(entry.pop("png"))
         if entry.get("secret"):
-            return "FAILED: that looks like a key or token, and pins are saved on disk - use save_secret to keep it."
+            return "FAILED: that looks like a password or key, and pins are saved on disk - use save_secret to keep it."
         if key not in pins and len(pins) >= PINS_MOST:
             return f"FAILED: {PINS_MOST} clips are pinned already - unpin one first."
         entry.update(name=label, at=time.time())
         _put_away(entry)
         pins[key] = entry
         _save_pins(pins)
-        return f"Pinned as '{label}': {entry['label'][:60]}. Say 'paste {label}' any time."
-    found = pins.get(key) or next((p for k, p in pins.items() if key in k), None)
-    if found is None:
-        return f"No pinned clip called '{label}'. Pinned: {', '.join(p['name'] for p in pins.values()) or 'none'}."
+        return f"Pinned as '{label}': {_said(entry, entry['label'])[:60]}. Say 'paste {label}' any time."
+    at = key if key in pins else next((k for k in pins if key == shown[k].lower()), None) or next((k for k in pins if key in k), None)
+    if at is None:
+        return f"No pinned clip called '{label}'. Pinned: {', '.join(shown.values()) or 'none'}."
+    found, name = pins[at], shown[at]
     if action == "unpin":
-        pins.pop(found["name"].lower(), None)
+        pins.pop(at)
         _save_pins(pins)
-        return f"Unpinned '{found['name']}'."
+        left = [n for n in _pin_names(pins).values() if n.startswith("hidden password ")]
+        return f"Unpinned '{name}'." + (f" Still pinned, numbered anew: {', '.join(left)}." if left and name.startswith("hidden password ") else "")
     problem = _put_back(found)
     if problem:
         return problem
     if action == "copy_pin":
-        return f"'{found['name']}' is on the clipboard."
+        return f"'{name}' is on the clipboard."
     from mint.tools.fastinput import press_key
     from mint.tools.harness import _password_field
     if _password_field():
         return "REFUSED: the focused field is a password field."
     press_key("v", ["command"])
-    return f"Pasted '{found['name']}'."
+    return f"Pasted '{name}'."
 
 
 # --- secrets (the macOS Keychain) -------------------------------------------------------------

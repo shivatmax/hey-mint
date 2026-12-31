@@ -905,7 +905,7 @@ class ClipboardWindow:
         if h.get("source") == "pinned":
             return h.get("name", "Pinned"), h.get("label", "")[:60]
         if h.get("secret"):
-            return h.get("label", "Secret"), f"key or token · copy works · gone in {clip_rules.secret_minutes()} min, never saved"
+            return h.get("label", "Secret"), f"password or key · copy works · gone in {clip_rules.secret_minutes()} min, never saved"
         if h["kind"] == "text":
             text = " ".join(h.get("text", "").split())
             return text[:80] or "(blank)", f"{clip_tools.length(h):,} characters"
@@ -1234,7 +1234,7 @@ class ClipboardWindow:
         elif added:
             self._flash(f"Pinned {added} · {len(pins)} of {MAX_PINS}")
         elif secret:
-            self._flash("Keys and tokens can't be pinned: pins are saved")
+            self._flash("Passwords and keys can't be pinned: pins are saved")
 
     def save_selection(self) -> None:
         """Save: the selected clips become files in Downloads (text .txt, pictures .png, files copied)."""

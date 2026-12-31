@@ -435,8 +435,16 @@ clears it, and every time the card opens nothing is selected.
 | "clear the clipboard" | `clear` |
 
 The history is kept on this Mac only, for 7 days and 500 clips unless you choose otherwise. Anything a password manager marks as
-hidden is never kept. Text that looks like a key, a token or a card number shows masked for 15 minutes and is never written to
-disk. Mint never pastes into a password field.
+hidden is never kept. Text that looks like a password, a key, a token or a card number shows masked for 15 minutes and is never written
+to disk; copies like that from before are deleted from the history. What you pinned before stays pinned, so unpin a password yourself
+(by voice it is "hidden password 1"). Mint never pastes into a password field.
+
+What looks like a password is one word of 8 to 64 characters with a small letter, a capital, a digit and one of `! # $ % ^ & * ? ~`
+after its first character, such as `Xk9#mQ2$vL7p`. File names, links, versions and most code are left alone; now and then
+something else looks the same (a game tag such as `Alex#21345`), is hidden too, and an
+older copy of it is deleted. A simpler password (`sunshine22`), one whose only signs are
+`@`, `-`, `_` or `.` (`P@ssword1`) or with brackets, quotes, slashes, commas or semicolons, and several words can't be told from
+other text, so they are kept like any copy: delete those yourself, or add the app to "Never keep from".
 
 **In the window:** just type to search, or press the button beside the search box to see only links, pictures, screenshots, files
 or what you copied in one app. **↑ ↓** and **Return** paste, **⇧Return** pastes without formatting, **⌘1** to **⌘9** paste one of
@@ -452,7 +460,7 @@ it, or never keep copies from that app.
 | Space for pictures | 250 MB to 10 GB; when it is full the oldest pictures go first |
 | Clear | the last hour, today, or everything (pins stay) |
 | Pause for a while | 15 minutes, 1 hour or 8 hours |
-| What is kept | text, pictures and files each on or off; bold, links and tables; how long keys and tokens show; apps to leave out |
+| What is kept | text, pictures and files each on or off; bold, links and tables; how long passwords and keys show; apps to leave out |
 | The clipboard window | a click picks, pastes or copies; opens beside Mint, at the pointer or in the middle; normal or tall |
 
 A limit that would delete something now says how many and asks first. Pinned clips (up to 100) always stay.

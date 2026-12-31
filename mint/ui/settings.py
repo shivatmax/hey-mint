@@ -4165,7 +4165,7 @@ class SettingsWindow:
             page.section("Choices", icon=("slider.horizontal.3", PAGE_TINTS["clipboard"]))
         if on:
             self._rare(page, "What is kept", SettingsWindow._clip_kept_rows,
-                       hint="Text, pictures and files, formatting, keys and tokens, and apps to leave out.")
+                       hint="Text, pictures and files, formatting, passwords and keys, and apps to leave out.")
             self._rare(page, "The clipboard window", SettingsWindow._clip_window_rows,
                        hint="What a click does, where it opens and how big it is.")
         if on or prefs.assistant():
@@ -4251,7 +4251,7 @@ class SettingsWindow:
         self._row_switch(page, "clipboard_files", "Keep files", "Only where they are: a file you delete is gone.")
         self._row_switch(page, "clipboard_formatting", "Keep bold, links and tables",
                          "Then they are pasted too. ⇧Return in the clipboard pastes the text alone.")
-        self._row_popup(page, "clipboard_secret_minutes", "Show keys and tokens for", CLIP_SECRETS, w=150,
+        self._row_popup(page, "clipboard_secret_minutes", "Show passwords and keys for", CLIP_SECRETS, w=150,
                         hint="Hidden behind dots, and never saved on disk.")
         settings_apps.app_list(self, page, "Never keep from", "What you copy in these apps isn't kept.", clip_rules.skipped_apps(),
                                lambda new: prefs.set("clipboard_skip_apps", new), clip_rules.SKIP_MOST,
