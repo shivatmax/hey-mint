@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The notch's search finds every file and folder on your Mac by its name,** as `find` in Terminal does: also in hidden folders, in Library, in
+  `node_modules`, and what Spotlight doesn't know yet. The quick results come first, the rest joins them by itself. When there are more than fit, it says how many.
 - **A copied password is hidden in the clipboard, too.** One word with small and capital letters, a digit and one of `! # $ % ^ & * ? ~` now
   shows as "Secret", is never saved to disk and is gone after 15 minutes, like keys and tokens already were. Copies like that from before are
   deleted from the history, also the rare one that only looks like a password, such as a game tag; what you pinned stays, so unpin a password yourself. File names, links, versions and most code are left alone.
