@@ -473,7 +473,8 @@ def ocr_copy(source: str = "window", path: str = "", exact_lines: bool = False, 
     if save_to.strip():
         from mint.tools.harness import write_file
         saved = " " + write_file({"path": save_to.strip(), "content": text.rstrip("\n") + "\n", "mode": "create"})
-    if has_secret(text):
+    from mint.tools import clipboard as clip_tools
+    if has_secret(text) or source == "clipboard_image" and clip_tools.for_ai(text) != text:
         return f"{took}{saved} (It looks like it holds a password or key, so it is not read out here.)"
     # The whole text, not just its start: a window's first lines are often only tabs and toolbars, and the
     # model may need the rest (to save it, answer from it, or check it).
@@ -511,7 +512,12 @@ def _split_table(text: str) -> list[list[str]] | None:
     for delimiter in ("\t", ",", ";", "|"):
         if delimiter == "|":                          # a Markdown table: no outer bars, no --- line
             lines = [line.strip().strip("|") for line in lines if not re.fullmatch(r"[\s|:-]+", line)]
-        rows = list(csv.reader(lines, delimiter=delimiter))
+        try:
+            rows = list(csv.reader(lines, delimiter=delimiter))
+        except csv.Error:                             # a line longer than a cell may be: plain text
+            continue
+        if not rows:
+            return None
         widths = [len(row) for row in rows]
         common = max(set(widths), key=widths.count)
         if common >= 2 and widths.count(common) >= 0.8 * len(rows):
@@ -848,9 +854,24 @@ def data_to_sheet(source: str = "window", path: str = "", what: str = "", name: 
             elif kind == "image":
                 label, tables = "the picture on the clipboard", _tables_from_image(value, what)
             elif kind == "text":
+                from mint.tools import clipboard as clip_tools
                 rows = _split_table(value)
                 label = "the copied text"
-                tables = [_table_from_rows(rows, "Data")] if rows else _extract_tables([value[:200_000]], what)
+                if rows:
+                    # (the lines first: a table can be parted at another mark than its names are)
+                    lines = clip_tools._clean_lines(value.replace("\r\n", "\n").replace("\r", "\n"))
+                    parted = _split_table(lines)
+                    if parted is None:                         # (one column of passwords, with commas in them)
+                        return f"{clip_tools.NOT_USED} No spreadsheet was made."
+                    cleaned = clip_tools._clean_table(parted, lines)
+                    note = clip_tools.LEFT_OUT if cleaned != rows else ""
+                    tables = [_table_from_rows(cleaned, "Data")]
+                else:
+                    safe = clip_tools.for_ai(value)
+                    if safe is None:
+                        return f"{clip_tools.NOT_USED} No spreadsheet was made."
+                    note = clip_tools.LEFT_OUT if safe != value else ""
+                    tables = _extract_tables([safe[:200_000]], what)
             else:
                 return "The clipboard is empty (or holds a password, which Mint does not read)."
         else:

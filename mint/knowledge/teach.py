@@ -959,7 +959,8 @@ def _clip_text(text) -> str | None:
     raw = str(text or "")
     if not raw.strip():
         return ""
-    return None if _secret_like(raw) else _text(raw, 60)
+    from mint.tools import clipboard as clip_tools
+    return None if _secret_like(raw) or clip_tools.for_ai(raw[:6000]) != raw[:6000] else _text(raw, 60)
 
 
 # --- compressing the log into actions --------------------------------------------------------

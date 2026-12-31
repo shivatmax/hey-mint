@@ -669,13 +669,9 @@ def _gather(source: str, target: str = "") -> tuple[str, str]:
         text = documents.read_window(max_chars=20000)
         return (text, "the front window") if text.strip() else ("", "The front window has no readable text.")
     if source == "clipboard":
-        import AppKit
-
-        from mint.tools.everyday import BOARD_LOCK
-        with BOARD_LOCK:
-            text = AppKit.NSPasteboard.generalPasteboard().stringForType_(AppKit.NSPasteboardTypeString)
-        text = str(text or "")[:20000]
-        return (text, "the clipboard") if text.strip() else ("", "The clipboard holds no text.")
+        from mint.tools import clipboard as clip_tools
+        text, why = clip_tools.read_text()              # (without passwords and keys)
+        return (text[:20000], "the clipboard") if text else ("", why)
     if source == "conversation":
         from mint.tools.extra import recent_conversation
         text = recent_conversation(max_turns=80, max_chars=9000, within_hours=6.0)
@@ -716,6 +712,14 @@ def learn(source: str, target: str = "", hint: str = "", title: str = "") -> str
     text, label = _gather(source, target)
     if not text:
         return label
+    message = _learn(text, label, hint, title)
+    if source == "clipboard" and "[hidden]" in text:
+        from mint.tools import clipboard as clip_tools
+        message += " " + clip_tools.LEFT_OUT
+    return message
+
+
+def _learn(text: str, label: str, hint: str, title: str) -> str:
     prompt = LEARN.format(
         hint=(f"\nThe user says: {hint.strip()[:300]}" if hint.strip() else ""),
         source=_fence(text, label),

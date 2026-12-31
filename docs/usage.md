@@ -446,6 +446,12 @@ older copy of it is deleted. A simpler password (`sunshine22`), one whose only s
 `@`, `-`, `_` or `.` (`P@ssword1`) or with brackets, quotes, slashes, commas or semicolons, and several words can't be told from
 other text, so they are kept like any copy: delete those yourself, or add the app to "Never keep from".
 
+When you ask Mint to put the clipboard into a spreadsheet or to learn from it, the same goes: Mint doesn't use a password or key on its own, and in a
+longer text or a table it puts `[hidden]` instead and tells you. In a table that has names in its first row, everything under "Password",
+"API key" or a name like that is left out too, even a simple password. Mint can still miss some: a simple password in a sentence or on a line of its own, in a web address, after a word such as "pwd:", in a table lined up
+with spaces or without such a name ("Pass", "Secret"; also when you ask what is on the clipboard), or in a file or picture you copied. And now and then it leaves out something ordinary, such as a word in
+program code, a name with a sign and a number in it (`Summer2026!`), the words after "password:", or a long number that could be a card's.
+
 **In the window:** just type to search, or press the button beside the search box to see only links, pictures, screenshots, files
 or what you copied in one app. **↑ ↓** and **Return** paste, **⇧Return** pastes without formatting, **⌘1** to **⌘9** paste one of
 the first nine at once. Right-click a clip to paste it in upper or lower case or on one line, open a link, show a file in Finder, pin

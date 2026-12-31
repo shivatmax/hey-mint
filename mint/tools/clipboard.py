@@ -304,6 +304,328 @@ def _token(text: str) -> bool:
     return classes >= 3 and entropy >= 4.0 and sum(c.isdigit() for c in t) >= 2
 
 
+# --- copied text for the AI, or for a file ------------------------------------------------------------
+
+LEFT_OUT = "What looks like a password or key was left out; it says [hidden] there."
+NOT_USED = "The clipboard holds what looks like a password or key, so Mint did not use it."
+
+# A column's name that says passwords are under it: "Password", "Wi-Fi password", "userPassword", "API key (new)"...
+_LABEL = re.compile(r"[\w .’'/&-]*?(?<!\d)(?:passwords?|(?<![a-z])pass words?|passcodes?|passphrases?|passwd|pwds?|(?:api|access|secret|private|license|wi-?fi|network|recovery)[ _-]?keys?"
+                    r"|(?:client|app|api)[ _-]?secrets?|(?:access|auth|api|bearer|refresh)[ _-]?tokens?)\s*(?:\([^()]*\)|\d)?\s*:?", re.I)
+# ... unless it is about something else: "Reset password", "Has password", "Then type your password".
+_ABOUT = re.compile(r"\b(?:re-?set|forgot(?:ten)?|forget|changed?|changing|has|have|needs?|needed|requires?|required|no|not|show|hide|updated?|check|create|set|with|enter|"
+                    r"save|share|find|fix|type|open|under|use|using|in|on|the|an?|and|or|to|of|for|is|are|manage|wrong|invalid|incorrect|bad|weak|max|min|age|lost|add|"
+                    r"delete|remove|press|choose|click|select|go|see|then|by|without|via|about|if|when|own|every|each|there|copy|paste|grep|echo)\b", re.I)
+# The names other columns have in a list of logins.
+_FIELD = re.compile(r"(?:web ?)?site|url|link|address|host(?:name)?|server|domain|service|app|account|company|bank|(?:full |first |last )?name|title|user(?: ?name| ?id)?|log ?in"
+                    r"|e-?mail(?: address)?|phone(?: number)?|mobile|notes?|comments?|port|role|town|city|type|environment|id|ssid|network|device|status|date|folder|location", re.I)
+_ID = re.compile(r"(?:.*[\W_])?(?:id|ids|sku|hash|checksum|ref|reference)|.*[a-z]I[dD]s?", re.I)
+# What stands under or beside such a name without being the password.
+_NO_VALUE = re.compile(r"|[-–—•*.?:]+|\w|see .*|yes|no|y|n|true|false|none|null|n/?a|unknown|\[hidden\]|done|open|active|expired|revoked|to ?do|ok|required|optional|free|unlimited|string|text|varchar(?:\(\d+\))?"
+                       r"|\d{1,3}|(?:(?:ctrl|alt|shift|cmd|option)[+-])+(?:[a-z]{1,9}|f?\d{1,2}|\W)|ctrl|alt|shift|cmd|[⌘⌥⇧⌃]\S*|\d+ ?(?:character|min|sec|second|minute|hour|day|week|month|year)s?|[$€£₹]?\d+[.,]\d+|(?:19|20)\d\d-\d\d-\d\d.*", re.I)
+_MARKS = ("\t", "|", ";", ",")
+_STRONG = re.compile(r"(?=.*\d)(?=.*[^\W\d])\S{7,}")          # one word with letters and numbers: "sunshine22"
+
+
+def _bare(cell: str) -> str:
+    return cell.strip(" \t\n\r\ufeff\u200b\u00a0").strip("*_`\"").strip()
+
+
+def _label(cell: str) -> bool:
+    cell = _bare(cell)
+    if len(cell) > 80:
+        return False
+    cell = re.sub(r"^[^\w(]+|(?<=\w)\s*[.?]$|\s*(?:\([^()]*\)|\[[^\[\]]*\])$", "", cell)
+    cell = re.sub(r"(?<=\w) (?:for [\w &.'’-]+|[-–/] [\w &.'’-]+|or pin)$|^the (?=\w)|^(?:sign|log)[ -]?(?:in|on) (?=\w)", "", cell, flags=re.I)        # "Password for VPN", "Sign-in password"
+    return (len(cell) <= 60 and len(cell.split()) <= 5 and bool(_LABEL.fullmatch(cell)) and not _ABOUT.search(cell.replace("_", " "))
+            and not _password(cell) and not _token(cell))
+
+
+# The names other tables have.
+_OTHER = re.compile(r"items?|price|cost|qty|quantity|amount|total|count|product|day|time|month|year|size|colou?r|order|weight|unit|task|owner|due", re.I)
+
+
+def _title(row: list[str], width: int) -> bool:
+    """Whether a line above a table's names is a title or a greeting rather than names or data: "Hi Sam, here are the logins"."""
+    said = [cell.strip() for cell in row if cell.strip()]
+    return len(said) != width or any(len(cell.split()) > 3 or cell[-1] in ".:!" for cell in said)
+
+
+def _names(cell: str) -> bool:
+    return _label(cell) or bool(_FIELD.fullmatch(_bare(cell).rstrip(":")))
+
+
+def _clean_rows(rows: list[list[str]], loose: bool = False, starts: tuple = ()) -> list[list[str]]:
+    """A copied table's cells without the passwords: what `_read_out` leaves out of any cell, and what is under a name such as "Password" in the
+    first row (or beside it, in a list of names and values). `loose`: the cells were parted at ", ", so it may be ordinary sentences, and only a
+    row of nothing but such names counts. `starts`: the rows after an empty line, where another table or an ordinary text may begin."""
+    def clean(cell: str) -> str:
+        if _label(cell) or re.fullmatch(r"[A-Za-z _-]+:", _bare(cell)):
+            return cell
+        if _password(_bare(cell)) and not _ORDINARY.fullmatch(_bare(cell)) or re.search(r"-----BEGIN[A-Z ]*PRIVATE KEY", cell):
+            return "[hidden]"
+        return _by_word(_apart(cell, _redacted))
+
+    def value(cell: str, says: str) -> str:
+        counted = re.search(r"(?:key|token)s\W*$", says, re.I) and re.fullmatch(r"[\d.]{1,6}[km]?(?: keys| tokens)?", _bare(cell), re.I)          # (API keys | 1204)
+        return clean(cell) if counted or _NO_VALUE.fullmatch(_bare(cell)) else "[hidden]"
+
+    if loose and len(rows[0]) >= 3 and all(len(row) == len(rows[0]) for row in rows) and all(len(cell.split()) <= 3 for cell in rows[0]) and (
+            all(map(_names, rows[0])) or all(cell.strip()[:1].isupper() for cell in rows[0])):
+        loose = False                                     # ("Site, Password, Owner", with as many cells in every row)
+    if loose and all(len(row) == len(rows[0]) for row in rows) and any(_label(cell) and any(_STRONG.fullmatch(_bare(row[i])) for row in rows[1:]) for i, cell in enumerate(rows[0])):
+        loose = False                                     # ("site, password, owner" over "acme, sunshine22, alex")
+    top = next((n for n, row in enumerate(rows) if sum(bool(cell.strip()) for cell in row) >= 2), 0)           # (a title may stand above the names)
+    first = rows[top] if rows else []
+    said = [cell for cell in first if cell.strip()]
+    # Names on the left and values on the right ("User | alex", "Password | sunshine22"), rather than names on top.
+    beside = (not loose and len(first) == 2 and _names(first[0]) and not _names(first[1])
+              and (len(rows) == 1 or sum(_names(row[0]) for row in rows[top:] if row) >= 2 or bool(_STRONG.fullmatch(_bare(first[1])))))
+    counts = len(said) == 2 and any(_bare(cell).isdigit() for cell in said)                                                     # (Passwords | 12)
+
+    def listed(n: int) -> bool:
+        """Whether "Passwords" is a line of a checklist here ("Passwords | Sam", "Backups | Kim"), not the name of what is below."""
+        row, below = rows[n], [line[0] for line in rows[n + 1:n + 40] if line and line[0].strip()]
+        return (bool(row) and _label(row[0]) and bool(re.search(r"s\W*$", row[0])) and not any(map(_label, row[1:])) and not any(_names(cell) or _OTHER.fullmatch(_bare(cell)) for cell in row[1:])
+                and all(re.fullmatch(r"[A-Z]?[a-z -]+", _bare(cell)) for cell in below))
+    under = set() if beside or counts or loose and not all(map(_names, said)) or rows and listed(top) else {i for i, cell in enumerate(first) if _label(cell)}
+    ids = {i for i, cell in enumerate(first) if _ID.fullmatch(_bare(cell))}
+    out = []
+    for n, row in enumerate(rows):
+        said = [cell for cell in row if cell.strip()]
+        if n > top and not beside and len(said) >= 2:
+            plain = not loose and not any(ch.isdigit() for cell in said for ch in cell) and all(len(cell) <= 40 for cell in said)
+            if any(map(_label, said)) and not listed(n) and (all(map(_names, said)) and (n in starts or not under) or plain and (n in starts or n == top + 1 and not under and _title(first, len(said)))):
+                top, first, under, ids = n, row, {i for i, cell in enumerate(row) if _label(cell)}, set()          # (another table's names)
+            elif n in starts and (len(row) != len(first) or len(rows) > n + 1 and n + 1 not in starts
+                                  and all(_FIELD.fullmatch(_bare(cell)) or _OTHER.fullmatch(_bare(cell)) for cell in said)):
+                under = set()
+        new = [cell if n > top and i in ids and _token(cell) and not _KEY_PREFIX.match(cell.strip()) else clean(cell) for i, cell in enumerate(row)]
+        ended = any(top < start <= n for start in starts)
+        for i, cell in enumerate(row):
+            if n > top and (i in under or i >= len(first) and len(first) - 1 in under):         # (longer than the names: a password with a comma in it)
+                new[i] = clean(cell) if not any(c.isdigit() for c in cell) and (
+                    ended and (" " in cell.strip() or not loose and cell[:1] == " ") or loose and len(first) == 2 and " " in cell.strip()) else value(cell, first[min(i, len(first) - 1)])
+            elif i and _label(row[0]) and (beside or len(row) == 2 and _STRONG.fullmatch(_bare(cell))):          # (Password | sunshine22, on any line)
+                new[i] = value(cell, row[0])
+        if row and re.match(r"\W*pass(?:word|code|wd)\W*[:=]\s*\S", row[0], re.I):
+            new = ["[hidden]" if cell.strip() else cell for cell in row]                         # "Password: a, b" is one password
+        out.append(new)
+    return out
+
+
+def _clean_table(rows: list[list[str]], text: str) -> list[list[str]]:
+    """The rows `text` was taken apart into (convert._split_table), without the passwords in them."""
+    lines = text.strip("\n").splitlines()
+    full = [n for n, line in enumerate(lines) if line.strip()]
+    starts = [k for k in range(1, len(full)) if full[k] > full[k - 1] + 1] if len(full) == len(rows) else []
+    return _clean_rows(rows, _loose(text), tuple(starts[:200]))
+
+
+def _loose(text: str) -> bool:
+    """Whether a text's cells are parted at ", " as in a sentence, rather than at tabs, bars or bare commas."""
+    after = re.findall(r"[,;](.?)", text)
+    return "\t" not in text and "|" not in text and 2 * after.count(" ") > len(after)
+
+
+def _clean_lines(text: str) -> str:
+    """A text without the passwords in the tables in it (and in one copied column under "Password"); every other line stays as it is."""
+    import csv
+    import io
+    lines = text.split("\n")
+    full = [n for n, line in enumerate(lines) if line.strip()]
+    if len(full) > 1 and _label(lines[full[0]]):
+        words = [_bare(lines[n]) for n in full[1:]]
+        told = any(len(word.split()) > 4 or word[-1:] in tuple(".,:!?") and " " in word or re.search(r"\b(?:the|at|your|you|to|in|on|and|or|for|is)\b", word, re.I) for word in words)
+        mixed = any(re.search(r"\d", word) for word in words if word.lower() != "1password")
+        single = len(words) == 1 or 2 * sum(" " not in word for word in words) >= len(words)
+        if not told and single and not (len(words) > 1 and all(map(_names, words))) and not any(mark in lines[n] for n in full for mark in _MARKS if mark != ",") and (mixed or not re.search(r"s\W*$", lines[full[0]])):
+            for n in full[1:]:
+                lines[n] = "[hidden]"
+            return "\n".join(lines)
+
+    def cells(line: str, mark: str) -> list[str]:
+        if re.search(rf'(?:^|{re.escape(mark)})"', line):
+            try:
+                return next(csv.reader(io.StringIO(line, newline=""), delimiter=mark), [line])
+            except csv.Error:
+                pass
+        return line.split(mark)
+
+    def joined(row: list[str], mark: str, line: str) -> str:
+        if not re.search(rf'(?:^|{re.escape(mark)})"', line):
+            return mark.join(row)
+        out = io.StringIO()
+        csv.writer(out, delimiter=mark, lineterminator="").writerow(row)
+        return out.getvalue()
+
+    def records(mark: str) -> list[str]:
+        """The lines, with a cell that goes over several lines (in quotes) in one piece."""
+        out, n = [], 0
+        while n < len(lines):
+            piece, more = lines[n], 1
+            if piece.count('"') % 2 and re.search(rf'(?:^|{re.escape(mark)})"', piece):
+                while piece.count('"') % 2 and more < 60 and n + more < len(lines):
+                    piece += "\n" + lines[n + more]
+                    more += 1
+                if piece.count('"') % 2:                  # (a quote that never ends)
+                    piece, more = lines[n], 1
+            out.append(piece)
+            n += more
+        return out
+
+    for mark in _MARKS:
+        if not any(mark in line for line in lines):
+            continue
+        lines, n = records(mark), 0
+        while n < len(lines):
+            inside = mark != "\t" and "\t" in lines[n] or mark != "|" and lines[n].lstrip().startswith("|")          # (of a cell of another table)
+            head = cells(lines[n], mark) if mark in lines[n] and not inside and len(lines[n]) < 2000 else []
+            said = [cell for cell in head if cell.strip()]
+            above = False                                 # (a name in the middle of a table is no column's, unless the whole row is names)
+            if n and mark in lines[n - 1]:
+                before = cells(lines[n - 1], mark)
+                titled = (n < 2 or mark not in lines[n - 2]) and _title(before, len(said))
+                above = mark == "|" or len(before) == len(head) and not titled
+            if not any(map(_label, head)) or above and not (len(said) == 2 and _label(head[0])) and not all(map(_names, said)):
+                n += 1
+                continue
+            start = n                                     # ("User | alex" may stand above "Password | ...")
+            while start and mark in lines[start - 1] and lines[start - 1].strip():
+                start -= 1
+            if any(map(_label, head[1:])) or len(said) > 2:
+                start = n                                 # (names on top: what is above belongs to something else)
+            end = n + 1
+            while end < len(lines) and (mark in lines[end] or not lines[end].strip() and mark in next((line for line in lines[end:end + 20] if line.strip()), "")):
+                end += 1
+            block = [k for k in range(start, end) if lines[k].strip()]
+            rows = [cells(lines[k], mark) for k in block]
+            if mark == "|":
+                rows = [row[1:-1] if len(row) > 2 and not row[0].strip() and not row[-1].strip() else row for row in rows]
+            if len(rows) > 1 or mark == "\t":
+                starts = tuple(i for i in range(1, len(block)) if block[i] > block[i - 1] + 1)
+                new = _clean_rows(rows, _loose("\n".join(lines[start:block[starts[0]] if starts else end])), starts[:200])
+                for k, was, now in zip(block, rows, new):
+                    if was != now:
+                        now = [cell if cell == old else old[:len(old) - len(old.lstrip())] + cell.strip() + old[len(old.rstrip()):] for cell, old in zip(now, was)]
+                        lines[k] = f"|{'|'.join(now)}|" if mark == "|" and lines[k].strip().startswith("|") else joined(now, mark, lines[k])
+            n = end
+        lines = "\n".join(lines).split("\n")
+    return "\n".join(lines)
+
+
+# What has the look of a password in ordinary writing: "the iPhone15?", "#HappyNewYear2027!". ("Summer2026!" stays out: many passwords are like that.)
+_ORDINARY = re.compile(r"[A-Za-z]+\d[\d.]*\?[.,]?|#(?:[A-Z][a-z]+){2,}(?:(?:19|20)\d\d)?[!?.,]*")
+
+
+def _readable(word: str) -> bool:
+    """Whether a long word is a name made of words and numbers ("Acme-Laptop-Sales-Q4-2026") rather than a key."""
+    pieces = re.split(r"[-_]", word.strip(".,"))
+    letters = sum(c.isalpha() for c in word)
+    return (letters >= 6 and len(pieces) >= 3 and all(re.fullmatch(r"[A-Z]?[a-z]{1,11}|[A-Z]{1,5}|\d{1,6}|[A-Za-z]\d{1,5}|\d{1,2}[a-z]{1,2}\d{0,2}", piece) for piece in pieces)
+            and 2 * sum(len(piece) for piece in pieces if re.fullmatch(r"[A-Z]?[a-z]{2,11}", piece)) >= letters and not _KEY_PREFIX.match(word))
+
+
+# One cell or value of ordinary data: a name, an amount, a day, a version, an order ("KT-689"), an address, or a number set aside.
+_DATUM = re.compile(r"|#?[A-Z]{1,6}(?:-?\d{1,8}){1,3}|[A-Z]{1,12}(?:[-_][A-Z]{1,12})*|[a-z]{1,20}\d{0,4}|[A-Za-z]?[a-z]{1,20}(?:(?:[-_.]?[A-Z]|[-_.])[a-z]{1,20}){0,4}[.!?]?"
+                    r"|[-+]?[$€£₹]?\d{1,12}(?:\.\d{1,8}){0,3} ?(?:%|[A-Za-z]{1,3})?|\d{1,4}[-.]\d{1,2}[-.]\d{1,4}(?:T\d\d)?"
+                    r"|[a-z]{1,20}(?:[._-][a-z]{1,20}){0,3}\d{0,4}@[a-z-]{1,30}(?:\.[a-z]{2,10}){1,3}|\ue000\d+\ue001")
+
+
+def _is_data(word: str) -> bool:
+    """Whether a word without spaces is a row of a table or a piece of JSON ("Toaster,KT-689,32,317.36", '{"total":45.5}'), and every value in it ordinary."""
+    if not re.search(r'[,;|]|":', word) or "://" in word and "@" in word or re.search(r"pass|pwd|secret|token|key|auth|credential|\bpin\b|cvv", word, re.I):
+        return False
+    return all(_DATUM.fullmatch(piece) for piece in re.split(r"[,;|:/]", re.sub(r"[{}\[\]\"]", "", word)))
+
+
+def _checks(digits: str) -> bool:
+    """Whether a number's last digit is the check digit a card's has."""
+    double = [int(d) * (1 + n % 2) for n, d in enumerate(reversed(digits))]
+    return sum(d // 10 + d % 10 for d in double) % 10 == 0
+
+
+def _by_word(text: str) -> str:
+    """A text without the words that are a password or key alone. A word may be several cells: "Acme,Xk9#mQ2$vL7p"."""
+    return re.sub(r"[^\s,;|]+", lambda found: "[hidden]" if _password(found.group()) and not _ORDINARY.fullmatch(found.group()) and not _is_data(found.group() + ",")
+                  or _KEY_PREFIX.match(found.group()) and _token(found.group()) else found.group(), text)
+
+
+def _apart(text: str, rule):
+    """`rule` on a text whose long numbers (barcodes, orders: no card's), whose mentions of a "PRIVATE KEY" and whose instructions after
+    "password:" are set aside meanwhile: here ordinary text has to come through as it is."""
+    kept: list[str] = []
+
+    def aside(found) -> str:
+        kept.append(found.group())
+        return f"\ue000{len(kept) - 1}\ue001"
+
+    def number(found) -> str:
+        pieces = re.findall(r"\d+", found.group())
+        sizes = "".join(chr(96 + min(len(piece), 26)) for piece in pieces)               # (as letters: four digits are a d)
+        sizes = re.sub(r"d{6,}", lambda row: "-" * len(row.group()), sizes)              # (a row of years or amounts)
+        halves = ["".join(pieces[:4]), "".join(pieces[4:])]
+        if sizes == "-" * 8 and all(half[0] in "23456" and _checks(half) for half in halves):                  # (two cards)
+            return found.group()
+        for card in re.finditer(r"(?=([opsn]|d{4}c?|dfe|dfd|hh))", sizes):                 # (how cards are written: 4111 1111 1111 1111, 3782 822463 10005)
+            digits = "".join(pieces[card.start():card.start() + len(card.group(1).rstrip("c"))])
+            if digits[0] in "234568" and _checks(digits):
+                return found.group()
+        return aside(found)
+
+    def words(found) -> str:
+        told = found.group(2).strip()
+        plain = not any(re.search(r"\d", w) and re.search(r"[^\W\d]", w) or _SIGNS.intersection(w[1:]) for w in told.split())
+        return aside(found) if plain and len(told.split()) >= 4 and re.search(r"\b(?:settings|menu|button|page|app|link|press|click|tap|join|account|window|screen|return|field)\b", told, re.I) else found.group()
+    if "\ue000" in text:
+        return rule(text)
+    out = re.sub(r"(?<![\w-])(?:19|20)\d\d-\d\d-\d\d(?![\w-])", aside, text)
+    out = re.sub(r"(?<!\w)[A-Z]{2}\d\d(?: \d{4}){3,7}(?: \d{1,3})?(?!\w)", aside, out)                  # (a bank account's number)
+    out = re.sub(r"(?<![\w.])\d{1,6}\.\d{7,20}(?![\w.-])", aside, out)                       # (28.613895466932366: a place on a map)
+    out = re.sub(r"(?<![^\W\ue000])(?<!sk-)(?<!pat-)(?<![A-Za-z_]\.)\d(?:[ -]?\d){12,}(?![\w]|-[A-Za-z_])", number, out)
+    out = re.sub(r"(?<!\S)[#\w?!.,-]{6,80}(?!\S)", lambda found: aside(found) if _ORDINARY.fullmatch(found.group()) or _readable(found.group()) else found.group(), out)
+    out = re.sub(r"\S{12,}", lambda found: aside(found) if _is_data(found.group()) else found.group(), out)
+    out = re.sub(r"\bpass\s*[:=](?=\s*(?:\d{1,6}\b(?: marks\b|[^\n]{0,40}\bfail)|\d{1,3}(?![\w-])|(?:distinction|merit|yes|no|true|false)\b))", aside, out, flags=re.I)
+    out = re.sub(r"(?<!client )(?<!api )(?<!app )\b(?:secret|token):(?=[ \t]+[a-z]+,?[ \t]+[a-z])", aside, out, flags=re.I)          # (The one secret: season with salt)
+    out = re.sub(r"(?<!\S)[A-Za-z_.][A-Za-z_.(]*\([\d.]+,(?!\S)", aside, out)              # (code: rect(24, ...)
+    if "BEGIN" not in out:
+        out = re.sub(r"PRIVATE KEY", aside, out)
+    out = re.sub(r"((?:password|passcode)[ \t]*:\s*)((?:then|open|go to|press|click|tap|choose|select|enter|type)\s[^\n]*)", words, out, flags=re.I)
+    out = re.sub(r"\b(?:com|by|tres|sur|under|over)pass\s*[:=]|\bpass\s*[:=](?=\s*(?:[$€£₹]\d|\d+(?:\.\d+)? ?(?:ms|s|days?|hours?|rides?|%)(?!\w)))", aside, out, flags=re.I)
+    out = re.sub(r"\b(?:boarding|season|gym|day|week|weekend|ski|bus|train|press|hall|visitor|event)[ -]pass\s*[:=]", aside, out, flags=re.I)
+    out = re.sub(r"(?<!\w)\w{0,20}tokens?[\"']?\s*[:=]\s*\d{1,6}(?![\w-])", aside, out, flags=re.I)                  # (max_token: 4096)
+    out = rule(out)
+    while out and "\ue000" in out:                        # (one may hold another: a day in an instruction)
+        out = re.sub("\ue000(\\d+)\ue001", lambda found: kept[int(found.group(1))], out)
+    return out
+
+
+def for_ai(text: str) -> str | None:
+    """Copied text as the AI may have it, or None when it is a password or key and little else: what `_read_out` says, and without what is
+    under "Password" in a table."""
+    whole = str(text or "")
+    if _ORDINARY.fullmatch(whole.strip()) and _password(whole.strip()) or _apart(whole, _read_out) is None:              # (alone, even "Summer2026?" is taken for a password)
+        return None
+    lines = re.sub(r"\r\n?", "\n", whole)                                  # (some apps end a line with \r)
+    text = _by_word(_apart(_clean_lines(lines), _redacted))
+    return whole if text == lines else text
+
+
+def read_text() -> tuple[str, str]:
+    """(the text on the clipboard as the AI may have it, "") or ("", why there is none)."""
+    from mint.tools.everyday import BOARD_LOCK
+    with BOARD_LOCK:
+        board = _board()
+        hidden = set(_types(board)) & _CONCEALED
+        text = "" if hidden else str(board.stringForType_("public.utf8-plain-text") or "")
+    if hidden:
+        return "", "The clipboard holds a password or other hidden item, which Mint does not read."
+    if not text.strip():
+        return "", "The clipboard holds no text."
+    safe = for_ai(text)
+    return ("", NOT_USED) if safe is None else (safe, "")
+
+
 def _describe(board) -> str:
     kinds = set(_types(board))
     if kinds & _CONCEALED:

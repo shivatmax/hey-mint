@@ -6,6 +6,9 @@
   it move over by themselves. It works out its face networks by itself, from memory, and only the exact ones it was made with. macOS no longer
   has to prepare them first. Please update.
 - **Mint Shots 1.1.1:** if private things couldn't be looked for while quitting, the picture says so in its name and isn't copied.
+- **Copied passwords stay out of spreadsheets and skills.** Putting the clipboard into a spreadsheet, or "learn this" from it, no longer uses a password
+  or key you copied. In a longer text or a table it says [hidden] instead, also in a column named "Password", and Mint tells you.
+  A lesson you record doesn't note such a copy, and the text read off a copied picture isn't read out when it holds one.
 
 ## 1.22.0 (2026-12-31)
 

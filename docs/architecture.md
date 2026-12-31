@@ -586,6 +586,10 @@ formatting (`.rtf`, `.html`). A file that no clip or pin names is deleted at the
 - **What is secret** (`_secret`): `safe_paths.has_secret`, a known key or a random-looking token (`_token`), or one short word shaped like a
   password (`_password`, the same rule as Mint Drops' `Words.looksSecret`, less what `_NO_PASSWORD` knows: file names, links, versions,
   code). It is only in memory, masked, for `clipboard_secret_minutes`; rows on disk that match are dropped when the history is read.
+- **What a tool gets of it** (`for_ai`): `learn_skill`, `read_clipboard` (by `read_text`) and `data_to_sheet` take copied text only through it: `_read_out`, and what is
+  under a name such as "Password" in a table (`_clean_rows`). None means "a password and little else": don't use it. A copied table is cleaned by
+  `_clean_table` before it goes into the `.xlsx`. Barcodes and order numbers, which `_read_out` takes for a card's, are set aside
+  (`_apart`) and stay, unless a number is written like a card's and its check digit fits.
 - The window builds only the rows in sight (`fill`), so 3,000 clips open as fast as 30.
 
 ## What a resting Mint costs

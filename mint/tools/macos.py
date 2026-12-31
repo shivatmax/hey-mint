@@ -151,12 +151,10 @@ def list_windows() -> str:
 
 
 def read_clipboard() -> str:
-    from mint.tools.everyday import BOARD_LOCK
-    with BOARD_LOCK:
-        text = AppKit.NSPasteboard.generalPasteboard().stringForType_(AppKit.NSPasteboardTypeString)
+    from mint.tools import clipboard as clip_tools
+    text, why = clip_tools.read_text()                  # (without passwords and keys)
     if not text:
-        return "The clipboard holds no text."
-    text = str(text)
+        return why
     return text if len(text) <= 4000 else text[:4000] + " … (truncated)"
 
 
