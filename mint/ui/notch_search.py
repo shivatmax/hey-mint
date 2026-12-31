@@ -17,7 +17,10 @@
 * Typing searches (0.25 s after the last key): the installed apps first (fuzzy: "photsop" finds
   Photoshop), then file names in the home folder (Spotlight, `mdfind -onlyin ~`), then - for three or
   more letters - what is inside files. Exact names and apps rank first, then Desktop/Documents/Downloads
-  and recent files. At most 120 results. Everything runs off the main thread; nothing leaves the Mac.
+  and recent files. At most 120 results (40 more when they come while the person is at them). Everything runs off the main thread; nothing leaves the Mac.
+* Then every other name on the disk (tools/disk_names.py), as `find` in Terminal does it: also hidden folders, ~/Library and what Spotlight
+  doesn't know. At once when Spotlight has no such name, else a moment later. A few files of exactly that name go on top, the others below what is shown
+  (_blend). For what the person typed only.
 * Paste a file or folder you copied, or its path (~/…, /…, file://…, in quotes or as Terminal writes it), and exactly that one is
   shown, wherever it is, with Open, Show in Finder and Copy path next to it. If it isn't there any more, its name is searched.
 * Mint's own tools push results with show(paths, query, title) ("3 PDFs about the lease").
@@ -53,6 +56,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import itertools
 import logging
 import math
 import os
@@ -61,6 +65,7 @@ import subprocess
 import threading
 import time
 import types
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
@@ -70,6 +75,7 @@ import Quartz
 from PyObjCTools import AppHelper
 
 from mint.core import prefs
+from mint.tools import disk_names
 from mint.ui import feel, gfx, notch_shelf
 
 log = logging.getLogger("mint.ui.notch_search")
@@ -81,6 +87,11 @@ LAYOUTS = {"3x1": (3, 1), "3x2": (3, 2), "3x3": (3, 3), "list": (1, 0)}
 LIMIT = 120
 DEBOUNCE = 0.25
 MDFIND_TIMEOUT = 5.0
+EVERYWHERE_FROM = 3                         # bytes (one Chinese character, two Cyrillic letters): shorter ones are in every other name
+EVERYWHERE_AFTER = 0.8                      # seconds without another key, when there are results to look at
+SO_FAR, JUNK_AFTER = 40, 5.0                # while it still looks: so many rows; seconds until a program's own files are shown, too
+KEEP = 2 * LIMIT                            # so many of what the disk says are kept to choose from
+GOOD = 10                                   # so many files of exactly this name go above what Spotlight found
 COMPACT_BELOW = 250.0                       # views shorter than this are the compact row
 BAR_H = 28.0
 GAP = 6.0
@@ -361,6 +372,8 @@ def _entry(path: str, kind: str | None = None, name: str | None = None, value: f
 def _enrich(entry: dict) -> dict:
     """Add the words the tiles show: type ("PDF document"), size, date, folder."""
     path, kind = entry["path"], entry["kind"]
+    if entry.get("unseen"):
+        return _enrich_unseen(entry)
     if kind == "app":
         entry.update(type="Application", size="", date="", where=_where(path))
         return entry
@@ -383,6 +396,30 @@ def _enrich(entry: dict) -> dict:
     return entry
 
 
+def _unseen(path: str, kind: str, changed: float, query: str, now: float) -> dict:
+    """The entry of a name from the disk's list. The file itself is not looked at: in another app's folder macOS would ask the person."""
+    kind = _kind(path, kind == "folder")
+    name = os.path.basename(path)
+    value = score(name.removesuffix(".app") if kind == "app" else name, query) or 400.0
+    return {"path": path, "name": name.removesuffix(".app") if kind == "app" else name, "kind": kind, "score": value, "match": "name", "mtime": changed,
+            "bytes": 0, "bonus": _bonus(path, changed, kind, now), "unseen": True}
+
+
+def _type_of(entry: dict):
+    """What it is, told by its name alone (a UTType)."""
+    types, ending = objc.lookUpClass("UTType"), os.path.splitext(entry["path"])[1][1:]
+    if entry["kind"] != "file":
+        return types.typeWithIdentifier_("com.apple.application-bundle" if entry["kind"] == "app" else "public.folder")
+    return ending and types.typeWithFilenameExtension_(ending) or types.typeWithIdentifier_("public.data")
+
+
+def _enrich_unseen(entry: dict) -> dict:
+    words = "" if entry["kind"] != "file" else str(_type_of(entry).localizedDescription() or "")
+    entry.update(type={"app": "Application", "folder": "Folder"}.get(entry["kind"]) or words[:1].upper() + words[1:] or "Document", size="",
+                 date=_date_text(entry["mtime"]), where=_where(entry["path"]))
+    return entry
+
+
 def _short(entry: dict) -> str:
     """The compact tile's line: "PDF · 1.2 MB", "Folder", "Application"."""
     if entry["kind"] != "file":
@@ -400,8 +437,10 @@ def _long(entry: dict) -> str:
 
 _lock = threading.RLock()
 _state = {"items": [], "title": "", "query": "", "scope": "all", "searching": False, "expanded": False,
-          "exact": False, "asked": (), "write": False, "mints": False, "gen": 0, "version": 0}
+          "exact": False, "asked": (), "write": False, "mints": False, "everywhere": False, "total": 0, "was": (0, "", 0.0), "gen": 0, "version": 0}
 # exact: the items are what was pasted or named by its path. asked: what find() was called with (the chips filter it).
+# everywhere: the whole disk is being gone through, there may be more. total: how many there are, when only the first are shown.
+# was: what was on top until a name from the disk came above it: (gen, path, when).
 # mints: the query is Mint's, not the person's. write: each view puts the query in its field once, also while somebody is in it.
 _listeners: list = []
 _debounce: list = [None]
@@ -536,6 +575,10 @@ def _run(gen: int, query: str, scope: str) -> None:
         _changed()
         return True
 
+    def the_rest() -> None:
+        if _state["mints"] or scope == "apps" or max(len(os.fsencode(w)) for w in query.split() or [""]) < EVERYWHERE_FROM or not _everywhere(gen, query, scope, found):
+            publish(True)
+
     try:
         asked = _as_paths(query)
         if asked:
@@ -555,8 +598,12 @@ def _run(gen: int, query: str, scope: str) -> None:
                 if value > 0:
                     found[path] = {"path": path, "name": name, "kind": "app", "score": value, "match": "name",
                                    "mtime": 0.0, "bytes": 0, "bonus": 0.0}
-            if scope == "apps" or len(query) < 2:
+            if scope == "apps":
                 publish(True)
+                return
+            if len(query) < 2:
+                if publish(False):
+                    the_rest()                          # (one Chinese character is a word)
                 return
             if found and not publish(False):
                 return
@@ -572,7 +619,10 @@ def _run(gen: int, query: str, scope: str) -> None:
             e["score"] = score(e["name"], query, fuzzy=e["kind"] == "app") or 400.0
             found[path] = e
         content = len(query) >= 3 and scope in ("all", "files")
-        if not publish(not content) or not content:
+        if not publish(False):
+            return
+        if not content:
+            the_rest()
             return
         for path in _mdfind(gen, ["-onlyin", HOME, query], 600):
             if path in found:
@@ -582,13 +632,117 @@ def _run(gen: int, query: str, scope: str) -> None:
                 continue
             e["score"] = 150.0
             found[path] = e
-        publish(True)
+        if publish(False):
+            the_rest()
     except Exception:
         log.exception("search %r", query)
         with _lock:
             if _state["gen"] == gen:
-                _state["searching"] = False
+                _state.update(searching=False, everywhere=False)
         _changed()
+
+
+def _same(path: str) -> str:
+    return unicodedata.normalize("NFC", path)
+
+
+_seen = threading.Event()                    # cleared: the search is not on screen
+_seen.set()
+
+
+def _held() -> bool:
+    """The person is at the results: something is picked, or the pointer is on one."""
+    return any(view.selected or view.hovered is not None for view in _views[:])
+
+
+def _blend(shown: list, more: list, held: bool, final: bool = True) -> list:
+    """`more` (best first) added to what is shown, never more than LIMIT rows. At the top come a few with exactly this name (GOOD), unless they lie
+    in a folder that a program keeps for itself (these get as many places further down); the others go under the names that are there, and files that only have the words inside go
+    down, and out when it gets full. The rows that stay don't change their order. While the person is at it (held) nothing goes and nothing
+    moves: all is added below. Not `final`: the best may still come, so only a part of the list is filled."""
+    exact, most = [e for e in more if e["score"] >= 1000], LIMIT if final else SO_FAR
+    top = [e for e in exact if not _junk(e["path"])][:GOOD]
+    taken = {e["path"] for e in top}
+    low = [e for e in exact if e["path"] not in taken]
+    others = [e for e in more if e["score"] < 1000]
+    below = low[:SO_FAR] + others + low[SO_FAR:]                 # (thousands of index.js don't keep out all that is only called something like it)
+    if held:
+        return shown + (top + below)[:max(SO_FAR if final else 0, most - len(shown))]
+    names, inside = ([e for e in shown if (e["match"] == "name") is by_name] for by_name in (True, False))
+    at = sum(1 for _ in itertools.takewhile(lambda e: e["score"] >= 1000 or e["kind"] == "app", names))
+    rows = (names[:at] + top + names[at:])[:LIMIT - min(GOOD, len(low))]                    # (exactly this name always gets a few places)
+    return (rows + below[:max(0, most - len(rows))] + inside)[:LIMIT]
+
+
+def _keep(best: list) -> list:
+    """The best KEEP: also of those that are only called something like it, however many have exactly this name."""
+    ranked = rank(best)
+    exact, others = ([e for e in ranked if (e["score"] >= 1000) is is_exact] for is_exact in (True, False))
+    some = max(KEEP // 2, KEEP - len(others))
+    return exact[:some] + others[:KEEP - min(some, len(exact))]
+
+
+def _everywhere(gen: int, query: str, scope: str, found: dict) -> bool:
+    """Every name on the disk that has these words. False: it was not looked for (then the search is over with what it has)."""
+    named = any(e["match"] == "name" and e["kind"] != "app" for e in found.values())
+    with _lock:
+        if _state["gen"] != gen:
+            return True
+        _state.update(everywhere=True, searching=not _state["items"])
+    _changed()
+    if named:
+        until = time.monotonic() + EVERYWHERE_AFTER
+        while time.monotonic() < until:
+            if _state["gen"] != gen:
+                return True
+            time.sleep(0.05)
+    known, best, gone, now = {_same(p) for p in found}, [], 0, time.time()     # gone: how many were not good enough to keep
+    begun = told = time.monotonic()
+    often = 10.0 if named else 0.5                               # (without such a name to look at yet: as they come)
+
+    def once(entries: list) -> list:                             # (the disk may say a name twice)
+        return list({e["path"]: e for e in entries}.values())
+
+    def tell(final: bool) -> None:
+        nonlocal best
+        best = once(best)
+        # The first ones to come are not the best: until all are known only a part of the list is filled, and what programs keep for
+        # themselves waits a little.
+        early = not final and time.monotonic() - begun < JUNK_AFTER
+        good = [e for e in best if not early or e["score"] >= 1000 or not _junk(e["path"])]
+        more = [_enrich(dict(e)) for e in _keep(good)]
+        with _lock:
+            if _state["gen"] == gen:
+                shown = _state["items"]
+                there = {e["path"] for e in shown}
+                rows = _blend(shown, [e for e in more if e["path"] not in there], _held(), final)
+                if shown and rows[0] is not shown[0] and not (_state["was"][0] == gen and time.monotonic() - _state["was"][2] < 1.2):
+                    _state["was"] = (gen, shown[0]["path"], time.monotonic())
+                _state.update(items=rows, total=len(found) + gone + len(best), searching=not final and not rows, everywhere=not final)
+                _state["version"] += 1
+        _changed()
+
+    for batch in disk_names.search(query.split(), stop=lambda: _state["gen"] != gen):
+        if _state["gen"] != gen:
+            return True
+        for path, kind, changed in batch:
+            if _same(path) in known:
+                continue
+            e = _unseen(path, kind, changed, query, now)
+            if _ONLY.get(scope, e["kind"]) == e["kind"]:
+                best.append(e)
+        if len(best) > 4000:
+            best = once(best)
+            gone += len(best)
+            best = _keep(best)
+            gone -= len(best)
+        while not _seen.wait(10) and _state["gen"] == gen:          # (the notch is closed: it goes on when it opens again)
+            pass
+        if best and time.monotonic() - told > often:
+            told = time.monotonic()
+            tell(False)
+    tell(True)
+    return True
 
 
 def search(query: str, scope: str = "all", now: bool = False, title: str = "", mints: bool = False) -> None:
@@ -598,6 +752,7 @@ def search(query: str, scope: str = "all", now: bool = False, title: str = "", m
     scope = scope if scope in SCOPES else "all"
     with _lock:
         _state["gen"] += 1
+        _state.update(everywhere=False, total=0)
         gen = _state["gen"]
         _state.update(query=q, scope=scope, title=str(title or ""), exact=False, asked=(), write=False, mints=mints)
         if _debounce[0] is not None:
@@ -633,6 +788,7 @@ def find(paths, scope: str = "all", words: str = "", keep: bool = False) -> None
         return
     with _lock:
         _state["gen"] += 1
+        _state.update(everywhere=False, total=0)
         gen = _state["gen"]
         if _debounce[0] is not None:
             _debounce[0].cancel()
@@ -681,6 +837,7 @@ def show(paths=None, query: str = "", title: str = "") -> None:
         return
     with _lock:
         _state["gen"] += 1
+        _state.update(everywhere=False, total=0)
         gen = _state["gen"]
         if _debounce[0] is not None:
             _debounce[0].cancel()
@@ -717,6 +874,7 @@ def show(paths=None, query: str = "", title: str = "") -> None:
 def clear() -> None:
     with _lock:
         _state["gen"] += 1
+        _state.update(everywhere=False, total=0)
         if _debounce[0] is not None:
             _debounce[0].cancel()
             _debounce[0] = None
@@ -1798,9 +1956,9 @@ class SearchView:
                 continue
             if not tile.icon_ok:
                 tile.icon_ok = True
-                tile.image = workspace.iconForFile_(path)
+                tile.image = workspace.iconForContentType_(_type_of(tile.entry)) if tile.entry.get("unseen") else workspace.iconForFile_(path)
                 self._fit_image(tile)
-            if tile.entry["kind"] != "file":
+            if tile.entry["kind"] != "file" or tile.entry.get("unseen"):
                 continue                       # an app's or folder's icon is its best picture
             px = 64 if tile.box <= 64 else 128 if tile.box <= 128 else 256
             if tile.thumb_px >= px:
@@ -1843,9 +2001,12 @@ class SearchView:
                 else:
                     tile.entry = entry
             fresh = paths != self.order
+            at = self.order[self.cursor] if self.cursor is not None and self.cursor < len(self.order) else None
             self.order = paths
             self.selected &= keep
-            if self.cursor is not None and self.cursor >= len(paths):
+            if at in keep:
+                self.cursor = paths.index(at)               # (more were found: it may have another place now)
+            elif self.cursor is not None and self.cursor >= len(paths):
                 self.cursor = len(paths) - 1 if paths else None
             if self.anchor not in keep:
                 self.anchor = None
@@ -1877,7 +2038,9 @@ class SearchView:
             self.count.setStringValue_("")
         else:
             self.spinner.stopAnimation_(None)
-            self.count.setStringValue_(f"{n} result{'s' if n != 1 else ''}" if n and (q or head) else "")
+            total = max(n, int(_state["total"]))
+            words = f"{n} so far" if _state["everywhere"] else f"{n} of {total:,}" if total > n else f"{n} result{'s' if n != 1 else ''}"
+            self.count.setStringValue_(words if n and (q or head) else "")
         self.count.setHidden_(busy)
         self._field_width()
         self._card()
@@ -1889,7 +2052,7 @@ class SearchView:
             if busy:
                 self.empty_spin.startAnimation_(None)
                 self.empty_icon.setImage_(None)
-                self.empty_text.setStringValue_("Searching…")
+                self.empty_text.setStringValue_("Looking in every folder of this Mac" if _state["everywhere"] else "Searching…")
             else:
                 self.empty_spin.stopAnimation_(None)
                 self.empty_icon.setImage_(gfx.symbol("doc.questionmark" if q else "magnifyingglass", 20, "medium"))
@@ -1972,10 +2135,20 @@ class SearchView:
         self.scroll.reflectScrolledClipView_(clip)
 
     # the field
+    def _look(self) -> None:
+        """The person looks at it: a search that rested goes on now, not at the next slow tick."""
+        if self._visible() and not _seen.is_set():
+            _seen.set()
+            gfx.kick()
+
     def typed(self) -> None:
+        self._look()
         self.own = ""
         self._field_width()
-        search(str(self.field.stringValue()), _state["scope"])
+        words = str(self.field.stringValue())
+        if not _as_paths(words) and " ".join(words.split()) == _state["query"] != "" and not (_state["asked"] or _state["mints"] or _state["title"]):
+            return                                  # (a space more: what is shown stays, and what is still looked for goes on)
+        search(words, _state["scope"])
 
     def field_focus(self, focused: bool) -> None:
         self.pill.layer().setBorderColor_(_cg(_accent(), 0.55) if focused else _cg(INK, 0.06))
@@ -1987,7 +2160,7 @@ class SearchView:
         if name == "insertNewline:" and searching() and _state["asked"]:
             return True                          # (what was pasted isn't there yet: never open what was shown before)
         if name == "insertNewline:":
-            chosen = self._chosen() or self.order[:1]
+            chosen = self._chosen() or self._first()
             if chosen:
                 open_paths(chosen)
             return True
@@ -1996,6 +2169,11 @@ class SearchView:
                 self.clear_field()
             return True                          # Esc never closes anything else
         return False
+
+    def _first(self) -> list[str]:
+        """What Return opens. When another one has only just come on top, it still is the one the person saw there."""
+        gen, path, when = _state["was"]
+        return [path] if gen == _state["gen"] and path in self.tiles and time.monotonic() - when < 1.2 else self.order[:1]
 
     def clear_field(self) -> None:
         self.field.setStringValue_("")
@@ -2336,6 +2514,7 @@ class SearchView:
 
     def update(self, *_ignored) -> None:
         """Repaint now (after being shown)."""
+        self._look()
         self.version = -1
         self.reload()
         self._load_visible()
@@ -2368,6 +2547,7 @@ def _tick() -> None:
         visible = item._visible()
         shown = shown or visible
         item.tick(visible)
+    (_seen.set if shown or not _views else _seen.clear)()
 
     # Nothing of it on screen (the notch closed - nearly always): a look every IDLE_EVERY s is plenty (Dec 2026,
     # battery); gfx.kick() (the notch opening) brings it back to 0.5 s when the notch opens.

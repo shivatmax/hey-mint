@@ -6,7 +6,7 @@ app signed by another certificate, an unsigned one, a bad checksum, the wrong ve
 
 Prints PASS/FAIL lines and exits 1 on any failure. Needs macOS (hdiutil, codesign, security,
 /usr/bin/openssl). Touches nothing outside its temporary folder: the signing identities live in
-throwaway keychains that are deleted at the end (the keychain search list is put back as it was),
+throwaway keychains that are deleted at the end (and taken off the keychain search list again),
 and the Trash is a folder in there too.
 """
 
@@ -112,7 +112,7 @@ u._get = real_get
 
 # --- whole updates of a dummy app -----------------------------------------------------------------
 
-TMP = pathlib.Path(tempfile.mkdtemp(prefix="mint-updater-check-", dir="/tmp"))
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="mint-updater-check-", dir="/private/tmp"))
 TRASH = TMP / "Trash"
 TRASH.mkdir()
 u.CACHE = TMP / "cache"
@@ -139,8 +139,12 @@ from mint.tools import cards  # noqa: E402
 cards.show = lambda title, **kw: cards_shown.append((title, kw))
 
 keychains: list[pathlib.Path] = []
-search_list = [line.strip().strip('"') for line in run("security", "list-keychains", "-d", "user").stdout.splitlines()
-               if line.strip()]
+
+
+def search_list() -> list[str]:
+    """The keychain search list as it is now, without what a run of this check left on it (its files are gone)."""
+    names = [line.strip().strip('"') for line in run("security", "list-keychains", "-d", "user").stdout.splitlines()]
+    return [name for name in names if name and ("/mint-updater-check-" not in name or pathlib.Path(name).exists())]
 
 
 def identity(name: str) -> tuple[str, pathlib.Path]:
@@ -157,8 +161,8 @@ def identity(name: str) -> tuple[str, pathlib.Path]:
     keychains.append(keychain)
     run("security", "create-keychain", "-p", "check", keychain)
     # On the list while the check runs (GitHub's runner found "no identity" in a keychain off the list, even
-    # with --keychain); the finally block puts the list back as it was.
-    run("security", "list-keychains", "-d", "user", "-s", *search_list, *keychains)
+    # with --keychain); the finally block takes them off again.
+    run("security", "list-keychains", "-d", "user", "-s", *[k for k in search_list() if k != str(keychain)], keychain)
     run("security", "unlock-keychain", "-p", "check", keychain)
     run("security", "import", folder / "id.p12", "-k", keychain, "-P", "check", "-T", "/usr/bin/codesign")
     run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "check", keychain)
@@ -322,7 +326,8 @@ try:
 finally:
     for keychain in keychains:
         subprocess.run(["security", "delete-keychain", str(keychain)], capture_output=True)
-    subprocess.run(["security", "list-keychains", "-d", "user", "-s", *search_list], capture_output=True)
+    # Only our own go: another run may be at work, and putting back an older list would leave its keychains on it.
+    run("security", "list-keychains", "-d", "user", "-s", *[k for k in search_list() if k not in map(str, keychains)])
     shutil.rmtree(TMP, ignore_errors=True)
 
 print("ALL PASS" if not failures else f"{failures} FAILED")

@@ -886,6 +886,12 @@ click it to open the chat.
   copied it from anywhere (`~/Documents/a.pdf`, `file://…`, in quotes). Several copied files show together, and All, Apps, Files and
   Folders filter them. If the file isn't there any
   more, Mint searches for its name. ⌥⌘C copies the path of the result you picked, as in Finder; a right-click has it too.
+- **Every name on the disk**: what you type in the notch's search is first looked for with Spotlight (fast). Then Mint goes through the names of
+  everything on this Mac, as `find` in Terminal does, and adds what was missing: hidden folders, `~/Library`, `node_modules`, brand-new files. It
+  starts at three letters. On a full disk (11 million files) it takes about half a minute when the Mac has little else to do, and a few minutes for a word that is in hundreds of
+  thousands of names, like "index"; while it runs, the field says "12 so far", and it rests while the notch is closed. Other disks at your Mac are looked
+  through as well if they are formatted for the Mac (APFS or HFS+), not USB sticks with ExFAT or FAT and no network drives. It reads names only, no
+  file is opened for it. Capitals don't matter; accents do here, while Spotlight finds "Résumé" for "resume", too. More than 120 found: "120 of 340", so type a longer part of the name.
 - **Drag a file to the notch**: let go on the left to keep it on the shelf, or on a tile to AirDrop it, copy its path as text (**Copy path**;
   the notch lights up green), open it in a Mint app or run one of your File actions (make smaller, convert, copy the text, zip...). You can drag several at once. It needs the file shelf to be on.
   - **Your Mint apps** show for the files they can open: Studio, Sketch and Convert (Mint Video) for a video, Shots and Sketch for a picture, Compress

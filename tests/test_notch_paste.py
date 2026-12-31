@@ -31,6 +31,7 @@ def box(monkeypatch):
     monkeypatch.setattr(ns, "installed_apps", lambda: {})
     monkeypatch.setattr(ns, "_mdfind", lambda gen, args, limit: asked.append(args[-1]) or [])
     monkeypatch.setattr(ns.AppHelper, "callLater", lambda *a: None)
+    monkeypatch.setattr(ns.disk_names, "volumes", lambda: [])               # (what the disk itself says: test_disk_names.py)
     ns.clear()
     view, _ = ns.view(616, 150)
     one = ns._owner(view)
