@@ -1,6 +1,6 @@
 [project]
 name = "hey-mint"
-version = "1.22.0"
+version = "1.22.1"
 description = "Hey Mint: an open-source voice assistant and computer-use agent for macOS that lives in the notch"
 readme = "README.md"
 license = "GPL-3.0-or-later"
