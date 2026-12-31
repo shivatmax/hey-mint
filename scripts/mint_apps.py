@@ -115,8 +115,8 @@ def problems(ident: str) -> list[str]:
         found.append("app.json: files are named, but nothing in Sources takes them: func open(_ files: [URL], as key: String)")
     extra = [p for p in place.rglob("*") if p.is_file() and p.suffix in (".dylib", ".a", ".framework", ".o", ".zip", ".so")]
     found += [f"{path.relative_to(ROOT)}: only sources, no built files" for path in extra]
-    models = [p.name for p in place.glob("Models/*") if p.suffix != ".mlpackage" and p.name not in ("README.md", "LICENSES.txt", "convert.py")]
-    found += [f"Models/{name}: only .mlpackage, README.md, LICENSES.txt and convert.py" for name in models]
+    models = [p.name for p in place.glob("Models/*") if p.suffix not in (".mlpackage", ".net") and p.name not in ("README.md", "LICENSES.txt", "convert.py", "plain.py")]
+    found += [f"Models/{name}: only .mlpackage, .net, README.md, LICENSES.txt, convert.py and plain.py" for name in models]
     found += [f"Pictures/{p.name}: only .svg, 20 KB at most" for p in place.glob("Pictures/*") if p.suffix != ".svg" or p.stat().st_size > 20_000]
     if (place / "Models").is_dir() and not (place / "Models" / "README.md").is_file():
         found.append("Models/README.md is missing: where they are from, their licences and how they were made")
@@ -134,24 +134,35 @@ for path in CommandLine.arguments.dropFirst(2) {
 
 
 def models(ident: str, into: Path) -> None:
-    """Its Models/*.mlpackage as the .mlmodelc macOS runs (the Command Line Tools have no coremlcompiler)."""
-    packages = sorted((APPS / ident / "Models").glob("*.mlpackage"))
-    if not packages:
-        return
+    """Its Models/*.net as they are; its Models/*.mlpackage as the .mlmodelc macOS runs (the Command Line Tools have no coremlcompiler)."""
+    packages, plain = (sorted((APPS / ident / "Models").glob(f"*.{kind}")) for kind in ("mlpackage", "net"))
+    for network in plain:
+        shutil.copy(network, into / network.name)
+    if packages:
+        compiled(packages, into)
+    for name, to in (("README.md", "MODELS.md"), ("LICENSES.txt", "LICENSES.txt")) if packages or plain else ():
+        if (APPS / ident / "Models" / name).is_file():
+            shutil.copy(APPS / ident / "Models" / name, into / to)
+
+
+def compiled(packages: list[Path], into: Path) -> None:
     with tempfile.TemporaryDirectory() as place:
         code = Path(place) / "main.swift"
         code.write_text(COMPILE_MODELS, encoding="utf-8")
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(code), "-o", str(Path(place) / "compile")], check=True)
         subprocess.run([str(Path(place) / "compile"), str(into), *map(str, packages)], check=True)
-    for name, to in (("README.md", "MODELS.md"), ("LICENSES.txt", "LICENSES.txt")):
-        if (APPS / ident / "Models" / name).is_file():
-            shutil.copy(APPS / ident / "Models" / name, into / to)
 
 
 def pictures(ident: str, into: Path) -> None:
     """Its Pictures/*.svg: `Bundle.main.resourceURL` has them."""
     for picture in sorted((APPS / ident / "Pictures").glob("*.svg")):
         shutil.copy(picture, into / picture.name)
+
+
+def signed_by(ident: str) -> list[str]:
+    """The certificate an app wants to be signed with, where its sources name one (Mint Face ID: its versions know each other by it)."""
+    return [json.loads(f'"{rule}"') for path in sorted((APPS / ident / "Sources").glob("*.swift"))
+            for rule in re.findall(r'static let ours = "((?:[^"\\]|\\.)*)"', path.read_text(encoding="utf-8"))]
 
 
 def build(ident: str) -> Path:
@@ -197,6 +208,10 @@ def build(ident: str) -> Path:
         sign += ["--keychain", os.environ["SIGN_KEYCHAIN"]] if os.environ.get("SIGN_KEYCHAIN") else []
     subprocess.run([*sign, str(bundle)], check=True, capture_output=True)
     subprocess.run(["codesign", "--verify", "--strict", str(bundle)], check=True)
+    for rule in signed_by(ident) if identity != "-" else []:
+        if subprocess.run(["codesign", "--verify", f"-R={rule}", str(bundle)], capture_output=True).returncode:
+            raise SystemExit(f"{ident}: it is signed with another certificate than its sources name, so it could keep nothing safe.\n"
+                             f"Put yours in mint-apps/{ident}/Sources (static let ours), or build without SIGN_IDENTITY to try it.\n  {rule}")
     return bundle
 
 

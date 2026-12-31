@@ -107,10 +107,12 @@ Change the code, run it again. Settings ▸ Mint apps has its page, with Remove 
 try is published, it takes its place: raise `version` while you work on it, or switch off "Update automatically" on its page.
 
 **Checks of its own**, if it has something that can go wrong quietly: Swift files in `Tests/` (with a `main.swift` that ends
-with 0 or 1), run by `python scripts/mint_apps.py test hello` and by Mint's tests.
+with 0 or 1), run by `python scripts/mint_apps.py test hello` and by Mint's tests. What needs real signatures or a keychain is a script
+to run by hand (`face/Tests/handover.py`).
 
 **Networks**, if it needs some: Core ML packages in `Models/`, with a `README.md` that says where they are from and how they
 were made, and a `LICENSES.txt` (free ones only). They are compiled into the app: `Bundle.main.resourceURL` has `<name>.mlmodelc`.
+Mint Face ID brings `.net` files instead, which it works out itself (`face/Sources/Net.swift`); those are copied as they are.
 
 **Logos**, if it shows some: `.svg` files in `Pictures/`. `Bundle.main.resourceURL` has them.
 

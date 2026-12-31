@@ -563,6 +563,18 @@ func lateTests() async {
     for _ in 0..<2400 where (try? Data(contentsOf: mine)) == before { try? await Task.sleep(nanoseconds: 50_000_000) }
     let kept = Keep.open(mine).flatMap(Bits.bytes), was = Bits.bytes(note)!
     check(kept != nil && kept! != was, "what is private is hidden in the file, though the app has gone")
+    // ... and if it can't be read, the picture is not passed off as one with nothing private in it
+    let seen = try? Data(contentsOf: mine), old = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+    late.clearContents()
+    for (over, after) in [(mine, "save"), (nil, "both"), (nil, "copy")] as [(URL?, String)] {
+        let went = await Late(picture: secret.source!, unit: 2, sheet: Sheet(), folder: folder, over: over, after: after, hides: true).save(late) { _ in nil }
+        check(!went, "it says that it didn't work (\(after))")
+    }
+    let new = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).subtracting(old)
+    let noted = folder.appendingPathComponent("\(mine.deletingPathExtension().lastPathComponent) (nothing is hidden).png")
+    check(seen != nil && (try? Data(contentsOf: noted)) == seen && !FileManager.default.fileExists(atPath: mine.path), "the file there was is as it was, and its name says it too")
+    check(new.count == 3 && new.allSatisfy { $0.contains("(nothing is hidden)") }, "what is saved says so in its name, and what was only to be copied is not saved: \(new)")
+    check(late.data(forType: .png) == nil, "and it is not copied")
     late.releaseGlobally()
     // Just taken, and the app has to end before its file is made
     let fresh = Shot(unit: 2, screen: nil, home: folder.appendingPathComponent("home")), nobody = NSPasteboard(name: .init("app.heymint.shots.test.fresh"))

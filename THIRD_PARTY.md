@@ -63,7 +63,7 @@ Zhou, MIT) in how a face is put in place for the network, how the password is ty
 shows above it, which is from [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow) (Copyright (c) 2025 Lakr Aream, MIT).
 Its networks are [GhostFaceNets](https://github.com/HamadYA/GhostFaceNets) (Copyright (c) 2022 HamadYA, MIT;
 trained by its authors on MS1MV3, a research collection) and [Silent-Face-Anti-Spoofing](https://github.com/minivision-ai/Silent-Face-Anti-Spoofing)
-(Copyright 2020 Minivision, Apache-2.0), converted to Core ML with 8-bit weights: `mint-apps/face/Models/README.md`.
+(Copyright 2020 Minivision, Apache-2.0), written in another format with 8-bit weights: `mint-apps/face/Models/README.md`.
 
 **Adapted:** Mint Touch (`mint-apps/touch`, added too) reads the trackpad and the motion sensor the way these projects found out, and is
 otherwise written anew: how a touch is laid out in macOS's private MultitouchSupport follows

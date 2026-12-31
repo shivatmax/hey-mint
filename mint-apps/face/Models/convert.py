@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
-"""Makes the three networks of this folder from their originals (README.md says where those are and what their sums are).
+"""Makes the three networks of this folder from their originals (README.md says where those are and what their sums are), as Core ML
+packages; plain.py then writes those as the .net files that are used.
 
     python -I convert.py DOWNLOADS OUT        needs torch, coremltools, h5py, numpy
 

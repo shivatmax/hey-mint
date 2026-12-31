@@ -8,9 +8,7 @@
 
 import Accelerate
 import AppKit
-import CoreML
 import CoreVideo
-import os
 
 /// A face as 512 numbers of length 1. Two of the same person point the same way; it is not a picture, and none is kept.
 typealias Print = [Float]
@@ -27,48 +25,98 @@ func mean(_ prints: [Print]) -> Print {
     return length > 1e-6 ? vDSP.divide(sum, length) : sum
 }
 
+/// Which files are there, and when each was last put there or changed: that can't be set by anyone but the system. Files that were swapped and
+/// put back while nobody looked are not the same any more.
+struct Marks: Equatable {
+    private var each: [String: [Int64]] = [:]
+    init(_ app: URL) {
+        let inside = FileManager.default.enumerator(atPath: app.path)?.compactMap { ($0 as? String).map { "\(app.path)/\($0)" } } ?? []
+        for path in [app.path] + inside {
+            var about = stat()
+            guard lstat(path, &about) == 0 else { each[path] = []; continue }
+            each[path] = [Int64(about.st_dev), Int64(bitPattern: about.st_ino), Int64(about.st_ctimespec.tv_sec), Int64(about.st_ctimespec.tv_nsec)]
+        }
+    }
+}
+
+/// The app could also be moved away as a whole, with any folder it is in, or another disk be put over it. Mint writes in those folders all the
+/// time, so how they look says nothing; but macOS tells when one is moved.
+final class Above: @unchecked Sendable {
+    private let events = kqueue(), folders: [Int32], lock = NSLock()
+    private var moved = false
+
+    /// `app` without links in its path (`whole`).
+    init(_ app: URL) {
+        var paths = [app.path]
+        while let last = paths.last, last != "/", last.hasPrefix("/") { paths.append((last as NSString).deletingLastPathComponent) }
+        folders = paths.map { Darwin.open($0, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW_ANY) }
+        var wanted = folders.map { kevent(ident: UInt(max($0, 0)), filter: Int16(EVFILT_VNODE), flags: UInt16(EV_ADD | EV_CLEAR), fflags: UInt32(NOTE_RENAME | NOTE_DELETE | NOTE_REVOKE), data: 0, udata: nil) }
+        wanted.append(kevent(ident: 1, filter: Int16(EVFILT_FS), flags: UInt16(EV_ADD | EV_CLEAR), fflags: 0, data: 0, udata: nil))
+        // (what we watch must be what has that name now)
+        moved = folders.contains { $0 < 0 } || kevent(events, &wanted, Int32(wanted.count), nil, 0, nil) != 0 || !zip(paths, folders).allSatisfy { path, folder in
+            var (named, held) = (stat(), stat())
+            return lstat(path, &named) == 0 && fstat(folder, &held) == 0 && named.st_ino == held.st_ino && named.st_dev == held.st_dev
+        }
+    }
+
+    deinit { for folder in folders where folder >= 0 { close(folder) }; close(events) }
+
+    var isSame: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var event = kevent(), now = timespec()
+        while !moved, kevent(events, nil, 0, &event, 1, &now) != 0 { moved = Int32(event.filter) != EVFILT_FS || event.fflags & UInt32(VQ_MOUNT | VQ_UNMOUNT) != 0 }
+        return !moved
+    }
+
+    /// The same place without links on the way there.
+    static func whole(_ url: URL) -> URL {
+        guard let path = realpath(url.path, nil) else { return url }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path))
+    }
+}
+
 final class Who {
     static let side = 112
     /// Where the network was taught to expect the eyes, the nose and the corners of the mouth.
     static let places = [CGPoint(x: 38.2946, y: 51.6963), CGPoint(x: 73.5318, y: 51.5014), CGPoint(x: 56.0252, y: 71.7366),
                          CGPoint(x: 41.5493, y: 92.3655), CGPoint(x: 70.7299, y: 92.2041)]
+    /// The networks as Models/plain.py wrote them (Net.swift): others, or the same with one number changed, are not used.
+    static let sums = ["who": "dfbee9f0beac63dc7197d9c6f928ef80442d80237bfd3d95dbc44fb3d29451be",
+                       "real27": "97e6b137511203bdc906b7beee02c91278650e3b0c1155bd0b1e5e82e358271f",
+                       "real40": "f0cd1cd0d20aa2a11cf88e2c66fdf496a421f99e77e4bb60b08c2a9da7a52943"]
     /// near and far: the real-face networks. One sees 2.7 times the face, the other 4 times.
-    private struct Nets: @unchecked Sendable {
-        let who: MLModel, near: MLModel, far: MLModel
-        init(_ folder: URL, _ units: MLComputeUnits) throws {
-            let how = MLModelConfiguration()
-            how.computeUnits = units
-            func load(_ name: String) throws -> MLModel { try MLModel(contentsOf: folder.appendingPathComponent("\(name).mlmodelc"), configuration: how) }
-            (who, near, far) = (try load("who"), try load("real27"), try load("real40"))
-        }
-    }
-    private let now: OSAllocatedUnfairLock<Nets>
-    private var nets: Nets { now.withLock { $0 } }
+    private let who: Net, near: Net, far: Net
 
-    /// The processor is ready at once. The Neural Engine is four times as fast, but macOS has to prepare a network for it the first time, and
-    /// again whenever it forgot it: that can take many seconds. So it takes over when it can.
-    /// `right` is asked after each time they were read.
-    init(_ folder: URL, right: @escaping () -> Bool = { true }) throws {
-        let now = OSAllocatedUnfairLock(initialState: try Nets(folder, .cpuOnly))
-        self.now = now
-        guard right() else { throw CocoaError(.fileReadCorruptFile) }
-        DispatchQueue.global(qos: .userInitiated).async {
-            if let quick = try? Nets(folder, .cpuAndNeuralEngine), right() { now.withLock { $0 = quick } }
-        }
+    /// `right` is asked after they were read, and the app must be the one that was there before.
+    init(_ folder: URL, app: URL? = nil, right: () -> Bool = { true }) throws {
+        let above = app.map(Above.init), marks = Marks(app ?? folder), look = { above?.isSame != false && Marks(app ?? folder) == marks }
+        func load(_ name: String) throws -> Net { try Net(folder.appendingPathComponent("\(name).net"), sum: Self.sums[name]!) }
+        (who, near, far) = (try load("who"), try load("real27"), try load("real40"))
+        isSame = look
+        guard right(), look() else { throw CocoaError(.fileReadCorruptFile) }
     }
+
+    /// Is the app still the one that was checked?
+    let isSame: () -> Bool
 
     func print(of face: Face, in picture: CGImage) -> Print? {
         guard let five = face.five, let move = Self.move(five, onto: Self.places) else { return nil }
-        // the face and its mirror image: together they say more than either
-        let both = [false, true].compactMap { mirrored -> Print? in
+        // the face and its mirror image, side by side: together they say more than either
+        var both: [Print?] = [nil, nil]
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 2) { n in
             guard let patch = Self.patch(Self.side, { context in
-                if mirrored { context.concatenate(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(Self.side), ty: 0)) }
+                if n == 1 { context.concatenate(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(Self.side), ty: 0)) }
                 context.concatenate(move)
                 Self.draw(picture, in: context)
-            }) else { return nil }
-            return Self.ask(nets.who, patch, "face")
+            }) else { return }
+            let says = who.says(patch)
+            lock.withLock { both[n] = says }
         }
-        return both.count == 2 ? mean(both) : nil
+        guard let plain = both[0], let mirrored = both[1] else { return nil }
+        return mean([plain, mirrored])
     }
 
     /// 0 (a picture or a screen) to 1 (a person): the mean of both networks.
@@ -78,14 +126,14 @@ final class Who {
     }
 
     func two(_ face: Face, in picture: CGImage) -> [Float] {
-        [(nets.near, 2.7), (nets.far, 4.0)].compactMap { network, scale -> Float? in
+        [(near, 2.7), (far, 4.0)].compactMap { network, scale -> Float? in
             let cut = Self.around(face.box, scale, CGSize(width: picture.width, height: picture.height))
             guard cut.width >= 16, let patch = Self.patch(80, { context in
                 context.scaleBy(x: 80 / cut.width, y: 80 / cut.height)
                 context.translateBy(x: -cut.minX, y: -cut.minY)
                 Self.draw(picture, in: context)
             }) else { return nil }
-            let says = Self.ask(network, patch, "real")
+            let says = network.says(patch)
             return says?.count == 3 ? says?[1] : nil
         }
     }
@@ -127,7 +175,7 @@ final class Who {
     /// A small square picture for a network; `paint` draws with y going down.
     static func patch(_ side: Int, _ paint: (CGContext) -> Void) -> CVPixelBuffer? {
         var made: CVPixelBuffer?
-        CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA, nil, &made)
         guard let buffer = made else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
@@ -141,12 +189,5 @@ final class Who {
         context.scaleBy(x: 1, y: -1)
         paint(context)
         return buffer
-    }
-
-    private static func ask(_ network: MLModel, _ patch: CVPixelBuffer, _ answer: String) -> [Float]? {
-        guard let input = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: patch)]),
-              let out = try? network.prediction(from: input).featureValue(for: answer)?.multiArrayValue else { return nil }
-        let numbers = (0..<out.count).map { out[$0].floatValue }
-        return numbers.allSatisfy(\.isFinite) ? numbers : nil
     }
 }

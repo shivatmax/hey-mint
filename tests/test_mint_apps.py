@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -103,9 +104,10 @@ def test_what_an_app_says_it_uses_and_asks(tool, monkeypatch, extra, wrong):
 def test_the_words_for_the_camera_and_the_right_to_the_microphone_go_into_the_app(tool, monkeypatch, tmp_path):
     """Built without the compiler: what macOS will read."""
     import plistlib
-    rights = []
+    rights, ran = [], []
 
     def run(command, **_kw):
+        ran.append(command)
         if "--entitlements" in command:
             rights.append(plistlib.loads(Path(command[command.index("--entitlements") + 1]).read_bytes()))
         if "-o" in command:
@@ -119,9 +121,26 @@ def test_the_words_for_the_camera_and_the_right_to_the_microphone_go_into_the_ap
         bundle = tool.build(ident)
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
         assert ("Your face" in info["NSCameraUsageDescription"]) == (ident == "studio")
+    asked = [command for command in ran if any(str(word).startswith("-R=") for word in command)]
+    assert len(asked) == 1 and 'certificate root = H"' in asked[0][2] and asked[0][-1].endswith("MintFace.app")
     studio, face = rights
     assert studio["com.apple.security.device.audio-input"] and studio["com.apple.security.device.camera"]
     assert "com.apple.security.device.audio-input" not in face
+
+
+def test_face_id_is_not_built_with_a_certificate_it_does_not_know(tool, monkeypatch, tmp_path):
+    """It would take a face and a password, and then have nowhere safe to keep them."""
+    def run(command, **_kw):
+        if "-o" in command:
+            Path(command[command.index("-o") + 1]).write_bytes(b"")
+        return SimpleNamespace(returncode=3 if any(str(word).startswith("-R=") for word in command) else 0, stdout="", stderr="")
+    monkeypatch.setattr(tool.subprocess, "run", run)
+    monkeypatch.setattr(tool, "BUILD", tmp_path)
+    monkeypatch.setenv("SIGN_IDENTITY", "Somebody else")
+    with pytest.raises(SystemExit, match="another certificate"):
+        tool.build("face")
+    monkeypatch.delenv("SIGN_IDENTITY")
+    assert tool.build("face")
 
 
 @pytest.mark.skipif(not shutil.which("xcrun") or subprocess.run(["xcrun", "--find", "swiftc"], capture_output=True).returncode != 0,
@@ -1328,8 +1347,31 @@ def test_networks_need_a_readme_and_become_part_of_the_app(monkeypatch, tmp_path
     assert any("README" in line for line in tool.problems("tally"))
     (folder / "Models" / "README.md").write_text("From there.")
     assert tool.problems("tally") == []
+    (folder / "Models" / "who.net").write_text("{}")
+    assert tool.problems("tally") == []
     (folder / "Models" / "weights.bin").write_text("x")
     assert any("weights.bin" in line for line in tool.problems("tally"))
+    # a plain network goes into the app as it is, and where it is from and its licences with it
+    (folder / "Models" / "LICENSES.txt").write_text("Free.")
+    (folder / "Models" / "who.mlpackage").rmdir()
+    into, bare = tmp_path / "into", tmp_path / "bare"
+    into.mkdir()
+    bare.mkdir()
+    tool.models("tally", into)
+    assert {path.name: path.read_text() for path in into.iterdir()} == {"who.net": "{}", "MODELS.md": "From there.", "LICENSES.txt": "Free."}
+    (tmp_path / "mint-apps" / "plain" / "Models").mkdir(parents=True)
+    (tmp_path / "mint-apps" / "plain" / "Models" / "README.md").write_text("No network is here yet.")
+    tool.models("plain", bare)
+    assert not list(bare.iterdir())
+
+
+def test_face_id_works_its_networks_out_itself_and_takes_no_others():
+    face = Path(__file__).resolve().parent.parent / "mint-apps" / "face"
+    code = {path.name: path.read_text(encoding="utf-8") for path in sorted((face / "Sources").glob("*.swift"))}
+    assert not [name for name, text in code.items() if re.search(r"CoreML|MLModel|VNCoreML|\.mlmodelc|MPSGraph|BNNSGraph", text)]
+    assert not list((face / "Models").glob("*.mlpackage"))
+    sums = dict(re.findall(r'"(\w+)": "([0-9a-f]{64})"', code["Who.swift"]))
+    assert sums == {path.stem: hashlib.sha256(path.read_bytes()).hexdigest() for path in (face / "Models").glob("*.net")} and len(sums) == 3
 
 
 def test_settings_finds_an_added_app_and_never_opens_one_that_is_gone(monkeypatch, tmp_path):
