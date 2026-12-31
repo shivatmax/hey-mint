@@ -109,16 +109,22 @@ struct Late: Codable {
     }
 
     @MainActor
-    func save(_ board: NSPasteboard = .general) async -> Bool {
+    func save(_ board: NSPasteboard = .general, read: (CGImage) async -> Reading? = { await Read.all($0, correct: false) }) async -> Bool {
         guard let image = Keep.open(picture) else { return false }
         var sheet = sheet, isSafe = true
-        if hides { if let reading = await Read.all(image, correct: false) { sheet = Editor.cover(reading.hide, on: sheet) } else { isSafe = false } }
+        if hides { if let reading = await read(image) { sheet = Editor.cover(reading.hide, on: sheet) } else { isSafe = false } }
         guard let after = Shot.After(rawValue: after), let done = Painter(image: image, unit: unit).result(sheet), let png = Keep.png(done, unit: unit) else { return false }
         var good = true
+        if !isSafe {                                    // Nobody is there to be told: so the names say it, also that of the file there was. (It stays as it is.)
+            let note = "nothing is hidden"
+            if after != .copy || over != nil { _ = try? Keep.add(png, in: over?.deletingLastPathComponent() ?? folder, copied: false, note: note) }
+            if let over { Keep.note(note, on: over) }
+            return false
+        }
         if after != .copy || over != nil {
             do { if let over { try Keep.write(png, to: over, over: true, copied: after != .save) } else { _ = try Keep.add(png, in: folder, copied: after != .save) } } catch { good = false }
         }
-        if after != .save || !good, isSafe, count == nil || count == board.changeCount { Keep.copy(png, to: board) }
+        if after != .save || !good, count == nil || count == board.changeCount { Keep.copy(png, to: board) }
         return good
     }
 }

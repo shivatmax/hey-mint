@@ -96,7 +96,12 @@ final class TeachWindow: NSObject, NSWindowDelegate {
                 return
             }
             let (glimpse, faces) = eyes.look(at, picture)
-            let says = course.see(glimpse, faces: faces), sides = Set(course.side.keys), front = course.front.count, prints = course.prints
+            let says = course.see(glimpse, faces: faces)
+            if says == .done, !eyes.isSame {                    // (others would have put another face in its place)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.leave(Answer(kind: .no, why: Answer.Why.none)) } }
+                return
+            }
+            let sides = Set(course.side.keys), front = course.front.count, prints = course.prints
             DispatchQueue.main.async { MainActor.assumeIsolated { self.show(says, front, sides, prints) } }
         }
         DispatchQueue.global(qos: .userInitiated).async { [camera] in

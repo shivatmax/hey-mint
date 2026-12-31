@@ -862,8 +862,11 @@ answers yes or no as a line of JSON, and ends. So nothing of the camera or the n
 the camera in the app's own name, not Mint's (the eye is started as responsible for itself). `Judge` decides from picture to picture (whose
 face, a real one, a blink) and `Rules` when to look and when only the password will do; both do nothing themselves, so `Tests/` tells them
 stories. `Safe` keeps faces and password in one file, sealed for a Secure Enclave key that macOS opens only after Touch ID or the
-password. Anyone who can write files could make such a file, so one counts only if the password in it is this Mac's. The eye is started
-suspended and runs only if the kernel says that it is the same program (its code hash), and checks its own networks against the signature. `Typist` sends keys to loginwindow alone and looks before every one if the lock is still up. While the lock screen is lit it asks
+password, and with a second secret from the keychain (`Half.swift`), because the chip answers any program of the user. macOS gives that
+item only to the very build that made it, so each version leaves a copy of itself in its data folder (`keeper/`), and the next one has the
+secret handed over by it: the copy checks the audit token of the Mach message that asks against Hey Mint's certificate (compiled in), and
+encrypts the answer to the key in it. `Tests/handover.py` tries that with real signatures. A build without a certificate has no second secret. Anyone who can write files could make such a file, so one counts only if the password in it is this Mac's. The eye is started
+suspended and runs only if the kernel says that it is the same program (its code hash), and checks its own files against the signature. `Net` works the three networks out itself, with Accelerate: each file is read once into memory, must have the sum compiled into the program (`Who.sums`), and nothing else is read or written for it, so it is ready in milliseconds; the numbers it has to give are in `Tests/`. `Typist` sends keys to loginwindow alone and looks before every one if the lock is still up. While the lock screen is lit it asks
 2.5 times a second if a key was pressed; otherwise the eye is started only to add or try a face, or, without the camera, to
 ask macOS if it may use it by now (`may`: at the start and when its window comes to the front) or to have macOS ask the user (`allow`, the button). The `camera` in an app's `needs` is never Mint's own
 (`mint_apps.ITS_OWN`): the app says when it misses it.

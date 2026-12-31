@@ -75,9 +75,15 @@ enum Keep {
         }
     }
 
+    /// Says something in the name of a file that is there. It never takes the place of another one.
+    static func note(_ words: String, on url: URL) {
+        let new = Keep.free("\(url.deletingPathExtension().lastPathComponent) (\(words))", url.pathExtension, in: url.deletingLastPathComponent())
+        if renamex_np(url.path, new.path, UInt32(RENAME_EXCL)) != 0, errno != EEXIST, (try? new.checkResourceIsReachable()) != true { rename(url.path, new.path) }     // (ExFAT can't do the first)
+    }
+
     /// A new file with a name of its own, also when others are made at the same moment.
-    static func add(_ png: Data, in folder: URL, copied: Bool) throws -> URL {
-        let name = Keep.name()
+    static func add(_ png: Data, in folder: URL, copied: Bool, note: String? = nil) throws -> URL {
+        let name = Keep.name() + (note.map { " (\($0))" } ?? "")
         for _ in 0..<5 {
             let url = Keep.free(name, "png", in: folder)
             do { try Keep.write(png, to: url, copied: copied); return url } catch CocoaError.fileWriteFileExists { continue }

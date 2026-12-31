@@ -3,7 +3,7 @@ Mint Face ID uses the work of others, with thanks.
 MIT License
   Glance (https://github.com/jonnyoo/glance): Copyright (c) 2026 Jonathan Zhou
   SkyLightWindow (https://github.com/Lakr233/SkyLightWindow): Copyright (c) 2025 Lakr Aream
-  GhostFaceNets (https://github.com/HamadYA/GhostFaceNets), who.mlpackage: Copyright (c) 2022 HamadYA
+  GhostFaceNets (https://github.com/HamadYA/GhostFaceNets), who.net: Copyright (c) 2022 HamadYA
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -25,8 +25,8 @@ SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 
-Silent-Face-Anti-Spoofing (https://github.com/minivision-ai/Silent-Face-Anti-Spoofing), real27.mlpackage and real40.mlpackage:
-Copyright 2020 Minivision. Changed: converted to Core ML, with 8-bit weights.
+Silent-Face-Anti-Spoofing (https://github.com/minivision-ai/Silent-Face-Anti-Spoofing), real27.net and real40.net:
+Copyright 2020 Minivision. Changed: written in another format, with 8-bit weights.
 
                                  Apache License
                            Version 2.0, January 2004

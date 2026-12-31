@@ -302,6 +302,11 @@ SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=heym
 With a Developer ID the hardened runtime is on, with the exceptions an embedded Python needs
 (`packaging/entitlements.plist`).
 
+Mint Face ID gives what it keeps only to versions signed with the certificate named in `mint-apps/face/Sources/Half.swift` (`static let ours`).
+To publish your own, put your certificate there; `scripts/mint_apps.py` refuses to build it with another one. For a Developer ID use
+`certificate leaf` instead of `certificate root`: the root is Apple's, and everybody has that one. If the certificate ever changes, faces
+have to be taught again.
+
 ## Releasing a new version
 
 Releases go through a pull request like every other change (`main` is protected). GitHub builds the app from the tag;
