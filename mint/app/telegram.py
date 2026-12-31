@@ -1300,7 +1300,7 @@ class Bridge:
             kind = row.get("kind")
             if kind == "text":
                 words = str(row.get("text") or "")
-                if _secret(words):
+                if row.get("secret") or clip_tools._secret(words):
                     lines.append(f"{n}. 🔒 <i>hidden (looks like a secret)</i>")
                     continue
                 shown = words.strip() if len(words) <= 300 else _short(words, 300)
@@ -1685,7 +1685,7 @@ class Bridge:
                 return {"kind": "files", "files": files}
             text = board.stringForType_("public.utf8-plain-text")
             if text is not None and str(text).strip():
-                return {"kind": "secret"} if _secret(str(text)) else {"kind": "text", "text": str(text)}
+                return {"kind": "secret"} if clip_tools._secret(str(text)) else {"kind": "text", "text": str(text)}
             png = board.dataForType_("public.png")
             if png is None and board.dataForType_("public.tiff") is not None:
                 image = clip_tools._image(board)

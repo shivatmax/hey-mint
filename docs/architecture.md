@@ -583,6 +583,9 @@ formatting (`.rtf`, `.html`). A file that no clip or pin names is deleted at the
 - **Where a copy is from** is the app in front at this look or at the last one, or what the clipboard says itself
   (`org.nspasteboard.source`). If either is in "Never keep from", the copy is left out: someone may change the app within the second.
 - **A pause** counts as switched off in the watcher, and ends by the clock.
+- **What is secret** (`_secret`): `safe_paths.has_secret`, a known key or a random-looking token (`_token`), or one short word shaped like a
+  password (`_password`, the same rule as Mint Drops' `Words.looksSecret`, less what `_NO_PASSWORD` knows: file names, links, versions,
+  code). It is only in memory, masked, for `clipboard_secret_minutes`; rows on disk that match are dropped when the history is read.
 - The window builds only the rows in sight (`fill`), so 3,000 clips open as fast as 30.
 
 ## What a resting Mint costs

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A copied password is hidden in the clipboard, too.** One word with small and capital letters, a digit and one of `! # $ % ^ & * ? ~` now
+  shows as "Secret", is never saved to disk and is gone after 15 minutes, like keys and tokens already were. Copies like that from before are
+  deleted from the history, also the rare one that only looks like a password, such as a game tag; what you pinned stays, so unpin a password yourself. File names, links, versions and most code are left alone.
+- **The clipboard's answers hide them, too.** "Put my last copies in a file" leaves them out, the clipboard card in
+  Telegram hides them, and "what's on my clipboard" says only that it looks like one (in a longer
+  text, the words that do are left out). An old pinned password is listed as "hidden password 1".
+
 ## 1.21.0 (2026-12-31)
 
 - **Paste a file into the notch's search and there it is.** Copy a file or folder in Finder and press ⌘V in the search box: exactly that one,
