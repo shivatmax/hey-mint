@@ -215,7 +215,7 @@ def build(ident: str) -> Path:
     return bundle
 
 
-HEAVY = {"shots", "keyboard"}            # checks that count millions of picture points, or make hundreds of sounds: minutes, unless they are built as the app is (others only build slower)
+HEAVY = {"shots", "keyboard"}            # checks that count millions of picture points, or make hundreds of sounds: minutes, unless they are built with -O, as the app is (others only build slower)
 
 
 def test(ident: str) -> int:
@@ -224,9 +224,10 @@ def test(ident: str) -> int:
     BUILD.mkdir(parents=True, exist_ok=True)
     sources = [str(p) for folder in (APPS / KIT, APPS / ident / "Sources", APPS / ident / "Tests") for p in sorted(folder.rglob("*.swift"))
                if p != APPS / ident / "Sources" / "main.swift"]
+    # -wmo: one compiler for all files; without it one after another starts for each file and reads all the others again (up to twice the work)
     with tempfile.TemporaryDirectory(dir=BUILD) as place:                    # (several test runs may be at it side by side)
         program = Path(place) / f"{app.run}Tests"
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", *(["-O"] if ident in HEAVY else []), "-target", f"arm64-apple-macos{app.macos}", *sources,
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-wmo", *(["-O"] if ident in HEAVY else []), "-target", f"arm64-apple-macos{app.macos}", *sources,
                         "-module-name", f"{app.run}Tests", "-o", str(program)], check=True, cwd=ROOT)
         models(ident, Path(place))
         pictures(ident, Path(place))

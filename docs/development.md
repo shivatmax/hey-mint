@@ -113,7 +113,9 @@ builds it and puts it in the installed Mint (which has to be new enough to know 
 says what is missing. Merging to `main` publishes it: `.github/workflows/mint-apps.yml` builds and signs the apps whose
 `version` went up and puts them on the release named `mint-apps`. `mac_app` in its `app.json` says whether people can have its icon
 in Applications, and what that opens. Nothing else is needed, no new Mint. Checks of
-an app's own (`mint-apps/<id>/Tests`) run with `python scripts/mint_apps.py test`, also in `make test`.
+an app's own (`mint-apps/<id>/Tests`) run with `python scripts/mint_apps.py test <id>`, and in `make test` as one test per app
+(`test_an_app_passes_its_own_checks[<id>]` in `tests/test_mint_apps.py`), so a failure names the app. Two apps are built and checked
+at a time (with `--dist loadfile`, as `make test` has it), and one that takes longer than ten minutes is stopped.
 Two apps have a second, slower check with real videos, by hand:
 `tests/video_app.sh` and `tests/studio_app.sh` (both need ffmpeg).
 

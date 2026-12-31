@@ -34,6 +34,6 @@ MainActor.assumeIsolated {
         Checks.now("done")
         Checks.end()
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 150) { MainActor.assumeIsolated { Checks.that(false, "it takes too long"); Checks.end() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 400) { MainActor.assumeIsolated { Checks.that(false, "it takes too long"); Checks.end() } }
 }
 NSApplication.shared.run()

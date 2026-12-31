@@ -2,18 +2,21 @@
 # Copyright (C) 2026 shivatmax and the Hey Mint contributors. See LICENSE, NOTICE and TRADEMARKS.md.
 """Mint apps that are added: what app.json may say, the list, installing (what is refused, and that nothing is lost then),
 Mint Lite running them, their tiles and pages. No network: the "download" is a file; the programs are small scripts."""
+import contextlib
 import copy
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
 import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -143,11 +146,132 @@ def test_face_id_is_not_built_with_a_certificate_it_does_not_know(tool, monkeypa
     assert tool.build("face")
 
 
+LIMIT, AT_ONCE = 600, 2                  # seconds for one app (the longest needs about 80 on a quiet Mac), and how many apps at the same time
+WITH_CHECKS = sorted(p.parent.name for p in ROOT.glob("mint-apps/*/Tests") if p.is_dir() and p.parent.name != "kit")
+
+
+@contextlib.contextmanager
+def side_by_side():
+    """start(ident) -> the future of (code, words): what the app's own checks said. AT_ONCE at a time; none outlives this."""
+    pool, at_work = ThreadPoolExecutor(AT_ONCE), set()
+
+    def end(work):
+        """With what it started. Asked first: swiftc has its compiler in a group of its own and only then ends it."""
+        for how in (signal.SIGINT, signal.SIGKILL):           # (both: what it started may not listen, though it does itself)
+            with contextlib.suppress(ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                os.killpg(work.pid, how)
+                work.wait(5)
+
+    def end_all():
+        pool.shutdown(wait=False, cancel_futures=True)
+        for work in list(at_work):
+            end(work)
+
+    def told_to_go(number, _frame):                           # the terminal was closed: they are in groups of their own and don't hear it
+        end_all()
+        signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+
+    def run(ident, env):
+        work = subprocess.Popen([sys.executable, "scripts/mint_apps.py", "test", ident], cwd=ROOT, env=env, text=True, errors="replace",
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        at_work.add(work)
+        try:
+            words, _ = work.communicate(timeout=LIMIT)
+            return work.returncode, words
+        except subprocess.TimeoutExpired:
+            end(work)
+            try:
+                words, _ = work.communicate(timeout=10)
+            except subprocess.TimeoutExpired as late:         # (something in another group still has it open)
+                words = (late.output or b"").decode(errors="replace")
+            return None, f"{words}\nstopped after {LIMIT} s"
+        finally:
+            at_work.discard(work)
+
+    heard = [number for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+             if threading.current_thread() is threading.main_thread() and signal.getsignal(number) is signal.SIG_DFL]
+    for number in heard:
+        signal.signal(number, told_to_go)
+    try:
+        yield lambda ident: pool.submit(run, ident, dict(os.environ))
+    finally:                                                  # (stopped half-way, Ctrl-C or -x: nothing goes on)
+        end_all()
+        for number in heard:
+            signal.signal(number, signal.SIG_DFL)
+
+
+@pytest.fixture(scope="module")
+def own_checks(request):
+    """own_checks("clean") -> (code, words). The first app asked for starts all that this run wants, AT_ONCE at a time (with --dist
+    loadfile, as in `make test`), so that an 8 GB Mac hasn't a Swift compiler per test worker."""
+    jobs, begun = {}, []
+
+    def ask(ident):
+        if ident in WITH_CHECKS and not begun:
+            begun.append(ident)
+            worker = getattr(request.config, "workerinput", None)
+            if worker is None or any("loadfile" in word for word in worker["mainargv"]):      # (else other workers have the other apps)
+                names = [item.callspec.params["ident"] for item in request.session.items if item.function is test_an_app_passes_its_own_checks]
+                jobs.update((name, start(name)) for name in names)
+        return (jobs.pop(ident, None) or start(ident)).result()                     # (tried again after a failure: it runs again)
+    with side_by_side() as start:
+        yield ask
+
+
 @pytest.mark.skipif(not shutil.which("xcrun") or subprocess.run(["xcrun", "--find", "swiftc"], capture_output=True).returncode != 0,
                     reason="no Swift compiler here")
-def test_the_apps_pass_their_own_checks():
-    done = subprocess.run([sys.executable, "scripts/mint_apps.py", "test"], cwd=ROOT, capture_output=True, text=True, timeout=600)
-    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+@pytest.mark.parametrize("ident", WITH_CHECKS)
+def test_an_app_passes_its_own_checks(own_checks, ident):
+    code, words = own_checks(ident)
+    assert code == 0, f"{ident}: {words[-6000:]}"
+
+
+def hangs(place: Path) -> Path:
+    """A folder with an app's checks that never end, started by a script that listens while they don't."""
+    (place / "scripts").mkdir()
+    (place / "scripts/mint_apps.py").write_text(
+        "import os, subprocess\nchild = subprocess.Popen(['sh', '-c', 'trap \"\" INT; echo at it; sleep 90'])\n"
+        "open('new', 'w').write(str(child.pid))\nos.replace('new', 'pid')\nchild.wait()\n")
+    return place
+
+
+def is_over(place: Path) -> bool:
+    for _ in range(200):
+        try:
+            os.kill(int((place / "pid").read_text()), 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_an_app_that_hangs_is_stopped_with_all_it_started(monkeypatch, tmp_path):
+    """Also what doesn't listen to being asked, and would keep the words open for as long as it lives."""
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", hangs(tmp_path))
+    monkeypatch.setattr(sys.modules[__name__], "LIMIT", 8)
+    began = time.monotonic()
+    with side_by_side() as start:
+        code, words = start("hangs").result()
+    assert code is None and "at it" in words and words.endswith("stopped after 8 s") and time.monotonic() - began < 60
+    assert is_over(tmp_path)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT])
+def test_the_checks_end_with_the_run(tmp_path, number):
+    """The terminal is closed, or something ends pytest: what it started doesn't go on without it. (Under nohup the run doesn't listen: this one does.)"""
+    code = (f"import signal, sys; signal.signal({int(number)}, signal.SIG_DFL); sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tests')!r}]; import test_mint_apps as t; from pathlib import Path\n"
+            f"t.ROOT = Path({str(hangs(tmp_path))!r})\nwith t.side_by_side() as start: start('hangs').result()")
+    run = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT)
+    try:
+        for _ in range(1200):
+            if (tmp_path / "pid").exists() or run.poll() is not None:
+                break
+            time.sleep(0.05)
+        run.send_signal(number)
+        assert run.wait(30) == -number and is_over(tmp_path)
+    finally:
+        run.kill()
 
 
 @pytest.mark.parametrize("change,word", [
