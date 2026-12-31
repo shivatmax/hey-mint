@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.22.0 (2026-12-31)
+
 - **The notch's search finds every file and folder on your Mac by its name,** as `find` in Terminal does: also in hidden folders, in Library, in
   `node_modules`, and what Spotlight doesn't know yet. The quick results come first, the rest joins them by itself. When there are more than fit, it says how many.
 - **A copied password is hidden in the clipboard, too.** One word with small and capital letters, a digit and one of `! # $ % ^ & * ? ~` now
