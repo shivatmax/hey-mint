@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.21.0 (2026-12-31)
+
 - **Paste a file into the notch's search and there it is.** Copy a file or folder in Finder and press ⌘V in the search box: exactly that one,
   at once, with Open, Show in Finder and Copy path next to it. A pasted path works too.
 - **Copy path** is a tile now when you drag a file to the notch, and in the shelf's right-click menu. ⌥⌘C copies the path of a search result.
