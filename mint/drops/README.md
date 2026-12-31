@@ -1,6 +1,6 @@
 # Drops: what the notch offers for a file
 
-Drag a file to the notch. On the left is the shelf; next to it are tiles: AirDrop, Smaller, To JPG, Zip. Each tile comes from a **drop**,
+Drag a file to the notch. On the left is the shelf; next to it are tiles: AirDrop, Copy path, Smaller, To JPG, Zip. Each tile comes from a **drop**,
 and each drop is one folder here. Add a folder and its tiles are there; nothing has to be registered.
 
 A **Mint app** needs no folder here: it says in its `app.json` which files it takes
@@ -8,29 +8,29 @@ A **Mint app** needs no folder here: it says in its `app.json` which files it ta
 
 ## Make one
 
-`mint/drops/copy_path/__init__.py`:
+`mint/drops/copy_name/__init__.py`:
 
 ```python
-"""Copies where the files are, as text."""
+"""Copies the names of the files, as text."""
 
 from mint.drops.kit import Choice, Drop
 
 
-class CopyPath(Drop):
-    id, title, order = "copy_path", "Copy the path", 60
-    about = "Where the files are, as text to paste."
+class CopyName(Drop):
+    id, title, order = "copy_name", "Copy name", 60
+    about = "The names of the files, as text to paste."
 
     def choices(self, paths):
-        return [Choice("copy", "Copy path", "link", "teal")]
+        return [Choice("copy", "Copy name", "textformat", "teal")]
 
     def do(self, key, paths, point):
         import AppKit
         board = AppKit.NSPasteboard.generalPasteboard()
         board.clearContents()
-        board.setString_forType_("\n".join(paths), AppKit.NSPasteboardTypeString)
+        return bool(board.setString_forType_("\n".join(p.split("/")[-1] for p in paths), AppKit.NSPasteboardTypeString))
 
 
-DROP = CopyPath()
+DROP = CopyName()
 ```
 
 | | |
@@ -41,7 +41,7 @@ DROP = CopyPath()
 | `choices(paths)` | the tiles for these files; `[]` when there is nothing to do with them |
 | `Choice(key, label, symbol, tint)` | `symbol` is an [SF Symbol](https://developer.apple.com/sf-symbols/), `tint` one of `mint.widgets.kit.TINTS`, or a colour such as `#22B07D` |
 | `switches()` | only for a drop with several check boxes in Settings |
-| `do(key, paths, point)` | the files were let go on your tile, at `point` on the screen |
+| `do(key, paths, point)` | the files were let go on your tile, at `point` on the screen; return `True` when it is done and there is nothing to see of it: the notch then lights up green |
 
 ## Rules
 

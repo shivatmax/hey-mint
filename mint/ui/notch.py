@@ -2708,7 +2708,8 @@ class Notch:
 
             def do():
                 try:
-                    drop.do(choice.key, paths, where)
+                    if drop.do(choice.key, paths, where) is True:
+                        self.flash(gfx.GREEN)
                 except Exception:
                     log.exception("drop %s", drop.id)
                     self.show_error("That didn't work", f"{choice.label}: something went wrong.")

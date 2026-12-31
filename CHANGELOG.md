@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Paste a file into the notch's search and there it is.** Copy a file or folder in Finder and press ⌘V in the search box: exactly that one,
+  at once, with Open, Show in Finder and Copy path next to it. A pasted path works too.
+- **Copy path** is a tile now when you drag a file to the notch, and in the shelf's right-click menu. ⌥⌘C copies the path of a search result.
+
 ## 1.20.0 (2026-12-31)
 
 - **Drag a file to the notch and open it in a Mint app.** Next to AirDrop and your File actions there is now a tile for every app that can open

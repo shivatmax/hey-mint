@@ -873,8 +873,13 @@ click it to open the chat.
 - **Drag a window to the notch**: it opens with layouts. Hold the window over one and a tint shows where it will be; let go and it goes there.
   Dragging it away again gives it its old size back. Which layouts (up to 16): Settings ▸ Mint apps ▸ Windows ▸ **Layouts in the notch**. It needs Mint
   Windows and Accessibility, and works next to dragging to a screen edge.
-- **Drag a file to the notch**: let go on the left to keep it on the shelf, or on a tile to AirDrop it, open it in a Mint app or run one of your File
-  actions (make smaller, convert, copy the text, zip...). You can drag several at once. It needs the file shelf to be on.
+- **Paste a file into the notch's search**: copy a file or folder in Finder (⌘C), open the notch's Search tab and press ⌘V. Exactly that
+  one is shown at once, wherever it is, with **Open**, **Show in Finder** and **Copy path** next to it. A path works the same way, as you
+  copied it from anywhere (`~/Documents/a.pdf`, `file://…`, in quotes). Several copied files show together, and All, Apps, Files and
+  Folders filter them. If the file isn't there any
+  more, Mint searches for its name. ⌥⌘C copies the path of the result you picked, as in Finder; a right-click has it too.
+- **Drag a file to the notch**: let go on the left to keep it on the shelf, or on a tile to AirDrop it, copy its path as text (**Copy path**;
+  the notch lights up green), open it in a Mint app or run one of your File actions (make smaller, convert, copy the text, zip...). You can drag several at once. It needs the file shelf to be on.
   - **Your Mint apps** show for the files they can open: Studio, Sketch and Convert (Mint Video) for a video, Shots and Sketch for a picture, Compress
     for anything, Unpack for a zip, and Uninstall (Mint Clean) for an app. Only those that are installed and on, and only if they take all of the files.
   - **File actions** are the ones on your wheel for that kind of file; the result is a new file next to the old one. One that needs a number, such as
