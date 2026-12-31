@@ -840,6 +840,19 @@ Audio who uses a microphone, by the same rules as `mic_users`: when macOS tells 
 Bluetooth device sits on the ears only `system_profiler` says, asked once, and again when devices change. `Pack` reads Mechvibes' `config.json` (both kinds), copies only the sounds it names, and nothing from outside the pack. The window (`Room`, drawn keyboard in
 `BoardView`) is the second program; it ends when it closes. The two talk in lines of JSON, and only the small one writes `keyboard.json`. A file no key uses any more is deleted when the window closes, so ⌘Z can bring it back.
 
+**Mint Ports** (`mint-apps/ports`) is two processes of one program, as Mint Clean is: `Keeper` has the sign in the menu bar and does nothing else (8 MB, 0 % CPU);
+the window (`Studio`, 28 MB) is there while it is open and asks nothing while nobody can see it. `Scanner` looks every two seconds with libproc: which programs of this user
+listen on a TCP port (3 ms for all of them), what they are (`What`), what they use, and what they started. Several programs become one line when they belong together
+(`heads`: same port, same group, or same project below each other). It never opens a file or a folder of the user: names come from a program's path, its
+words (never its environment; what is named or looks like a password, token or key is masked) and the path of its folder. Other users' programs, such as macOS's own, can only be named by `netstat`,
+which newer macOS leaves empty for programs that aren't Apple's; so a port somebody searches for that nobody in the list has is tried with a short `bind`, and called taken or free.
+`Safe` decides what may be stopped: nothing in macOS's own folders, nothing of another user, not Mint or what runs it, and not what carries the ports of containers (Docker, Lima's `ssh`, `gvproxy`). `Stopper` asks
+again right before it acts (number, start time and path of the program must be the same), asks politely (⌘Q for an app, in the copy of it the program belongs to, `launchctl bootout` for a service, SIGTERM for the rest), and says
+if it stays or comes back; SIGKILL only after a second question. `Docker` speaks HTTP over Docker's own socket. Docker Desktop lets its Linux rest when nothing runs in it and every question
+wakes it, so it is asked only while its page is open or a container has a port; on a queue of its own, and one that hangs is left alone for a minute. A virtual machine is
+switched off through its own app or through `limactl` and `tart`, never by quitting the terminal it was started from. `Servers` reads `~/.ssh/config`, adds to its end (or before `Host *`, since ssh takes the first word it finds), and connects only on a click:
+"How is it doing?" runs one read-only command through the Mac's `ssh`, which never asks for a password there; Connect opens the Terminal.
+
 **Mint Face ID** (`mint-apps/face`) is two programs in one file. The one Mint Lite starts (`FaceID`) keeps the password and types it, and never
 sees a picture; for each look it starts itself again as "the eye" (`Eye.swift`), which has the camera and the networks, never the password,
 answers yes or no as a line of JSON, and ends. So nothing of the camera or the networks is in memory between two looks, and macOS asks for

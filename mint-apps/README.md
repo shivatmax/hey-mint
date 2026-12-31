@@ -20,6 +20,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`sketch`](sketch) | Mint Sketch: draw and write on a picture or a video before you send it, with an Edit button on what you paste |
 | [`sound`](sound) | Mint Sound: a volume of its own for every app and website |
 | [`keyboard`](keyboard) | Mint Keyboard: your typing sounds like a mechanical keyboard, or one you build yourself |
+| [`ports`](ports) | Mint Ports: every server, container and virtual machine that runs, and a Stop button |
 | [`face`](face) | Mint Face ID: unlocks the Mac when it sees you |
 | [`kit`](kit) | Not an app: the code every app shares |
 

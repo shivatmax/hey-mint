@@ -5,6 +5,11 @@
 - **Paste a file into the notch's search and there it is.** Copy a file or folder in Finder and press ⌘V in the search box: exactly that one,
   at once, with Open, Show in Finder and Copy path next to it. A pasted path works too.
 - **Copy path** is a tile now when you drag a file to the notch, and in the shelf's right-click menu. ⌥⌘C copies the path of a search result.
+- **New: Mint Ports. See what is running on your Mac, and stop it.** Every server, database, Docker container and virtual machine in one clean
+  list, with the name of its project instead of "node": its ports, how much memory and processor it takes, since when, and who started it. Stop one
+  with a click and its port is free; if something starts it again, Mint Ports says what, and can stop that too. Containers start, stop and restart
+  there, with their live log. Servers you reach over SSH are on the third page. What macOS itself needs is kept apart and can't be stopped.
+  <kbd>⌃⌥N</kbd> opens it, or say "what is on port 3000".
 
 ## 1.20.0 (2026-12-31)
 

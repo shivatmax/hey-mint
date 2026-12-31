@@ -102,7 +102,7 @@ SEARCH_PAGES = ("skydive-alternative", "local-voice-assistant", "wispr-flow-alte
                 "compare")
 # One page per Mint app (/mint-apps/<name>), linked from its card on the front page and on /mint-apps, ...
 APP_PAGES = ("face-id", "peek", "quit", "windows", "switches", "widgets", "compress", "video", "studio", "drops", "shots", "touch",
-             "clean", "sketch", "sound", "keyboard", "clipboard", "files")
+             "clean", "sketch", "sound", "keyboard", "ports", "clipboard", "files")
 # ... and one per app people ask about most (/compare/<name>), linked from /compare.
 COMPARE_PAGES = ("superwhisper", "macwhisper", "otter", "raycast", "siri", "notchnook")
 FOUND_PAGES = SEARCH_PAGES + tuple(f"mint-apps/{n}" for n in APP_PAGES) + tuple(f"compare/{n}" for n in COMPARE_PAGES)

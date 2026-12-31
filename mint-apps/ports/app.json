@@ -1,0 +1,54 @@
+{
+  "id": "ports",
+  "name": "Mint Ports",
+  "version": "1.0.0",
+  "api": 1,
+  "mint": "1.13.0",
+  "macos": "14.2",
+  "about": "What is running, and a Stop button",
+  "text": "See every server, database, container and virtual machine that runs on your Mac: which project it belongs to, its ports, how much memory and processor it takes, and since when. Stop one with a click. What macOS itself needs is kept apart and can't be stopped. Your own servers are there too: see how they are doing, and connect.",
+  "privacy": "It asks macOS and the Docker on your Mac. It connects to one of your servers only when you click. Nothing is sent anywhere else.",
+  "credits": "The ideas come from BarCtl, PortKiller and LeftOpen. The code is written anew.",
+  "words": "ports port localhost server servers docker container containers kubernetes pod pods vm virtual machine ssh process kill stop free 3000 8080 developer node python postgres redis memory running barctl",
+  "features": [
+    "Names each server by its project, not just \"node\"",
+    "Memory, processor and running time of each one",
+    "Frees a port, and says when something starts it again",
+    "Docker: start, stop, restart, and read the live log",
+    "Virtual machines, and servers you connect to",
+    "What macOS needs can't be stopped"
+  ],
+  "kind": "dev",
+  "symbol": "server.rack",
+  "tint": "#3E8ED0",
+  "author": "Hey Mint",
+  "needs": [],
+  "run": "MintPorts",
+  "mac_app": "open",
+  "commands": [
+    {"key": "open", "title": "Open Mint Ports"},
+    {"key": "ports", "title": "Show what is running"},
+    {"key": "docker", "title": "Show Docker containers"},
+    {"key": "vms", "title": "Show virtual machines and servers"},
+    {"key": "port", "title": "Show what is on a port", "takes": "the number of the port, such as: 3000"}
+  ],
+  "widget": [
+    {"command": "ports", "title": "Ports", "symbol": "server.rack"},
+    {"command": "docker", "title": "Docker", "symbol": "shippingbox.fill"},
+    {"command": "vms", "title": "VMs", "symbol": "desktopcomputer"}
+  ],
+  "settings": [
+    {"title": "Mint Ports", "rows": [
+      {"key": "window", "type": "button", "title": "Ports, Docker and virtual machines", "label": "Open", "command": "open"},
+      {"key": "bar", "type": "switch", "title": "Show it in the menu bar", "default": true}
+    ]},
+    {"title": "Look", "rows": [
+      {"key": "theme", "type": "choice", "title": "Colours", "default": "mint", "options": [["mint", "Mint"], ["sky", "Sky"], ["bubble", "Soap bubble"], ["sunset", "Sunset"], ["rose", "Rose"]]},
+      {"key": "look", "type": "choice", "title": "Window", "default": "mac", "options": [["mac", "As my Mac"], ["dark", "Dark"], ["light", "Light"]]}
+    ]},
+    {"title": "Shortcuts", "rows": [
+      {"key": "keys_open", "type": "shortcut", "title": "Open Mint Ports", "command": "open", "default": "ctrl+option+n"},
+      {"key": "keys_docker", "type": "shortcut", "title": "Show Docker containers", "command": "docker", "default": ""}
+    ]}
+  ]
+}

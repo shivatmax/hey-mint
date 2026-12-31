@@ -472,11 +472,21 @@ def _keyboard(scene: Scene, rgb) -> None:
             x += w + 2.1
 
 
+def _ports(scene: Scene, rgb) -> None:
+    """Three servers that run, each with a light and its port: one is stopped, and its light goes out."""
+    for n, w in enumerate((30, 22, 34)):
+        stops = n == 1
+        row = scene.add((14, 5 + 21 * n, 92, 18), WHITE, 6, to=(20, 5 + 21 * n, 80, 18) if stops else None, to_fill=(1, 1, 1, 0.5) if stops else None)
+        scene.add((7, 6, 6, 6), (0.16, 0.74, 0.52, 1), 3, to_fill=_ink(rgb, 0.3) if stops else None, parent=row)
+        scene.add((18, 7, w, 4), _ink(rgb, 0.5), 2, to_fill=_ink(rgb, 0.25) if stops else None, parent=row)
+        scene.add((66, 4, 20, 10), _ink(rgb, 0.3), 5, to=(66, 4, 0, 10) if stops else None, to_fill=(*rgb, 0) if stops else (*rgb, 1), parent=row)
+
+
 ADDED_SCENES = {_sw.ADDED + "peek": _peek, _sw.ADDED + "widgets": _widgets, _sw.ADDED + "quit": _quit,
                 _sw.ADDED + "compress": _compress, _sw.ADDED + "video": _video, _sw.ADDED + "drops": _drops,
                 _sw.ADDED + "face": _face, _sw.ADDED + "touch": _touch, _sw.ADDED + "clean": _clean,
                 _sw.ADDED + "sketch": _sketch, _sw.ADDED + "studio": _studio, _sw.ADDED + "shots": _shots,
-                _sw.ADDED + "sound": _sound, _sw.ADDED + "keyboard": _keyboard}  # (one without gets its symbol)
+                _sw.ADDED + "sound": _sound, _sw.ADDED + "keyboard": _keyboard, _sw.ADDED + "ports": _ports}  # (one without gets its symbol)
 
 
 # --- the card in the sidebar -------------------------------------------------------------------------------------------------
