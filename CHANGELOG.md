@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.22.1 (2026-12-31)
+
 - **Mint Face ID 1.1.1: safer, and ready from the first look on.** Only Mint Face ID itself can open its safe now; faces you already taught
   it move over by themselves. It works out its face networks by itself, from memory, and only the exact ones it was made with. macOS no longer
   has to prepare them first. Please update.
