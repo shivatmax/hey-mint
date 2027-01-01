@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.22.2 (2027-01-01)
+
 - **A reply to a notification goes out only when you asked for it.** "Reply to Alex saying on my way" sends those words at once. If Mint words it
   itself, or anything is unclear, it types the reply, leaves it there and asks; your "yes" or "send it" then sends exactly that one. "Don't send it"
   holds. The same goes for Telegram, email, a reply step in a routine of your own, and background jobs, which ask again if you have said anything
