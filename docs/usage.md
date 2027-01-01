@@ -157,7 +157,8 @@ there); **Remove key** takes Composio out of Mint completely.
 numbered tag (up to 9) and Mint asks which. Answer "two", "number 2", "the second one" or "do number". That exact
 control is found again before it is used: if it moved Mint follows it, and if it has gone Mint says so. "Show
 numbers" tags what you can click in the front window (up to 40); then say "click 12". The tags go when you answer, say
-"stop", scroll, switch window, or after about 20 seconds. Deleting, sending and buying still ask first.
+"stop", scroll, switch window, or after about 20 seconds. A button that
+deletes, sends or buys is still pressed only when your words ask for that; when Mint isn't sure, it asks.
 
 **Where is it?** "Where is the export button?" or "which button do I press to share this?" outlines the control and
 says where it is, without pressing it. It scrolls to one further down. For a menu command it says the path
