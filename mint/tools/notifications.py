@@ -8,7 +8,7 @@
     "open that notification"             open       the one just read out (index or words)
     "dismiss the Slack one"              dismiss    closes it in Notification Center
     "clear my notifications"             clear_all  all of them, or one app's
-    "reply to it saying on my way"       reply      Messages/Slack inline reply; sends only on send=true
+    "reply to it saying on my way"       reply      Messages/Slack inline reply; sent only on send=true and when the user's own words ask for it
 
 Where they come from:
 
@@ -26,6 +26,7 @@ Where they come from:
 
 from __future__ import annotations
 
+import collections
 import logging
 import os
 import plistlib
@@ -465,6 +466,7 @@ def _describe(item: dict) -> str:
 
 
 def _act(action: str, index=None, match: str = "", app: str = "", text: str = "", send: bool = False) -> str:
+    began = time.monotonic()
     if not _trusted():
         return NO_ACCESS if action != "reply" else NO_ACCESS.split(" Full Disk")[0]
     with _Panel() as panel:
@@ -485,7 +487,7 @@ def _act(action: str, index=None, match: str = "", app: str = "", text: str = ""
             _forget(item["id"])
             return f"Dismissed {_describe(item)}." if ok else f"Couldn't dismiss {_describe(item)}."
         if action == "reply":
-            return _reply(panel, item, text, send)
+            return _reply(panel, item, text, send, began)
     return "Unknown action."
 
 
@@ -494,8 +496,47 @@ def _forget(ident: str) -> None:
     _last = [i for i in _last if i["id"] != ident]
 
 
-def _reply(panel: _Panel, item: dict, text: str, send: bool) -> str:
-    """Types into the notification's inline reply box. Sends only when asked to (send=true)."""
+_sent_for: collections.deque = collections.deque(maxlen=50)      # the utterances (or answers on a job's card) that have sent their reply: none sends a second one
+_shown: tuple = ()           # the reply left typed for the user to see: (its notification, its text, the last utterance then, when, the job that typed it)
+
+
+def _exact(text: str) -> str:
+    return " ".join(text.translate({0x2019: "'", 0x2018: "'", 0x201c: '"', 0x201d: '"'}).split())
+
+
+def _last_said() -> tuple:
+    """What the user said last that this is done for: (the number of that utterance, when, their answer to a background job
+    and what it had asked, the job). A job's is what it was started with (answer None), or what it was told since."""
+    from mint.app import background, live
+    job = background.current()
+    return (*getattr(job, "last_said", (-1, 0.0, None)), job.id) if job is not None else (live.turn(), 0.0, None, "")
+
+
+def _asked_to_send(item: dict, text: str) -> bool:
+    """Do the user's own words ask to send this reply? Either they said it word for word, or they said yes to it right after
+    it was shown: this text, to this notification. Never the model's send=true alone, nor a background job's text, nor a
+    request from a while ago (authority() goes back to the last one, however old). One utterance sends one reply, and a job
+    sends none once the user has said anything more, or stopped Mint: it may have been "never mind"."""
+    from mint.app import control, live
+    from mint.tools import wanted
+    turn, at, told, job = _last_said()
+    if not live.current_request() or (turn, told and at) in _sent_for or turn != live.utterances() or job and control.stopped_at() > at:
+        return False
+    request, answer, offer = (told[0], *told) if told else (live.authority(), *live.yes_to())
+    to = [str(item.get(part) or "") for part in ("title", "subtitle", "app")]
+    if wanted.gives_reply(request, text, *to):
+        return True
+    if not _shown or _shown[:2] != (item["id"], _exact(text)) or control.stopped_at() > _shown[3]:
+        return False
+    answered = turn == _shown[2] + 1 or turn == _shown[2] and job and job == _shown[4] and at > _shown[3]      # (on the job's card)
+    return bool(answered) and wanted.agrees_to_send(request, answer, offer, text, *to)
+
+
+def _reply(panel: _Panel, item: dict, text: str, send: bool, began: float) -> str:
+    """Types into the notification's inline reply box. Sends only on send=true, and when the user asked for it
+    and has not stopped Mint since it `began`."""
+    global _shown
+    from mint.app import control, live
     element = item["element"]
     name = _named_action(element, "Reply")
     if not name:
@@ -514,14 +555,19 @@ def _reply(panel: _Panel, item: dict, text: str, send: bool) -> str:
     _ax().AXUIElementSetAttributeValue(field, "AXFocused", True)
     if _ax().AXUIElementSetAttributeValue(field, "AXValue", text) != 0:
         return "Couldn't type into the reply box."
-    if not send:
+    if not send or not _asked_to_send(item, text) or control.stopped_at() > began:
+        _shown = (item["id"], _exact(text), live.utterances(), time.monotonic(), _last_said()[3])
         panel.keep = True              # the typed reply stays on screen for the user to check
         return (f"Typed the reply to {_describe(item)} but did NOT send it: \"{text}\". "
-                "Ask the user; if they say send, call reply again with send=true.")
+                "Read it to the user and ask exactly \"Shall I send it?\" (in these words; they can say \"send it\"); only after their yes, call reply again with send=true.")
     button = _find(panel.window, lambda e: _attr(e, "AXRole") == "AXButton"
                    and str(_attr(e, "AXDescription") or _attr(e, "AXTitle") or "").lower() in ("send", "reply"),
                    limit=14)
     ok = _perform(button, "AXPress") if button is not None else _perform(field, "AXConfirm")
+    if ok:
+        turn, at, told, _job = _last_said()
+        _sent_for.append((turn, told and at))
+        _shown = ()
     return f"Sent the reply to {_describe(item)}." if ok else "Couldn't send the reply; it is still typed there."
 
 
@@ -561,8 +607,9 @@ PROMPT = """Notifications: "what did I miss?" / "any notifications?" -> notifica
 notifications" -> action=list; "anything from Slack?" -> action=list app=Slack (query= for words in them). Say the \
 gist briefly - don't read every line unless asked. "open that one" / "open the second one" -> action=open with \
 index (from the list you just read) or match (words). "dismiss it" -> action=dismiss; "clear my notifications" -> \
-action=clear_all (app= to clear only one app's). Reply only when the user asks to reply: action=reply with text; it \
-types but does not send - read it back and call again with send=true only after they say send."""
+action=clear_all (app= to clear only one app's). Reply only when the user asks to reply: action=reply with text. \
+send=true at once only when they said the reply word for word ("reply saying on my way"): text is then exactly those words. Otherwise \
+it is typed, not sent: read it back, ask "Shall I send it?" and after their yes call again with the same text and send=true."""
 
 
 def declarations():
@@ -582,9 +629,14 @@ def declarations():
             "match": types.Schema(type=S, description="open/dismiss/reply: words from it, e.g. the sender"),
             "text": types.Schema(type=S, description="reply: what to reply"),
             "send": types.Schema(type=types.Type.BOOLEAN,
-                                 description="reply: true only after the user confirmed the typed reply"),
+                                 description="reply: true only for the user's own words, or after they confirmed the typed reply"),
             "limit": types.Schema(type=types.Type.NUMBER, description="list: how many (default 8)")},
             required=["action"]))]
+
+
+def _yes(value) -> bool:
+    """The model's true, which may come as text: "false" is not one (telegram._read_only_block reads it the same way)."""
+    return str(value).lower() in ("true", "1", "yes")
 
 
 def tool(args: dict) -> str:
@@ -596,7 +648,7 @@ def tool(args: dict) -> str:
                 return listing(app, query, int(args.get("limit") or 8))
             if action in ("open", "dismiss", "reply"):
                 return _act(action, args.get("index"), str(args.get("match") or query), app,
-                            str(args.get("text") or ""), bool(args.get("send")))
+                            str(args.get("text") or ""), _yes(args.get("send")))
             if action == "clear_all":
                 return clear_all(app, query)
             return summary()
