@@ -655,6 +655,101 @@ def unsent(request: str) -> bool:
     return bool(_UNSENT.search(request) or _UNSENT_THING.search(_SAYS.split(request, maxsplit=1)[0]))
 
 
+# --- A reply to a notification ---
+# One is sent without a question only when the user said it word for word, to whom it goes (gives_reply), or answered yes to
+# the one they were shown (agrees_to_send). Whatever else is said, it is typed and Mint asks: that costs a sentence.
+_LEADS = (r"\W*(?:(?:hey|hi|ok|okay|yes|yeah|yep|yup|sure|alright|perfect|great|sounds good|please|now|mint|um|uh|so|just|(?:can|could|will|would) you|go ahead and|"
+          r"i (?:want|need|would like|'d like) (?:you )?to)\b[,.]? ?)*")
+_NAME = (r"(?!(?:the|a|an|my|me|us|you|your|trash|bin|say|saying|with|that|about|if|when|and|or|at|on|in|by|later|tomorrow|tonight|soon|today|next|now)\b)"
+         r"[\w'-]+")
+_WHOM = rf"(?:(?:it|him|her|them|this|that)(?: one)?|the (?P<which>[\w'-]+)(?: one)?|(?P<name>{_NAME}(?: {_NAME})??))"
+_SAYING = r"(?:,? (?:and )?say(?:ing)?\b:?| with\b| that\b|:) ?"
+# "Reply to Alex saying ...", "send him a reply saying ...", "tell him ...", "reply yes": then what it says.
+_REPLY_WITH = tuple(re.compile(_LEADS + form + r"(?P<says>.+)") for form in (
+    rf"(?:reply|respond|answer)(?: (?:to )?{_WHOM})??{_SAYING}", r"(?:reply|respond),? ", rf"(?:reply|respond) to {_WHOM},? ",
+    rf"(?:text|message|write)(?: (?P<name>{_NAME}))? back(?:{_SAYING}|,? )",
+    rf"(?:tell|text|message|let(?= [\w'-]+ know\b)) (?P<name>{_NAME})(?: know\b)?(?:{_SAYING}|,? )",
+    rf"send (?:(?P<name>{_NAME}) )?(?:a |the |this |that )?(?:quick |short )?(?:reply|message){_SAYING}",
+    rf"send (?:a |the |this |that )?(?:quick |short )?(?:reply|message) to {_WHOM}{_SAYING}"))
+_SEND_THE_REPLY = re.compile(rf"{_LEADS}send(?: (?:it|this|that|(?:the|this|that|my) (?:reply|message)))?(?: to (?P<name>{_NAME}))?(?: (?:now|please|thanks?))*\W*")
+_THEN_NOTHING = re.compile(r"(?:\W|\b(?:please|thanks?|thank you|now|and send (?:it|that))\b)*")
+# In a reply of several clauses, words that may be an order to Mint ("on my way, but wait for my ok"): then it is no proof.
+_HOLDS = re.compile(
+    r"\b(?:but|only|just|when\w*|until|till|unless|if|once|before|after|first|later|soon|tomorrow|tonight|next|not|\w+n't|dont|never|no|nothing|wait|hold|stop|cancel|actually|"
+    r"instead|scrap|scratch|forget|ignore|mind|wrong|mistake|sen[dt]\w*|submit|drafts?|type|write|save|leave|keep|press|hit|click|tap|myself|check|confirm|approv\w*|review|read|"
+    r"show|see|hear|look|sound|ask|remind|let me|my (?:ok|okay|go ahead|yes|word)|mat|nahi|ruko|pehle|baad|main)\b")
+_CLAUSE_END = re.compile(r"[,.;:!?]|\b(?:but|and|then)\b")
+_WHICH = re.compile(r"(?:last|latest|newest|first|second|third|fourth|fifth|top|other|message|notification|\d+(?:st|nd|rd|th)?)$")
+# What Mint asks before it sends one: "Shall I send it to Alex?"; "Send it?" in short.
+_ASKS_TO_SEND = re.compile(
+    r"\b(?:(?:shall|should|can|may) i|(?<!n't )(?:want|like) (?:me )?to|(?:ok|okay) (?:if i|(?:for me )?to)) (?:(?:go ahead and|just|now) )*"
+    rf"send(?: (?:it|this|that|(?:the|this|that|your) (?:reply|message)))?(?: to (?P<name>{_NAME}(?: {_NAME})?))?(?: now)?\?$")
+_SEND_IT_ASKED = re.compile(r"(?:(?<=[.!:,] )|^)(?:ready to )?send(?: it)?(?P<whom> to (?!me\b)[\w'-]+)?\?$")
+# A yes in other languages, as the whole answer.
+_YES_TOO = re.compile(r"\W*(?:(?:जी )?(?:हाँ|हां)(?:,? भेज दो)?|भेज दो|(?:haan )?bhej do|s[ií]|oui|ja)[\s.,!।]*")
+_SHORT = 2000                # characters: nobody says more to answer a notification
+
+
+def _low(text: str) -> str:
+    return " ".join(re.sub(r"[\"“”]", "", text.lower().replace("’", "'").replace("‘", "'")).split())
+
+
+def _just_words(text: str) -> list[str]:
+    return re.findall(r"[\w']+", _low(text))
+
+
+def _adds_signs(text: str, request: str) -> bool:
+    """The reply has something in it that words leave out and the user didn't say: an emoji, "$5" for "5", "1,5" for "1.5"."""
+    return any(not (c.isalnum() or c.isspace() or c in ".,!?'’‘\"“”") and c not in request for c in text) or \
+        any(number not in request for number in re.findall(r"\d+(?:[.,:]\d+)+", text))
+
+
+def _for_them(told, title: str, group: str, app: str) -> bool:
+    """Nobody is named in the match, or the one the notification is from: whole words ("Sam" is not "Samantha"), and not in
+    a group, which a word to one person isn't meant for."""
+    found, sender = told.groupdict(), _just_words(title)
+    if which := found.get("which"):
+        return bool(_WHICH.match(which)) or which in sender + _just_words(app)
+    name = _just_words(found.get("name") or "")
+    if group.strip() and re.search(r"\b(?:him|her)\b", told[0][:told.start("says")] if "says" in found else ""):
+        return False
+    if not name or name[0] in ("it", "him", "her", "them", "this"):
+        return True
+    return all(word in sender for word in name) and (not group.strip() or all(word in _just_words(group) for word in name))
+
+
+def gives_reply(request: str, text: str, title: str = "", group: str = "", app: str = "") -> bool:
+    """The request is a plain one to answer this notification, and says the reply `text` word for word, and nothing after it."""
+    asks, reply = _low(request), _just_words(text)
+    if max(len(request), len(text)) > _SHORT or not reply or unsent(plain(request)) or _adds_signs(text, request) or \
+            _CLAUSE_END.search(_low(text).strip(" .!?")) and _HOLDS.search(" ".join(reply)):
+        return False
+    words = re.compile(r"\W*" + r"\W+".join(map(re.escape, reply)) + r"(?![\w'])")
+    for form in _REPLY_WITH:
+        told = form.fullmatch(asks)
+        start = told and words.match(told["says"])
+        if start and _THEN_NOTHING.fullmatch(told["says"][start.end():]):
+            return _for_them(told, title, group, app)
+    return False
+
+
+def agrees_to_send(request: str, answer: str, offer: str, text: str, title: str = "", group: str = "", app: str = "") -> bool:
+    """"Send it", or a yes (`answer`) to Mint's question (`offer`) whether to send the reply `text`, which the user was shown."""
+    if max(map(len, (request, answer, text))) > _SHORT or unsent(asks := plain(request)):
+        return False
+    if (told := _SEND_THE_REPLY.fullmatch(asks)) and ("?" not in asks or re.search(r"\b(?:can|could|will|would) you\b", asks)):
+        return _for_them(told, title, group, app)
+    asked = offer[-_SHORT:]
+    if said := text.strip(" .!?"):                       # (read out in the question, it may be a question itself)
+        asked = re.sub(rf"(?<!\w)[\"“'‘]?{re.escape(said)}(?!\w)[.!?]*[\"”'’]?(?P<on> to\b)?", lambda m: "it" + (m["on"] or "."), asked, flags=re.I)
+    asked = re.sub(r"[\"“][^\"”]*[\"”]", "that.", asked)                      # ('Alex asked "Where are you?" ... Shall I send it?')
+    asked = _SEND_IT_ASKED.sub(r"shall i send it\g<whom>?", plain(asked).strip())
+    told = _ASKS_TO_SEND.search(asked)
+    if _YES_TOO.fullmatch(plain(answer)):
+        answer = "yes"
+    return bool(told and not re.search(r"\bor\W+$", asked[:told.start()]) and _for_them(told, title, group, app) and agreed_to(answer, asked, "send", ("send",), "send"))
+
+
 _CHAT = "(?:chat|conversation|thread|channel|note)"
 _THING = "(?:button|folder|icon|tab|chat|conversation|thread|channel|note|file|document|page|link|result|video|article)"
 

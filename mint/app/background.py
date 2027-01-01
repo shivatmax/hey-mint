@@ -102,6 +102,7 @@ def remember_asker(run, asked: dict | None = None) -> None:
     run.asked = live.permission() if asked is None else {"text": "", "yes": ("", ""), **asked}
     run.read_only = telegram.read_only_from()
     run.asked_turn = live.utterances()
+    run.last_said = (live.utterances(), time.monotonic(), None)
 
 
 def asks(run) -> None:
@@ -151,6 +152,7 @@ def heard_more(run, offer: str = "", answer: str = "", relayed: bool = True, pas
             return
         run.asked_turn = now
     text = old["text"] if words and words in old["text"] else ". ".join(filter(None, (old["text"], words)))
+    run.last_said = (live.utterances(), time.monotonic(), (words, offer))          # (asks() leaves this: a question of the job's is no word of the user's)
     run.asked = {**old, "text": text, "yes": (words, offer) if offer else new["yes"] if any(new["yes"]) else old["yes"]}
 
 

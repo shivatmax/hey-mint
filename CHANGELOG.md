@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A reply to a notification goes out only when you asked for it.** "Reply to Alex saying on my way" sends those words at once. If Mint words it
+  itself, or anything is unclear, it types the reply, leaves it there and asks; your "yes" or "send it" then sends exactly that one. "Don't send it"
+  holds. The same goes for Telegram, email, a reply step in a routine of your own, and background jobs, which ask again if you have said anything
+  since. Until now nothing checked what you had said.
+
 ## 1.22.1 (2026-12-31)
 
 - **Mint Face ID 1.1.1: safer, and ready from the first look on.** Only Mint Face ID itself can open its safe now; faces you already taught
