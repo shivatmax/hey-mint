@@ -246,7 +246,8 @@ hand in **Settings ▸ Updates & Help**.
 - **No Hey Mint server, account or analytics in the app.** Requests go straight from your Mac to the services they need.
 - **Asleep means asleep.** The wake word runs on your Mac; no audio leaves it until Hey Mint is awake,
   unless Gemini is writing down your dictation, a recording or a call for Copilot.
-- **You say yes first.** Risky steps ask, and doing whole jobs in your apps by itself is off until you turn it on.
+- **You say yes first.** Doing whole jobs in your apps by itself is off until you turn it on. By default it then asks
+  before it sends, pays or deletes. A quick “send Alex a message that I'm late” counts as your yes; when it isn't sure, it asks.
 - **No passwords.** Hey Mint never fills in passwords or card numbers.
 - **Stop is instant.** Say “stop”, or press <kbd>esc</kbd> twice.
 
@@ -336,8 +337,8 @@ better at that, at long jobs and at research, and you can switch between the two
 <details>
 <summary><b>Will it click something I didn't want?</b></summary>
 <br>
-It can make mistakes, like every screen agent. Risky steps ask first, deleted files go to the Trash, and
-<kbd>esc</kbd> twice stops it.
+It can make mistakes, like every screen agent. In a whole job it asks, by default, before it sends,
+pays or deletes. For a quick request, asking for it counts as your yes. Deleted files go to the Trash, and <kbd>esc</kbd> twice stops it.
 </details>
 
 More help: [troubleshooting](https://hey-mint.pages.dev/docs/troubleshooting) ·
