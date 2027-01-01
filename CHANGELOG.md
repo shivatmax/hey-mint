@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.22.2 (2027-01-01)
+
 ## 1.22.1 (2026-12-31)
 
 - **Mint Face ID 1.1.1: safer, and ready from the first look on.** Only Mint Face ID itself can open its safe now; faces you already taught
