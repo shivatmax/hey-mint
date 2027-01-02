@@ -1,7 +1,7 @@
 # Privacy
 
-Hey Mint runs on your Mac. There is no Hey Mint server, no account and no analytics in the app: it tells the
-Project nothing about you or how you use it. What leaves your Mac goes straight from your Mac to the AI services
+Hey Mint runs on your Mac. There is no account and no analytics in the app, and your requests never pass through a
+server of the Project: it tells the Project nothing about you or how you use it. What leaves your Mac goes straight from your Mac to the AI services
 **you** choose, using **your own** API keys, under those services' terms.
 
 ## Stays on your Mac
@@ -59,6 +59,7 @@ Project nothing about you or how you use it. What leaves your Mac goes straight 
 | Opening Settings ▸ Mint apps or the Mint apps page of the welcome window, and adding an app | A request for the list of apps, or for the app, with no data about you | GitHub |
 | Checking for updates of the Mint apps you added (every 12 hours, only if you added one; off with Settings ▸ Mint apps ▸ Update apps automatically) | A request for the list of apps, or for the new version, with no data about you | GitHub |
 | Checking for updates (the downloaded app, at launch and every 12 hours; off with Settings ▸ Automatic updates) | A request for the latest release, with no data about you (GitHub sees your IP address, as with any download) | GitHub |
+| The welcome window and *What I can do* in the downloaded app, when they show their short clips | A request for the clip, with no data about you (Cloudflare, which hosts our website, sees your IP address, as with any download) | hey-mint.pages.dev |
 
 Read each provider's terms: Google's for the Gemini API, TypeSafe's, and those of any provider you added. Some free tiers
 may use your data to improve their models. Paid tiers usually don't.
@@ -71,7 +72,7 @@ from, the browser, system and kind of device, and how fast pages load. It sets n
 not who you are. Some pages load their fonts from Google, and the download button asks GitHub for the latest version.
 The small badges at the bottom are pictures from opensourcealternatives.to, macappindex.com and trymacapps.com, which see
 your IP address when you scroll down to them.
-The app is not part of this.
+The app is not counted here. It only fetches the clips of its welcome window and *What I can do* from the same address (see the table).
 
 ## You are in control
 
@@ -92,4 +93,4 @@ The app is not part of this.
 Questions or concerns: open an issue, or contact the Maintainer through
 [github.com/shivatmax](https://github.com/shivatmax).
 
-*Last updated: 30 December 2026.*
+*Last updated: 2 January 2027.*
