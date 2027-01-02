@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.22.3 (2027-01-02)
+
 - **Stop also holds back a reply you had asked for.** After Stop on the screen, a reply to a notification that Mint was still working on is typed at
   most, and Mint asks. So is one that ends in "never mind", "forget it", "cancel that" or "hold on".
 - **Clipboard window:** a Save that takes longer than half a minute after you closed the window no longer ends in a hidden error.
