@@ -30,14 +30,14 @@ final class Sound: NSObject, MintApp, MixerOwner {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.saw(picture) } }
         }
         self.engine = engine
-        engine.start(wants.filter { $0.key != Own.key }, calm: calm)
+        engine.start(wants.filter { $0.key != Own.key }, calm: calm, quietEnds: settings.on("boost_ends"))
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in engine.anew() }
         sign()
         tell()
     }
     func changed(_ settings: Settings) {
         self.settings = settings
-        engine?.set(calm: calm)
+        engine?.set(calm: calm, quietEnds: settings.on("boost_ends"))
         sign()
         renew()
     }
@@ -65,6 +65,7 @@ final class Sound: NSObject, MintApp, MixerOwner {
             guard let app = meant() else { return nobody() }
             mute(app.key)
             show(app)
+        case "boost": boost(picture.boost > 1 ? 1 : usual, say: true)
         case "normal": allBack(); pill.say("arrow.counterclockwise", "Every app has its own volume again")
         default: mixer.isOpen ? mixer.close() : open()
         }
@@ -72,6 +73,7 @@ final class Sound: NSObject, MintApp, MixerOwner {
     /// By voice: "set Spotify 30".
     func asked(_ command: String, words: String) -> String? {
         guard command == "set" else { return nil }
+        if let whole = Meant.whole(words) { return asked(whole) }
         guard let (name, order) = Meant.order(words) else { return "FAILED: say which app and how loud, such as Spotify 30." }
         guard var app = Meant.whom(name, known: everyone, here: installed) else {
             if name.contains("facetime") { return "FAILED: macOS keeps the volume of FaceTime calls to itself. The Mac's own volume changes it." }
@@ -93,6 +95,47 @@ final class Sound: NSObject, MintApp, MixerOwner {
         }
     }
 
+    private func asked(_ whole: Meant.Whole) -> String {
+        let before = picture.boost, by: Double
+        switch whole {
+        case .notOurs: return "FAILED: that is the Mac's own volume and no boost: set_volume changes it."
+        case .to(let new): by = new
+        case .by(let step): by = Boost.fit(((before + step) * 100).rounded() / 100)
+        case .more: by = Boost.next(before, up: true)
+        case .less: by = Boost.next(before, up: false)
+        case .usual: by = usual
+        }
+        if by > 1, picture.output?.isSeveral == true { return "FAILED: " + status(.several) }
+        let refused = picture.state == .refused
+        boost(by, say: true)                                 // (also then: perhaps it is allowed by now)
+        if by > 1, refused { return "FAILED: " + status(.refused) + ". If that was switched on just now, the boost is on." }
+        guard by > 1 else { return before > 1 ? "The boost is off." : "There is no boost: it is off already." }
+        return picture.allowed ? "Everything on \(picture.output?.name ?? "the Mac's output") is boosted to \(Boost.words(by)) now. It ends by itself on another output."
+            : "The boost is set to \(Boost.words(by)). If macOS asks whether Mint may record system audio, press Allow: that is its name for changing volumes."
+    }
+
+    // --- the boost
+
+    /// How strong a key or the widget makes it.
+    private var usual: Double { Double(settings.choice("boost_by")).map { Boost.fit($0 / 100) } ?? Boost.usual }
+    func boost(_ by: Double) { boost(by, say: false) }
+    private func boost(_ by: Double, say: Bool) {
+        engine?.boost(by)
+        guard say, !mixer.isOpen else { return }
+        if by > 1, picture.output?.isSeveral == true { return pill.say("exclamationmark.triangle", "Not on several outputs at once") }
+        pill.say(by > 1 ? "bolt.fill" : "bolt.slash.fill", by > 1 ? "Boost " + Boost.words(by) : "Boost is off")
+    }
+    /// It ended without being asked to.
+    private func ended(_ why: Picture.Ended) {
+        guard !mixer.isOpen else { return }
+        switch why {
+        case .output: pill.say("bolt.slash.fill", "Boost is off on \(picture.output?.name ?? "the new output")")
+        case .refused: pill.say("exclamationmark.triangle", "Mint isn't allowed to change volumes yet")
+        case .several: pill.say("exclamationmark.triangle", "Not on several outputs at once")
+        case .quiet: break                                   // (nobody listens)
+        }
+    }
+
     // --- what the engine sees
 
     private func saw(_ new: Picture) {
@@ -101,13 +144,16 @@ final class Sound: NSObject, MintApp, MixerOwner {
         for player in new.players where player.plays { heard[player.key] = now }
         let here = Set(new.players.map(\.key))
         heard = heard.filter { here.contains($0.key) }
+        let old = picture
         picture = new
+        if old.boost > 1, new.boost == 1, let why = new.ended { ended(why) }
+        if old.boost != new.boost { sign() }
         renew()
         tell()
     }
     private var sight: Sight {
         let lines = Lines.make(picture, wants, heard: heard, shown: mixer.isOpen ? mixer.keysShown : [], now: Sound.now, calm: settings.on("calls"), own: own, name: called)
-        return Sight(output: picture.output, devices: picture.devices, level: picture.level, muted: picture.muted, lines: lines, state: picture.state)
+        return Sight(output: picture.output, devices: picture.devices, level: picture.level, muted: picture.muted, boost: picture.boost, lines: lines, state: picture.state)
     }
     /// `without`: one that was just taken out; the others stay where they are.
     private func renew(without key: String? = nil) {
@@ -153,6 +199,7 @@ final class Sound: NSObject, MintApp, MixerOwner {
         case .refused: return "macOS doesn't let Mint change volumes: Privacy & Security ▸ Screen & System Audio Recording"
         case .asking: return "macOS asks if Mint may record system audio: that changes volumes"
         case .several: return "\(picture.output?.name ?? "This output") is several outputs in one: volumes can't change there"
+        case .fine where picture.boost > 1: return "Everything is boosted to \(Boost.words(picture.boost))"
         case .fine:
             let many = wants.filter { $0.value.isChanged($0.key) && ($0.key != Own.key || !own.isEmpty) }.count
             return many == 0 ? "Every app has its own volume" : many == 1 ? "One volume is changed" : "\(many) volumes are changed"
@@ -203,6 +250,7 @@ final class Sound: NSObject, MintApp, MixerOwner {
     func mute(_ key: String) { var want = wants[key] ?? Want(); want.muted.toggle(); put(key, want) }
     func back(_ key: String) { put(key, (wants[key] ?? Want()).loudAsUsual) }
     func allBack() {
+        engine?.boost(1)
         for (key, want) in wants where want.isChanged(key) {
             wants[key] = key == Own.key ? Want(muted: want.muted, kept: true) : want.loudAsUsual.isNothing && !Sites.isSite(key) ? nil : want.loudAsUsual
             pass(key)
@@ -342,17 +390,23 @@ final class Sound: NSObject, MintApp, MixerOwner {
             if let bar { NSStatusBar.system.removeStatusItem(bar) }
             return bar = nil
         }
+        defer { face() }
         guard bar == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "MintSound"
-        let image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "Mint Sound")?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-        image?.isTemplate = true
-        item.button?.image = image
-        item.button?.toolTip = "Mint Sound: a volume for every app"
         item.button?.target = self
         item.button?.action = #selector(pressed)
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         bar = item
+    }
+    /// Orange while everything is boosted, so that it isn't forgotten.
+    private func face() {
+        let on = picture.boost > 1, plain = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        let image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: on ? "Mint Sound, boost is on" : "Mint Sound")?
+            .withSymbolConfiguration(on ? plain.applying(.init(paletteColors: [Look.over])) : plain)
+        image?.isTemplate = !on
+        bar?.button?.image = image
+        bar?.button?.toolTip = on ? "Mint Sound: everything is boosted to \(Boost.words(picture.boost))" : "Mint Sound: a volume for every app"
     }
     @objc private func pressed() {
         if mixer.isOpen { mixer.close() } else if !mixer.justClosed { open() }

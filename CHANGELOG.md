@@ -5,6 +5,9 @@
 - **The website shows more of Hey Mint.** [Features](https://hey-mint.pages.dev/features), with a page for voice control, your phone, coding
   agents, automations, teaching, your notch and documents. [What's new](https://hey-mint.pages.dev/whats-new), with the big releases and the
   launch. And six more [comparisons](https://hey-mint.pages.dev/compare): Alcove, Alfred, Apple Dictation, VoiceInk, Fathom and ChatGPT.
+- **Mint Sound 1.1: Boost, for when 100 % isn't enough.** A row under the Mac's slider makes everything louder: 150, 200, 300 or 400 %. It is there when you need it
+  and ends by itself on another output or after ten quiet minutes. By voice ("boost the Mac to 200"), a key or the widget too. Apps past 100 % sound cleaner: loud
+  parts are turned down just before they come, instead of being cut.
 
 ## 1.22.3 (2027-01-02)
 

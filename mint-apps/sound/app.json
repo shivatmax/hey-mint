@@ -1,17 +1,18 @@
 {
   "id": "sound",
   "name": "Mint Sound",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "mint": "1.13.0",
   "macos": "14.4",
   "about": "A volume of its own for every app",
-  "text": "Music quieter, the call louder. Click the sliders in the menu bar: every app that plays has one. Drag it, and only that app changes; past the mark it is louder than it can be by itself. Add Slack or Google Meet there and set them before they make a sound. Mint remembers it all. The first time, macOS asks whether Mint may record system audio: that is its name for changing an app's sound.",
-  "privacy": "Sound goes through Mint Sound on its way to your speakers only while its volume is changed; nothing is recorded or sent. If you add a website, it looks at the addresses of your browser's tabs while the browser plays, and keeps none.",
-  "credits": "After Smorza by rokoov and Fader by pantafive (both MIT). The way around macOS's own quieting during calls was found by Charlie Baker for FineTune. THIRD_PARTY.md names them.",
-  "words": "sound volume audio mixer website site tab meet youtube slack loud louder quiet quieter mute app apps per-app equalizer output speaker headphones airpods music call boost soundsource",
+  "text": "Music quieter, the call louder. Click the sliders in the menu bar: every app that plays has one. Drag it, and only that app changes; past the mark it is louder than it can be by itself. Boost makes the whole Mac louder, up to 400 %, for a quiet video or call. Add Slack or Google Meet there and set them before they make a sound. Mint remembers it all. The first time, macOS asks whether Mint may record system audio: that is its name for changing an app's sound.",
+  "privacy": "Sound goes through Mint Sound only while its volume is changed or boosted; nothing is recorded or sent. If you add a website, it looks at the addresses of your browser's tabs while the browser plays, and keeps none.",
+  "credits": "After Smorza by rokoov, Fader by pantafive and Subele by Carlos Tapia (all MIT). The way around macOS's own quieting during calls was found by Charlie Baker for FineTune. THIRD_PARTY.md names them.",
+  "words": "sound volume audio mixer website site tab meet youtube slack loud louder quiet quieter mute app apps per-app equalizer output speaker headphones airpods music call boost booster amplify 200 400 enhance enhanced soundsource",
   "features": [
     "A slider for every app that plays, up to 150 %",
+    "Boost: the whole Mac up to 400 %, clean, and off again by itself",
     "Remembers each app's volume",
     "Websites too: Google Meet, YouTube, or one you type",
     "Mint's own voice too, in the same list",
@@ -33,22 +34,29 @@
     {"key": "quieter", "title": "This app quieter"},
     {"key": "louder", "title": "This app louder"},
     {"key": "mute", "title": "This app silent, or not"},
+    {"key": "boost", "title": "Boost the whole Mac, or not"},
     {"key": "normal", "title": "Every app back to its own volume"},
-    {"key": "set", "title": "Set an app's volume", "takes": "the app and 0 to 150, quieter, louder, up by 10, mute, unmute or normal: set Spotify 30"}
+    {"key": "set", "title": "Set an app's volume", "takes": "the app and 0 to 150, louder, up by 10, mute or normal: set Spotify 30; whole Mac: set boost 100 to 400 or off"}
   ],
   "widget": [
     {"command": "open", "title": "Volumes", "symbol": "slider.vertical.3"},
     {"command": "mute", "title": "Mute app", "symbol": "speaker.slash.fill"},
     {"command": "quieter", "title": "Quieter", "symbol": "speaker.minus.fill"},
     {"command": "louder", "title": "Louder", "symbol": "speaker.plus.fill"},
+    {"command": "boost", "title": "Boost", "symbol": "bolt.fill"},
     {"command": "normal", "title": "All normal", "symbol": "arrow.counterclockwise"},
     {"switch": "calls", "title": "Calm in calls", "symbol": "phone.fill"}
   ],
   "settings": [
-    {"title": "The volumes", "note": "A browser makes one sound of all its tabs: while a website you added plays, the whole browser has its volume. Screen recorders hear an app twice while its volume isn't its own. Set it to 100 % before you record the screen with sound.", "rows": [
+    {"title": "The volumes", "note": "A browser makes one sound of all its tabs: while a website you added plays, the whole browser has its volume. Screen recorders hear a changed or boosted app twice: back to 100 % before you record the screen with sound.", "rows": [
       {"key": "mixer", "type": "button", "title": "A slider for every app", "label": "Open", "command": "open"},
       {"key": "bar", "type": "switch", "title": "Show it in the menu bar", "default": true},
       {"key": "keys_open", "type": "shortcut", "title": "Show the volumes", "command": "open", "default": "ctrl+option+m"}
+    ]},
+    {"title": "Boost", "note": "For a video or a call that is too quiet. It always ends when the Mac plays on something else, such as your headphones. What is at its loudest already gains little. FaceTime's calls and Mint's own voice stay as they are.", "rows": [
+      {"key": "keys_boost", "type": "shortcut", "title": "Boost the whole Mac, or not", "command": "boost", "default": ""},
+      {"key": "boost_by", "type": "choice", "title": "How strong, by key", "default": "200", "options": [["150", "150 %"], ["200", "200 %"], ["300", "300 %"], ["400", "400 %"]]},
+      {"key": "boost_ends", "type": "switch", "title": "End it after ten quiet minutes", "default": true, "hint": "So that the next sound isn't a shock."}
     ]},
     {"title": "During a call", "rows": [
       {"key": "calls", "type": "switch", "title": "Turn the other apps down", "default": false, "hint": "While an app plays and uses the microphone. They come back when the call ends."},

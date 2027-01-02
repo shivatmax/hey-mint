@@ -549,7 +549,7 @@ def settings(pane: str) -> str:
 
 # --- The tool ------------------------------------------------------------------------------
 
-PROMPT = """The Mac's volume and mute: set_volume / system_action (one app's own: mac mint_app, Mint Sound); the other Mac switches and window layouts: mac."""
+PROMPT = """The Mac's volume and mute: set_volume / system_action (one app's own, or the whole Mac past 100 %: mac mint_app, Mint Sound); the other Mac switches and window layouts: mac."""
 
 
 # The controls that mint.tools.switches does (it has the rest too, for the notch's Switches tab).
@@ -576,7 +576,7 @@ def declarations():
                      "widgets (macOS's own on the desktop; off = hidden), stage_manager, true_tone, natural_scroll; screen_saver; mint_app: Mint's add-on apps such as Mint "
                      "Peek, Mint Widgets, Mint Windows, Mint Switches (`app`; value: list, install, remove, on, off, or something it can do, "
                      "such as hide, show, front or gallery (add one) for Mint Widgets, or for Mint Sound one app's own volume: set Spotify 30, "
-                     "mute Chrome, Zoom louder; your own voice: Mint 60)."),
+                     "mute Chrome, Zoom louder; the whole Mac past 100 %: boost 200, boost off; your own voice: Mint 60)."),
         parameters=types.Schema(type=types.Type.OBJECT, properties={
             "control": types.Schema(type=S, enum=["brightness", "keep_awake", "focus", "window", "music",
                                                   "night_shift", "wifi", "show", "settings", "mint_app", *QUICK]),

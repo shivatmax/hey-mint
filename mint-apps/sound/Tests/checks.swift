@@ -33,17 +33,24 @@ private func play(_ mix: Mix, _ sound: [Float], wide: Int = 2, outs: [Int] = [2]
 }
 private func pairs(_ left: Float, _ right: Float, _ count: Int) -> [Float] { (0..<count * 2).map { $0 % 2 == 0 ? left : right } }
 
+/// The same, without the 5 ms before the sound begins: `count` frames of a steady sound.
+private func steady(_ mix: Mix, _ left: Float, _ right: Float, _ count: Int, outs: [Int] = [2], before: Int = 0) -> [[Float]] {
+    _ = play(mix, pairs(left, right, 240), outs: outs, before: before)
+    return play(mix, pairs(left, right, count), outs: outs, before: before)
+}
+
 func mixTests() {
     check(Loudness.gain(1) == 1 && Loudness.gain(0) == 0 && near(Loudness.gain(0.5), 0.25) && near(Loudness.gain(1.5), 2.25), "the curve")
     check(Loudness.gain(9) == Loudness.gain(1.5) && Loudness.gain(-1) == 0, "nothing beyond the ends")
 
-    let same = play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), pairs(0.3, -0.2, 256))[0]
-    check(same == pairs(0.3, -0.2, 256), "at 100 % every sample is as it was")
+    let late = Int(48000 * Mix.ahead)
+    let some = (0..<2000).map { Float(sin(Double($0) * 0.7)) }, same = play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), some)[0]
+    check(Array(same[(late * 2)...]) == Array(some[..<(2000 - late * 2)]) && same[..<(late * 2)].allSatisfy { $0 == 0 }, "at 100 % every sample is as it was, 5 ms later")
 
     let half = Mix(tapAt: 0, rate: 48000, from: 1, to: 0.5), faded = play(half, pairs(0.4, 0.4, 4800))[0]
-    check(near(faded[0], 0.4, 0.002) && near(faded[9598], 0.2), "a new volume comes softly and arrives")
+    check(near(faded[late * 2], 0.4, 0.002) && near(faded[9598], 0.2), "a new volume comes softly and arrives")
     var most: Float = 0
-    for n in stride(from: 2, to: faded.count, by: 2) { most = max(most, abs(faded[n] - faded[n - 2])) }
+    for n in stride(from: late * 2 + 2, to: faded.count, by: 2) { most = max(most, abs(faded[n] - faded[n - 2])) }
     check(most < 0.001, "no step that can be heard as a click: \(most)")
     half.go(to: 0)
     check(play(half, pairs(0.4, 0.4, 9600))[0].suffix(2).allSatisfy { abs($0) < 1e-5 }, "silent is silent")
@@ -51,20 +58,131 @@ func mixTests() {
     let loud = Mix(tapAt: 0, rate: 48000, from: 2.25, to: 2.25), high = play(loud, pairs(0.9, -0.5, 4800))[0]
     check(high.allSatisfy { abs($0) <= Mix.ceiling + 1e-6 }, "louder than it can be never clips")
     check(near(high[9000] / high[9001], 0.9 / -0.5, 0.01), "left and right keep their balance")
-    let after = play(loud, pairs(0.1, 0.1, 24000))[0]
-    check(near(after[47998], 0.225), "after a peak the volume comes back: \(after[47998])")
+    let after = play(loud, pairs(0.1, 0.1, 48000))[0]
+    check(near(after[95998], 0.225), "after a peak the volume comes back: \(after[95998])")
     check(loud.count == 2 && near(loud.peak(), 0.9) && loud.peak() == 0, "how often it was asked, and the loudest")
 
-    check(play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 64), outs: [1])[0].allSatisfy { near($0, 0.3) }, "a device with one channel gets both")
-    let split = play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 64), outs: [1, 1])
+    check(steady(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), 0.4, 0.2, 64, outs: [1])[0].allSatisfy { near($0, 0.3) }, "a device with one channel gets both")
+    let split = steady(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), 0.4, 0.2, 64, outs: [1, 1])
     check(split[0].allSatisfy { $0 == 0.4 } && split[1].allSatisfy { $0 == 0.2 }, "left and right in buffers of their own")
-    let six = play(Mix(tapAt: 0, pair: (2, 3), rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 8), outs: [6])[0]
+    let six = steady(Mix(tapAt: 0, pair: (2, 3), rate: 48000, from: 1, to: 1), 0.4, 0.2, 8, outs: [6])[0]
     check(Array(six.prefix(6)) == [0, 0, 0.4, 0.2, 0, 0], "a device whose left and right are its third and fourth")
-    check(Array(play(Mix(tapAt: 0, pair: (6, 7), rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 8), outs: [4])[0].prefix(4)) == [0.4, 0.2, 0, 0], "a pair it doesn't have")
-    check(play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), [Float](repeating: 0.4, count: 64), wide: 1)[0] == pairs(0.4, 0.4, 64), "an app with one channel plays on both sides")
-    check(play(Mix(tapAt: 1, rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 64), before: 1)[0] == pairs(0.4, 0.2, 64), "never the microphone that comes first")
+    check(Array(steady(Mix(tapAt: 0, pair: (6, 7), rate: 48000, from: 1, to: 1), 0.4, 0.2, 8, outs: [4])[0].prefix(4)) == [0.4, 0.2, 0, 0], "a pair it doesn't have")
+    check(Array(play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), [Float](repeating: 0.4, count: 304), wide: 1)[0].suffix(128)) == pairs(0.4, 0.4, 64), "an app with one channel plays on both sides")
+    check(steady(Mix(tapAt: 1, rate: 48000, from: 1, to: 1), 0.4, 0.2, 64, before: 1)[0] == pairs(0.4, 0.2, 64), "never the microphone that comes first")
     check(play(Mix(tapAt: 3, rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 64))[0].allSatisfy { $0 == 0 }, "nothing came: silence, no noise")
-    check(play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 32), frames: 64)[0].suffix(64).allSatisfy { $0 == 0 }, "less came than was asked for: the rest is silence")
+    check(play(Mix(tapAt: 0, rate: 48000, from: 1, to: 1), pairs(0.4, 0.2, 32), frames: 304)[0].suffix(64).allSatisfy { $0 == 0 }, "less came than was asked for: the rest is silence")
+}
+
+/// What isn't in the tone that went in, as a part of it: 0.01 is 1 %. Left channel, after a second in which everything settled.
+private func bent(_ tone: Double, _ loud: Double, _ gain: Float, rate: Double = 48000) -> Double {
+    let mix = Mix(tapAt: 0, rate: rate, from: gain, to: gain), count = 512, turn = 2 * Double.pi * tone / rate
+    var heard: [Double] = []
+    for block in 0..<Int(rate * 2) / count {
+        let sound = (0..<count).flatMap { n -> [Float] in let x = Float(loud * sin(turn * Double(block * count + n))); return [x, x] }
+        let made = play(mix, sound)[0]
+        for n in 0..<count { heard.append(Double(made[n * 2])) }
+    }
+    let end = Array(heard.suffix(Int(rate)))                 // (one second: a whole number of turns)
+    var (s, c, all) = (0.0, 0.0, 0.0)
+    for (n, x) in end.enumerated() { s += x * sin(turn * Double(n)); c += x * cos(turn * Double(n)); all += x * x }
+    let tone = (s * s + c * c) * 2 / Double(end.count)
+    return (max(0, all - tone) / tone).squareRoot()
+}
+
+func boostTests() {
+    for tone in [40.0, 60, 100, 440, 1000, 5000] {
+        for gain in [Float(2), 4] {
+            let bend = bent(tone, 0.8, gain)
+            check(bend < 0.001, "\(Int(tone)) Hz at \(Int(gain * 100)) % stays clean: \(bend * 100) %")
+        }
+    }
+    let quiet = steady(Mix(tapAt: 0, rate: 48000, from: 4, to: 4), 0.1, -0.05, 4800)[0]
+    check(near(quiet[9000], 0.4) && near(quiet[9001], -0.2), "what is quiet gets all of it")
+
+    var random = SystemRandomNumberGenerator(), most: Float = 0
+    for rate in [16000.0, 44100, 48000, 96000] {
+        let wild = Mix(tapAt: 0, rate: rate, from: 9, to: 9)
+        for block in 0..<400 {
+            let frames = [64, 480, 512, 1024, 1][block % 5], loud: Float = block % 7 == 0 ? 1.5 : 0.02
+            most = max(most, play(wild, (0..<frames * 2).map { _ in Float.random(in: -loud...loud, using: &random) })[0].map(abs).max() ?? 0)
+        }
+    }
+    check(most <= Mix.ceiling + 1e-5 && most > Mix.ceiling * 0.9, "never beyond the ceiling, however sudden: \(most)")
+
+    let broken = Mix(tapAt: 0, rate: 48000, from: 4, to: 4)
+    check(play(broken, pairs(.nan, .infinity, 600))[0].allSatisfy { $0 == 0 }, "no number at all is silence")
+    check(near(steady(broken, 0.1, 0.1, 600)[0][1000], 0.4), "and the sound goes on after it")
+
+    // two at once on one device: how loud they are together at most, and each of them at the end
+    func both(_ one: Float, _ two: Float, _ by: (Float, Float) = (4, 4), _ room: Room? = Room()) -> (sum: Float, one: Float, two: Float) {
+        let a = Mix(tapAt: 0, rate: 48000, from: by.0, to: by.0, in: room), b = Mix(tapAt: 0, rate: 48000, from: by.1, to: by.1, in: room)
+        var made: (Float, Float, Float) = (0, 0, 0)
+        for block in 0..<100 {
+            let x = play(a, pairs(one, one, 512))[0], y = play(b, pairs(two, two, 512))[0]
+            if block > 2 { for n in x.indices { made.0 = max(made.0, abs(x[n] + y[n])) } }
+            (made.1, made.2) = (x[1000], y[1000])
+        }
+        return made
+    }
+    check(both(0.8, 0.8, (4, 4), nil).sum > 1.8, "alone each of them is as loud as can be")
+    for (one, two, by) in [(Float(0.8), Float(0.8), (Float(4), Float(4))), (0.8, 0.1, (4, 4)), (0.1, 0.8, (4, 4)), (0.8, 0.2, (2, 2)), (0.9, 0.9, (1, 4)), (0.3, 0.2, (4, 2.25))] {
+        check(both(one, two, by).sum <= Mix.ceiling + 1e-4, "\(one) and \(two) at \(by) fit together: \(both(one, two, by).sum)")
+    }
+    for (one, two, by) in [(Float(0.15), Float(0.15), (Float(4), Float(4))), (0.4, 0.4, (2, 1)), (0.5, 0.5, (1.5625, 1))] {
+        check(both(one, two, by).sum <= Mix.ceiling + 1e-4, "each would fit alone, \(one) and \(two) at \(by): \(both(one, two, by).sum)")
+    }
+    var worst: Float = 0, least: Float = 9
+    for _ in 0..<150 {                                       // (up to six at once, each as loud as it likes, one of them boosted)
+        let room = Room(), many = Int.random(in: 2...6), loud = (0..<many).map { _ in Float.random(in: 0.01...1) }
+        let all = loud.indices.map { n in Mix(tapAt: 0, rate: 48000, from: n == 0 ? 4 : 1, to: n == 0 ? 4 : 1, in: room) }
+        var sum: Float = 0, want: Float = 0
+        for _ in 0..<70 { sum = 0; for n in loud.indices { sum += play(all[n], pairs(loud[n], loud[n], 480))[0][900] } }
+        for n in loud.indices { want += min(Mix.ceiling, loud[n] * (n == 0 ? 4 : 1)) }
+        (worst, least) = (max(worst, sum), min(least, sum / min(want, Mix.ceiling)))
+    }
+    check(worst <= Mix.ceiling + 1e-3 && least > 0.98, "any number of them fits, and no room is wasted: \(worst), \(least)")
+    check(near(both(0.05, 0.1).one, 0.2) && near(both(0.05, 0.1).two, 0.4), "two quiet ones are left alone")
+    check(near(both(0.8, 0.05).two, 0.2) && near(both(0.8, 0.05).one, Mix.ceiling - 0.2, 0.01), "the loud one makes room for the quiet one")
+    check(near(both(0.9, 0.9, (1, 1)).one, 0.9) && near(both(0.95, 0.95, (0.81, 0.81)).two, 0.95 * 0.81), "nothing is made louder: nothing is made quieter")
+    let room = Room(), one = Mix(tapAt: 0, rate: 48000, from: 4, to: 4, in: room), old = Mix(tapAt: 0, rate: 48000, from: 4, to: 4, in: room)
+    func together() -> Float { _ = play(old, pairs(0.8, 0.8, 512)); return play(one, pairs(0.8, 0.8, 512))[0][1000] }
+    for _ in 0..<100 { _ = together() }
+    check(near(together(), Mix.ceiling / 2, 0.01), "half for each")
+    old.alone()
+    for _ in 0..<100 { _ = together() }
+    check(near(together(), Mix.ceiling, 0.01), "one that was replaced gives its part back, though it still fades")
+    old.leave()
+    old.leave()
+    let usual = Room(), before = (0..<15).map { _ in Mix(tapAt: 0, rate: 48000, from: 4, to: 4, in: usual) }
+    let fresh = before.map { old in old.alone(); return Mix(tapAt: 0, rate: 48000, from: 4, to: 4, in: usual) }
+    var sum: Float = 0
+    for _ in 0..<5 { sum = fresh.suffix(2).reduce(0) { $0 + play($1, pairs(0.8, 0.8, 512))[0][1000] } }
+    check(sum <= Mix.ceiling + 1e-3, "fifteen made anew at once all have a place: \(sum)")
+    check(!Engine.isReached(Want(), plays: false, routed: false) && !Engine.isReached(Want(kept: true), plays: false, routed: false), "a boost leaves silent apps alone")
+    check(Engine.isReached(Want(), plays: true, routed: false) && Engine.isReached(Want(), plays: false, routed: true) && Engine.isReached(Want(level: 0.5), plays: false, routed: false), "but not those that play")
+    let crowd = (0..<80).map { _ in Mix(tapAt: 0, rate: 48000, from: 1, to: 1, in: room) }
+    check(crowd.count == 80 && near(steady(crowd[79], 0.3, 0.3, 64)[0][0], 0.3), "more than there are places")
+
+    check(Boost.fit(9) == 4 && Boost.fit(0.2) == 1 && Boost.fit(.nan) == 1 && Boost.words(2.5) == "250 %", "nothing beyond the ends")
+    func ends(_ device: Device, _ since: String = "speakers", quiet: Double = 0, _ on: Bool = true) -> Picture.Ended? { Engine.ended(on: device, since: since, quiet: quiet, on) }
+    check(ends(speakers) == nil && ends(pods) == .output && ends(both_, "both") == .several, "it ends on another output")
+    check(ends(speakers, quiet: 599) == nil && ends(speakers, quiet: 601) == .quiet && ends(speakers, quiet: 9999, false) == nil, "and after a long silence, if that is wanted")
+
+    func whole(_ words: String) -> Meant.Whole? { Meant.whole(words) }
+    func all(_ sentences: [String], _ right: Meant.Whole?) { for one in sentences { check(whole(one) == right, "\(one): \(String(describing: whole(one)))") } }
+    all(["boost 200", "boost to 200 %", "the Mac to 200 percent", "boost the whole mac to 200", "boost 2", "boost 2x", "boost the mac 2 times", "double the Mac\u{2019}s volume", "boost the volume to 200"], .to(2))
+    all(["boost off", "no boost", "boost 0", "stop the boost", "switch off the boost", "disable boost", "cancel the boost", "turn boost off", "boost back to normal", "boost 100"], .to(1))
+    all(["boost", "boost on", "boost the mac", "turn on the boost", "boost please"], .usual)
+    all(["boost max", "boost 900", "boost 4"], .to(4))
+    all(["boost more", "more boost", "boost up", "boost louder", "boost a bit more"], .more)
+    all(["less boost", "boost down", "lower the boost"], .less)
+    check(whole("boost up by 50") == .by(0.5) && whole("boost down by 50 percent") == .by(-0.5) && whole("boost 1.5") == .to(1.5), "so much more or less")
+    all(["the mac to 40", "mac full", "mac sound off", "turn the mac sound off", "mac volume to 100", "computer volume 100 percent", "turn the mac down", "the mac quieter", "computer volume down by 10",
+         "mac volume up by 10", "make the mac louder", "the mac back to normal"], .notOurs)
+    all(["Spotify 30", "boost Spotify", "MacWhisper 120", "", "mute the mac", "Spotify louder"], nil)
+    check(Boost.next(1, up: true) == 1.5 && Boost.next(2, up: true) == 3 && Boost.next(4, up: true) == 4 && Boost.next(2.5, up: false) == 2 && Boost.next(1.5, up: false) == 1 && Boost.next(1, up: false) == 1, "more and less")
+    check(Engine.boost(4, on: speakers, usual: speakers) == 4 && Engine.boost(4, on: pods, usual: speakers) == 1, "an app that was sent to the headphones isn't boosted there")
 }
 
 func engineTests() {
@@ -190,7 +308,7 @@ func callTests() {
 
 private let speakers = Device(id: 1, uid: "speakers", name: "MacBook Air Speakers", transport: kAudioDeviceTransportTypeBuiltIn)
 private let pods = Device(id: 2, uid: "pods", name: "Alex's AirPods Pro", transport: kAudioDeviceTransportTypeBluetooth)
-private let both = Device(id: 3, uid: "both", name: "Multi-Output Device", transport: kAudioDeviceTransportTypeAggregate)
+private let both_ = Device(id: 3, uid: "both", name: "Multi-Output Device", transport: kAudioDeviceTransportTypeAggregate)
 private func app(_ key: String, _ name: String, plays: Bool = true, call: Bool = false) -> Player {
     Player(key: key, name: name, pid: -5, programs: [1], plays: plays, listens: false, isMacsCall: call)
 }
@@ -285,6 +403,7 @@ private final class Owner: MixerOwner {
     func add() -> NSMenu { NSMenu() }
     func main(_ level: Double) { did.append("main \(level)") }
     func mainMute() { did.append("mainMute") }
+    func boost(_ by: Double) { did.append("boost \(by)") }
     func use(_ device: Device) { did.append("use \(device.uid)") }
     func options() {}
     func allow() {}
@@ -331,9 +450,27 @@ func windowTests() {
 
     let mixer = Mixer(owner)
     func sight(_ lines: [Line], _ state: Picture.State = .fine, level: Double? = 0.6, output: Device = speakers) -> Sight {
-        Sight(output: output, devices: [speakers, pods, both], level: level, lines: lines, state: state)
+        Sight(output: output, devices: [speakers, pods, both_], level: level, lines: lines, state: state)
     }
     func line(_ key: String, _ name: String, _ want: Want = Want(), plays: Bool = true) -> Line { Line(key: key, name: name, pid: -5, want: want, plays: plays) }
+    var strong = sight([line("m", "Music", Want(level: 0.45))])
+    fits(mixer.view(strong), "no boost")
+    check(mixer.chips.map(\.isOn) == [true, false, false, false, false] && mixer.chips.map(\.title) == ["Off", "150 %", "200 %", "300 %", "400 %"], "the boost is off: \(mixer.chips.map(\.title))")
+    strong.lines = []
+    check(!strong.changed, "nothing to put back")
+    mixer.chips[4].performClick(nil)
+    check(owner.did.last == "boost 4.0", "a boost is one click")
+    strong.boost = 2
+    let boosted = mixer.view(strong)
+    fits(boosted, "a boost")
+    picture(boosted, "boost")
+    check(mixer.chips.map(\.isOn) == [false, false, true, false, false] && strong.changed, "200 %")
+    strong.boost = 2.6
+    _ = mixer.view(strong)
+    check(mixer.chips.map(\.title) == ["Off", "150 %", "200 %", "260 %", "400 %"] && mixer.chips[3].isOn, "one that was asked for by voice")
+    (strong.boost, strong.output) = (1, both_)
+    _ = mixer.view(strong)
+    check(mixer.chips.allSatisfy { !$0.isEnabled }, "several outputs can't")
     let none = mixer.view(sight([]))
     fits(none, "nothing plays")
     picture(none, "empty")
@@ -381,7 +518,7 @@ func windowTests() {
     picture(pair, "mint-and-app")
     check(pair.frame.height < alone.frame.height + Mixer.row, "the words about apps go when there is one")
     for (state, name) in [(Picture.State.asking, "asking"), (.refused, "refused"), (.several, "several")] {
-        let view = mixer.view(sight([line("m", "Music", Want(level: 0.45))], state, output: state == .several ? both : speakers))
+        let view = mixer.view(sight([line("m", "Music", Want(level: 0.45))], state, output: state == .several ? both_ : speakers))
         fits(view, name)
         picture(view, name)
     }

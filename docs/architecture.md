@@ -827,7 +827,10 @@ and the sketch is pasted. macOS makes the window that chooses files, so `Chooser
 hears it, and a private device plays what `Mix` made of it (volume, a fade for every change, a limiter) on the real output. macOS takes both
 away when the program ends, however it ends, and the app plays as before. An app at 100 % on the usual output has no route at all: no delay, no purple dot, no
 work. `Engine` decides, on a queue of its own: a route lets go of the output 5 s after its app went quiet (AirPods can move on) but keeps it silent, so that its
-first sound isn't loud; a new route starts before the old one ends. Before the first one, `Permission` plays something at -100 dB and
+first sound isn't loud; a new route starts before the old one ends. `Mix`'s limiter looks 5 ms ahead (a delay, the lowest gain needed within 20 ms, and its mean
+over those 5 ms), so that it turns a whole note down instead of bending it: at 400 % a 50 Hz tone has under 0.001 % distortion, where the one without
+looking ahead had 5.6 %. While one of them is made louder, routes that play on the same device share a `Room`: the loud ones get what the quiet ones leave, so that the sum doesn't clip either. The boost (`Boost`, 1 to 4 times) is a factor on every app that
+plays on the Mac's output (not one that was sent elsewhere), in `Engine.needed`; `Engine.ended` says when it is over (another output, a long silence, which also counts while the Mac sleeps), and it is never kept in the file. Before the first route, `Permission` plays something at -100 dB and
 listens for it: a tap that isn't allowed hears silence, and would make the app silent. `Whose` finds the app behind a helper; `Calls` sees a call (an app that plays and uses the
 microphone). FaceTime's calls belong to macOS and are left alone. Mint's own voice never has a route either: played by another program, macOS's echo cancelling
 wouldn't know it and Mint would hear itself. Its row (`Own`) only tells Mint Lite, which writes `voice_loudness` and `voice`; `VoiceAudio` sets its player's volume (and

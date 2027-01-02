@@ -465,7 +465,7 @@ def _front_window_point():
 
 def set_volume(level: int) -> str:
     """Set output volume, 0 to 100."""
-    level = max(0, min(int(level), 100))
+    asked, level = int(level), max(0, min(int(level), 100))
     was = subprocess.run(["osascript", "-e", "output volume of (get volume settings)"],
                          capture_output=True, text=True, check=False).stdout.strip()
     subprocess.run(
@@ -475,7 +475,7 @@ def set_volume(level: int) -> str:
     if was.isdigit() and int(was) != level:
         from mint.tools import undo
         undo.record("volume", f"volume {was} → {level}", {"kind": "volume", "level": int(was)})
-    return f"Volume set to {level}"
+    return f"Volume set to {level}" + (". That is the most the Mac has by itself: Mint Sound can boost it, such as mac mint_app, app Mint Sound, value boost 200" if asked > 100 else "")
 
 
 _MEDIA_ACTIONS = {"play": "play", "resume": "play", "pause": "pause", "stop": "pause", "playpause": "playpause",

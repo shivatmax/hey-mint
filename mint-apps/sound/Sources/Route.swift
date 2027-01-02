@@ -20,11 +20,11 @@ final class Route {
 
     /// `hush`: silent from this moment on; for an app that isn't playing, so that its first sound isn't loud. Without it the app goes on as it
     /// is until `start`, so that there is no gap.
-    init(_ objects: [AudioObjectID], to device: AudioObjectID, from start: Float, gain: Float, hush: Bool) throws {
+    init(_ objects: [AudioObjectID], to device: AudioObjectID, from start: Float, gain: Float, hush: Bool, in room: Room? = nil) throws {
         guard let uid = device.text(kAudioDevicePropertyDeviceUID) else { throw Trouble(what: "the output is gone", status: 0) }
         (self.device, self.objects) = (device, objects)
         rate = device.get(kAudioDevicePropertyNominalSampleRate, Float64(48_000)) ?? 48_000
-        var tap = AudioObjectID.nothing, box = AudioObjectID.nothing, proc: AudioDeviceIOProcID?
+        var tap = AudioObjectID.nothing, box = AudioObjectID.nothing, proc: AudioDeviceIOProcID?, made: Mix?
         do {
             try Trouble.check(AudioHardwareCreateProcessTap(Self.about(objects, id, hush), &tap), "tap")
             let parts: [String: Any] = [
@@ -38,13 +38,14 @@ final class Route {
                 throw Trouble(what: "streams", status: 0)
             }
             let pair = device.list(kAudioDevicePropertyPreferredChannelsForStereo, kAudioObjectPropertyScopeOutput) ?? []
-            let mix = Mix(tapAt: ins - 1, pair: pair.count == 2 && pair[0] > 0 && pair[1] > 0 ? (Int(pair[0]) - 1, Int(pair[1]) - 1) : (0, 1), rate: rate, from: start, to: gain)
-            self.mix = mix
+            let mix = Mix(tapAt: ins - 1, pair: pair.count == 2 && pair[0] > 0 && pair[1] > 0 ? (Int(pair[0]) - 1, Int(pair[1]) - 1) : (0, 1), rate: rate, from: start, to: gain, in: room)
+            (self.mix, made) = (mix, mix)
             // (no queue: it runs right on the audio thread)
             try Trouble.check(AudioDeviceCreateIOProcIDWithBlock(&proc, box, nil) { _, input, _, output, _ in mix.render(input, output) }, "callback")
             if let proc { Self.leaveAlone(ins - 1, of: box, proc) }
         } catch {
             if let proc { AudioDeviceDestroyIOProcID(box, proc) }
+            made?.leave()
             if box != .nothing { AudioHardwareDestroyAggregateDevice(box) }
             if tap != .nothing { AudioHardwareDestroyProcessTap(tap) }
             throw error
@@ -78,6 +79,7 @@ final class Route {
         if !hushed { try? tell(objects, hush: true) }
         AudioDeviceStop(box, proc)
         runs = false
+        mix.rest()
     }
     /// The app plays by itself again.
     func end() {
@@ -88,6 +90,7 @@ final class Route {
         if box != .nothing { AudioHardwareDestroyAggregateDevice(box) }
         if tap != .nothing { AudioHardwareDestroyProcessTap(tap) }
         forget()
+        mix.leave()
     }
     /// macOS's audio service started anew: what it knew is gone, and its numbers may already mean something else.
     func forget() { (proc, box, tap, runs) = (nil, .nothing, .nothing, false) }

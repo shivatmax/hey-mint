@@ -1084,8 +1084,12 @@ click it to open the chat.
 - **Mint Sound** (from Get apps; macOS 14.4 or later): a volume of its own for every app. Click the sliders in the menu bar, or press ⌃⌥M.
   - **Drag an app's slider.** The mark is 100 %, its own volume; past it the app is louder than it can be by itself, up to 150 %. Double-click goes back to
     100 % (on the same speakers). The speaker beside it makes only that app silent. On top is the Mac's own volume, and a click on its name changes where the Mac plays.
+  - **Boost** (under the Mac's slider) makes everything louder than the Mac's own volume allows, for a video or a call that is too quiet: 150, 200, 300 or
+    400 %. Only what plays on the Mac's output gets it, not an app you sent to other headphones. Your usual slider still ends at 100 %. The sign in the menu bar is orange meanwhile. It ends by itself when the Mac plays on something else, such as your headphones, and
+    after ten quiet minutes (that part can be switched off on its page). What is at its loudest already gains little. FaceTime's calls and Mint's own voice stay as
+    they are. By voice: "boost the Mac to 200", "boost off"; a shortcut is on its page, without keys until you choose some.
   - **The first time**, macOS asks whether Mint may record system audio. That is its name for changing an app's sound: nothing is recorded. While an
-    app with another volume plays, macOS shows its purple dot in the menu bar; at 100 % on the Mac's own output there is none.
+    app with another volume plays, macOS shows its purple dot in the menu bar; at 100 % on the Mac's own output and without Boost there is none.
   - **Add an app or website** (at the bottom) puts Slack, Google Meet, YouTube or an address you type in the list before they make a sound. A website counts while it plays in
     Chrome, Brave, Edge or Safari, and macOS asks once if Mint may see that browser's tabs. A browser makes one sound of all its tabs, so meanwhile the
     others have that volume too.
