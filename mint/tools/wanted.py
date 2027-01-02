@@ -678,6 +678,8 @@ _HOLDS = re.compile(
     r"\b(?:but|only|just|when\w*|until|till|unless|if|once|before|after|first|later|soon|tomorrow|tonight|next|not|\w+n't|dont|never|no|nothing|wait|hold|stop|cancel|actually|"
     r"instead|scrap|scratch|forget|ignore|mind|wrong|mistake|sen[dt]\w*|submit|drafts?|type|write|save|leave|keep|press|hit|click|tap|myself|check|confirm|approv\w*|review|read|"
     r"show|see|hear|look|sound|ask|remind|let me|my (?:ok|okay|go ahead|yes|word)|mat|nahi|ruko|pehle|baad|main)\b")
+# ... and at the end of any reply: speech has no commas ("on my way never mind").
+_TAKEN_BACK = re.compile(r".*\w\W+(?:never ?mind|(?:forget|scratch|cancel|ignore|stop) (?:it|that|this)|hold on)\W*")
 _CLAUSE_END = re.compile(r"[,.;:!?]|\b(?:but|and|then)\b")
 _WHICH = re.compile(r"(?:last|latest|newest|first|second|third|fourth|fifth|top|other|message|notification|\d+(?:st|nd|rd|th)?)$")
 # What Mint asks before it sends one: "Shall I send it to Alex?"; "Send it?" in short.
@@ -721,7 +723,7 @@ def _for_them(told, title: str, group: str, app: str) -> bool:
 def gives_reply(request: str, text: str, title: str = "", group: str = "", app: str = "") -> bool:
     """The request is a plain one to answer this notification, and says the reply `text` word for word, and nothing after it."""
     asks, reply = _low(request), _just_words(text)
-    if max(len(request), len(text)) > _SHORT or not reply or unsent(plain(request)) or _adds_signs(text, request) or \
+    if max(len(request), len(text)) > _SHORT or not reply or unsent(plain(request)) or _adds_signs(text, request) or _TAKEN_BACK.fullmatch(_low(text)) or \
             _CLAUSE_END.search(_low(text).strip(" .!?")) and _HOLDS.search(" ".join(reply)):
         return False
     words = re.compile(r"\W*" + r"\W+".join(map(re.escape, reply)) + r"(?![\w'])")

@@ -781,6 +781,8 @@ class ClipboardWindow:
                 self.selected.index(h["id"]) + 1 if chosen else 0, just, h.get("image") or "", tuple(gfx.accent()))
 
     def rebuild(self) -> None:
+        if self.panel is None:
+            return                                              # (put off, and the card was given back meanwhile: release())
         rows = self.clips()
         self.shown_ids = [h["id"] for h in rows]
         there = set(self.shown_ids)
@@ -1154,6 +1156,8 @@ class ClipboardWindow:
         self._flash(f"Copies from {name} aren't kept from now on")
 
     def _paint_bar(self) -> None:
+        if self.panel is None:
+            return                                              # (as in rebuild())
         n = len(self.selected)
         if time.monotonic() < getattr(self, "flash_until", 0.0):
             return                                              # a "Copied" note is showing: leave it
@@ -1272,6 +1276,8 @@ class ClipboardWindow:
         self.rebuild()
 
     def _flash(self, text: str) -> None:
+        if self.panel is None:
+            return                                              # (a long Save ended after the card was given back)
         self.flash_until = time.monotonic() + 1.8
         self.hint.setStringValue_(text)
         self.hint.setHidden_(False)
