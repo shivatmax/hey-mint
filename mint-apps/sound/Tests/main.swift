@@ -11,6 +11,7 @@ func check(_ right: Bool, _ words: String, line: Int = #line) {
 }
 
 mixTests()
+boostTests()
 engineTests()
 wantTests()
 playerTests()

@@ -5,6 +5,11 @@
 
 import AppKit
 
+extension Look {
+    /// Louder than something can be by itself.
+    static let over = NSColor(srgbRed: 1, green: 0.72, blue: 0.36, alpha: 1)
+}
+
 @MainActor
 final class Slide: NSView {
     static let high: CGFloat = 20
@@ -29,7 +34,7 @@ final class Slide: NSView {
         track.backgroundColor = NSColor.white.withAlphaComponent(0.13).cgColor
         fill.cornerRadius = Slide.high / 2
         over.cornerRadius = Slide.high / 2
-        over.backgroundColor = NSColor(srgbRed: 1, green: 0.72, blue: 0.36, alpha: 1).cgColor
+        over.backgroundColor = Look.over.cgColor
         mark.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
         mark.cornerRadius = 1
         mark.isHidden = main

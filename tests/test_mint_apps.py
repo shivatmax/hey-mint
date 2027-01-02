@@ -1587,3 +1587,12 @@ def test_a_button_of_an_app_starts_following(fresh_prefs, monkeypatch, agy):  # 
     buttons[0][2]()
     assert followed.wait(5)
     assert pressed == [("mint_app", {"id": "face", "do": "camera"}), ("app:face", "face", {"status": "Press Allow"})]
+
+
+def test_a_volume_past_the_macs_own_names_the_boost(monkeypatch):
+    from types import SimpleNamespace
+    from mint.tools import fastinput
+    ran = []
+    monkeypatch.setattr(fastinput.subprocess, "run", lambda args, **_: ran.append(args) or SimpleNamespace(stdout="", returncode=0))
+    assert "boost 200" in fastinput.set_volume(200) and ran[-1][-1].endswith("volume 100")
+    assert fastinput.set_volume(100) == "Volume set to 100" and fastinput.set_volume(0) == "Volume set to 0"

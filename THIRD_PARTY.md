@@ -84,10 +84,11 @@ ideas from what [macshot](https://github.com/sw33tLie/macshot) by sw33tLie and i
 they do; none of their code was read or used.
 
 **Adapted:** Mint Sound (`mint-apps/sound`, added too) changes an app's volume the way [Smorza](https://github.com/rokoov/smorza) (Copyright
-(c) 2026 rokoov, MIT) does: how the tap, the private device and its streams are put together, a headset's microphone left alone, the limiter, and the
+(c) 2026 rokoov, MIT) does: how the tap, the private device and its streams are put together, a headset's microphone left alone, and the
 check whether macOS allows it. From [Fader](https://github.com/pantafive/fader) (Copyright (c) 2026 pantafive, MIT) are the rules for which app a
 sound belongs to, the new way built before the old one ends, and the volume faded frame by frame. That macOS's own quieting during a call
-can be kept away from it was found by Charlie Baker for [FineTune](https://github.com/ronitsingh10/FineTune) (pull request 482); written anew.
+can be kept away from it was found by Charlie Baker for [FineTune](https://github.com/ronitsingh10/FineTune) (pull request 482); written anew. That a boost to 400 % needs a limiter that looks ahead was shown by
+[Subele](https://github.com/carlostapiacl/subele) (Carlos Tapia, MIT); only the idea was taken.
 
 **Ideas:** Mint Keyboard (`mint-apps/keyboard`, added too) makes every sound with its own code; no recording comes with it. That a keyboard can be built from the
 sounds of its parts, and that those are short bands of noise rather than tones, are ideas from [thockyard](https://github.com/nirajkhetre/thockyard) (MIT) by Niraj Khetre and

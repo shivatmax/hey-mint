@@ -18,7 +18,7 @@ You can make one. When your pull request is merged, GitHub builds it, signs it, 
 | [`shots`](shots) | Mint Shots: screenshots, long pages, text from the screen and recordings, with things to draw on them |
 | [`touch`](touch) | Mint Touch: slides along the trackpad's edges, taps in its corners and on the frame of the screen |
 | [`sketch`](sketch) | Mint Sketch: draw and write on a picture or a video before you send it, with an Edit button on what you paste |
-| [`sound`](sound) | Mint Sound: a volume of its own for every app and website |
+| [`sound`](sound) | Mint Sound: a volume of its own for every app and website, and a boost for the whole Mac |
 | [`keyboard`](keyboard) | Mint Keyboard: your typing sounds like a mechanical keyboard, or one you build yourself |
 | [`ports`](ports) | Mint Ports: every server, container and virtual machine that runs, and a Stop button |
 | [`face`](face) | Mint Face ID: unlocks the Mac when it sees you |

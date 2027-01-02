@@ -164,6 +164,40 @@ enum Meant {
         "silence": .mute, "unmute": .unmute, "normal": .normal, "reset": .normal, "usual": .normal, "raise": .louder, "increase": .louder, "reduce": .quieter, "decrease": .quieter, "half": .to(0.5), "full": .to(1), "max": .to(Loudness.most)]
     private static let fill: Set<String> = ["to", "at", "by", "the", "volume", "of", "set", "make", "turn", "percent", "%", "app", "sound", "please", "a", "bit", "s", "back"]
 
+    enum Whole: Equatable { case to(Double), by(Double), more, less, usual, notOurs }
+
+    /// "boost 200", "the Mac to 300 percent", "boost off": about the whole Mac and no app. nil: it is about something else. `usual`: as strong as in the
+    /// settings. `notOurs`: the Mac's own volume, up to 100 %, which Mint changes itself.
+    static func whole(_ words: String) -> Whole? {
+        let plain = words.lowercased().replacingOccurrences(of: "%", with: " % ").replacingOccurrences(of: "\u{2019}", with: "'")
+        let said = plain.split(whereSeparator: { $0.isWhitespace || ",;:“”\"".contains($0) }).map(String.init), boost = said.contains("boost")
+        guard boost || said.contains(where: macs.contains) else { return nil }
+        var number: Double?, percent = false, by = false, off = false, most = false, way = 0, before = ""
+        for word in said {
+            defer { before = word }
+            let times = word.hasSuffix("x") && word.count > 1
+            if let new = Double(times ? String(word.dropLast()) : word), new.isFinite, new >= 0 { (number, by, percent) = (times ? new * 100 : new, before == "by", times); continue }
+            if ["%", "percent"].contains(word) { percent = true; continue }
+            if offs.contains(word) { off = true; continue }
+            if let side = ways[word] { way = side; continue }
+            if ["max", "maximum", "most", "full"].contains(word) { most = true; continue }
+            if let known = ["double": 200.0, "twice": 200, "triple": 300][word] { (number, percent) = (known, true); continue }
+            if word != "boost", !macs.contains(word), !fill.contains(word), !fillWhole.contains(word) { return nil }               // (an app's name)
+        }
+        if boost, off { return .to(1) }
+        if let number {
+            let part = boost && !percent && number <= Boost.most ? number : number / 100          // ("boost 2" is twice as loud)
+            if boost, by, part == number / 100 { return .by(way < 0 ? -part : part) }
+            return boost || !by && part > 1 ? .to(Boost.fit(part)) : .notOurs
+        }
+        return !boost ? .notOurs : most ? .to(Boost.most) : way > 0 ? .more : way < 0 ? .less : .usual
+    }
+    private static let macs: Set = ["mac", "mac's", "macs", "macbook", "computer", "system"]
+    private static let offs: Set = ["off", "no", "stop", "end", "normal", "usual", "reset", "without", "disable", "cancel", "remove", "quit"]
+    private static let ways = ["more": 1, "up": 1, "louder": 1, "raise": 1, "increase": 1, "stronger": 1, "higher": 1,
+                               "down": -1, "quieter": -1, "lower": -1, "less": -1, "reduce": -1, "decrease": -1, "softer": -1, "weaker": -1]
+    private static let fillWhole: Set = ["on", "my", "whole", "entire", "lot", "much", "and", "it", "switch", "enable", "start", "times", "x", "than", "with", "an", "extra"]
+
     /// The app that is called so: exactly, else the only one whose name has these words (or the other way round: "google chrome browser").
     static func named(_ name: String, _ players: [Player], exactly: Bool = false) -> Player? {
         func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }

@@ -20,7 +20,7 @@ final class Pill {
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = Look.ink
         track.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
-        over.backgroundColor = NSColor(srgbRed: 1, green: 0.72, blue: 0.36, alpha: 1).cgColor
+        over.backgroundColor = Look.over.cgColor
         for layer in [track, bar, over] { layer.cornerRadius = 3; panel.glass.layer?.addSublayer(layer) }
         number.alignment = .right
         number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)

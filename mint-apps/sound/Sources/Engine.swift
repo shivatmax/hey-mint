@@ -6,6 +6,9 @@
 //
 // An app at 100 % on the usual output is never touched: no delay, no purple dot, nothing in between. One that is quiet for a few seconds is let go of too,
 // so that AirPods can move on to the phone.
+//
+// The boost makes everything that plays louder than the Mac's own volume allows. It is for a while: it ends on another output, so that headphones never get
+// what was meant for the speakers, and after a long silence, so that the next sound isn't a shock.
 
 import AudioToolbox
 import CoreAudio
@@ -35,14 +38,17 @@ struct Tries {
 /// How things are, for the window.
 struct Picture: Equatable {
     enum State: Equatable { case fine, asking, refused, several }
+    /// Why the boost is over, when nobody switched it off.
+    enum Ended: Equatable { case output, quiet, refused, several }
     var players: [Player] = [], devices: [Device] = [], output: Device?
     var level: Double?, muted = false                        // the output's own
+    var boost = 1.0, ended: Ended?, allowed = false          // allowed: macOS lets Mint change volumes, for sure
     var state = State.fine, inCall: Set<String> = [], failed: Set<String> = [], routed: Set<String> = []
     var sites: [String: String] = [:], blind: Set<String> = []                 // browser -> the added website it plays; browsers that may not be asked
 }
 
 final class Engine: @unchecked Sendable {
-    static let rest = 5.0, leave = 1.5, question = 90.0
+    static let rest = 5.0, leave = 1.5, question = 90.0, silence = 600.0, sound: Float = 0.0005       // (sound: -66 dB, what counts as one)
     private let queue = DispatchQueue(label: "mint.sound", qos: .userInitiated)
     private let tell: @Sendable (Picture) -> Void, log: @Sendable (String) -> Void
 
@@ -54,6 +60,7 @@ final class Engine: @unchecked Sendable {
     private var pulse: DispatchSourceTimer?, beat = 0.0, soon = false
     private var permission: Permission?, allowed = false, askedAt = 0.0, held: Set<AudioObjectID> = []
     private var stopped = false, watchesSites = false
+    private var boostOn = "", heardAt = 0.0, quietEnds = true, rooms: [AudioObjectID: Room] = [:]
     private lazy var browsers = Browsers(on: queue) { [weak self] in self?.look() }
 
     /// A route and what the engine remembers about it.
@@ -69,9 +76,9 @@ final class Engine: @unchecked Sendable {
     // --- from the main thread
 
     /// `calm`: how much is left of the other apps' sound during a call (1: nothing changes).
-    func start(_ wants: [String: Want], calm: Float) {
+    func start(_ wants: [String: Want], calm: Float, quietEnds: Bool = true) {
         queue.async { [self] in
-            (self.wants, self.calm) = (wants, calm)
+            (self.wants, self.calm, self.quietEnds) = (wants, calm, quietEnds)
             listen()
             look()
         }
@@ -85,7 +92,23 @@ final class Engine: @unchecked Sendable {
         }
     }
     func askBrowsers() { queue.async { [self] in browsers.ask() } }
-    func set(calm: Float) { queue.async { [self] in self.calm = calm; look() } }
+    func set(calm: Float, quietEnds: Bool) { queue.async { [self] in (self.calm, self.quietEnds) = (calm, quietEnds); look() } }
+    /// Everything louder than the Mac's own volume allows: 1 (off) to `Boost.most`.
+    func boost(_ by: Double) {
+        queue.async { [self] in
+            let by = Boost.fit(by)
+            if by > 1 {
+                if picture.state == .refused { (allowed, picture.state) = (false, .fine) }         // (perhaps it is allowed by now)
+                luck()
+                (boostOn, heardAt) = (Device.current.flatMap(Device.init)?.uid ?? "", Self.clock)
+            }
+            (picture.boost, picture.ended) = (by, nil)
+            send()                                           // (that it was asked for, also when it is refused right away)
+            look()
+        }
+    }
+    /// Goes on while the Mac sleeps.
+    private static var clock: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
     /// The window is open: keep the output's own volume in the picture, and look a little more often.
     func watch(_ on: Bool) {
         queue.async { [self] in
@@ -115,7 +138,7 @@ final class Engine: @unchecked Sendable {
         queue.sync {
             stopped = true
             pulse?.cancel()
-            let loud = routes.values.filter { $0.route.runs && $0.route.mix.target > 0 && $0.route.mix.target < 1 }
+            let loud = routes.values.filter { $0.route.runs && $0.route.mix.target > 0 && $0.route.mix.target != 1 }
             loud.forEach { $0.route.mix.go(to: 1, in: 0.12) }
             if !loud.isEmpty { Thread.sleep(forTimeInterval: 0.15) }
             routes.values.forEach { $0.route.end() }
@@ -140,7 +163,7 @@ final class Engine: @unchecked Sendable {
         log("macOS's audio service started anew")
         routes.values.forEach { $0.route.forget() }
         permission?.forget()
-        (routes, permission, programEars, held, heardDevice, moved) = ([:], nil, [:], [], .nothing, true)
+        (routes, permission, programEars, held, heardDevice, moved, rooms) = ([:], nil, [:], [], .nothing, true, [:])
         luck()
         listen()
         look()
@@ -156,13 +179,13 @@ final class Engine: @unchecked Sendable {
     private func lookSoon() {
         guard !soon else { return }
         soon = true
-        if !wants.isEmpty { look() }
+        if !wants.isEmpty || picture.boost > 1 { look() }
         queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.soon = false; self?.look() }
     }
 
     /// A timer only while there is something that changes without news: a route that plays or waits for its app, a call, the open window, the question for permission.
     private func keepTime() {
-        let every = permission != nil ? 0.1 : watched || watchesSites || calls.isWaiting || routes.values.contains { $0.route.runs || $0.usualSince != nil } ? 1.0 : routes.isEmpty ? 0 : 10.0
+        let every = permission != nil ? 0.1 : watched || watchesSites || calls.isWaiting || routes.values.contains { $0.route.runs || $0.usualSince != nil } ? 1.0 : routes.isEmpty && picture.boost == 1 ? 0 : 10.0
         guard every != beat else { return }
         beat = every
         pulse?.cancel()
@@ -196,12 +219,28 @@ final class Engine: @unchecked Sendable {
         picture.inCall = calls.see(picture.players, at: now)
         watchesSites = browsers.see(picture.players, wants.keys.filter(Sites.isSite), at: now)
         (picture.sites, picture.blind) = (browsers.plays, browsers.blind)
+        endBoost()
         ask(now)
+        if picture.state == .refused { unboost(.refused) }
         route(now)
-        picture.routed = Set(routes.keys)
+        (picture.routed, picture.allowed) = (Set(routes.keys), allowed)
         send()
         keepTime()
     }
+    /// It isn't for ever, and not for other ears.
+    private func endBoost() {
+        guard picture.boost > 1, let output = picture.output else { return }
+        if let why = Self.ended(on: output, since: boostOn, quiet: Self.clock - heardAt, quietEnds) { return unboost(why) }
+        if routes.values.contains(where: { $0.route.device == output.id && $0.route.runs && $0.route.mix.peak() > Self.sound && $0.route.mix.target > 0 }) { heardAt = Self.clock }
+    }
+    /// Only what plays on the output it was asked for on: an app that was sent to the headphones stays as it is.
+    static func boost(_ by: Double, on device: Device, usual: Device) -> Float { device.id == usual.id ? Float(by) : 1 }
+    /// `since`: the output it was asked for on. `quiet`: for how long nothing could be heard.
+    static func ended(on output: Device, since: String, quiet: Double, _ quietEnds: Bool) -> Picture.Ended? {
+        output.isSeveral ? .several : output.uid != since ? .output : quietEnds && quiet > silence ? .quiet : nil
+    }
+    private func unboost(_ why: Picture.Ended) { if picture.boost > 1 { (picture.boost, picture.ended) = (1, why) } }
+
     private func seeOutput() {
         let id = Device.current
         if id != picture.output?.id || watched { picture.output = id.flatMap(Device.init) }
@@ -227,7 +266,7 @@ final class Engine: @unchecked Sendable {
     /// Before the first route: is Mint allowed to hear other apps?
     private func ask(_ now: Double) {
         guard !allowed, picture.state != .refused else { return }
-        guard !needed().isEmpty, let output = picture.output, !output.isSeveral else {
+        guard picture.boost > 1 || !needed().isEmpty, let output = picture.output, !output.isSeveral else {          // (a boost: known at once, also when nothing plays yet)
             if permission != nil { permission?.end(); (permission, picture.state) = (nil, .fine) }
             return
         }
@@ -262,11 +301,16 @@ final class Engine: @unchecked Sendable {
         for player in picture.players where !player.isMacsCall {
             let want = wants[picture.sites[player.key] ?? player.key] ?? Want(), calmed = quiet && !picture.inCall.contains(player.key)
             let device = want.output.isEmpty ? output : picture.devices.first { $0.uid == want.output } ?? output          // (unplugged: the usual one until it is back)
-            let gain = want.gain * (calmed ? calm : 1)
-            if gain != 1 || device.id != output.id, !calmed || !want.isUsual || player.plays || routes[player.key] != nil { all[player.key] = (player, gain, device, calmed) }
+            let gain = want.gain * (calmed ? calm : 1) * Self.boost(picture.boost, on: device, usual: output)
+            let boosted = picture.boost > 1 && device.id == output.id          // (also at 50 % of 400 %, which is 100 %: the engine must hear that it plays)
+            guard gain != 1 || boosted || device.id != output.id else { continue }
+            if Self.isReached(want, plays: player.plays, routed: routes[player.key] != nil) { all[player.key] = (player, gain, device, calmed) }
         }
         return all
     }
+
+    /// An app that is silent is only touched when it has a volume of its own, so that its first sound is right. A boost or a call can wait until it plays.
+    static func isReached(_ want: Want, plays: Bool, routed: Bool) -> Bool { !want.isUsual || plays || routed }
 
     private func route(_ now: Double) {
         let need = needed()
@@ -276,10 +320,11 @@ final class Engine: @unchecked Sendable {
         let playing = Dictionary(picture.players.map { ($0.key, $0) }, uniquingKeysWith: { one, _ in one })
         for (key, lane) in routes {
             guard let player = playing[key], !stopped else { end(key); continue }
-            if need[key] == nil, !lane.route.runs || now - (lane.usualSince ?? now) >= Self.leave { end(key); continue }
+            let elsewhere = lane.route.device != picture.output?.id              // (the Mac plays on something else now: there at once, and not a moment later)
+            if need[key] == nil, elsewhere || !lane.route.runs || now - (lane.usualSince ?? now) >= Self.leave { end(key); continue }
             if need[key] == nil {                            // back to its own volume: fade there, wait a moment (the slider may go on), then let go
                 if lane.usualSince == nil { routes[key]?.usualSince = now }
-                if lane.route.mix.target != 1 { lane.route.mix.go(to: 1, in: picture.inCall.isEmpty ? Mix.slowly : Mix.soon) }
+                if lane.route.mix.target != 1 { lane.route.mix.go(to: 1, in: picture.inCall.isEmpty && lane.route.mix.target < 1 ? Mix.slowly : Mix.soon) }
                 if player.plays { routes[key]?.played = now }
             }
         }
@@ -301,9 +346,10 @@ final class Engine: @unchecked Sendable {
     }
     /// The new one first, then the old one goes: the app is never loud in between.
     private func build(_ key: String, _ player: Player, _ gain: Float, _ device: Device, slowly: Bool = false) {
-        let old = routes[key]?.route
+        let old = routes[key]?.route, room = rooms[device.id] ?? Room()
+        rooms[device.id] = room
         do {
-            let fresh = try Route(player.programs, to: device.id, from: old == nil && player.plays ? 1 : 0, gain: gain, hush: old != nil || !player.plays)
+            let fresh = try Route(player.programs, to: device.id, from: old == nil && player.plays ? 1 : 0, gain: gain, hush: old != nil || !player.plays, in: room)
             if slowly { fresh.mix.go(to: gain, in: Mix.slowly) }
             let now = ProcessInfo.processInfo.systemUptime
             routes[key] = Lane(route: fresh, played: now, turns: Turns(at: now))
@@ -311,6 +357,7 @@ final class Engine: @unchecked Sendable {
             luck(key)
             stale.remove(key)
             if let old {
+                old.mix.alone()                              // (the same sound twice for a moment: no reason to turn it down)
                 old.mix.go(to: 0)
                 queue.asyncAfter(deadline: .now() + 0.12) { old.end() }
             }
@@ -337,6 +384,7 @@ final class Engine: @unchecked Sendable {
         } else if lane.route.runs, now - lane.played > Self.rest {
             lane.route.stop()
         }
+        if !lane.route.runs { lane.route.mix.rest() }        // (its last sound may have come after it was stopped)
         routes[key] = lane
     }
     private func end(_ key: String) { stale.remove(key); routes.removeValue(forKey: key)?.route.end() }

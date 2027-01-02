@@ -8,8 +8,8 @@ import CoreAudio
 
 /// What the window shows. Made anew at every change; the rows that stay the same are left alone.
 struct Sight: Equatable {
-    var output: Device?, devices: [Device] = [], level: Double?, muted = false, lines: [Line] = [], state = Picture.State.fine
-    var changed: Bool { lines.contains { $0.want.isChanged($0.key) } }
+    var output: Device?, devices: [Device] = [], level: Double?, muted = false, boost = 1.0, lines: [Line] = [], state = Picture.State.fine
+    var changed: Bool { boost > 1 || lines.contains { $0.want.isChanged($0.key) } }
 }
 
 @MainActor
@@ -23,6 +23,7 @@ protocol MixerOwner: AnyObject {
     func add() -> NSMenu
     func main(_ level: Double)
     func mainMute()
+    func boost(_ by: Double)
     func use(_ device: Device)
     func options()
     func allow()
@@ -115,7 +116,7 @@ final class Mixer: NSObject {
         self.sight = sight
         let wide = Mixer.wide, edge = Mixer.edge
         head.show(sight)
-        head.frame = NSRect(x: 0, y: 6, width: wide, height: Mixer.row + 4)
+        head.frame = NSRect(x: 0, y: 6, width: wide, height: Head.high)
         var y = head.frame.maxY + 6
         lines[0].frame = NSRect(x: edge, y: y, width: wide - 2 * edge, height: 1)
         y += 1
@@ -210,6 +211,7 @@ final class Mixer: NSObject {
     }
     func row(_ key: String) -> Row? { rows[key] }
     var keysShown: [String] { order }
+    var chips: [Chip] { head.chips }
 }
 
 /// A soft button with words.
@@ -269,11 +271,47 @@ class Strip: NSView {
     }
 }
 
-/// The Mac's own volume, and what it plays on.
+/// One of the boosts to choose from.
+@MainActor
+final class Chip: NSButton {
+    private var job: (() -> Void)?
+    private(set) var isOn = false
+    init(_ job: @escaping () -> Void) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 50, height: 22))
+        self.job = job
+        isBordered = false
+        wantsLayer = true
+        layer?.cornerRadius = 11
+        (target, action) = (self, #selector(go))
+        setAccessibilityRole(.radioButton)
+    }
+    required init?(coder: NSCoder) { nil }
+    /// `strong`: louder than the Mac is by itself, in the colour the sliders have there.
+    func put(_ words: String, on: Bool, strong: Bool, can: Bool) {
+        (isOn, isEnabled) = (on, can)
+        let color = on ? strong ? Look.over : NSColor.white.withAlphaComponent(0.24) : NSColor.white.withAlphaComponent(0.08)
+        layer?.backgroundColor = color.cgColor
+        let ink = on ? strong ? NSColor.black.withAlphaComponent(0.85) : Look.ink : Look.soft
+        attributedTitle = NSAttributedString(string: words, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: on ? .semibold : .medium), .foregroundColor: ink])
+        alphaValue = can ? 1 : 0.45
+        setAccessibilityLabel(strong ? "Boost to " + words : "No boost")
+        setAccessibilityValue(NSNumber(value: on ? 1 : 0))
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 11, yRadius: 11).fill() }
+    @objc private func go() { job?() }
+}
+
+/// The Mac's own volume, and what it plays on. Under it the boost: buttons and not a longer slider, so that pulling the slider to its end is never a shock.
 @MainActor
 final class Head: Strip {
+    static let high = Mixer.row + 32
     private unowned let owner: MixerOwner
     private var sight = Sight()
+    private let words = label("Boost", size: 11.5, color: Look.soft)
+    private(set) lazy var chips = Boost.steps.indices.map { n in Chip { [weak self] in self.map { $0.owner.boost($0.shown[n]) } } }
+    private var shown = Boost.steps
     private lazy var pick = Sign("chevron.up.chevron.down", "Choose what the Mac plays on", size: 20) { [weak self] in self?.choose() }
 
     init(_ owner: MixerOwner) {
@@ -283,6 +321,12 @@ final class Head: Strip {
         slide.onMute = { owner.mainMute() }
         icon.contentTintColor = Look.ink
         addSubview(pick)
+        words.frame = NSRect(x: Mixer.edge, y: Mixer.row + 5, width: 38, height: 15)
+        addSubview(words)
+        for (n, chip) in chips.enumerated() {
+            chip.setFrameOrigin(NSPoint(x: 54 + CGFloat(n) * 54, y: Mixer.row + 1))
+            addSubview(chip)
+        }
         name.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(choose)))
     }
     required init?(coder: NSCoder) { nil }
@@ -301,6 +345,20 @@ final class Head: Strip {
         put(level, muted: sight.muted, number: can ? (sight.muted ? "Silent" : "\(Int((level * 100).rounded())) %") : "", of: "the Mac")
         silence.isHidden = !can
         slide.toolTip = can ? nil : "\(name.stringValue) has no volume of its own that a Mac can change. Its remote has."
+        show(boost: sight.boost)
+    }
+
+    /// One that was asked for by voice, such as 250 %, takes the place of the button next to it.
+    private func show(boost by: Double) {
+        shown = Boost.steps
+        if !shown.contains(by), let near = shown.indices.dropFirst().min(by: { abs(shown[$0] - by) < abs(shown[$1] - by) }) { shown[near] = by }
+        let can = sight.output.map { !$0.isSeveral } ?? false
+        words.textColor = by > 1 ? Look.over : Look.soft
+        for (chip, step) in zip(chips, shown) {
+            chip.put(step == 1 ? "Off" : Boost.words(step), on: step == by, strong: step > 1, can: can)
+            chip.toolTip = !can ? "Not on several outputs at once." : step == 1 ? "As loud as the Mac is by itself"
+                : "Makes everything louder than the Mac's own volume allows, for when a video or a call is too quiet. Turn headphones down first."
+        }
     }
 
     @objc private func choose() {
