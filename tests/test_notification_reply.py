@@ -383,6 +383,37 @@ def test_stop_counts_as_something_said(mac, monkeypatch):
     assert mac.sent()
 
 
+def test_stop_ends_the_request_that_was_said_before_it(mac):
+    """Stop on screen is no utterance, and the next tool call clears the stop switch: the model may call again."""
+    from mint.app import control
+    live.typed("reply to Alex saying on my way")
+    control.stop()
+    control.resume()
+    assert left_typed(mac, reply())
+    live.typed("reply to Alex saying on my way")
+    assert reply().startswith("Sent")
+
+
+def test_stop_before_the_last_words_of_it_were_written_down(mac):
+    from mint.app import control
+    live.heard("reply to Alex ", new_turn=True)
+    control.stop()
+    control.resume()
+    live.heard("saying on my way")
+    assert left_typed(mac, reply())
+
+
+@pytest.mark.parametrize("taken_back", ["never mind", "nevermind", "forget it", "scratch that", "cancel that", "don't send it", "don't send that", "ignore that", "hold on"])
+def test_taken_back_without_a_comma(mac, taken_back):
+    """Speech comes without commas, and the model may take the last words for a part of the reply."""
+    live.typed(f"reply to Alex saying on my way {taken_back}")
+    assert left_typed(mac, reply(f"On my way {taken_back}"), f"On my way {taken_back}")
+    live.typed(f"reply to Alex saying {taken_back}")                             # (the whole reply: they say it to Alex)
+    notifications._shown = ()
+    if taken_back not in ("don't send it", "don't send that"):
+        assert reply(taken_back).startswith("Sent")
+
+
 def test_one_request_sends_once_wherever_it_is_done(mac, monkeypatch):
     for first, second in ((reply, by), (by, reply), (by, by)):
         live.typed("reply to Alex saying on my way")

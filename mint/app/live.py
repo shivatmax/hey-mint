@@ -23,6 +23,7 @@ _at = 0.0
 _claimed_at = -1.0     # when the current request's context pack was delivered
 _typed = False         # the current request was typed, not spoken
 _turn = 0              # which utterance it is: more of the same transcript keeps the number
+_turn_at = 0.0         # when that one began (time.monotonic())
 _since = 0             # the turn its first words were: speech added to it keeps this one
 _said = ("", 0.0)       # Mint's last words, and when
 _before = ""           # ... when they came just before the current request
@@ -108,14 +109,14 @@ def _asked_back() -> str:
 
 
 def heard(chunk: str, new_turn: bool = False) -> None:
-    global _text, _at, _typed, _turn, _since, _newest, _before, _answered, _own_from, _prior
+    global _text, _at, _typed, _turn, _turn_at, _since, _newest, _before, _answered, _own_from, _prior
     with _lock:
         if new_turn or time.monotonic() - _at > 20:
             _before = _just_said()
             _prior = _asked_back()
             _text, _newest, _own_from = "", (0, ""), 0
             _typed = _answered = False
-            _turn += 1
+            _turn, _turn_at = _turn + 1, time.monotonic()
             _since = _turn
         _text = (_text + chunk) if _text else chunk.lstrip()
         _at = time.monotonic()
@@ -124,23 +125,23 @@ def heard(chunk: str, new_turn: bool = False) -> None:
 def typed(text: str, by_program: bool = False) -> None:
     """A typed request. `by_program`: another program sent it (`mint --say`), or it is a note of Mint's own. It is what to do,
     and allows nothing risky by itself: request() has it, and authority(), yes_to() and current_request() don't."""
-    global _text, _at, _typed, _turn, _since, _newest, _before, _answered, _own_from, _prior
+    global _text, _at, _typed, _turn, _turn_at, _since, _newest, _before, _answered, _own_from, _prior
     with _lock:
         _before = _just_said()
         _prior = "" if by_program else _asked_back()
         _own_from = len(text) if by_program else 0
         _text, _at, _typed, _newest = text, time.monotonic(), True, (0, "")
         _answered = False
-        _turn += 1
+        _turn, _turn_at = _turn + 1, time.monotonic()
         _since = _turn
 
 
 def new_utterance(words: str = "", offer: str = "") -> None:
     """New speech inside a turn already under way (the transcript carries on, and ends in `words`); `offer`: what
     Mint had offered, when it is only a yes to that."""
-    global _turn, _newest, _answered
+    global _turn, _turn_at, _newest, _answered
     with _lock:
-        _turn += 1
+        _turn, _turn_at = _turn + 1, time.monotonic()
         _answered = False
         _newest = (max(0, _text.rfind(words.strip())) if words.strip() else 0, " ".join(offer.split()))
 
@@ -174,6 +175,12 @@ def utterances() -> int:
     """How many there have been, asked from a background job too: a newer number means the user said something since."""
     with _lock:
         return _turn
+
+
+def began() -> float:
+    """When the newest utterance began (time.monotonic()), asked from a background job too: a stop after it was meant for it."""
+    with _lock:
+        return _turn_at
 
 
 def turn() -> int:

@@ -509,18 +509,18 @@ def _last_said() -> tuple:
     and what it had asked, the job). A job's is what it was started with (answer None), or what it was told since."""
     from mint.app import background, live
     job = background.current()
-    return (*getattr(job, "last_said", (-1, 0.0, None)), job.id) if job is not None else (live.turn(), 0.0, None, "")
+    return (*getattr(job, "last_said", (-1, 0.0, None)), job.id) if job is not None else (live.turn(), live.began(), None, "")
 
 
 def _asked_to_send(item: dict, text: str) -> bool:
     """Do the user's own words ask to send this reply? Either they said it word for word, or they said yes to it right after
     it was shown: this text, to this notification. Never the model's send=true alone, nor a background job's text, nor a
-    request from a while ago (authority() goes back to the last one, however old). One utterance sends one reply, and a job
-    sends none once the user has said anything more, or stopped Mint: it may have been "never mind"."""
+    request from a while ago (authority() goes back to the last one, however old). One utterance sends one reply, and none
+    once the user has stopped Mint since, nor a job's when they have said anything more: it may have been "never mind"."""
     from mint.app import control, live
     from mint.tools import wanted
     turn, at, told, job = _last_said()
-    if not live.current_request() or (turn, told and at) in _sent_for or turn != live.utterances() or job and control.stopped_at() > at:
+    if not live.current_request() or (turn, told and at) in _sent_for or turn != live.utterances() or control.stopped_at() > at:
         return False
     request, answer, offer = (told[0], *told) if told else (live.authority(), *live.yes_to())
     to = [str(item.get(part) or "") for part in ("title", "subtitle", "app")]

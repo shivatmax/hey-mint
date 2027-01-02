@@ -102,7 +102,7 @@ def remember_asker(run, asked: dict | None = None) -> None:
     run.asked = live.permission() if asked is None else {"text": "", "yes": ("", ""), **asked}
     run.read_only = telegram.read_only_from()
     run.asked_turn = live.utterances()
-    run.last_said = (live.utterances(), time.monotonic(), None)
+    run.last_said = (live.utterances(), live.began(), None)
 
 
 def asks(run) -> None:
