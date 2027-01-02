@@ -6,10 +6,11 @@
 
 # Hey Mint
 
-### The open-source alternative to OpenAI Skydive that lives in your MacBook's notch
+### The privacy-first, open-source voice assistant that lives in your MacBook's notch
 
-Say “Hey Mint”. It talks back, sees your screen, and clicks and types for you.<br>
-Free, with a free Gemini key. Or with no key at all, on open models on your Mac, for lighter work.
+Say “Hey Mint”. It talks back, sees your screen, and clicks and types for you. An open alternative to OpenAI Skydive.<br>
+**No account, no analytics in the app, and your requests never pass through a server of ours.** Run it on open models on your Mac with no key, for lighter work,<br>
+or with your own free Gemini key. [What stays on your Mac](#privacy-first)
 
 **Install it: paste this into Terminal** (Apple silicon, macOS 14.2 or later)
 
@@ -35,6 +36,32 @@ If Hey Mint is useful to you, a star helps other people find it.
 https://github.com/user-attachments/assets/165b3c07-b49e-4b4e-9660-080de831b36c
 
 <p align="center"><sub>Turn the sound on. 1:51, also on <a href="https://youtu.be/dmxK-wFhuow">YouTube</a>.</sub></p>
+
+## Privacy first
+
+What you say never passes through a server of ours. Your Mac talks straight to the AI you picked, or the AI runs on your Mac.
+You choose in the welcome window or in Settings. Running on your Mac needs a one-time download.
+
+| | **Run on this Mac** | **With your Gemini key** |
+|---|---|---|
+| Listening for “Hey Mint” | On your Mac | On your Mac |
+| What you say to it | Stays on your Mac | Goes to Google once it is awake |
+| What is on your screen | Stays on your Mac | Goes to Google when a task needs it |
+| Dictation (unless you turn on AI clean-up) | Stays on your Mac | Stays on your Mac with a speech model set to *On this Mac*, or goes to Google |
+| Memory, clipboard, notes, recordings | Saved on your Mac | Saved on your Mac. Google gets what Hey Mint works on: a meeting's transcript for its notes, a recording's audio or pictures when Gemini writes it down or works on it, and short pieces of memory and transcripts so it can find them |
+
+<sub>Google's free tier may use what it gets to improve its products. On *This Mac*, what needs the web still goes out: a search, the weather,
+a site you open, downloads and update checks, and what you give to an app, an AI plan, an agent or a remote control you connect yourself.</sub>
+
+- **We don't track you.** The app sends us nothing about how you use it. There is no account to make.
+- **Asleep means asleep.** No audio leaves your Mac until Hey Mint is awake, unless Gemini is writing down your dictation,
+  a recording or a call for Copilot.
+- **You say yes first.** Doing whole jobs in your apps by itself is off until you turn it on. By default it then asks
+  before it sends, pays or deletes. A quick “send Alex a message that I'm late” counts as your yes; when it isn't sure, it asks.
+- **Passwords are yours.** Hey Mint stays out of password fields, and leaves the password apps it knows out of
+  the pictures it takes to click and type in your apps.
+- **You can always stop it.** Say “stop”. While it is using your apps by itself, <kbd>esc</kbd> twice stops it too.
+- **Check it yourself.** All the code is here, and [PRIVACY.md](PRIVACY.md) lists everything that is sent, when and to whom.
 
 ## It uses your Mac
 
@@ -241,19 +268,14 @@ The downloaded app updates itself while your Mac is idle, and your data and perm
 only if the checksum is right and it is signed by the same certificate as the app you have. Switch it off or check by
 hand in **Settings ▸ Updates & Help**.
 
-## Your Mac stays yours
-
-- **No Hey Mint server, account or analytics in the app.** Requests go straight from your Mac to the services they need.
-- **Asleep means asleep.** The wake word runs on your Mac; no audio leaves it until Hey Mint is awake,
-  unless Gemini is writing down your dictation, a recording or a call for Copilot.
-- **You say yes first.** Doing whole jobs in your apps by itself is off until you turn it on. By default it then asks
-  before it sends, pays or deletes. A quick “send Alex a message that I'm late” counts as your yes; when it isn't sure, it asks.
-- **No passwords.** Hey Mint never fills in passwords or card numbers.
-- **Stop is instant.** Say “stop”, or press <kbd>esc</kbd> twice.
-
-What is sent where: [PRIVACY.md](PRIVACY.md).
-
 ## Questions
+
+<details>
+<summary><b>Is there a private voice assistant for Mac?</b></summary>
+<br>
+Hey Mint can be one. Press <b>Run on this Mac</b> and it listens, thinks and speaks with open models on your Mac, with no key and no account: your voice
+and your screen stay there, unless you connect an AI plan, a screen model, an agent or a remote control of your own. With a Gemini key it does more, and then what you say and the screen it needs go to Google. <a href="PRIVACY.md">Everything that is sent</a>
+</details>
 
 <details>
 <summary><b>Is there an open-source alternative to OpenAI Skydive?</b></summary>
