@@ -206,9 +206,11 @@ make guide                                  # rebuilds guide/*.html, the sitemap
 python3 guide/serve.py                      # preview at http://localhost:8765
 ```
 
-The pages for people who arrive from a search are in `guide/src/pages/`. Their names are in three lists in `guide/build.py`: `SEARCH_PAGES`
-(in every footer), `APP_PAGES` (one per Mint app, `/mint-apps/<name>`, linked from its card on the front page) and `COMPARE_PAGES`
-(`/compare/<name>`, linked from `/compare`). A new file needs its name there; the build adds it to the sitemap. Write its links as if it
+The pages for people who arrive from a search are in `guide/src/pages/`. Their names are in five lists in `guide/build.py`: `SEARCH_PAGES`
+(in every footer), `APP_PAGES` (one per Mint app, `/mint-apps/<name>`, linked from its card on the front page), `COMPARE_PAGES`
+(`/compare/<name>`, linked from `/compare`), `FEATURE_PAGES` (`/features/<name>`) and `NEWS_PAGES` (`/whats-new/<name>`: the launch and the
+releases with something to show, each with a `"date"` in its comment). `/whats-new` lists the newest releases by itself, from `CHANGELOG.md`
+(`{{releases 12}}`; `scripts/release.sh` rebuilds the site). A page needs something of its own to say: near-copies make all of them harder to find. A new file needs its name there; the build adds it to the sitemap. Write its links as if it
 were at the top of the site, `mint-apps/peek`: the build makes them work one folder down. `{{pic peek}}`, `{{pals peek quit windows}}` and
 `{{steps Mint Peek | ...}}` put in the app's drawing, the cards of related apps and how to get it. What they say about other apps comes from
 those apps' own pages, with the date it was checked: look again when you edit one.

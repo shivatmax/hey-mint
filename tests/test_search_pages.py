@@ -27,7 +27,7 @@ def built(name: str) -> str:
 
 
 def test_every_page_is_listed_in_the_sitemap_and_linked_from_a_page_above_it():
-    assert len(TOP) >= 7 and len(APPS) >= 18 and len(NAMES) >= 31
+    assert len(TOP) >= 9 and len(APPS) >= 18 and len(NAMES) >= 51
     sitemap, front = (GUIDE / "sitemap.xml").read_text(), (GUIDE / "index.html").read_text()
     for name in NAMES:
         assert f"<loc>{SITE}{name}</loc>" in sitemap
@@ -91,6 +91,7 @@ def test_the_head_is_what_a_search_engine_needs(name):
     assert blocks["BreadcrumbList"]["itemListElement"][-1]["item"] == SITE + name
     assert len(blocks["BreadcrumbList"]["itemListElement"]) == crumbs
     assert ("SoftwareApplication" in blocks) == name.startswith("mint-apps/")
+    assert ("Article" in blocks) == name.startswith("whats-new/")
     asked = [text(q) for q in re.findall(r"<summary>(.*?)</summary>", page, re.S)]
     assert asked and [q["name"].strip() for q in blocks["FAQPage"]["mainEntity"]] == asked
 
@@ -113,7 +114,32 @@ def test_links_and_files_exist(name):
         assert not anchor or f'id="{anchor}"' in file.read_text(), url
 
 
-@pytest.mark.parametrize("name", [n for n in NAMES if n not in ("mint-apps", "local-voice-assistant", "compare")])
+def test_a_release_page_has_the_date_of_its_release():
+    log = (GUIDE.parent / "CHANGELOG.md").read_text()
+    for name in NAMES:
+        if not name.startswith("whats-new/"):
+            continue
+        page = built(name)
+        article = next(b for b in map(json.loads, re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S)) if b["@type"] == "Article")
+        assert article["image"] == f"{SITE}assets/share/{name.replace('/', '-')}.png"
+        version = re.search(r"Hey Mint (\d+\.\d+)", text(re.search(r"<title>(.*?)</title>", page).group(1)))
+        assert version is None or f"## {version.group(1)}.0 ({article['datePublished']})" in log, name
+
+
+def test_whats_new_lists_the_releases_of_the_changelog():
+    """Newest first, in step with CHANGELOG.md: scripts/release.sh rebuilds the site; after another change run `make guide`."""
+    log = (GUIDE.parent / "CHANGELOG.md").read_text()
+    with_points = [p for p in re.split(r"(?m)^## ", log) if re.match(r"\d+\.\d+\.0 \(", p) and re.search(r"(?m)^- \*\*", p)]
+    page = built("whats-new")
+    rows = re.findall(r'<li><b><a href="[^"]+/CHANGELOG\.md#([\d-]+)">([\d.]+)</a>', page)      # the notes: a release's own page comes later
+    shown = [f"{number}.0" for _, number in rows]
+    assert len(shown) == 12 and shown == [p.split(" ")[0] for p in with_points[:12]]
+    assert [anchor for anchor, _ in rows] == [re.sub(r"[.()]", "", p.split("\n")[0]).replace(" ", "-") for p in with_points[:12]]
+    rows = page[page.index('<ul class="pg-log">'):]
+    assert not re.search(r"\*\*|`|\]\(", rows[:rows.index("</ul>")])
+
+
+@pytest.mark.parametrize("name", [n for n in NAMES if n not in ("mint-apps", "local-voice-assistant", "compare") and not n.startswith(("features", "whats-new"))])
 def test_comparisons_say_when_and_where_they_were_checked(name):
     page = built(name)
     note = re.search(r'<p class="src">(.*?)</p>', page, re.S).group(1)
