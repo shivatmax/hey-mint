@@ -22,6 +22,7 @@ Shortcuts inside pages:
   {{pic peek}}                 the drawing on that Mint app's card, large
   {{pals peek quit windows}}   the cards of those Mint apps
   {{steps Mint Peek | ...}}    how to get that app, in three steps; the text is the third one
+  {{releases 12}}              the newest releases that brought something new, from CHANGELOG.md
 The pages people reach from a search (guide/src/pages/*.html -> guide/<name>.html) say their headline, lead and hero
 colour in the JSON comment too; SEARCH_PAGES below is their order.
 Docs sections are <section id=... data-group="Group">. Each group is one page (DOC_PAGES below says its
@@ -99,13 +100,21 @@ DOC_TITLES = {
 }
 # The pages for what people search for: guide/src/pages/<name>.html -> /<name>. The first ones are in every footer.
 SEARCH_PAGES = ("skydive-alternative", "local-voice-assistant", "wispr-flow-alternative", "granola-alternative", "notch-app", "mint-apps",
-                "compare")
+                "compare", "features", "whats-new")
 # One page per Mint app (/mint-apps/<name>), linked from its card on the front page and on /mint-apps, ...
 APP_PAGES = ("face-id", "peek", "quit", "windows", "switches", "widgets", "compress", "video", "studio", "drops", "shots", "touch",
              "clean", "sketch", "sound", "keyboard", "ports", "clipboard", "files")
 # ... and one per app people ask about most (/compare/<name>), linked from /compare.
-COMPARE_PAGES = ("superwhisper", "macwhisper", "otter", "raycast", "siri", "notchnook")
+COMPARE_PAGES = ("superwhisper", "macwhisper", "otter", "raycast", "siri", "notchnook", "alcove", "alfred", "apple-dictation",
+                 "voiceink", "fathom", "chatgpt")
+# What Hey Mint does (/features/<name>, linked from /features), when no page above is about it already.
+FEATURE_PAGES = ("voice-control", "from-your-phone", "coding-agents", "automations", "teach", "your-notch", "documents")
+# The big releases and the launch (/whats-new/<name>, linked from /whats-new); each has a "date" in its comment.
+# Only for a release that has something to show: /whats-new lists the others by itself, from CHANGELOG.md.
+NEWS_PAGES = ("launch", "search-everything", "drop-to-open", "runs-on-your-mac", "studio-shots-sketch-sound")
 FOUND_PAGES = SEARCH_PAGES + tuple(f"mint-apps/{n}" for n in APP_PAGES) + tuple(f"compare/{n}" for n in COMPARE_PAGES)
+FOUND_PAGES += tuple(f"features/{n}" for n in FEATURE_PAGES) + tuple(f"whats-new/{n}" for n in NEWS_PAGES)
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 START = "pick a free Gemini key or “Run on this Mac”"      # (a page may have its own "need" and "start")
 # Who makes it: the same addresses in the footer (rel="me") and in the data search engines read.
 MAKER = {"@type": "Person", "name": "Shiv Awasthi", "url": "https://github.com/shivatmax",
@@ -266,7 +275,25 @@ def steps(m) -> str:
             f'<li><b>Use it</b>{use}</li></ol></div></section>')
 
 
+def releases(m) -> str:
+    """{{releases 12}}: the newest releases with something new in them (x.y.0), from CHANGELOG.md, each with its first points."""
+    rows = []
+    for part in re.split(r"(?m)^## (?=\d)", (ROOT / "CHANGELOG.md").read_text())[1:]:
+        head = re.match(r"(\d+\.\d+)\.0 \((\d{4})-(\d\d)-(\d\d)\)", part)
+        points = [" ".join(p.split()) for p in re.findall(r"^- \*\*(.+?)\*\*", part, re.M | re.S)][:3]
+        if not head or not points:
+            continue
+        number, year, month, day = head.groups()
+        says = " ".join(p.rstrip(":,") + ("" if p[-1] in ".!?" else ".") for p in points)
+        says = re.sub(r"\[([^\]]*)\]\([^)]*\)|[*`]", lambda x: x.group(1) or "", says)
+        rows.append(f'<li><b><a href="{REPO}/blob/main/CHANGELOG.md#{number.replace(".", "")}0-{year}-{month}-{day}">{number}</a></b><span>{int(day)} {MONTHS[int(month) - 1]} {year}</span>'
+                    f"<p>{html.escape(says)}</p></li>")
+    return ('<section class="pg-row"><div class="wrap"><div class="cmp-head"><h2>Release by release.</h2></div><ul class="pg-log">'
+            + "\n".join(rows[:int(m.group(1))]) + "</ul></div></section>")
+
+
 def expand(text):
+    text = re.sub(r"\{\{releases (\d+)\}\}", releases, text)
     text = re.sub(r"\{\{steps ([^|}]+)\|(.*?)\}\}", steps, text, flags=re.S)
     text = re.sub(r"\{\{pic ([\w-]+)\}\}", pic, text)
     text = re.sub(r"\{\{pals ([\w -]+)\}\}", pals, text)
@@ -357,7 +384,7 @@ if(t)d.dataset.theme=t;addEventListener('load',function(){{window.PageMint||d.cl
 LANDING_TAIL = """</main>
 <footer class="end"><div class="wrap">
 <div class="mark" aria-label="Hey Mint" role="img">{letters}</div>
-<div class="end-grid"><ul><li><a href="docs/start">Install</a></li><li><a href="docs">Docs</a></li><li><a href="{repo}/releases">What's new</a></li></ul>
+<div class="end-grid"><ul><li><a href="docs/start">Install</a></li><li><a href="docs">Docs</a></li><li><a href="whats-new">What's new</a></li></ul>
 <ul><li><a href="{repo}">GitHub</a></li><li><a href="{repo}/issues">Report a problem</a></li><li><a href="{repo}/blob/main/CONTRIBUTING.md">Contribute</a></li></ul>
 <ul><li><a href="docs/safety">Safety and privacy</a></li><li><a href="{repo}/blob/main/LICENSE">GPL-3.0 licence</a></li><li><a href="https://youtu.be/dmxK-wFhuow">Launch film</a></li></ul>
 <ul>{more}</ul>
@@ -380,7 +407,7 @@ PAGE_HEAD = (LANDING_HEAD[:LANDING_HEAD.index("<script>")]
 <body class="pg">
 <a class="skip" href="#main">Skip to the page</a>
 <header class="bezel"><div class="bezel-in"><a class="brand" href="./">Hey Mint</a>
-<nav aria-label="Site"><a href="mint-apps">Mint apps</a><a href="compare">Compare</a><a href="docs">Docs</a></nav>
+<nav aria-label="Site"><a href="features">Features</a><a href="mint-apps">Mint apps</a><a href="compare">Compare</a><a href="docs">Docs</a></nav>
 <span class="gap"></span>
 <a class="b-get" href="#get" data-install><span>Install<i> on your Mac</i></span></a></div></header>
 <main id="main">
@@ -605,7 +632,7 @@ def main():
         return f'<span style="--i:{i}" class="k{i}"><b>{ch}</b></span>'
     letters = "".join(letter(i, ch) for i, ch in enumerate("HeyMint"))
     found = {slug: source(HERE / "src" / "pages" / f"{slug}.html") for slug in FOUND_PAGES}
-    more = "".join(f'<li><a href="{slug}">{html.escape(found[slug][0]["crumb"])}</a></li>' for slug in SEARCH_PAGES)
+    more = "".join(f'<li><a href="{slug}">{html.escape(found[slug][0]["crumb"])}</a></li>' for slug in SEARCH_PAGES if slug != "whats-new")
     meta, raw = source(HERE / "src" / "index.html")
     body = expand(raw)
     desc = meta["description"]
@@ -640,6 +667,10 @@ def main():
                                 "name": NAME, "url": SITE, "operatingSystem": "macOS", "applicationCategory": "UtilitiesApplication",
                                 "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
                                 "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}})
+        if "date" in meta:                                       # a release or the launch
+            about += "\n" + ld({"@context": "https://schema.org", "@type": "Article", "headline": meta["h1"], "description": meta["description"],
+                                "datePublished": meta["date"], "author": MAKER, "mainEntityOfPage": url,
+                                "image": f"{SITE}assets/share/{slug.replace('/', '-')}.png"})
         page = PAGE_HEAD.format(
             full_title=html.escape(meta["full_title"]), desc=html.escape(meta["description"]), url=url, site=SITE,
             jsonld=about, og_alt=html.escape(OG_ALT), repo=REPO,

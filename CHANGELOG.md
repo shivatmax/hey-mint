@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The website shows more of Hey Mint.** [Features](https://hey-mint.pages.dev/features), with a page for voice control, your phone, coding
+  agents, automations, teaching, your notch and documents. [What's new](https://hey-mint.pages.dev/whats-new), with the big releases and the
+  launch. And six more [comparisons](https://hey-mint.pages.dev/compare): Alcove, Alfred, Apple Dictation, VoiceInk, Fathom and ChatGPT.
+
 ## 1.22.3 (2027-01-02)
 
 - **Stop also holds back a reply you had asked for.** After Stop on the screen, a reply to a notification that Mint was still working on is typed at

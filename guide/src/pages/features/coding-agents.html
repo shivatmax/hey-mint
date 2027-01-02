@@ -1,0 +1,51 @@
+<!--{"full_title": "Claude Code in the Mac notch, and Codex too: Hey Mint", "crumb": "Claude Code in the notch", "field": "pale", "description": "Approve Claude Code from your Mac's notch, see what Claude Code and Codex are doing, and check if the tests really passed. Free and open source.", "h1": "Claude Code, in your notch.", "lead": "It works, you do something else. When it has a question, the notch opens and you answer there. Codex shows up when it waits or finishes, too."}-->
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>No more hunting for the window.</h2>
+      <p class="body">Three terminals, and one of them has been waiting for a yes since ten minutes ago. Here the question comes to you, with the command or the file it is about.</p>
+      <p class="body">Press Allow or Deny, or pick one of its answers. For Codex, Hey Mint tells you that it waits, and you answer in Codex.</p></div>
+    {{video notch-agents 700 | Claude Code asks to run the tests. Allow, and they pass.}}
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-two">
+    <div><h2>“All tests pass.” Did they?</h2>
+      <p class="body">Hey Mint reads the output of the test run itself, in the logs both agents keep on your Mac. So it can tell “passed” from “passed, but the code changed afterwards”.</p>
+      <p class="body">It points at things you'd want to know about: a changed .env, a force-push, a test that was made easier until it passed.</p>
+      <ul class="pg-say"><li>“Did Claude's tests pass?”</li><li>“What did my agents do today?”</li></ul></div>
+    {{video notch-checks 700 | A failed run, a fix, a pass, and a flag on the .env that was changed.}}
+  </div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap pg-three"><h2>For a day with many agents.</h2>
+    <ul><li><b>Hand it over</b>“Hand this to Codex” writes down the task, the files and what is left, and starts Codex in the same folder.</li>
+      <li><b>Know your limits</b>How much of your Claude and Codex plan is used, for the five hours and for the week, and when it starts again.</li>
+      <li><b>Quiet by default</b>Nothing shows while they work. Turn on Live if you like to watch, and every agent gets a small face.</li></ul></div>
+</section>
+
+<section class="pg-row" id="how">
+  <div class="wrap pg-steps"><h2>Ready in a minute.</h2>
+    <ol><li><b>Install Hey Mint</b>If Claude Code or Codex is on your Mac, it finds their sessions by itself.</li>
+      <li><b>Press Connect</b>Settings ▸ AI models &amp; agents ▸ Your coding apps. This brings Claude Code's questions to the notch, by adding a few lines to its settings.</li>
+      <li><b>Go on working</b>In the terminal, in VS Code or in the Claude app. You work as before.</li></ol></div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap faq-grid"><h2>Good questions.</h2>
+    <div class="qs">
+      <details open><summary>Can I approve Claude Code permissions without the terminal?<i aria-hidden="true"></i></summary><p>Yes, once Claude Code is connected. The permission or the question opens in the notch, and your click goes back to Claude Code. With Telegram set up, risky commands can be answered from your phone as well.</p></details>
+      <details><summary>Does it work with Codex?<i aria-hidden="true"></i></summary><p>For watching, checking tests and finding out that it waits, yes. Approving is done in Codex itself.</p></details>
+      <details><summary>Does it send my code anywhere?<i aria-hidden="true"></i></summary><p>To watch, it reads log files that are on your Mac already. If you ask the assistant about them, your question and the answer go through the AI model you chose. With Telegram set up, its questions and results also go to your chat there while you're away.</p></details>
+      <details><summary>Do I need a Mac with a notch?<i aria-hidden="true"></i></summary><p>No. On other screens the same shape hangs from the middle of the menu bar.</p></details>
+      <details><summary>Can it make Claude finish the job?<i aria-hidden="true"></i></summary><p>If you want. “Send it back to fix failing tests” tells Claude why it isn't done yet, twice per request at most. It is off at first.</p></details>
+    </div></div>
+</section>
+
+<section class="pg-row">
+  <div class="wrap"><div class="cmp-head"><h2>For developers.</h2></div>
+    <ul class="pg-to"><li><b><a href="mint-apps/ports">Mint Ports</a></b>What runs on port 3000, and how to stop it.</li>
+      <li><b><a href="docs/agents">The whole story</a></b>Every option, in the docs.</li>
+      <li><b><a href="features/teach">Teach it once</a></b>For the steps no agent knows.</li></ul></div>
+</section>

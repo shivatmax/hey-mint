@@ -46,6 +46,10 @@
 .pg-to li{position:relative;background:var(--tile);border-radius:0 0 var(--r) var(--r);padding:28px 28px 36px}
 .pg-to b{display:block;font-size:var(--step-lead);letter-spacing:-.03em;line-height:1.15;margin-bottom:10px}
 .pg-to b a{text-decoration:none}.pg-to b a::after{content:"";position:absolute;inset:0;border-radius:inherit}
+/* /whats-new: the releases, one line each */
+.pg-log li{display:grid;grid-template-columns:5.5rem 11rem minmax(0,1fr);gap:4px 24px;align-items:baseline;padding:22px 0;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.pg-log b{font-size:var(--step-lead);letter-spacing:-.03em}.pg-log b a{text-decoration:none}.pg-log b a:hover{text-decoration:underline}
+.pg-log span{font-size:var(--step-small);color:var(--muted)}.pg-log p{max-width:46em}
 /* as on the landing page, but without "Make your own" at the end: no row has a hole */
 @media (min-width:861px) and (max-width:1440px){.pg-two h2{font-size:min(calc(8vw - 43px),var(--step-head))}.pg .cmp-head h2{font-size:min(calc(6vw - 11px),var(--step-head))}}
 @media (min-width:861px){
@@ -53,6 +57,7 @@
   .pg .ad-grid :is(.ad:nth-child(3n+1):nth-last-child(2),.ad:nth-child(3n+1):nth-last-child(2)~.ad,.ad:nth-child(3n+1):nth-last-child(4),.ad:nth-child(3n+1):nth-last-child(4)~.ad){grid-column:span 3}
 }
 @media (max-width:860px){
+  .pg-log li{grid-template-columns:auto minmax(0,1fr)}.pg-log p{grid-column:1/-1}
   .pg-two,.pg-pick,.pg-three ul,.pg-steps ol,.pg-to{grid-template-columns:minmax(0,1fr)}
   /* the comparison: one block per row, each answer under its name */
   .pg .cmp thead{position:absolute;width:2px;height:2px;overflow:hidden;clip-path:inset(50%)}

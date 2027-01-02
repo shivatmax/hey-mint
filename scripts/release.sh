@@ -84,6 +84,11 @@ elif "# Changelog\n\n" in text:
 open("CHANGELOG.md", "w").write(text)
 PY
 grep -q "^## $VERSION (" CHANGELOG.md || { echo "Could not add $VERSION to CHANGELOG.md (no \"# Changelog\" or \"## Unreleased\" heading)" >&2; exit 1; }
+# The website's "What's new" lists the releases in CHANGELOG.md, and a test compares the two.
+if [[ -f guide/build.py ]]; then
+  [[ -x .venv/bin/python ]] || { echo "No Python environment here to rebuild the website with: run \`make setup\` first" >&2; exit 1; }
+  .venv/bin/python guide/build.py >/dev/null || { echo "Could not rebuild the website (make guide)" >&2; exit 1; }
+fi
 git commit -q -am "Release $VERSION"
 git push -q -u origin "$BRANCH"
 PUSHED=1
